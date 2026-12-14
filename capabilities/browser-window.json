@@ -1,0 +1,31 @@
+{
+  "identifier": "browser-window",
+  "description": "彈出成獨立視窗的內建瀏覽器，上方工具列（dist/browser-window.html）：分頁、網址列、上一頁／下一頁、框選／元素送給 Claude、錄影、放回主視窗",
+  "webviews": [
+    "popbar-*"
+  ],
+  "permissions": [
+    "allow-browser-tabs",
+    "allow-browser-tab-new",
+    "allow-browser-tab-switch",
+    "allow-browser-tab-close",
+    "allow-browser-navigate",
+    "allow-browser-history",
+    "allow-browser-current-url",
+    "allow-browser-popin",
+    "allow-browser-pick",
+    "allow-browser-capture",
+    "allow-browser-describe-point",
+    "allow-browser-pop-annotate",
+    "allow-browser-pop-annotating",
+    "allow-browser-capture-region",
+    "allow-save-clipboard-image",
+    "allow-browser-pop-send",
+    "allow-browser-pop-chat",
+    "allow-browser-record-start",
+    "allow-browser-record-stop",
+    "allow-browser-record-status",
+    "allow-browser-countdown",
+    "allow-download-reveal"
+  ]
+}

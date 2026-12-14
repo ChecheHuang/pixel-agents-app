@@ -1,0 +1,2279 @@
+//! 內建瀏覽器：辦公室裡的「瀏覽器」角色，可以同時有好幾個。每個角色有一排分頁（像 Chrome），每個分頁一個子 webview（label `browser-<agentId>-<分頁編號>`），
+//! 一個角色同一時間只顯示它的「目前分頁」；網頁用 target=_blank／window.open 開新視窗時改成開新分頁。
+//! 疊在主視窗上，位置由頁面的 browser.js 對齊終端機區域；看別的 agent 時藏起來。
+//! 所有瀏覽器共用小程式的 WebView2 資料夾，cookie 與登入狀態共通、重開也會留著。
+//!
+//! agent 操作：小程式在 127.0.0.1 開一個只收本機連線的控制埠，埠號與 token 寫進 app 資料夾的 browser-control.json，
+//! pixel-agents-mcp 讀檔連進來（一行 JSON 請求、一行 JSON 回應）。要在網頁裡執行的動作用 eval 注入，
+//! 結果由網頁呼叫 browser_report 指令送回來（capabilities/browser.json 只開放這一個指令給外部網站）。
+//! 省 token 與加速：元素編號在多次讀取間維持不變（WeakMap），點擊／輸入完直接回「變化」（新增、消失的元素）而不是讓 agent 重讀整頁，
+//! browser_read 可選只要元素／只要主要內容／某個區塊與字數上限，另有 browser_find、browser_extract、browser_wait 與批次的 browser_do。
+//! 前景／背景：預設背景（不切換使用者的畫面、不搶焦點），網頁放在螢幕外保持運作；需要使用者看時用 foreground 參數或 browser_show。
+//! 開新的瀏覽器要先在辦公室裡開角色：請頁面開，頁面用 browser_created 回報新角色的 agentId。
+//! 彈出：工具列「↗」把一個瀏覽器的分頁搬到它自己的視窗（label `popwin-<id>`，上面一條工具列 `popbar-<id>` 是 dist/browser-window.html），
+//! 可以拖到別的螢幕一直開著。彈出只換顯示位置、不改歸屬：綁在某個 session 工作區的仍只給那個 session；
+//! 沒綁的彈出瀏覽器才是「全局」的，自己沒有瀏覽器的 session 沒指定時用它。關掉那個視窗＝放回主視窗。
+//! 工作區視窗（workspace_window.rs）：某個 session 的整個工作區彈出時，它綁的瀏覽器改放在那個視窗（WS_HOSTS），
+//! 由那個視窗自己的 browser.js 用 browser_place 排版；主視窗不再放它。視窗關掉就搬回主視窗。
+
+use std::{
+    collections::HashMap,
+    hash::{BuildHasher, Hasher},
+    io::{BufRead, BufReader, Write},
+    net::{TcpListener, TcpStream},
+    path::Path,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        mpsc, Condvar, Mutex,
+    },
+    time::Duration,
+};
+
+use serde_json::{json, Value};
+use tauri::{
+    webview::PageLoadEvent, AppHandle, LogicalPosition, LogicalSize, Manager, Webview,
+    WebviewBuilder, WebviewUrl, Window, WindowEvent, Wry,
+};
+
+const LABEL_PREFIX: &str = "browser-";
+/// arm_shell_launch 的 kind：開的是瀏覽器角色
+pub const LAUNCH_KIND: &str = "browser";
+pub const CONTROL_FILE: &str = "browser-control.json";
+const MAIN_WINDOW: &str = "main";
+const HOME_URL: &str = "https://www.google.com/";
+const SEARCH_URL: &str = "https://www.google.com/search?q=";
+const SCRIPT_TIMEOUT: Duration = Duration::from_secs(15);
+const LOAD_TIMEOUT: Duration = Duration::from_secs(30);
+// 開新瀏覽器角色要等 pixel-agents 開好 PTY
+const CREATE_TIMEOUT: Duration = Duration::from_secs(20);
+// 尺寸下限；看不見時寬高給 0 也不會出錯
+const HIDDEN_SIZE: f64 = 1.0;
+// 還沒放到畫面上的瀏覽器用一般視窗大小排版，頁面才不會被當成手機版或擠成一條
+const BACKGROUND_WIDTH: f64 = 1280.0;
+const BACKGROUND_HEIGHT: f64 = 800.0;
+const MAX_TEXT_CHARS: usize = 20_000;
+const MAX_ELEMENTS: usize = 300;
+// 錄影中點擊前，圈圈先顯示這麼久再點（點下去可能馬上換頁）
+const CLICK_MARK_WAIT: Duration = Duration::from_millis(300);
+
+type Pending<T> = Mutex<Option<HashMap<u64, mpsc::Sender<T>>>>;
+
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+/// 送到某個 webview 執行、等它用 browser_report 回覆的請求。記下目標 webview 的 label：
+/// 外部網站也呼叫得到 browser_report，編號又是遞增的，只有從同一個 webview 送回來的回覆才算數
+/// （不然任何分頁都能替主畫面的確認視窗回「允許」）
+struct PendingReport {
+    sender: mpsc::Sender<Result<String, String>>,
+    label: String,
+}
+static PENDING: Mutex<Option<HashMap<u64, PendingReport>>> = Mutex::new(None);
+
+/// 回覆要對上的請求：哪一個編號、從哪個 webview 送來
+struct ReportClaim<'a> {
+    id: u64,
+    caller: &'a str,
+}
+
+/// 編號對得上、而且是從當初送去的 webview 回來的，才取出等待者；對不上的不動它（真正的回覆之後還能進來）
+fn take_report(pending: &mut HashMap<u64, PendingReport>, ReportClaim { id, caller }: ReportClaim) -> Option<mpsc::Sender<Result<String, String>>> {
+    if pending.get(&id)?.label != caller {
+        return None;
+    }
+    pending.remove(&id).map(|entry| entry.sender)
+}
+
+/// 正在選取（✂ 框選／▢ 元素）的瀏覽器 → 注入了選取腳本的那個分頁的 label。
+/// browser_selection 只收這個分頁送來的、而且只收一次（選完一次就結束），外部網站不能自己塞選取進來，也不能替別的瀏覽器送
+static PICKING: Mutex<Option<HashMap<u64, String>>> = Mutex::new(None);
+
+/// 選取結果要對上的選取：哪個瀏覽器、從哪個 webview 送來
+struct PickClaim<'a> {
+    id: u64,
+    caller: &'a str,
+}
+
+/// 這個瀏覽器正在選取、而且是注入選取腳本的那個分頁送來的，才收下並結束這次選取
+fn take_pick(picking: &mut HashMap<u64, String>, PickClaim { id, caller }: PickClaim) -> bool {
+    if picking.get(&id).map(String::as_str) != Some(caller) {
+        return false;
+    }
+    picking.remove(&id);
+    true
+}
+static PENDING_CREATES: Pending<u64> = Mutex::new(None);
+// 各瀏覽器頁面載入完成的次數；開網址時等它變化
+static LOADS: (Mutex<Option<HashMap<u64, u64>>>, Condvar) = (Mutex::new(None), Condvar::new());
+// agent 上次操作的瀏覽器：read／click 沒指定時用它
+static LAST_USED: Mutex<Option<u64>> = Mutex::new(None);
+/// 最近看過的 Claude session 綁的瀏覽器（工作區的「綁定」，由頁面用 browser_prefer 告訴我們）：agent 沒指定 browser 時優先用它
+static PREFERRED: Mutex<Option<u64>> = Mutex::new(None);
+
+/// 畫面上每個 Claude session：它的 agent 編號、工作區綁的瀏覽器
+#[derive(Clone, Copy)]
+struct SessionInfo {
+    agent: u64,
+    browser: Option<u64>,
+}
+static SESSIONS: Mutex<Option<HashMap<String, SessionInfo>>> = Mutex::new(None);
+// 不認得的 session 最多等 1.5 秒讓畫面對到它（不是小程式裡開的 Claude 就會等滿，之後照舊規則挑瀏覽器）
+const SESSION_WAIT_STEP: Duration = Duration::from_millis(150);
+const SESSION_WAIT_STEPS: usize = 10;
+// session 上次用的瀏覽器：工作區把它「變成全局」之後，這個 session 繼續用同一個，不會再開新的
+static SESSION_LAST: Mutex<Option<HashMap<String, u64>>> = Mutex::new(None);
+
+/// 一個瀏覽器角色的分頁：order 是左到右的順序，active 是目前顯示的那一個
+struct Tabs {
+    order: Vec<u64>,
+    active: u64,
+}
+
+// 瀏覽器角色 id → 它的分頁
+static TABS: Mutex<Option<HashMap<u64, Tabs>>> = Mutex::new(None);
+static NEXT_TAB: AtomicU64 = AtomicU64::new(1);
+// 使用者現在正在看的瀏覽器（browser_place 記的）；背景操作時不是它的才會被移到螢幕外
+static SHOWN: Mutex<Option<u64>> = Mutex::new(None);
+// 背景操作中的瀏覽器 → 最後一次操作的時間；閒置一陣子就收回去（藏起來，不佔資源）
+static AWAKE: Mutex<Option<HashMap<u64, std::time::Instant>>> = Mutex::new(None);
+const AWAKE_IDLE: Duration = Duration::from_secs(90);
+const OFFSCREEN: f64 = -20000.0;
+// 「沒有分頁就建第一個」要一次只讓一條執行緒做，不然同時有人量位置、有人讀分頁，會各建一個
+static FIRST_TAB: Mutex<()> = Mutex::new(());
+// 彈出成獨立視窗的瀏覽器（依彈出先後；最後彈出的是 agent 預設用的那個）
+static POPPED: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+const POP_WINDOW_PREFIX: &str = "popwin-";
+pub const POP_BAR_PREFIX: &str = "popbar-";
+// 彈出視窗標題要寫的「屬於誰」：瀏覽器 id → 瀏覽器名字與它屬於的 session（主畫面的 browser.js 用 browser_pop_owner 告訴我們）
+static POP_OWNERS: Mutex<Option<HashMap<u64, String>>> = Mutex::new(None);
+// 彈出視窗對話列「送給」選單的選項：瀏覽器 id → { list: [{ id, name }], preferred }
+static POP_TARGETS: Mutex<Option<HashMap<u64, Value>>> = Mutex::new(None);
+// 跟 dist/browser-window.html 一樣：上面工具列（分頁列 30 + 網址列 34），最下面對話列 44（可以收起來）
+const POP_BAR_HEIGHT: f64 = 64.0;
+const POP_CHAT_HEIGHT: f64 = 44.0;
+// 對話列（連同框選）展開著的彈出視窗；預設收起來，看起來像一般瀏覽器視窗
+static POP_CHAT_OPEN: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+// 正在截圖標註的彈出視窗：對話列（annotator.js 跑在裡面）暫時撐滿網頁區域，網頁先藏起來
+static POP_ANNOTATING: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+const ANNOTATOR_SCRIPT: &str = include_str!("annotator.js");
+const POP_WIDTH: f64 = 1200.0;
+const POP_HEIGHT: f64 = 860.0;
+const POP_GRAB_OFFSET: f64 = 40.0;
+// (瀏覽器 id, 分頁) → 網頁標題，分頁列顯示用
+static TITLES: Mutex<Option<HashMap<(u64, u64), String>>> = Mutex::new(None);
+
+fn label_of(id: u64, tab: u64) -> String {
+    format!("{LABEL_PREFIX}{id}-{tab}")
+}
+
+fn parse_label(label: &str) -> Option<(u64, u64)> {
+    let (id, tab) = label.strip_prefix(LABEL_PREFIX)?.split_once('-')?;
+    Some((id.parse().ok()?, tab.parse().ok()?))
+}
+
+fn with_tabs<T>(f: impl FnOnce(&mut HashMap<u64, Tabs>) -> T) -> Option<T> {
+    TABS.lock().ok().map(|mut tabs| f(tabs.get_or_insert_with(HashMap::new)))
+}
+
+fn active_tab(id: u64) -> Option<u64> {
+    with_tabs(|tabs| tabs.get(&id).map(|t| t.active)).flatten()
+}
+
+fn tab_order(id: u64) -> Vec<u64> {
+    with_tabs(|tabs| tabs.get(&id).map(|t| t.order.clone()).unwrap_or_default()).unwrap_or_default()
+}
+
+fn set_title(id: u64, tab: u64, title: String) {
+    if let Ok(mut titles) = TITLES.lock() {
+        titles.get_or_insert_with(HashMap::new).insert((id, tab), title);
+    }
+}
+
+fn title_of(id: u64, tab: u64) -> String {
+    TITLES.lock().ok().and_then(|t| t.as_ref()?.get(&(id, tab)).cloned()).unwrap_or_default()
+}
+
+/// 這個瀏覽器角色的目前分頁的 webview；沒有這個瀏覽器就 None（不會建新的）
+fn active_webview(app: &AppHandle, id: u64) -> Option<Webview<Wry>> {
+    app.get_webview(&label_of(id, active_tab(id)?))
+}
+
+fn browser_exists(id: u64) -> bool {
+    active_tab(id).is_some()
+}
+
+fn is_popped(id: u64) -> bool {
+    POPPED.lock().map(|popped| popped.contains(&id)).unwrap_or(false)
+}
+
+// 放在工作區視窗的瀏覽器：瀏覽器 id → 那個視窗的 label（ws-<agent>）。由那個視窗的 browser_place 登記
+static WS_HOSTS: Mutex<Option<HashMap<u64, String>>> = Mutex::new(None);
+
+fn ws_hosted() -> HashMap<u64, String> {
+    WS_HOSTS.lock().ok().and_then(|hosts| hosts.clone()).unwrap_or_default()
+}
+
+/// 這個瀏覽器放在哪個工作區視窗（還開著的）
+fn ws_host(app: &AppHandle, id: u64) -> Option<String> {
+    ws_hosted().remove(&id).filter(|label| app.get_window(label).is_some())
+}
+
+/// 不在主視窗的瀏覽器（彈出成自己的視窗，或放在工作區視窗）：主視窗不放它，背景操作時也不把它移走
+fn is_elsewhere(app: &AppHandle, id: u64) -> bool {
+    is_popped(id) || ws_host(app, id).is_some()
+}
+
+/// 這個瀏覽器的分頁都搬到 window（已經在那裡的不動）
+fn move_tabs(app: &AppHandle, id: u64, window: &Window<Wry>) {
+    tab_order(id).into_iter().filter_map(|tab| app.get_webview(&label_of(id, tab))).for_each(|webview| {
+        let is_there = webview.window().label() == window.label();
+        if !is_there {
+            let _ = webview.reparent(window);
+        }
+    });
+}
+
+/// 工作區視窗關掉：放在那裡的瀏覽器搬回主視窗（藏著，等主視窗的頁面再放）
+pub fn release_workspace(app: &AppHandle, label: &str) {
+    let ids: Vec<u64> = WS_HOSTS
+        .lock()
+        .ok()
+        .map(|mut hosts| {
+            let hosts = hosts.get_or_insert_with(HashMap::new);
+            let ids: Vec<u64> = hosts.iter().filter(|(_, host)| *host == label).map(|(id, _)| *id).collect();
+            hosts.retain(|_, host| host != label);
+            ids
+        })
+        .unwrap_or_default();
+    let Some(main) = app.get_window(MAIN_WINDOW) else { return };
+    for id in ids {
+        move_tabs(app, id, &main);
+        tab_order(id).into_iter().filter_map(|tab| app.get_webview(&label_of(id, tab))).for_each(|webview| {
+            let _ = webview.hide();
+        });
+        notify_tabs(app, id);
+    }
+}
+
+fn popped_ids() -> Vec<u64> {
+    POPPED.lock().map(|popped| popped.clone()).unwrap_or_default()
+}
+
+/// 綁在哪個 session 工作區的瀏覽器：回傳那個 session 的 agent 編號
+fn bound_agent_of(id: u64) -> Option<u64> {
+    SESSIONS.lock().ok()?.as_ref()?.values().find(|info| info.browser == Some(id)).map(|info| info.agent)
+}
+
+/// 最後彈出、還在、沒綁給任何 session 的瀏覽器：自己沒有瀏覽器的 session 沒指定時共用它
+fn global_browser() -> Option<u64> {
+    popped_ids().into_iter().rev().find(|id| browser_exists(*id) && bound_agent_of(*id).is_none())
+}
+
+/// 彈出視窗上方的工具列（dist/browser-window.html）
+fn pop_bar(app: &AppHandle, id: u64) -> Option<Webview<Wry>> {
+    app.get_webview(&format!("{POP_BAR_PREFIX}{id}"))
+}
+
+/// 彈出視窗最下面的對話列（同一個 html，part=chat）
+fn pop_chat(app: &AppHandle, id: u64) -> Option<Webview<Wry>> {
+    app.get_webview(&format!("{POP_BAR_PREFIX}{id}-chat"))
+}
+
+fn is_chat_open(id: u64) -> bool {
+    POP_CHAT_OPEN.lock().map(|open| open.contains(&id)).unwrap_or(false)
+}
+
+fn is_pop_annotating(id: u64) -> bool {
+    POP_ANNOTATING.lock().map(|annotating| annotating.contains(&id)).unwrap_or(false)
+}
+
+/// 兩條工具列都送（它們各自只處理自己認得的函式）
+fn eval_pop_bars(app: &AppHandle, id: u64, script: &str) {
+    pop_bar(app, id).into_iter().chain(pop_chat(app, id)).for_each(|webview| {
+        let _ = webview.eval(script);
+    });
+}
+
+fn set_chat_open(app: &AppHandle, id: u64, is_open: bool) {
+    if let Ok(mut open) = POP_CHAT_OPEN.lock() {
+        open.retain(|other| *other != id);
+        if is_open {
+            open.push(id);
+        }
+    }
+    layout_popped(app, id);
+    eval_pop_bars(app, id, &format!("window.__paPopChatOpen?.({is_open})"));
+}
+
+/// 彈出視窗工具列的「✂」：請對話列開始截圖標註（截圖、撐滿、標註都在對話列那邊做，見 dist/browser-window.html 的 __paPopAnnotate）
+#[tauri::command]
+pub async fn browser_pop_annotate(app: AppHandle, id: u64) -> Result<(), String> {
+    if !is_chat_open(id) {
+        set_chat_open(&app, id, true);
+    }
+    let chat = pop_chat(&app, id).ok_or("找不到彈出視窗的對話列")?;
+    chat.eval(format!("{ANNOTATOR_SCRIPT}
+window.__paPopAnnotate?.();")).map_err(|e| e.to_string())
+}
+
+/// 標註開始／結束：開始時對話列撐滿網頁區域、網頁藏起來（原生網頁永遠蓋在最上面，不藏的話標註畫面會被擋住）
+#[tauri::command]
+pub async fn browser_pop_annotating(app: AppHandle, id: u64, on: bool) {
+    if let Ok(mut annotating) = POP_ANNOTATING.lock() {
+        annotating.retain(|other| *other != id);
+        if on {
+            annotating.push(id);
+        }
+    }
+    layout_popped(&app, id);
+}
+
+/// 彈出視窗工具列的「💬」：展開／收起最下面的對話列與框選按鈕
+#[tauri::command]
+pub async fn browser_pop_chat(app: AppHandle, id: u64, open: bool) {
+    set_chat_open(&app, id, open);
+}
+
+/// 主畫面與每個彈出視窗的工具列都送一份（錄影狀態、下載提示這類全部畫面都要知道的事）
+pub fn eval_everywhere(app: &AppHandle, script: &str) {
+    app.webviews()
+        .into_iter()
+        .filter(|(label, _)| label == MAIN_WINDOW || label.starts_with(POP_BAR_PREFIX))
+        .for_each(|(_, webview)| {
+            let _ = webview.eval(script);
+        });
+}
+
+/// 分頁 webview 的 label → 瀏覽器 id（錄影快捷鍵用）
+pub fn browser_id_of(label: &str) -> Option<u64> {
+    parse_label(label).map(|(id, _)| id)
+}
+
+fn pop_targets(id: u64) -> Value {
+    POP_TARGETS.lock().ok().and_then(|targets| targets.as_ref()?.get(&id).cloned()).unwrap_or(Value::Null)
+}
+
+fn pop_owner(id: u64) -> String {
+    POP_OWNERS.lock().ok().and_then(|owners| owners.as_ref()?.get(&id).cloned()).unwrap_or_else(|| "瀏覽器".to_string())
+}
+
+/// 彈出視窗的標題（純計算）：屬於誰放最前面，工作列上一眼看得出是哪個 session 的
+fn pop_title(owner: &str, page: &str) -> String {
+    format!("【{owner}】{page} — 小黑工作室")
+}
+
+/// 主畫面告訴我們這個彈出的瀏覽器叫什麼、屬於哪個 session（例如「瀏覽器 2｜屬於 demo-webapp」、「瀏覽器｜所有 session 共用」），
+/// 以及對話列「送給」可以選哪些 Claude、預設哪一個
+#[tauri::command]
+pub async fn browser_pop_owner(app: AppHandle, id: u64, owner: String, targets: Value) {
+    if let Ok(mut owners) = POP_OWNERS.lock() {
+        owners.get_or_insert_with(HashMap::new).insert(id, owner);
+    }
+    if let Ok(mut all) = POP_TARGETS.lock() {
+        all.get_or_insert_with(HashMap::new).insert(id, targets);
+    }
+    layout_popped(&app, id);
+    eval_pop_bars(&app, id, &pop_info_script(id));
+}
+
+fn pop_info_script(id: u64) -> String {
+    format!("window.__paPopOwner?.({}, {})", json!(pop_owner(id)), pop_targets(id))
+}
+
+fn pop_window(app: &AppHandle, id: u64) -> Option<Window<Wry>> {
+    app.get_window(&format!("{POP_WINDOW_PREFIX}{id}"))
+}
+
+/// 分頁要放在哪個視窗：彈出的放它自己的視窗，放在工作區視窗的放那裡，其他放主視窗
+fn host_window(app: &AppHandle, id: u64) -> Result<Window<Wry>, String> {
+    let popped = if is_popped(id) { pop_window(app, id) } else { None };
+    popped
+        .or_else(|| ws_host(app, id).and_then(|label| app.get_window(&label)))
+        .or_else(|| app.get_window(MAIN_WINDOW))
+        .ok_or_else(|| "找不到主視窗".to_string())
+}
+
+/// 顯示這個瀏覽器的介面（網址列、分頁列）：主視窗，加上放著它的工作區視窗
+fn eval_ui(app: &AppHandle, id: u64, script: String) {
+    if let Some(webview) = ws_host(app, id).and_then(|label| app.get_webview(&label)) {
+        let _ = webview.eval(&script);
+    }
+    eval_main(app, script);
+}
+
+/// 要讓使用者看這個瀏覽器（agent 用 foreground／browser_show）：放在工作區視窗的就叫那個視窗到前面並切到瀏覽器分頁
+fn reveal(app: &AppHandle, id: u64) {
+    match ws_host(app, id).and_then(|label| app.get_webview_window(&label)) {
+        Some(window) => {
+            let _ = window.unminimize();
+            let _ = window.set_focus();
+            let _ = window.eval(format!("window.__paWorkspace?.present?.({id})"));
+        }
+        None => eval_main(app, format!("window.__paBrowserReveal?.({id})")),
+    }
+}
+
+/// 彈出視窗的排版：上面工具列，下面是目前分頁，其他分頁藏起來
+fn layout_popped(app: &AppHandle, id: u64) {
+    let Some(window) = pop_window(app, id) else { return };
+    let (Ok(size), Ok(scale)) = (window.inner_size(), window.scale_factor()) else { return };
+    let size = size.to_logical::<f64>(scale);
+    if let Some(bar) = pop_bar(app, id) {
+        let _ = bar.set_position(LogicalPosition::new(0.0, 0.0));
+        let _ = bar.set_size(LogicalSize::new(size.width, POP_BAR_HEIGHT));
+    }
+    let chat_height = if is_chat_open(id) { POP_CHAT_HEIGHT } else { 0.0 };
+    let is_annotating = is_pop_annotating(id);
+    if let Some(chat) = pop_chat(app, id) {
+        // 標註時對話列撐滿工具列以下（上面是截圖、最下面還是原本的對話列）
+        let top = if is_annotating { POP_BAR_HEIGHT } else { (size.height - POP_CHAT_HEIGHT).max(0.0) };
+        let _ = chat.set_position(LogicalPosition::new(0.0, top));
+        let _ = chat.set_size(LogicalSize::new(size.width, (size.height - top).max(POP_CHAT_HEIGHT)));
+        let _ = if chat_height > 0.0 || is_annotating { chat.show() } else { chat.hide() };
+    }
+    let active = active_tab(id);
+    for tab in tab_order(id) {
+        let Some(webview) = app.get_webview(&label_of(id, tab)) else { continue };
+        if Some(tab) != active || is_annotating {
+            let _ = webview.hide();
+            continue;
+        }
+        let _ = webview.set_position(LogicalPosition::new(0.0, POP_BAR_HEIGHT));
+        let _ = webview.set_size(LogicalSize::new(size.width.max(HIDDEN_SIZE), (size.height - POP_BAR_HEIGHT - chat_height).max(HIDDEN_SIZE)));
+        let _ = webview.show();
+    }
+    let page = active.map(|tab| title_of(id, tab)).filter(|t| !t.is_empty()).unwrap_or_else(|| "新分頁".to_string());
+    let _ = window.set_title(&pop_title(&pop_owner(id), &page));
+}
+
+/// 分頁有變（開、關、切換、換網址或標題）：請頁面重畫分頁列，並重新放一次網頁
+fn notify_tabs(app: &AppHandle, id: u64) {
+    eval_ui(app, id, format!("window.__paBrowserTabsChanged?.({id})"));
+    if is_popped(id) {
+        layout_popped(app, id);
+    }
+    // 在錄影的話，錄影跟著換到新的目前分頁
+    crate::recording::follow(app, id, active_webview(app, id));
+}
+
+fn main_webview(app: &AppHandle) -> Option<Webview<Wry>> {
+    app.get_webview(MAIN_WINDOW)
+}
+
+fn eval_main(app: &AppHandle, script: String) {
+    if let Some(main) = main_webview(app) {
+        let _ = main.eval(script);
+    }
+}
+
+/// 目前所有瀏覽器（取各自的目前分頁），依 id 排
+fn browsers(app: &AppHandle) -> Vec<(u64, Webview<Wry>)> {
+    let mut ids: Vec<u64> = with_tabs(|tabs| tabs.keys().copied().collect()).unwrap_or_default();
+    ids.sort_unstable();
+    ids.into_iter().filter_map(|id| Some((id, active_webview(app, id)?))).collect()
+}
+
+fn on_page_load(webview: &Webview<Wry>, url: &str) {
+    let Some((id, tab)) = parse_label(webview.label()) else {
+        return;
+    };
+    let (counts, changed) = &LOADS;
+    if let Ok(mut counts) = counts.lock() {
+        *counts.get_or_insert_with(HashMap::new).entry(id).or_insert(0) += 1;
+        changed.notify_all();
+    }
+    // 網址列跟著更新（只看目前分頁）
+    if active_tab(id) == Some(tab) {
+        eval_ui(webview.app_handle(), id, format!("window.__paBrowserLoaded?.({id}, {})", json!(url)));
+    }
+    notify_tabs(webview.app_handle(), id);
+}
+
+/// 拿某個瀏覽器角色的目前分頁的 webview；還沒有這個瀏覽器就建第一個分頁（藏著）
+fn browser(app: &AppHandle, id: u64) -> Result<Webview<Wry>, String> {
+    if let Some(webview) = active_webview(app, id) {
+        return Ok(webview);
+    }
+    let _only_one = FIRST_TAB.lock().map_err(|e| e.to_string())?;
+    if let Some(webview) = active_webview(app, id) {
+        return Ok(webview);
+    }
+    let tab = create_tab(app, id, None)?;
+    app.get_webview(&label_of(id, tab)).ok_or_else(|| "開瀏覽器失敗".to_string())
+}
+
+/// 內建瀏覽器的分頁可以去的地方：一般網頁、空白頁、網頁自己產生的 blob（例如 PDF 預覽）。
+/// file:、自訂 scheme 等本機位置一律不去
+fn is_web_navigation(url: &tauri::Url) -> bool {
+    matches!(url.scheme(), "http" | "https" | "about" | "blob")
+}
+
+/// 在這個瀏覽器角色開一個新分頁（藏著），並設成目前分頁；url 沒給就開首頁。回傳分頁編號
+fn create_tab(app: &AppHandle, id: u64, url: Option<tauri::Url>) -> Result<u64, String> {
+    let window = host_window(app, id)?;
+    let tab = NEXT_TAB.fetch_add(1, Ordering::SeqCst);
+    let url = match url {
+        Some(url) => url,
+        None => HOME_URL.parse().map_err(|e| format!("{e}"))?,
+    };
+    let for_new_window = app.clone();
+    let builder = WebviewBuilder::new(label_of(id, tab), WebviewUrl::External(url))
+        .on_download(crate::downloads::handle)
+        .on_page_load(|webview, payload| {
+            if payload.event() == PageLoadEvent::Finished {
+                on_page_load(&webview, payload.url().as_str());
+            }
+        })
+        .on_document_title_changed(move |webview, title| {
+            if let Some((id, tab)) = parse_label(webview.label()) {
+                set_title(id, tab, title);
+                notify_tabs(webview.app_handle(), id);
+            }
+        })
+        // 網頁裡的導覽也只能去 http(s) 等網頁（見 is_web_navigation）：網頁不能把自己的分頁導到 file: 之類的本機位置
+        .on_navigation(is_web_navigation)
+        // 網頁要求開新視窗（target=_blank、window.open）：改成在這個瀏覽器多開一個分頁；只開 http(s)，
+        // 由小程式開新分頁算「瀏覽器自己的導覽」，會繞過網頁原本不能開 file: 的限制
+        .on_new_window(move |url, _features| {
+            if matches!(url.scheme(), "http" | "https") {
+                let app = for_new_window.clone();
+                std::thread::spawn(move || {
+                    if let Ok(tab) = create_tab(&app, id, Some(url)) {
+                        let _ = tab;
+                    }
+                });
+            }
+            tauri::webview::NewWindowResponse::Deny
+        });
+    let webview = window
+        .add_child(builder, LogicalPosition::new(0.0, 0.0), LogicalSize::new(BACKGROUND_WIDTH, BACKGROUND_HEIGHT))
+        .map_err(|e| format!("開瀏覽器失敗：{e}"))?;
+    // 先藏著，等頁面（browser.js）在看這個角色時才放到終端機位置
+    webview.hide().map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    enable_autofill(&webview);
+    crate::recording::listen_hotkey(&webview);
+    with_tabs(|tabs| {
+        let entry = tabs.entry(id).or_insert_with(|| Tabs { order: Vec::new(), active: tab });
+        entry.order.push(tab);
+        entry.active = tab;
+    });
+    notify_tabs(app, id);
+    Ok(tab)
+}
+
+/// 像 Chrome 一樣記住密碼、自動填表單（WebView2 預設關閉）。cookie 本來就存在小程式資料夾，登入狀態會保留
+#[cfg(windows)]
+fn enable_autofill(webview: &Webview<Wry>) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings4;
+    use windows_core::Interface;
+
+    let result = webview.with_webview(|platform| unsafe {
+        let Ok(core) = platform.controller().CoreWebView2() else {
+            return;
+        };
+        let Ok(settings) = core.Settings() else {
+            return;
+        };
+        let Ok(settings) = settings.cast::<ICoreWebView2Settings4>() else {
+            return;
+        };
+        let _ = settings.SetIsPasswordAutosaveEnabled(true);
+        let _ = settings.SetIsGeneralAutofillEnabled(true);
+    });
+    if let Err(e) = result {
+        eprintln!("[browser] 開啟記住密碼失敗：{e}");
+    }
+}
+
+/// 使用者在瀏覽器網頁裡框選／點元素的小腳本（browser-pick.js）；點了工具列的按鈕才注入
+const PICK_SCRIPT: &str = include_str!("browser-pick.js");
+// 找中心點元素很快；網頁卡住時不要讓附件一直等
+const DESCRIBE_TIMEOUT: Duration = Duration::from_secs(5);
+/// 網頁回報的選取資料上限（只有座標與文字，不含圖片）；外部網站也呼叫得到，超過就丟掉
+const MAX_SELECTION_BYTES: usize = 64 * 1024;
+
+/// 工具列「✂ 框選」「▢ 元素」：在目前這個瀏覽器的網頁裡開始（或 off 結束）選取
+#[tauri::command]
+pub async fn browser_pick(app: AppHandle, id: u64, mode: String) -> Result<(), String> {
+    if !matches!(mode.as_str(), "region" | "off") {
+        return Err(format!("不認得的選取方式：{mode}"));
+    }
+    let webview = browser(&app, id)?;
+    // 記下（或取消）這次選取的分頁：browser_selection 只收它送來的
+    if let Ok(mut picking) = PICKING.lock() {
+        let picking = picking.get_or_insert_with(HashMap::new);
+        if mode == "off" {
+            picking.remove(&id);
+        } else {
+            picking.insert(id, webview.label().to_string());
+        }
+    }
+    let script = format!("{PICK_SCRIPT}
+window.__paPick.start({id}, {});", json!(mode));
+    webview.eval(script).map_err(|e| e.to_string())
+}
+
+/// 截圖標註完成後：範圍中心點底下是哪個元素（fx、fy 是在畫面上的比例 0～1），連同網址與標題回傳 JSON。
+/// 網頁回的內容只會放進「待送出」的選取裡，使用者按送出才會給 Claude
+#[tauri::command]
+pub async fn browser_describe_point(app: AppHandle, id: u64, fx: f64, fy: f64) -> Result<String, String> {
+    if !(0.0..=1.0).contains(&fx) || !(0.0..=1.0).contains(&fy) {
+        return Err("位置要在畫面內".to_string());
+    }
+    let webview = active_webview(&app, id).ok_or("找不到這個瀏覽器")?;
+    let body = format!("{PICK_SCRIPT}
+return window.__paPick.describeAt({fx}, {fy});");
+    tauri::async_runtime::spawn_blocking(move || run_in(&webview, &body, DESCRIBE_TIMEOUT)).await.map_err(|e| e.to_string())?
+}
+
+/// 網頁裡選完了：把資料交給主畫面（browser-select.js）。這個指令外部網站也呼叫得到，
+/// 所以只收「這個瀏覽器正在選取、注入選取腳本的那個分頁」送來的一次結果（見 PICKING），
+/// 只轉交一段不太大的文字，主畫面收到後只會放進「待送出」的清單，使用者看過、按送出才會送給 Claude
+#[tauri::command]
+pub fn browser_selection(app: AppHandle, webview: Webview<Wry>, id: u64, payload: String) {
+    if payload.len() > MAX_SELECTION_BYTES {
+        return;
+    }
+    let is_expected = PICKING
+        .lock()
+        .is_ok_and(|mut picking| take_pick(picking.get_or_insert_with(HashMap::new), PickClaim { id, caller: webview.label() }));
+    if !is_expected {
+        return;
+    }
+    // 彈出的瀏覽器：交給它自己視窗最下面的對話列（收起來的話先展開）
+    if let (true, Some(chat)) = (is_popped(id), pop_chat(&app, id)) {
+        set_chat_open(&app, id, true);
+        let _ = chat.set_focus();
+        let _ = chat.eval(format!("window.__paPopReceive?.({})", json!(payload)));
+        eval_pop_bars(&app, id, "window.__paPopModeReset?.()");
+        return;
+    }
+    // 選取是在網頁（子 webview）裡操作的，鍵盤焦點還在那邊；先把焦點還給畫面（工作區視窗或主視窗），對話列才收得到接著打的字
+    let ui = ws_host(&app, id).and_then(|label| app.get_webview(&label)).or_else(|| main_webview(&app));
+    if let Some(ui) = ui {
+        let _ = ui.set_focus();
+        let _ = ui.eval(format!("window.__paBrowserSelect?.receive?.({id}, {})", json!(payload)));
+    }
+}
+
+/// 這個瀏覽器目前畫面的 PNG（WebView2 原生截圖，Windows 才有）；框選的範圍由主畫面自己裁
+#[tauri::command]
+pub async fn browser_capture(app: AppHandle, id: u64) -> Result<tauri::ipc::Response, String> {
+    let webview = active_webview(&app, id).ok_or("找不到這個瀏覽器")?;
+    #[cfg(windows)]
+    return capture_png(&webview).map(tauri::ipc::Response::new);
+    #[cfg(not(windows))]
+    {
+        let _ = webview;
+        Err("這個平台還不支援瀏覽器截圖".to_string())
+    }
+}
+
+/// 框選用：截這個瀏覽器的畫面並只裁出選到的那一塊（x、y、width、height 是網頁座標，viewport_width 用來換算成截圖的像素），回 PNG
+#[tauri::command]
+pub async fn browser_capture_region(app: AppHandle, id: u64, x: f64, y: f64, width: f64, height: f64, viewport_width: f64) -> Result<tauri::ipc::Response, String> {
+    let webview = active_webview(&app, id).ok_or("找不到這個瀏覽器")?;
+    #[cfg(windows)]
+    {
+        let png = capture_png(&webview)?;
+        return crop_png(&png, CropArea { x, y, width, height }, viewport_width).map(tauri::ipc::Response::new);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (webview, x, y, width, height, viewport_width);
+        Err("這個平台還不支援瀏覽器截圖".to_string())
+    }
+}
+
+/// 要裁的範圍（網頁座標）
+#[cfg_attr(not(windows), allow(dead_code))]
+struct CropArea {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+/// 把整張截圖裁成選到的那一塊。截圖的像素 = 網頁座標 × (截圖寬 ÷ 網頁寬)；範圍超出就夾在圖片內，至少留 1 像素
+#[cfg_attr(not(windows), allow(dead_code))]
+fn crop_png(png: &[u8], area: CropArea, viewport_width: f64) -> Result<Vec<u8>, String> {
+    let image = image::load_from_memory_with_format(png, image::ImageFormat::Png).map_err(|e| format!("截圖解不開：{e}"))?;
+    let (full_width, full_height) = (image.width(), image.height());
+    let scale = if viewport_width > 0.0 { f64::from(full_width) / viewport_width } else { 1.0 };
+    let pixel = |value: f64, limit: u32| ((value * scale).round().max(0.0) as u32).min(limit);
+    let left = pixel(area.x, full_width.saturating_sub(1));
+    let top = pixel(area.y, full_height.saturating_sub(1));
+    let crop_width = pixel(area.width, full_width - left).max(1);
+    let crop_height = pixel(area.height, full_height - top).max(1);
+    let cropped = image.crop_imm(left, top, crop_width, crop_height);
+    let mut out = Vec::new();
+    cropped.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).map_err(|e| format!("裁好的圖存不了：{e}"))?;
+    Ok(out)
+}
+
+/// WebView2 的 CapturePreview：畫進記憶體串流再讀出 PNG bytes。完成通知在主執行緒回呼，這裡在別的執行緒等
+#[cfg(windows)]
+fn capture_png(webview: &Webview<Wry>) -> Result<Vec<u8>, String> {
+    use webview2_com::{
+        CapturePreviewCompletedHandler,
+        Microsoft::Web::WebView2::Win32::COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,
+    };
+    use windows::Win32::{
+        Foundation::HGLOBAL,
+        System::Com::{StructuredStorage::CreateStreamOnHGlobal, IStream, STATFLAG_NONAME, STATSTG, STREAM_SEEK_SET},
+    };
+
+    fn read_all(stream: &IStream) -> Result<Vec<u8>, String> {
+        unsafe {
+            let mut stat = STATSTG::default();
+            stream.Stat(&mut stat, STATFLAG_NONAME).map_err(|e| e.to_string())?;
+            stream.Seek(0, STREAM_SEEK_SET, None).map_err(|e| e.to_string())?;
+            let mut bytes = vec![0u8; stat.cbSize as usize];
+            let mut read = 0u32;
+            stream
+                .Read(bytes.as_mut_ptr().cast(), bytes.len() as u32, Some(&mut read))
+                .ok()
+                .map_err(|e| e.to_string())?;
+            bytes.truncate(read as usize);
+            Ok(bytes)
+        }
+    }
+
+    let (sender, receiver) = mpsc::channel::<Result<Vec<u8>, String>>();
+    let failure = sender.clone();
+    webview
+        .with_webview(move |platform| unsafe {
+            let started = (|| -> Result<(), String> {
+                let core = platform.controller().CoreWebView2().map_err(|e| e.to_string())?;
+                let stream = CreateStreamOnHGlobal(HGLOBAL::default(), true).map_err(|e| e.to_string())?;
+                let reader = stream.clone();
+                let done = sender.clone();
+                let handler = CapturePreviewCompletedHandler::create(Box::new(move |result| {
+                    let outcome = result.map_err(|e| e.to_string()).and_then(|()| read_all(&reader));
+                    let _ = done.send(outcome);
+                    Ok(())
+                }));
+                core.CapturePreview(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, &stream, &handler)
+                    .map_err(|e| e.to_string())
+            })();
+            if let Err(e) = started {
+                let _ = sender.send(Err(e));
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    drop(failure);
+    receiver.recv_timeout(Duration::from_secs(10)).map_err(|_| "截圖逾時".to_string())?
+}
+
+/// 網址列打的字：像網址就開，不像就拿去搜尋
+pub fn to_url(input: &str) -> String {
+    let text = input.trim();
+    let has_scheme = text.starts_with("http://") || text.starts_with("https://");
+    let looks_like_host =
+        !text.contains(' ') && (text.contains('.') || text.starts_with("localhost"));
+    match (has_scheme, looks_like_host) {
+        (true, _) => text.to_string(),
+        (false, true) if text.starts_with("localhost") || text.starts_with("127.") => {
+            format!("http://{text}")
+        }
+        (false, true) => format!("https://{text}"),
+        (false, false) => format!("{SEARCH_URL}{}", encode_query(text)),
+    }
+}
+
+fn encode_query(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            b' ' => "+".to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+fn navigate(app: &AppHandle, id: u64, input: &str) -> Result<String, String> {
+    let url = to_url(input);
+    let parsed = url.parse().map_err(|e| format!("網址不正確：{e}"))?;
+    browser(app, id)?.navigate(parsed).map_err(|e| e.to_string())?;
+    Ok(url)
+}
+
+/// 頁面（browser.js）告訴我們正在看哪個瀏覽器角色、終端機區域在哪；其他瀏覽器都藏起來。
+/// id 為 None 就全部藏起來。座標是邏輯像素。
+/// 這幾個指令都用 async：同步指令跑在主執行緒，在裡面建 webview 會在 Windows 卡死
+#[tauri::command]
+pub async fn browser_place(
+    app: AppHandle,
+    webview: Webview<Wry>,
+    id: Option<u64>,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<(), String> {
+    let caller = webview.label().to_string();
+    if crate::workspace_window::is_workspace(&caller) {
+        return place_in_workspace(&app, &caller, id, LogicalPosition::new(x, y), LogicalSize::new(width, height));
+    }
+    // 彈出的、放在工作區視窗的瀏覽器在別的視窗，主視窗不放它（畫面上那一塊顯示「在獨立視窗」）
+    let id = id.filter(|id| !is_elsewhere(&app, *id));
+    let shown = match id {
+        Some(id) => Some(browser(&app, id)?.label().to_string()),
+        None => None,
+    };
+    // 其他分頁、其他瀏覽器都藏起來（在別的視窗的不動）
+    app.webviews()
+        .into_iter()
+        .filter(|(label, _)| parse_label(label).is_some_and(|(other, _)| !is_elsewhere(&app, other)) && Some(label.as_str()) != shown.as_deref())
+        .try_for_each(|(_, webview)| webview.hide().map_err(|e| e.to_string()))?;
+    if let Ok(mut current) = SHOWN.lock() {
+        *current = id;
+    }
+    let Some(id) = id else {
+        return Ok(());
+    };
+    let webview = browser(&app, id)?;
+        webview
+        .set_position(LogicalPosition::new(x, y))
+        .map_err(|e| e.to_string())?;
+    webview
+        .set_size(LogicalSize::new(width.max(HIDDEN_SIZE), height.max(HIDDEN_SIZE)))
+        .map_err(|e| e.to_string())?;
+    webview.show().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// 工作區視窗（label）的 browser.js 放瀏覽器：第一次放時登記成放在這個視窗、把分頁搬過來；
+/// 只動放在這個視窗的瀏覽器（主視窗、其他視窗的不碰）。彈出成自己視窗的瀏覽器不搬
+fn place_in_workspace(app: &AppHandle, label: &str, id: Option<u64>, position: LogicalPosition<f64>, size: LogicalSize<f64>) -> Result<(), String> {
+    let window = app.get_window(label).ok_or("找不到工作區視窗")?;
+    let id = id.filter(|id| !is_popped(*id));
+    if let (Some(id), Ok(mut hosts)) = (id, WS_HOSTS.lock()) {
+        hosts.get_or_insert_with(HashMap::new).insert(id, label.to_string());
+    }
+    if let Some(id) = id {
+        browser(app, id)?;
+        move_tabs(app, id, &window);
+    }
+    let shown = id.and_then(|id| active_tab(id).map(|tab| label_of(id, tab)));
+    // 放在這個視窗的其他分頁、其他瀏覽器藏起來
+    ws_hosted()
+        .into_iter()
+        .filter(|(_, host)| host == label)
+        .flat_map(|(other, _)| tab_order(other).into_iter().map(move |tab| label_of(other, tab)))
+        .filter(|tab_label| Some(tab_label) != shown.as_ref())
+        .filter_map(|tab_label| app.get_webview(&tab_label))
+        .for_each(|webview| {
+            let _ = webview.hide();
+        });
+    let Some(webview) = shown.and_then(|tab_label| app.get_webview(&tab_label)) else {
+        return Ok(());
+    };
+    webview.set_position(position).map_err(|e| e.to_string())?;
+    webview
+        .set_size(LogicalSize::new(size.width.max(HIDDEN_SIZE), size.height.max(HIDDEN_SIZE)))
+        .map_err(|e| e.to_string())?;
+    webview.show().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn browser_navigate(app: AppHandle, id: u64, url: String) -> Result<String, String> {
+    navigate(&app, id, &url)
+}
+
+/// 上一頁／下一頁／重新整理
+#[tauri::command]
+pub async fn browser_history(app: AppHandle, id: u64, action: String) -> Result<(), String> {
+    let script = match action.as_str() {
+        "back" => "history.back()",
+        "forward" => "history.forward()",
+        "reload" => "location.reload()",
+        _ => return Err(format!("不認得的動作：{action}")),
+    };
+    browser(&app, id)?.eval(script).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn browser_current_url(app: AppHandle, id: u64) -> Option<String> {
+    active_webview(&app, id)?.url().ok().map(|url| url.to_string())
+}
+
+/// 瀏覽器角色被關掉：網頁一起收掉
+#[tauri::command]
+pub async fn browser_close(app: AppHandle, id: u64) -> Result<(), String> {
+    if let Ok(mut last) = LAST_USED.lock() {
+        if *last == Some(id) {
+            *last = None;
+        }
+    }
+    crate::recording::stop_in_background(&app, id);
+    if let Ok(mut popped) = POPPED.lock() {
+        popped.retain(|other| *other != id);
+    }
+    if let Some(window) = pop_window(&app, id) {
+        let _ = window.destroy();
+    }
+    if let Ok(mut hosts) = WS_HOSTS.lock() {
+        hosts.get_or_insert_with(HashMap::new).remove(&id);
+    }
+    // 這個瀏覽器的所有分頁一起收掉
+    let tabs = with_tabs(|tabs| tabs.remove(&id).map(|t| t.order)).flatten().unwrap_or_default();
+    tabs.into_iter().try_for_each(|tab| match app.get_webview(&label_of(id, tab)) {
+        Some(webview) => webview.close().map_err(|e| e.to_string()),
+        None => Ok(()),
+    })
+}
+
+/// 工具列「↗」或把分頁拖出主視窗：把這個瀏覽器搬到它自己的視窗；已經彈出就把那個視窗叫到前面。
+/// x、y 是放開滑鼠的螢幕位置（邏輯像素），視窗開在那裡
+#[tauri::command]
+pub async fn browser_popout(app: AppHandle, id: u64, x: Option<f64>, y: Option<f64>) -> Result<(), String> {
+    if let Some(window) = pop_window(&app, id) {
+        let _ = window.unminimize();
+        return window.set_focus().map_err(|e| e.to_string());
+    }
+    browser(&app, id)?;
+    let builder = tauri::window::WindowBuilder::new(&app, format!("{POP_WINDOW_PREFIX}{id}"))
+        .title("瀏覽器 — 小黑工作室")
+        .inner_size(POP_WIDTH, POP_HEIGHT);
+    // 拖出來的：視窗左上角放在滑鼠稍微左上一點，看起來像把分頁拎出來
+    let builder = match (x, y) {
+        (Some(x), Some(y)) => builder.position(x - POP_GRAB_OFFSET, y - POP_GRAB_OFFSET),
+        _ => builder,
+    };
+    let window = builder
+        .build()
+        .map_err(|e| format!("開視窗失敗：{e}"))?;
+    // Windows 沒有選單列（跟主視窗一樣拿掉 build_menu 的空選單）
+    #[cfg(not(target_os = "macos"))]
+    let _ = window.remove_menu();
+    // 工具列載入完才收得到「屬於誰」與對話列開關：載入完補送一次
+    let bar_of = |label: String, part: &str| {
+        WebviewBuilder::new(label, WebviewUrl::App(format!("browser-window.html?id={id}&part={part}").into())).on_page_load(move |webview, payload| {
+            if payload.event() == PageLoadEvent::Finished {
+                let _ = webview.eval(pop_info_script(id));
+                let _ = webview.eval(format!("window.__paPopChatOpen?.({})", is_chat_open(id)));
+            }
+        })
+    };
+    window
+        .add_child(bar_of(format!("{POP_BAR_PREFIX}{id}"), "top"), LogicalPosition::new(0.0, 0.0), LogicalSize::new(POP_WIDTH, POP_BAR_HEIGHT))
+        .map_err(|e| format!("開視窗失敗：{e}"))?;
+    window
+        .add_child(bar_of(format!("{POP_BAR_PREFIX}{id}-chat"), "chat"), LogicalPosition::new(0.0, POP_HEIGHT - POP_CHAT_HEIGHT), LogicalSize::new(POP_WIDTH, POP_CHAT_HEIGHT))
+        .map_err(|e| format!("開視窗失敗：{e}"))?;
+    if let Ok(mut popped) = POPPED.lock() {
+        popped.retain(|other| *other != id);
+        popped.push(id);
+    }
+    if let Ok(mut current) = SHOWN.lock() {
+        if *current == Some(id) {
+            *current = None;
+        }
+    }
+    tab_order(id)
+        .into_iter()
+        .filter_map(|tab| app.get_webview(&label_of(id, tab)))
+        .try_for_each(|webview| webview.reparent(&window).map_err(|e| e.to_string()))?;
+    layout_popped(&app, id);
+    let for_events = app.clone();
+    window.on_window_event(move |event| match event {
+        WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => layout_popped(&for_events, id),
+        // 關掉視窗＝放回主視窗（在別的執行緒做：搬 webview 要等主執行緒處理）
+        WindowEvent::CloseRequested { api, .. } => {
+            api.prevent_close();
+            let app = for_events.clone();
+            std::thread::spawn(move || {
+                let _ = pop_in(&app, id);
+            });
+        }
+        _ => {}
+    });
+    eval_main(&app, format!("window.__paBrowserPopped?.({id}, true)"));
+    Ok(())
+}
+
+/// 把彈出的瀏覽器放回主視窗（藏著，等頁面放到工作區）
+fn pop_in(app: &AppHandle, id: u64) -> Result<(), String> {
+    if let Ok(mut popped) = POPPED.lock() {
+        popped.retain(|other| *other != id);
+    }
+    let main = app.get_window(MAIN_WINDOW).ok_or("找不到主視窗")?;
+    tab_order(id).into_iter().filter_map(|tab| app.get_webview(&label_of(id, tab))).for_each(|webview| {
+        let _ = webview.reparent(&main);
+        let _ = webview.hide();
+    });
+    if let Some(window) = pop_window(app, id) {
+        let _ = window.destroy();
+    }
+    eval_main(app, format!("window.__paBrowserPopped?.({id}, false)"));
+    notify_tabs(app, id);
+    Ok(())
+}
+
+/// 彈出視窗的「↙ 放回」
+#[tauri::command]
+pub async fn browser_popin(app: AppHandle, id: u64) -> Result<(), String> {
+    pop_in(&app, id)
+}
+
+/// 彈出視窗的對話列按「送出」：選取（截圖已存成檔）與打的字交給主畫面組成訊息、貼給 Claude（browser-select.js 的 deliver）
+#[tauri::command]
+pub fn browser_pop_send(app: AppHandle, id: u64, payload: Value) {
+    eval_main(&app, format!("window.__paBrowserSelect?.deliver?.({id}, {payload})"));
+}
+
+/// 現在彈出的瀏覽器（頁面重新整理後問一次）
+#[tauri::command]
+pub fn browser_popped() -> Vec<u64> {
+    popped_ids()
+}
+
+/// 瀏覽器工具列的錄影按鈕：開始
+#[tauri::command]
+pub async fn browser_record_start(app: AppHandle, id: u64) -> Result<String, String> {
+    let webview = browser(&app, id)?;
+    crate::recording::start(&app, id, &webview)
+}
+
+/// 錄影按鈕的倒數：網頁中央顯示數字，count 0 拿掉
+#[tauri::command]
+pub async fn browser_countdown(app: AppHandle, id: u64, count: u32) -> Result<(), String> {
+    browser(&app, id)?.eval(crate::recording::countdown_script(count)).map_err(|e| e.to_string())
+}
+
+/// 瀏覽器工具列的錄影按鈕：停止並存檔，回傳說明（含路徑）
+#[tauri::command]
+pub async fn browser_record_stop(app: AppHandle, id: u64) -> Result<String, String> {
+    crate::recording::stop(&app, id)
+}
+
+/// 分頁列要的資料：[{ tab, url, title, active }]，由左到右
+#[tauri::command]
+pub async fn browser_tabs(app: AppHandle, id: u64) -> Result<Vec<Value>, String> {
+    // 還沒有分頁就先開第一個
+    browser(&app, id)?;
+    let active = active_tab(id);
+    Ok(tab_order(id)
+        .into_iter()
+        .map(|tab| {
+            let url = app.get_webview(&label_of(id, tab)).and_then(|w| w.url().ok()).map(|u| u.to_string()).unwrap_or_default();
+            json!({ "tab": tab, "url": url, "title": title_of(id, tab), "active": Some(tab) == active })
+        })
+        .collect())
+}
+
+/// 開新分頁並切過去：url 給了就開那個網址（像網址就開、不像就搜尋），沒給開首頁
+#[tauri::command]
+pub async fn browser_tab_new(app: AppHandle, id: u64, url: Option<String>) -> Result<u64, String> {
+    new_tab(&app, id, url.as_deref())
+}
+
+fn new_tab(app: &AppHandle, id: u64, url: Option<&str>) -> Result<u64, String> {
+    // 這個瀏覽器還沒有任何分頁時，先確保有第一個
+    let parsed = match url {
+        Some(input) => Some(to_url(input).parse().map_err(|e| format!("網址不正確：{e}"))?),
+        None => None,
+    };
+    create_tab(app, id, parsed)
+}
+
+/// 切到某個分頁
+#[tauri::command]
+pub async fn browser_tab_switch(app: AppHandle, id: u64, tab: u64) -> Result<(), String> {
+    switch_tab(&app, id, tab)
+}
+
+fn switch_tab(app: &AppHandle, id: u64, tab: u64) -> Result<(), String> {
+    let found = with_tabs(|tabs| match tabs.get_mut(&id) {
+        Some(entry) if entry.order.contains(&tab) => {
+            entry.active = tab;
+            true
+        }
+        _ => false,
+    })
+    .unwrap_or(false);
+    if !found {
+        return Err(format!("瀏覽器 {id} 沒有分頁 {tab}"));
+    }
+    notify_tabs(app, id);
+    Ok(())
+}
+
+/// 關掉某個分頁；關掉目前分頁就切到旁邊那個；最後一個分頁關掉時換成空白（首頁）的新分頁，瀏覽器角色本身不會消失
+#[tauri::command]
+pub async fn browser_tab_close(app: AppHandle, id: u64, tab: u64) -> Result<(), String> {
+    let remaining = with_tabs(|tabs| {
+        let entry = tabs.get_mut(&id)?;
+        let position = entry.order.iter().position(|&other| other == tab)?;
+        entry.order.remove(position);
+        if entry.active == tab {
+            entry.active = *entry.order.get(position.min(entry.order.len().saturating_sub(1)))?;
+        }
+        Some(entry.order.len())
+    })
+    .flatten();
+    if let Some(webview) = app.get_webview(&label_of(id, tab)) {
+        webview.close().map_err(|e| e.to_string())?;
+    }
+    if remaining.is_none() {
+        // 最後一個分頁關掉：整個瀏覽器角色一起關（頁面關掉角色後會呼叫 browser_close 收尾，彈出的視窗也一起關）
+        with_tabs(|tabs| tabs.remove(&id));
+        eval_main(&app, format!("window.__paBrowserLastTabClosed?.({id})"));
+        return Ok(());
+    }
+    notify_tabs(&app, id);
+    Ok(())
+}
+
+/// 頁面開好新的瀏覽器角色後回報它的 agentId（對應 create_browser 的 request）
+#[tauri::command]
+pub fn browser_created(request: u64, agent_id: u64) {
+    let sender = PENDING_CREATES
+        .lock()
+        .ok()
+        .and_then(|mut pending| pending.as_mut()?.remove(&request));
+    if let Some(sender) = sender {
+        let _ = sender.send(agent_id);
+    }
+}
+
+/// 網頁裡的腳本回報結果。外部網站也呼叫得到，所以只收「編號對得上、而且是從當初送去的那個 webview 回來」的回覆（見 take_report）
+#[tauri::command]
+pub fn browser_report(webview: Webview<Wry>, id: u64, ok: bool, value: String) {
+    let sender = PENDING
+        .lock()
+        .ok()
+        .and_then(|mut pending| take_report(pending.get_or_insert_with(HashMap::new), ReportClaim { id, caller: webview.label() }));
+    if let Some(sender) = sender {
+        let _ = sender.send(if ok { Ok(value) } else { Err(value) });
+    }
+}
+
+/// 送出請求並等回覆；不管成功與否都把登記拿掉
+fn request_and_wait<T>(
+    pending: &Pending<T>,
+    timeout: Duration,
+    send: impl FnOnce(u64) -> Result<(), String>,
+    timeout_message: &str,
+) -> Result<T, String> {
+    let request = NEXT_ID.fetch_add(1, Ordering::SeqCst);
+    let (sender, receiver) = mpsc::channel();
+    pending
+        .lock()
+        .map_err(|e| e.to_string())?
+        .get_or_insert_with(HashMap::new)
+        .insert(request, sender);
+    let result = send(request)
+        .and_then(|()| receiver.recv_timeout(timeout).map_err(|_| timeout_message.to_string()));
+    if let Ok(mut pending) = pending.lock() {
+        pending.as_mut().map(|p| p.remove(&request));
+    }
+    result
+}
+
+/// 在網頁裡執行一段 async 函式本體，等它 return 的值（JSON 字串）
+fn run_script(app: &AppHandle, id: u64, body: &str) -> Result<String, String> {
+    run_in(&browser(app, id)?, body, SCRIPT_TIMEOUT)
+}
+
+/// 在小程式主畫面執行一段 async 函式本體（Claude Desktop 的指揮工具要問主畫面有哪些專案、請使用者確認）
+pub fn run_in_main(app: &AppHandle, body: &str, timeout: Duration) -> Result<String, String> {
+    run_in(&main_webview(app).ok_or("找不到主畫面")?, body, timeout)
+}
+
+/// 送一段腳本到 webview 執行並等它回覆；登記時記下目標 webview 的 label，只收從它回來的回覆
+fn run_in(webview: &Webview<Wry>, body: &str, timeout: Duration) -> Result<String, String> {
+    let request = NEXT_ID.fetch_add(1, Ordering::SeqCst);
+    let (sender, receiver) = mpsc::channel();
+    PENDING
+        .lock()
+        .map_err(|e| e.to_string())?
+        .get_or_insert_with(HashMap::new)
+        .insert(request, PendingReport { sender, label: webview.label().to_string() });
+    let script = format!(
+        "(async () => {{ const send = (ok, value) => window.__TAURI_INTERNALS__.invoke('browser_report', {{ id: {request}, ok, value }}); \
+         try {{ const v = await (async () => {{ {body} }})(); send(true, JSON.stringify(v ?? null)); }} \
+         catch (e) {{ send(false, String(e?.message ?? e)); }} }})();"
+    );
+    let result = webview
+        .eval(script)
+        .map_err(|e| e.to_string())
+        .and_then(|()| receiver.recv_timeout(timeout).map_err(|_| "網頁沒有回應（可能還在載入），稍等再試".to_string()));
+    if let Ok(mut pending) = PENDING.lock() {
+        pending.as_mut().map(|p| p.remove(&request));
+    }
+    result?
+}
+
+/// 請頁面在辦公室開一個新的瀏覽器角色，回傳它的 id
+fn create_browser(app: &AppHandle, owner: Option<u64>) -> Result<u64, String> {
+    let owner = owner.map_or_else(|| "null".to_string(), |agent| agent.to_string());
+    request_and_wait(
+        &PENDING_CREATES,
+        CREATE_TIMEOUT,
+        |request| {
+            let main = main_webview(app).ok_or("找不到主畫面")?;
+            main.eval(format!("window.__paBrowserCreate?.({request}, {owner})")).map_err(|e| e.to_string())
+        },
+        "開新的瀏覽器角色逾時，請確認小黑工作室畫面正常",
+    )
+}
+
+fn load_count(id: u64) -> u64 {
+    LOADS.0.lock().ok().and_then(|c| c.as_ref()?.get(&id).copied()).unwrap_or(0)
+}
+
+fn wait_for_load(id: u64, after: u64) -> bool {
+    let (counts, changed) = &LOADS;
+    let Ok(guard) = counts.lock() else {
+        return false;
+    };
+    changed
+        .wait_timeout_while(guard, LOAD_TIMEOUT, |c| {
+            c.as_ref().and_then(|c| c.get(&id)).copied().unwrap_or(0) == after
+        })
+        .map(|(_, timeout)| !timeout.timed_out())
+        .unwrap_or(false)
+}
+
+// 頁面裡共用的小工具：可互動元素的掃描與「編號穩定」。同一個元素在多次讀取之間維持同一個編號（WeakMap），新出現的元素拿新的編號，
+// 所以點擊之後 agent 不用重讀整頁、舊編號仍然有效；換頁後腳本狀態消失，編號從 1 重來
+const REF_PRELUDE: &str = r#"
+const MAX_ELEMENTS = __MAX_ELEMENTS__;
+const store = (window.__paRefs ??= { map: new WeakMap(), next: 1, last: new Map() });
+const isVisible = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
+const SELECTOR = 'a[href], button, input:not([type=hidden]), textarea, select, summary, [role=button], [role=link], [role=tab], [role=menuitem], [role=checkbox], [role=switch], [role=radio], [aria-checked], [aria-pressed], [contenteditable=""], [contenteditable=true]';
+// LINE 的金鑰頁（line.biz）：回給 agent 的文字一律把像金鑰的字串遮掉（格式見 line::logic 的 is_channel_secret／is_access_token），
+// 要在切片之前遮，不然被截到一半的金鑰會漏出開頭
+const IS_KEY_PAGE = /(^|\.)line\.biz$/.test(location.hostname);
+const KEY_MASK = '●●●（金鑰已遮蔽）';
+const redact = (text) => IS_KEY_PAGE ? text.replace(/[A-Za-z0-9+\/=]{32,}/g, (run) => ((run.length === 32 && /^[0-9a-fA-F]+$/.test(run)) || run.length >= 100 ? KEY_MASK : run)) : text;
+const clean = (s) => redact((s ?? '').toString()).replace(/\s+/g, ' ').trim().slice(0, 80);
+const selectedText = (el) => el.selectedOptions?.[0]?.text ?? '';
+const labelOf = (el) => el.tagName === 'SELECT'
+  ? `${clean(el.getAttribute('aria-label') || el.name || el.id)} 目前：${clean(selectedText(el)) || '（未選）'}`
+  : clean(el.getAttribute('aria-label') || el.innerText || el.value || el.placeholder || el.title || el.name || el.getAttribute('href'));
+const kindOf = (el) => el.tagName.toLowerCase() + (el.type && el.tagName !== 'BUTTON' ? `[${el.type}]` : el.getAttribute('role') ? `[${el.getAttribute('role')}]` : '');
+// 開關、核取方塊的狀態：aria-checked／aria-pressed 優先，其次原生 checkbox／radio 的 checked
+const stateOf = (el) => {
+  const aria = el.getAttribute('aria-checked') ?? el.getAttribute('aria-pressed');
+  const isOn = aria !== null ? aria === 'true' : (el.type === 'checkbox' || el.type === 'radio') ? el.checked : null;
+  return isOn === null ? '' : isOn ? ' （開）' : ' （關）';
+};
+// 自訂開關常把真正的 checkbox 藏起來（寬高 0）：改點它的 label 或外層，狀態還是讀那個 checkbox
+const clickTarget = (el) => {
+  if (isVisible(el)) return el;
+  if (!el.matches('input[type=checkbox], input[type=radio]')) return null;
+  return [el.labels?.[0], el.parentElement].find((candidate) => candidate && isVisible(candidate)) ?? null;
+};
+const scan = (root, limit) => {
+  document.querySelectorAll('[data-pa-ref]').forEach((el) => el.removeAttribute('data-pa-ref'));
+  const seen = new Set();
+  const found = [];
+  for (const source of root.querySelectorAll(SELECTOR)) {
+    const target = clickTarget(source);
+    if (!target || seen.has(target)) continue;
+    seen.add(target);
+    found.push({ source, target });
+    if (found.length >= limit) break;
+  }
+  return found.map(({ source, target }) => {
+    let ref = store.map.get(target);
+    if (!ref) { ref = store.next++; store.map.set(target, ref); }
+    target.setAttribute('data-pa-ref', String(ref));
+    return { ref, line: `[${ref}] ${kindOf(source)} ${labelOf(target === source ? source : target)}${stateOf(source)}` };
+  });
+};
+"#;
+
+// browser_read：mode＝full（頁面文字＋元素）｜elements（只要元素）｜content（只要主要內容，去掉導覽列、頁首頁尾）；selector 只讀那個區塊；max_chars 文字上限
+const READ_BODY: &str = r#"
+const OPTIONS = __OPTIONS__;
+const root = OPTIONS.selector ? document.querySelector(OPTIONS.selector) : document;
+if (!root) throw new Error('找不到符合 selector 的區塊：' + OPTIONS.selector);
+const scanned = OPTIONS.mode === 'content' ? [] : scan(root, MAX_ELEMENTS);
+if (OPTIONS.mode !== 'content') store.last = new Map(scanned.map((item) => [item.ref, item.line]));
+const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'NAV', 'HEADER', 'FOOTER', 'ASIDE', 'SVG']);
+const SKIP_ROLES = ['navigation', 'banner', 'contentinfo', 'complementary'];
+const contentText = () => {
+  const main = OPTIONS.selector ? root : (document.querySelector('main, article, [role=main]') ?? document.body);
+  const out = [];
+  const walk = (node) => {
+    if (node.nodeType === 3) { const t = node.textContent.trim(); if (t) out.push(t); return; }
+    if (node.nodeType !== 1) return;
+    if (node !== main && (SKIP.has(node.tagName) || SKIP_ROLES.includes(node.getAttribute('role')) || !isVisible(node))) return;
+    node.childNodes.forEach(walk);
+  };
+  walk(main);
+  return out.join('\n');
+};
+const raw = redact(OPTIONS.mode === 'elements' ? '' : OPTIONS.mode === 'content' ? contentText() : ((OPTIONS.selector ? root.innerText : document.body?.innerText) ?? ''));
+const text = raw.replace(/\n{3,}/g, '\n\n');
+return {
+  title: document.title,
+  url: location.href,
+  text: text.length > OPTIONS.maxChars ? text.slice(0, OPTIONS.maxChars) + '\n…（後面省略）' : text,
+  elements: scanned.map((item) => item.line),
+};
+"#;
+
+// 操作完回「變化」：跟上一次掃描比，列出新增與消失的元素；沒變的元素編號不變，agent 可以直接接著用
+const DIFF_BODY: &str = r#"
+const MAX_DIFF = 40;
+const before = store.last;
+const scanned = scan(document, MAX_ELEMENTS);
+const after = new Map(scanned.map((item) => [item.ref, item.line]));
+store.last = after;
+const added = scanned.filter((item) => !before.has(item.ref));
+return {
+  title: document.title,
+  url: location.href,
+  added: added.slice(0, MAX_DIFF).map((item) => item.line),
+  addedTotal: added.length,
+  removed: [...before.keys()].filter((ref) => !after.has(ref)).length,
+  total: after.size,
+  isFresh: before.size === 0,
+};
+"#;
+
+const FIND_BODY: &str = r#"
+const query = __QUERY__.toLowerCase();
+const LIMIT = __LIMIT__;
+const scanned = scan(document, MAX_ELEMENTS);
+store.last = new Map(scanned.map((item) => [item.ref, item.line]));
+const hits = scanned.filter((item) => item.line.toLowerCase().includes(query)).slice(0, LIMIT);
+const body = redact(document.body?.innerText ?? '');
+const lower = body.toLowerCase();
+const snippets = [];
+for (let at = lower.indexOf(query); at >= 0 && snippets.length < 5; at = lower.indexOf(query, at + query.length)) {
+  snippets.push(body.slice(Math.max(0, at - 40), at + query.length + 60).replace(/\s+/g, ' '));
+}
+return { hits: hits.map((item) => item.line), snippets, total: scanned.length };
+"#;
+
+const EXTRACT_BODY: &str = r#"
+const el = document.querySelector(__SELECTOR__);
+if (!el) throw new Error('找不到符合 selector 的元素');
+const MAX = __MAX__;
+const cell = (c) => redact(c.innerText).replace(/\s+/g, ' ').trim().slice(0, 60).replace(/\|/g, '/');
+// 區塊裡的開關、核取方塊：innerText 看不出狀態，另外附上
+const switchStates = () => [...el.matches('[role=switch], [aria-checked], input[type=checkbox]') ? [el] : [], ...el.querySelectorAll('[role=switch], [aria-checked], input[type=checkbox]')]
+  .map((item) => `${clean(item.getAttribute('aria-label') || item.closest('label')?.innerText || item.name || item.id)}${stateOf(item)}`);
+const withStates = (text) => { const states = switchStates(); return states.length ? `${text}\n\n開關狀態：\n${states.join('\n')}` : text; };
+if (el.tagName === 'TABLE') {
+  const rows = [...el.querySelectorAll('tr')].slice(0, 80).map((tr) => [...tr.children].map(cell));
+  if (rows.length === 0) return '（空表格）';
+  const width = Math.max(...rows.map((r) => r.length));
+  const line = (r) => '| ' + Array.from({ length: width }, (_, i) => r[i] ?? '').join(' | ') + ' |';
+  return withStates([line(rows[0]), '|' + ' --- |'.repeat(width), ...rows.slice(1).map(line)].join('\n').slice(0, MAX));
+}
+if (el.tagName === 'UL' || el.tagName === 'OL') return withStates([...el.children].slice(0, 100).map((li, i) => (el.tagName === 'OL' ? (i + 1) + '. ' : '- ') + redact(li.innerText).replace(/\s+/g, ' ').trim()).join('\n').slice(0, MAX));
+return withStates(redact(el.innerText ?? '').trim().slice(0, MAX));
+"#;
+
+const WAIT_BODY: &str = r#"
+const text = __TEXT__, selector = __SELECTOR__, timeout = __TIMEOUT__;
+const start = Date.now();
+const found = () => (selector ? document.querySelector(selector) !== null : true) && (text ? (document.body?.innerText ?? '').includes(text) : true);
+while (!found()) {
+  if (Date.now() - start > timeout) return { found: false, waitedMs: Date.now() - start };
+  await new Promise((resolve) => setTimeout(resolve, 150));
+}
+return { found: true, waitedMs: Date.now() - start };
+"#;
+
+// 動作之間讓頁面反應的時間（以前固定等 0.6 秒，現在 0.3 秒；換頁另外等載入）
+const SETTLE_WAIT: Duration = Duration::from_millis(300);
+
+fn script_with_refs(body: &str) -> String {
+    format!("{REF_PRELUDE}\n{body}").replace("__MAX_ELEMENTS__", &MAX_ELEMENTS.to_string())
+}
+
+fn element_script(reference: u64, action: &str) -> String {
+    format!(
+        "const el = document.querySelector('[data-pa-ref=\"{reference}\"]'); \
+         if (!el) throw new Error('找不到編號 {reference} 的元素，先用 browser_read 或 browser_find 重新讀一次頁面'); \
+         el.scrollIntoView({{ block: 'center' }}); {action}"
+    )
+}
+
+/// 動作做完要回給 agent 的內容：新網址與標題，加上元素的「變化」（不是整頁）
+fn after_action(app: &AppHandle, id: u64, did: &str) -> Result<String, String> {
+    std::thread::sleep(SETTLE_WAIT);
+    let raw = run_script(app, id, &script_with_refs(DIFF_BODY))?;
+    let page: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    let added: Vec<&str> = page["added"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    let summary = if page["isFresh"].as_bool().unwrap_or(false) {
+        format!("（換了頁，或還沒讀過這頁）元素共 {} 個；用 browser_find 找東西，或 browser_read 加 mode 讀", page["total"])
+    } else {
+        format!("元素共 {} 個，新增 {}、消失 {}（沒變的元素編號不變，可以直接用）", page["total"], page["addedTotal"], page["removed"])
+    };
+    Ok(format!(
+        "{did}\n標題：{}\n網址：{}\n{summary}{}",
+        page["title"].as_str().unwrap_or(""),
+        page["url"].as_str().unwrap_or(""),
+        if added.is_empty() || page["isFresh"].as_bool().unwrap_or(false) { String::new() } else { format!("\n新增的元素：\n{}", added.join("\n")) }
+    ))
+}
+
+/// 錄影中：先在要點的地方畫圈、停一下讓畫面錄到，再點
+fn mark_click(app: &AppHandle, id: u64, reference: u64) {
+    if crate::recording::is_recording(id) && run_script(app, id, &crate::recording::click_marker_script(reference)).is_ok() {
+        std::thread::sleep(CLICK_MARK_WAIT);
+    }
+}
+
+fn click(app: &AppHandle, id: u64, reference: u64) -> Result<String, String> {
+    mark_click(app, id, reference);
+    run_script(app, id, &element_script(reference, "el.focus?.(); el.click(); return '已點擊';"))?;
+    after_action(app, id, &format!("已點擊 [{reference}]。"))
+}
+
+// 依 option 的 value、顯示文字（先全等、再包含）找出要選的項目，回它的 value；找不到就丟錯並列出可選項，不要默默沒選到
+const PICK_OPTION: &str = "const pickOption = (select, wanted) => { \
+  const text = wanted.trim(); const options = [...select.options]; \
+  const found = options.find((o) => o.value === wanted) ?? options.find((o) => o.text.trim() === text) ?? (text ? options.find((o) => o.text.includes(text)) : undefined); \
+  if (!found) throw new Error('下拉選單沒有「' + wanted + '」這個選項。可選：' + options.map((o) => o.text.trim()).filter(Boolean).slice(0, 60).join('、')); \
+  return found.value; };";
+
+/// 輸入的實際動作（不回變化，批次動作會共用）；submit 時等頁面載入
+fn type_core(app: &AppHandle, id: u64, reference: u64, text: &str, submit: bool) -> Result<(), String> {
+    // React 等框架的受控輸入框要走原生 setter 再發 input 事件；<select> 要先把文字換成 option 的 value
+    let action = format!(
+        "const value = {text}; el.focus(); {pick_option} \
+         if (el.isContentEditable) {{ el.textContent = value; }} \
+         else {{ const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype; \
+           Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, el instanceof HTMLSelectElement ? pickOption(el, value) : value); }} \
+         el.dispatchEvent(new Event('input', {{ bubbles: true }})); el.dispatchEvent(new Event('change', {{ bubbles: true }})); \
+         if ({submit}) {{ const opts = {{ key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }}; \
+           el.dispatchEvent(new KeyboardEvent('keydown', opts)); el.dispatchEvent(new KeyboardEvent('keyup', opts)); \
+           if (el.form) el.form.requestSubmit ? el.form.requestSubmit() : el.form.submit(); }} \
+         return 'ok';",
+        text = json!(text),
+        pick_option = PICK_OPTION,
+    );
+    let before = load_count(id);
+    run_script(app, id, &element_script(reference, &action))?;
+    if submit {
+        wait_for_load(id, before);
+    }
+    Ok(())
+}
+
+fn type_text(app: &AppHandle, id: u64, reference: u64, text: &str, submit: bool) -> Result<String, String> {
+    type_core(app, id, reference, text, submit)?;
+    after_action(app, id, &format!("已在 [{reference}] 輸入文字{}。", if submit { "並送出" } else { "" }))
+}
+
+fn read(app: &AppHandle, id: u64, args: &Value) -> Result<String, String> {
+    let mode = args.get("mode").and_then(Value::as_str).unwrap_or("full");
+    if !matches!(mode, "full" | "elements" | "content") {
+        return Err(format!("不認得的 mode：{mode}（full｜elements｜content）"));
+    }
+    let max_chars = args.get("max_chars").and_then(Value::as_u64).map_or(MAX_TEXT_CHARS, |n| (n as usize).clamp(200, MAX_TEXT_CHARS));
+    let options = json!({ "mode": mode, "selector": args.get("selector").and_then(Value::as_str), "maxChars": max_chars });
+    let raw = run_script(app, id, &script_with_refs(&READ_BODY.replace("__OPTIONS__", &options.to_string())))?;
+    let page: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    let elements = page["elements"]
+        .as_array()
+        .map(|list| list.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("\n"))
+        .unwrap_or_default();
+    let text = page["text"].as_str().unwrap_or("");
+    Ok(format!(
+        "瀏覽器 {id}\n標題：{}\n網址：{}{}{}",
+        page["title"].as_str().unwrap_or(""),
+        page["url"].as_str().unwrap_or(""),
+        if text.is_empty() { String::new() } else { format!("\n\n== 頁面文字 ==\n{text}") },
+        if elements.is_empty() { String::new() } else { format!("\n\n== 可操作的元素（用編號點擊或輸入；編號在同一頁內不會變）==\n{elements}") },
+    ))
+}
+
+/// browser_find：用文字找元素與頁面文字片段，只回符合的
+// browser_screenshot：量指定元素的位置（先捲到畫面中間，等一下讓版面穩定）。找不到元素回 { error: "none" }
+const ELEMENT_RECT_BODY: &str = r#"
+const el = document.querySelector(__SELECTOR__);
+if (!el) return { error: 'none' };
+el.scrollIntoView({ block: 'center', inline: 'center' });
+await new Promise((resolve) => setTimeout(resolve, 150));
+const r = el.getBoundingClientRect();
+return { x: r.left, y: r.top, width: r.width, height: r.height, viewportWidth: window.innerWidth };
+"#;
+// 截圖放這個資料夾（小程式資料夾底下），超過這個時間的下次截圖時順手清掉
+const SCREENSHOT_DIR: &str = "screenshots";
+const SCREENSHOT_KEEP: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// 截圖檔名：用毫秒時間戳記，同一毫秒內不會有兩張
+fn screenshot_name(unix_millis: u128) -> String {
+    format!("browser-{unix_millis}.png")
+}
+
+/// browser_screenshot：截目前分頁的可視範圍（有給 selector 就只截那個元素），存成 PNG 檔並回傳完整路徑，讓 agent 用 Read 看圖。
+/// 背景操作的瀏覽器放在螢幕外照樣截得到（wake 已經處理），不會搶使用者的焦點
+#[cfg(windows)]
+fn screenshot(app: &AppHandle, id: u64, args: &Value) -> Result<String, String> {
+    let webview = active_webview(app, id).ok_or("找不到這個瀏覽器")?;
+    let selector = args.get("selector").and_then(Value::as_str).filter(|s| !s.trim().is_empty());
+    // 先量元素位置再截圖：捲動後才截得到
+    let area = selector
+        .map(|selector| -> Result<(CropArea, f64), String> {
+            let body = ELEMENT_RECT_BODY.replace("__SELECTOR__", &json!(selector).to_string());
+            let rect: Value = serde_json::from_str(&run_script(app, id, &body)?).map_err(|e| e.to_string())?;
+            if rect["error"].is_string() {
+                return Err(format!("找不到符合 {selector} 的元素（先用 browser_read 或 browser_find 確認選擇器）"));
+            }
+            let number = |key: &str| rect[key].as_f64().unwrap_or(0.0);
+            if number("width") < 1.0 || number("height") < 1.0 {
+                return Err(format!("{selector} 的大小是 0（元素被隱藏或還沒顯示），截不到"));
+            }
+            Ok((CropArea { x: number("x"), y: number("y"), width: number("width"), height: number("height") }, number("viewportWidth")))
+        })
+        .transpose()?;
+    let full = capture_png(&webview)?;
+    let png = match area {
+        Some((area, viewport_width)) => crop_png(&full, area, viewport_width)?,
+        None => full,
+    };
+    let dir = crate::platform::app_dir().ok_or("找不到小程式資料夾")?.join(SCREENSHOT_DIR);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("建不了截圖資料夾：{e}"))?;
+    remove_old_screenshots(&dir);
+    let millis = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+    let path = dir.join(screenshot_name(millis));
+    std::fs::write(&path, &png).map_err(|e| format!("存不了截圖：{e}"))?;
+    let what = selector.map_or("目前分頁的可視範圍".to_string(), |s| format!("元素 {s}"));
+    Ok(format!("已截圖（{what}，瀏覽器 {id}）：{}\n用 Read 工具讀這個檔案就能看到畫面。", path.to_string_lossy()))
+}
+
+#[cfg(not(windows))]
+fn screenshot(_app: &AppHandle, _id: u64, _args: &Value) -> Result<String, String> {
+    Err("截圖目前只有 Windows 版支援".to_string())
+}
+
+/// 清掉資料夾裡超過 SCREENSHOT_KEEP 的舊截圖；清不掉不影響這次截圖，所以不回報錯誤
+#[cfg(windows)]
+fn remove_old_screenshots(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    entries
+        .filter_map(Result::ok)
+        .filter(|entry| entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > SCREENSHOT_KEEP))
+        .for_each(|entry| {
+            let _ = std::fs::remove_file(entry.path());
+        });
+}
+
+fn find(app: &AppHandle, id: u64, args: &Value) -> Result<String, String> {
+    let query = arg_str(args, "text")?;
+    let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(15).clamp(1, 50);
+    let body = FIND_BODY.replace("__QUERY__", &json!(query).to_string()).replace("__LIMIT__", &limit.to_string());
+    let raw = run_script(app, id, &script_with_refs(&body))?;
+    let result: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    let hits: Vec<&str> = result["hits"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    let snippets: Vec<&str> = result["snippets"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    Ok(format!(
+        "找「{query}」（頁面共 {} 個可操作元素）：\n符合的元素 {} 個：\n{}\n頁面文字片段 {} 處：\n{}",
+        result["total"],
+        hits.len(),
+        if hits.is_empty() { "（沒有）".to_string() } else { hits.join("\n") },
+        snippets.len(),
+        if snippets.is_empty() { "（沒有）".to_string() } else { snippets.iter().map(|s| format!("…{s}…")).collect::<Vec<_>>().join("\n") },
+    ))
+}
+
+/// browser_extract：把某個區塊整理成精簡的文字（表格→表格、清單→條列）
+fn extract(app: &AppHandle, id: u64, args: &Value) -> Result<String, String> {
+    let selector = arg_str(args, "selector")?;
+    let max = args.get("max_chars").and_then(Value::as_u64).map_or(8000, |n| (n as usize).clamp(200, MAX_TEXT_CHARS));
+    let body = EXTRACT_BODY.replace("__SELECTOR__", &json!(selector).to_string()).replace("__MAX__", &max.to_string());
+    let raw = run_script(app, id, &script_with_refs(&body))?;
+    serde_json::from_str::<String>(&raw).map_err(|e| e.to_string())
+}
+
+// browser_eval：腳本長度、逾時（預設 15 秒，可調到 60 秒）。回傳字數上限用 MAX_TEXT_CHARS
+const MAX_EVAL_SCRIPT_CHARS: usize = 50_000;
+const EVAL_DEFAULT_TIMEOUT_MS: u64 = 15_000;
+const EVAL_MAX_TIMEOUT_MS: u64 = 60_000;
+
+/// 回傳太長就截斷並說明還有多少字（純計算）
+fn truncate_result(text: &str, max_chars: usize) -> String {
+    let total = text.chars().count();
+    if total <= max_chars {
+        return text.to_string();
+    }
+    let shown: String = text.chars().take(max_chars).collect();
+    format!("{shown}…（結果太長，只回前 {max_chars} 字，還有 {} 字沒回；請在腳本裡只回需要的部分）", total - max_chars)
+}
+
+/// browser_eval 要請使用者確認時顯示的「在哪個頁面」。確認本身由 MCP 那邊做（pixel-agents-mcp 的 tools.rs），這裡只提供資料：
+/// { label: 給人看的文字, host: 網域（只有 http／https 頁面才有，MCP 拿來做「本 session 同網域允許」） }
+fn eval_target(app: &AppHandle, id: u64) -> Result<String, String> {
+    let tab = active_tab(id).ok_or("這個瀏覽器還沒有分頁")?;
+    let url = browser(app, id)?.url().map_err(|e| e.to_string())?;
+    let host = matches!(url.scheme(), "http" | "https").then(|| url.host_str()).flatten();
+    Ok(json!({ "label": format!("瀏覽器 {id}，目前分頁：{} {url}", title_of(id, tab)), "host": host }).to_string())
+}
+
+/// browser_eval：在目前分頁執行一段 JS（async 函式本體，用 return 回傳 JSON 可序列化的值，可以 await）。
+/// 跟頁面自己的程式同一個環境，拿得到頁面的物件（例如編輯器實例）。MCP 端每次執行前都會請使用者確認
+fn eval_in_page(app: &AppHandle, id: u64, args: &Value) -> Result<String, String> {
+    let script = arg_str(args, "script")?;
+    if script.trim().is_empty() {
+        return Err("script 是空的".to_string());
+    }
+    if script.chars().count() > MAX_EVAL_SCRIPT_CHARS {
+        return Err(format!("script 太長（上限 {MAX_EVAL_SCRIPT_CHARS} 字）"));
+    }
+    let timeout = args.get("timeout_ms").and_then(Value::as_u64).unwrap_or(EVAL_DEFAULT_TIMEOUT_MS).clamp(1_000, EVAL_MAX_TIMEOUT_MS);
+    let raw = run_in(&browser(app, id)?, script, Duration::from_millis(timeout))
+        .map_err(|e| if e.starts_with("網頁沒有回應") { format!("腳本在 {} 秒內沒有結束（可以用 timeout_ms 調長，上限 {} 秒）", timeout / 1000, EVAL_MAX_TIMEOUT_MS / 1000) } else { e })?;
+    Ok(truncate_result(&raw, MAX_TEXT_CHARS))
+}
+
+/// browser_wait：等某段文字或某個元素出現，取代固定等待
+fn wait(app: &AppHandle, id: u64, args: &Value) -> Result<String, String> {
+    let text = args.get("text").and_then(Value::as_str).unwrap_or("");
+    let selector = args.get("selector").and_then(Value::as_str).unwrap_or("");
+    if text.is_empty() && selector.is_empty() {
+        return Err("要給 text 或 selector 其中一個".to_string());
+    }
+    let timeout = args.get("timeout_ms").and_then(Value::as_u64).unwrap_or(10_000).clamp(200, 13_000);
+    let body = WAIT_BODY.replace("__TEXT__", &json!(text).to_string()).replace("__SELECTOR__", &json!(selector).to_string()).replace("__TIMEOUT__", &timeout.to_string());
+    let raw = run_script(app, id, &body)?;
+    let result: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    Ok(if result["found"].as_bool().unwrap_or(false) {
+        format!("等到了（{} 毫秒）。", result["waitedMs"])
+    } else {
+        format!("等了 {} 毫秒還沒出現。", result["waitedMs"])
+    })
+}
+
+/// browser_do：一次做好幾個動作（click／type／wait／read），中間步驟只回一行，最後回一次變化（最後一步是 read 就回讀取結果）。
+/// 任何一步失敗就停下來並說明做到哪裡
+fn do_steps(app: &AppHandle, id: u64, args: &Value) -> Result<String, String> {
+    let steps = args.get("steps").and_then(Value::as_array).ok_or("缺少 steps（動作陣列）")?;
+    if steps.is_empty() || steps.len() > 20 {
+        return Err("steps 要有 1～20 個動作".to_string());
+    }
+    let mut log: Vec<String> = Vec::new();
+    let mut last_read: Option<String> = None;
+    let mut changed = false;
+    for (index, step) in steps.iter().enumerate() {
+        let action = step.get("action").and_then(Value::as_str).unwrap_or_default();
+        let number = index + 1;
+        let outcome: Result<String, String> = match action {
+            "click" => arg_u64(step, "ref").and_then(|reference| {
+                mark_click(app, id, reference);
+                run_script(app, id, &element_script(reference, "el.focus?.(); el.click(); return '已點擊';"))?;
+                std::thread::sleep(SETTLE_WAIT);
+                changed = true;
+                Ok(format!("點擊 [{reference}]"))
+            }),
+            "type" => arg_u64(step, "ref").and_then(|reference| {
+                let text = arg_str(step, "text")?;
+                let submit = step.get("submit").and_then(Value::as_bool).unwrap_or(false);
+                type_core(app, id, reference, text, submit)?;
+                changed = true;
+                Ok(format!("在 [{reference}] 輸入{}", if submit { "並送出" } else { "" }))
+            }),
+            "wait" => wait(app, id, step).map(|text| {
+                last_read = None;
+                format!("等待：{text}")
+            }),
+            "read" => read(app, id, step).map(|text| {
+                last_read = Some(text);
+                changed = false;
+                "讀取".to_string()
+            }),
+            other => Err(format!("不認得的 action：{other}（click｜type｜wait｜read）")),
+        };
+        match outcome {
+            Ok(line) => log.push(format!("{number}. {line}")),
+            Err(error) => return Err(format!("{}\n第 {number} 步失敗：{error}", log.join("\n"))),
+        }
+    }
+    let tail = match last_read {
+        Some(text) => text,
+        None if changed => after_action(app, id, "")?,
+        None => String::new(),
+    };
+    Ok(format!("{}\n{tail}", log.join("\n")).trim().to_string())
+}
+
+/// 背景操作：agent 沒有叫使用者看的時候，網頁放在螢幕外保持運作（藏起來的網頁會暫停繪圖，有些頁面會壞）
+fn wake(app: &AppHandle, id: u64) {
+    if let Ok(mut awake) = AWAKE.lock() {
+        awake.get_or_insert_with(HashMap::new).insert(id, std::time::Instant::now());
+    }
+    // 卡片上的「瀏覽器使用中」徽章：不管有沒有在看都通知
+    eval_main(app, format!("window.__paBrowserBusy?.({id})"));
+    let is_shown = SHOWN.lock().ok().and_then(|current| *current) == Some(id) || is_elsewhere(app, id);
+    if is_shown {
+        return;
+    }
+    if let Ok(webview) = browser(app, id) {
+        let _ = webview.set_position(LogicalPosition::new(OFFSCREEN, OFFSCREEN));
+        let _ = webview.set_size(LogicalSize::new(BACKGROUND_WIDTH, BACKGROUND_HEIGHT));
+        let _ = webview.show();
+    }
+}
+
+/// 沒在顯示的分頁過多久就暫停（WebView2 的 TrySuspend：停掉腳本與計時器、釋放記憶體）
+const SUSPEND_AFTER: Duration = Duration::from_secs(60);
+// 分頁（webview label）→ 從什麼時候開始沒在顯示；已經暫停的另外記，免得重複叫
+static HIDDEN_SINCE: Mutex<Option<HashMap<String, std::time::Instant>>> = Mutex::new(None);
+static SUSPENDED: Mutex<Option<std::collections::HashSet<String>>> = Mutex::new(None);
+
+/// 現在應該看得到的分頁：使用者正在看的瀏覽器、agent 正在背景操作的瀏覽器，各自的目前分頁
+fn visible_tab_labels() -> std::collections::HashSet<String> {
+    let shown = SHOWN.lock().ok().and_then(|current| *current);
+    let awake: Vec<u64> = AWAKE.lock().ok().and_then(|awake| Some(awake.as_ref()?.keys().copied().collect())).unwrap_or_default();
+    shown.into_iter().chain(awake).chain(popped_ids()).chain(ws_hosted().into_keys()).filter_map(|id| Some(label_of(id, active_tab(id)?))).collect()
+}
+
+/// 哪些分頁該暫停了：沒在顯示超過 SUSPEND_AFTER、而且還沒暫停過的。順便更新「從什麼時候開始沒在顯示」的紀錄
+fn tabs_to_suspend(all: &[String], visible: &std::collections::HashSet<String>) -> Vec<String> {
+    let (Ok(mut hidden), Ok(mut suspended)) = (HIDDEN_SINCE.lock(), SUSPENDED.lock()) else {
+        return Vec::new();
+    };
+    let hidden = hidden.get_or_insert_with(HashMap::new);
+    let suspended = suspended.get_or_insert_with(std::collections::HashSet::new);
+    // 已經關掉的分頁、又看得到的分頁，都從紀錄拿掉（看得到時 WebView2 會自己恢復）
+    hidden.retain(|label, _| all.contains(label) && !visible.contains(label));
+    suspended.retain(|label| all.contains(label) && !visible.contains(label));
+    let now = std::time::Instant::now();
+    let due: Vec<String> = all
+        .iter()
+        .filter(|label| !visible.contains(*label))
+        .filter(|label| now.duration_since(*hidden.entry((*label).clone()).or_insert(now)) >= SUSPEND_AFTER && !suspended.contains(*label))
+        .cloned()
+        .collect();
+    due.iter().for_each(|label| {
+        suspended.insert(label.clone());
+    });
+    due
+}
+
+/// 把閒置的分頁暫停；之後 show() 時 WebView2 會自動恢復
+fn suspend_idle_tabs(app: &AppHandle) {
+    let webviews = app.webviews();
+    let all: Vec<String> = webviews.keys().filter(|label| parse_label(label).is_some()).cloned().collect();
+    for label in tabs_to_suspend(&all, &visible_tab_labels()) {
+        if let Some(webview) = webviews.get(&label) {
+            suspend(webview);
+        }
+    }
+}
+
+#[cfg(windows)]
+fn suspend(webview: &Webview<Wry>) {
+    use webview2_com::{Microsoft::Web::WebView2::Win32::ICoreWebView2_3, TrySuspendCompletedHandler};
+    use windows_core::Interface;
+
+    let _ = webview.with_webview(|platform| unsafe {
+        let Ok(core) = platform.controller().CoreWebView2() else {
+            return;
+        };
+        let Ok(core) = core.cast::<ICoreWebView2_3>() else {
+            return;
+        };
+        // 還看得到（或正在播放聲音等）時 WebView2 會拒絕暫停，不必處理
+        let handler = TrySuspendCompletedHandler::create(Box::new(|_result, _is_successful| Ok(())));
+        let _ = core.TrySuspend(&handler);
+    });
+}
+
+#[cfg(not(windows))]
+fn suspend(_webview: &Webview<Wry>) {}
+
+/// 背景操作閒置太久就收回去（藏起來）；使用者正在看的不動
+fn rest_idle(app: &AppHandle) {
+    let shown = SHOWN.lock().ok().and_then(|current| *current);
+    let idle: Vec<u64> = AWAKE
+        .lock()
+        .ok()
+        .and_then(|awake| Some(awake.as_ref()?.iter().filter(|(id, at)| Some(**id) != shown && !is_elsewhere(app, **id) && at.elapsed() > AWAKE_IDLE).map(|(id, _)| *id).collect()))
+        .unwrap_or_default();
+    for id in idle {
+        if let Some(webview) = active_webview(app, id) {
+            let _ = webview.hide();
+        }
+        if let Ok(mut awake) = AWAKE.lock() {
+            awake.as_mut().map(|a| a.remove(&id));
+        }
+    }
+}
+
+fn list(app: &AppHandle) -> Result<String, String> {
+    let all = browsers(app);
+    if all.is_empty() {
+        return Ok("目前沒有瀏覽器。browser_open 會自動開一個新的。".to_string());
+    }
+    let last = LAST_USED.lock().ok().and_then(|last| *last);
+    let lines: Vec<String> = all
+        .iter()
+        .map(|(id, webview)| {
+            let url = webview.url().map(|url| url.to_string()).unwrap_or_default();
+            let mark = if Some(*id) == last { "（上次用的）" } else { "" };
+            let bound = bound_agent_of(*id);
+            let popped = match (is_popped(*id), bound) {
+                (false, _) => "",
+                (true, Some(_)) => "（獨立視窗）",
+                (true, None) => "（獨立視窗、所有 session 共用）",
+            };
+            let owner = bound.map(|agent| format!("（綁在 agent {agent} 的工作區）")).unwrap_or_default();
+            format!("- 瀏覽器 {id}{mark}{popped}{owner}：{url}")
+        })
+        .collect();
+    Ok(format!("目前的瀏覽器（browser 參數填數字）：\n{}", lines.join("\n")))
+}
+
+/// 頁面告訴我們目前 session 綁的瀏覽器；None＝沒有
+#[tauri::command]
+pub fn browser_prefer(id: Option<u64>) {
+    if let Ok(mut preferred) = PREFERRED.lock() {
+        *preferred = id;
+    }
+}
+
+/// 頁面告訴我們畫面上的 Claude session：[{ session, agent, browser }]（browser 是工作區綁的瀏覽器，沒有就是 null）
+#[tauri::command]
+pub fn browser_sessions(entries: Value) {
+    let map: HashMap<String, SessionInfo> = entries
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            let session = entry["session"].as_str()?.to_string();
+            let agent = entry["agent"].as_u64()?;
+            Some((session, SessionInfo { agent, browser: entry["browser"].as_u64() }))
+        })
+        .collect();
+    if let Ok(mut sessions) = SESSIONS.lock() {
+        *sessions = Some(map);
+    }
+}
+
+/// 請求是哪個 session 送的（MCP 帶來的，handle_connection 放進 args.__session）
+fn caller_session(args: &Value) -> Option<String> {
+    args.get("__session").and_then(Value::as_str).map(str::to_string)
+}
+
+fn session_info(session: &str) -> Option<SessionInfo> {
+    SESSIONS.lock().ok()?.as_ref()?.get(session).copied()
+}
+
+fn session_last(session: &str) -> Option<u64> {
+    SESSION_LAST.lock().ok()?.as_ref()?.get(session).copied()
+}
+
+/// browser 參數：數字＝指定那一個；"new"＝開新的；沒給＝這個 session 的瀏覽器，不知道是哪個 session 才用上次用的
+enum Target {
+    Existing(u64),
+    New,
+    // 幫這個 session（agent）開一個專屬的瀏覽器，顯示在它右邊的工作區
+    NewFor(u64),
+    // 在這個瀏覽器多開一個分頁
+    NewTab(u64),
+}
+
+/// 不認得的 session（畫面還沒對到它是哪個 agent）：請畫面用它的工作資料夾去對，等一下再查
+fn wait_for_session(app: &AppHandle, session: &str, cwd: Option<&str>) -> Option<SessionInfo> {
+    if let Some(info) = session_info(session) {
+        return Some(info);
+    }
+    let request = json!({ "session": session, "cwd": cwd });
+    eval_main(app, format!("window.__paResolveSession?.({request})"));
+    (0..SESSION_WAIT_STEPS).find_map(|_| {
+        std::thread::sleep(SESSION_WAIT_STEP);
+        session_info(session)
+    })
+}
+
+/// 呼叫的 session 在畫面上時：用它自己的瀏覽器（工作區綁的 → 它上次用的 → 彈出的全局瀏覽器），都沒有就幫它開一個專屬的
+fn session_target(app: &AppHandle, args: &Value, allow_new: bool, global: Option<u64>) -> Option<Result<Target, String>> {
+    let session = caller_session(args)?;
+    let info = wait_for_session(app, &session, args.get("__session_cwd").and_then(Value::as_str))?;
+    let own = info
+        .browser
+        .filter(|id| browser_exists(*id))
+        .or_else(|| session_last(&session).filter(|id| browser_exists(*id)))
+        .or(global);
+    let wants_new = args.get("browser").and_then(Value::as_str) == Some("new");
+    Some(match (own, wants_new, allow_new) {
+        (Some(id), true, true) => Ok(Target::NewTab(id)),
+        (Some(id), _, _) => Ok(Target::Existing(id)),
+        (None, _, true) => Ok(Target::NewFor(info.agent)),
+        (None, _, false) => Err("這個 session 還沒有瀏覽器，先用 browser_open 開網頁".to_string()),
+    })
+}
+
+fn target_of(app: &AppHandle, args: &Value, allow_new: bool) -> Result<Target, String> {
+    let value = args.get("browser");
+    if let Some(id) = value.and_then(Value::as_u64).or_else(|| value?.as_str()?.parse().ok()) {
+        return if browser_exists(id) {
+            Ok(Target::Existing(id))
+        } else {
+            Err(format!("沒有瀏覽器 {id}。{}", list(app)?))
+        };
+    }
+    // 沒綁的彈出瀏覽器是全局的：session 自己的瀏覽器優先，沒有才用它（要開新的瀏覽器仍可填 "new"）
+    let wants_new = value.and_then(Value::as_str) == Some("new");
+    let global = global_browser().filter(|_| !wants_new);
+    if let Some(target) = session_target(app, args, allow_new, global) {
+        return target;
+    }
+    if let Some(id) = global {
+        return Ok(Target::Existing(id));
+    }
+    if value.and_then(Value::as_str) == Some("new") {
+        return if allow_new { Ok(Target::New) } else { Err("只有 browser_open 可以開新的瀏覽器".to_string()) };
+    }
+    // 沒指定：先用目前 session 綁的瀏覽器，再來才是上次用的、只有一個時用那個
+    let preferred = PREFERRED.lock().ok().and_then(|p| *p).filter(|id| browser_exists(*id));
+    if let Some(id) = preferred {
+        return Ok(Target::Existing(id));
+    }
+    let all = browsers(app);
+    let last = LAST_USED.lock().ok().and_then(|last| *last).filter(|id| all.iter().any(|(other, _)| other == id));
+    match (last, all.len()) {
+        (Some(id), _) if !allow_new => Ok(Target::Existing(id)),
+        (_, 0) if allow_new => Ok(Target::New),
+        (_, 0) => Err("目前沒有瀏覽器，先用 browser_open 開網頁".to_string()),
+        (_, 1) if !allow_new => Ok(Target::Existing(all[0].0)),
+        // 開網頁時已經有瀏覽器：一定要指定，讓 agent 先問使用者要用哪一個
+        _ => Err(format!(
+            "已經有瀏覽器了，請指定 browser：填數字用現有的，或填 \"new\" 開新的（先問使用者要用哪一個）。\n{}",
+            list(app)?
+        )),
+    }
+}
+
+fn use_browser(args: &Value, id: u64) {
+    if let Ok(mut last) = LAST_USED.lock() {
+        *last = Some(id);
+    }
+    if let (Some(session), Ok(mut lasts)) = (caller_session(args), SESSION_LAST.lock()) {
+        lasts.get_or_insert_with(HashMap::new).insert(session, id);
+    }
+}
+
+fn existing(app: &AppHandle, args: &Value) -> Result<u64, String> {
+    match target_of(app, args, false)? {
+        Target::Existing(id) => {
+            use_browser(args, id);
+            wake(app, id);
+            Ok(id)
+        }
+        Target::New | Target::NewFor(_) | Target::NewTab(_) => Err("只有 browser_open 可以開新的瀏覽器".to_string()),
+    }
+}
+
+fn open(app: &AppHandle, args: &Value) -> Result<String, String> {
+    let url = arg_str(args, "url")?;
+    let target = target_of(app, args, true)?;
+    let id = match target {
+        Target::Existing(id) | Target::NewTab(id) => id,
+        Target::New => create_browser(app, None)?,
+        Target::NewFor(agent) => create_browser(app, Some(agent))?,
+    };
+    use_browser(args, id);
+    wake(app, id);
+    let before = load_count(id);
+    let target = if matches!(target, Target::NewTab(_)) {
+        new_tab(app, id, Some(url))?;
+        url.to_string()
+    } else {
+        navigate(app, id, url)?
+    };
+    // 綁在 session 的瀏覽器：那個 session 右邊的工作區切到「瀏覽器」打開（不會切換使用者正在看的 agent）
+    eval_ui(app, id, format!("window.__paWorkspace?.present?.({id})"));
+    // 預設背景：不切換使用者的畫面。foreground 為 true（或之後 browser_show）才切到這個瀏覽器讓使用者看
+    if args.get("foreground").and_then(Value::as_bool).unwrap_or(false) {
+        reveal(app, id);
+    }
+    let loaded = wait_for_load(id, before);
+    Ok(format!(
+        "瀏覽器 {id} {}：{target}。用 browser_read 讀內容。",
+        if loaded { "已開啟" } else { "已送出，但 30 秒內沒等到載入完成" }
+    ))
+}
+
+/// browser_tabs：列出分頁；給了 tab 就先切到那一個
+fn tabs_text(app: &AppHandle, id: u64, switch_to: Option<u64>) -> Result<String, String> {
+    if let Some(tab) = switch_to {
+        switch_tab(app, id, tab)?;
+    }
+    let active = active_tab(id);
+    let lines: Vec<String> = tab_order(id)
+        .into_iter()
+        .map(|tab| {
+            let url = app.get_webview(&label_of(id, tab)).and_then(|w| w.url().ok()).map(|u| u.to_string()).unwrap_or_default();
+            let mark = if Some(tab) == active { "（目前）" } else { "" };
+            format!("- 分頁 {tab}{mark}：{} {url}", title_of(id, tab))
+        })
+        .collect();
+    Ok(format!("瀏覽器 {id} 的分頁（browser_tabs 的 tab 填數字可以切換）：\n{}", lines.join("\n")))
+}
+
+fn arg_u64(args: &Value, key: &str) -> Result<u64, String> {
+    args.get(key).and_then(Value::as_u64).ok_or_else(|| format!("缺少 {key}"))
+}
+
+fn arg_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
+    args.get(key).and_then(Value::as_str).ok_or_else(|| format!("缺少 {key}"))
+}
+
+// 頁面上所有「沒有空白、32～400 字」的字串（輸入框的值與文字節點）：LINE 引導設定從裡面挑出金鑰（line::logic 判斷格式），
+// 金鑰只在小程式裡流動，不回給 agent
+const KEY_CANDIDATES_BODY: &str = r#"
+const values = new Set();
+const keep = (text) => { const value = (text ?? '').trim(); if (value.length >= 32 && value.length <= 400 && !/\s/.test(value)) values.add(value); };
+document.querySelectorAll('input, textarea').forEach((el) => keep(el.value));
+const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+for (let node = walker.nextNode(); node; node = walker.nextNode()) keep(node.textContent);
+return [...values];
+"#;
+
+/// 呼叫的 session 正在用的瀏覽器頁面上，可能是金鑰的字串
+pub(crate) fn key_candidates(app: &AppHandle, args: &Value) -> Result<Vec<String>, String> {
+    let raw = run_script(app, existing(app, args)?, KEY_CANDIDATES_BODY)?;
+    serde_json::from_str(&raw).map_err(|e| e.to_string())
+}
+
+fn dispatch(app: &AppHandle, op: &str, args: &Value) -> Result<String, String> {
+    match op {
+        "list" => list(app),
+        "downloads" => Ok(crate::downloads::list_text()),
+        "record_start" => {
+            let id = existing(app, args)?;
+            crate::recording::start(app, id, &browser(app, id)?)
+        }
+        "record_stop" => crate::recording::stop(app, existing(app, args)?),
+        "screenshot" => screenshot(app, existing(app, args)?, args),
+        "tabs" => tabs_text(app, existing(app, args)?, args.get("tab").and_then(Value::as_u64)),
+        "new_tab" => {
+            let id = existing(app, args)?;
+            let tab = new_tab(app, id, args.get("url").and_then(Value::as_str))?;
+            if args.get("foreground").and_then(Value::as_bool).unwrap_or(false) {
+                reveal(app, id);
+            }
+            Ok(format!("瀏覽器 {id} 已開新分頁 {tab} 並切過去。用 browser_read 讀內容。"))
+        }
+        "open" => open(app, args),
+        "read" => read(app, existing(app, args)?, args),
+        "find" => find(app, existing(app, args)?, args),
+        "extract" => extract(app, existing(app, args)?, args),
+        "wait" => wait(app, existing(app, args)?, args),
+        "eval" => eval_in_page(app, existing(app, args)?, args),
+        "eval_target" => eval_target(app, existing(app, args)?),
+        "do" => do_steps(app, existing(app, args)?, args),
+        "show" => {
+            let id = existing(app, args)?;
+            reveal(app, id);
+            Ok(format!("已切到瀏覽器 {id} 讓使用者看。需要使用者操作（登入、驗證碼、確認）時用。"))
+        }
+        "click" => click(app, existing(app, args)?, arg_u64(args, "ref")?),
+        "type" => type_text(
+            app,
+            existing(app, args)?,
+            arg_u64(args, "ref")?,
+            arg_str(args, "text")?,
+            args.get("submit").and_then(Value::as_bool).unwrap_or(false),
+        ),
+        "back" => {
+            let id = existing(app, args)?;
+            let before = load_count(id);
+            browser(app, id)?.eval("history.back()").map_err(|e| e.to_string())?;
+            wait_for_load(id, before);
+            Ok("已回上一頁。".to_string())
+        }
+        // LINE 遙控的引導設定（只接受引導對話那個 session，見 line::handle_control）
+        other if other.starts_with("line_setup_") => crate::line::handle_control(app, other, args),
+        other => crate::desktop_ops::handle(app, other, args),
+    }
+}
+
+fn handle_connection(app: &AppHandle, token: &str, stream: TcpStream) {
+    let Ok(writer) = stream.try_clone() else {
+        return;
+    };
+    let mut writer = writer;
+    let mut line = String::new();
+    if BufReader::new(stream).read_line(&mut line).is_err() {
+        return;
+    }
+    let request: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
+    let response = if request.get("token").and_then(Value::as_str) != Some(token) {
+        json!({ "ok": false, "error": "token 不對" })
+    } else {
+        let op = request
+            .get("op")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let args = request.get("args").cloned().unwrap_or(Value::Null);
+        // 呼叫的 session 放進 args，挑瀏覽器時用（見 session_target）
+        let args = match (args, request.get("session").and_then(Value::as_str)) {
+            (Value::Object(mut map), Some(session)) => {
+                map.insert("__session".to_string(), Value::String(session.to_string()));
+                map.insert("__session_cwd".to_string(), request.get("session_cwd").cloned().unwrap_or(Value::Null));
+                Value::Object(map)
+            }
+            (args, _) => args,
+        };
+        let download_mark = crate::downloads::mark();
+        let result = dispatch(app, op, &args);
+        let result = match op {
+            "open" | "click" | "type" | "do" | "new_tab" => result.map(|text| text + &crate::downloads::report_since(download_mark)),
+            _ => result,
+        };
+        match result {
+            Ok(text) => json!({ "ok": true, "text": text }),
+            Err(error) => json!({ "ok": false, "error": error }),
+        }
+    };
+    let _ = writeln!(writer, "{response}");
+}
+
+fn random_token() -> String {
+    let state = std::collections::hash_map::RandomState::new();
+    (0..2)
+        .map(|i| {
+            let mut hasher = state.build_hasher();
+            hasher.write_u64(i ^ u64::from(std::process::id()));
+            format!("{:016x}", hasher.finish())
+        })
+        .collect()
+}
+
+/// 開控制埠，寫出 browser-control.json 給 pixel-agents-mcp
+pub fn start_control_server(app: AppHandle, app_dir: &Path) -> Result<(), String> {
+    let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    let token = random_token();
+    std::fs::create_dir_all(app_dir).map_err(|e| e.to_string())?;
+    std::fs::write(
+        app_dir.join(CONTROL_FILE),
+        json!({ "port": port, "token": token }).to_string(),
+    )
+    .map_err(|e| e.to_string())?;
+    let resting = app.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(15));
+        rest_idle(&resting);
+        suspend_idle_tabs(&resting);
+    });
+    std::thread::spawn(move || {
+        listener.incoming().flatten().for_each(|stream| {
+            let app = app.clone();
+            let token = token.clone();
+            std::thread::spawn(move || handle_connection(&app, &token, stream));
+        });
+    });
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn report_is_only_taken_from_the_webview_it_was_sent_to() {
+        let (sender, receiver) = mpsc::channel();
+        let mut pending = HashMap::from([(7, PendingReport { sender, label: "main".to_string() })]);
+        // 外部網站的分頁拿主畫面請求的編號來回覆：不收，請求還留著
+        assert!(take_report(&mut pending, ReportClaim { id: 7, caller: "browser-1-1" }).is_none());
+        assert!(pending.contains_key(&7));
+        // 編號不存在：不收
+        assert!(take_report(&mut pending, ReportClaim { id: 8, caller: "main" }).is_none());
+        // 從當初送去的 webview 回來：收下並拿掉登記
+        let taken = take_report(&mut pending, ReportClaim { id: 7, caller: "main" }).expect("expected reply accepted");
+        taken.send(Ok("true".to_string())).unwrap();
+        assert_eq!(receiver.recv().unwrap(), Ok("true".to_string()));
+        assert!(pending.is_empty());
+    }
+
+    #[test]
+    fn eval_result_is_truncated_with_remaining_count() {
+        assert_eq!(truncate_result("abc", 3), "abc");
+        let truncated = truncate_result("abcdef", 4);
+        assert!(truncated.starts_with("abcd…"), "{truncated}");
+        assert!(truncated.contains("還有 2 字"), "{truncated}");
+        // 以字元計，不會把中文切到一半
+        assert!(truncate_result("你好世界", 2).starts_with("你好…"));
+    }
+
+    #[test]
+    fn tabs_only_navigate_to_web_pages() {
+        ["https://example.com/", "http://localhost:5173/", "about:blank", "blob:https://example.com/1234"]
+            .iter()
+            .for_each(|url| assert!(is_web_navigation(&url.parse().unwrap()), "{url} should be allowed"));
+        ["file:///C:/Users/me/Downloads/x.html", "ms-settings:privacy", "javascript:alert(1)", "data:text/html,hi"]
+            .iter()
+            .for_each(|url| assert!(!is_web_navigation(&url.parse().unwrap()), "{url} should be blocked"));
+    }
+
+    #[test]
+    fn selection_is_only_accepted_once_from_the_picking_tab() {
+        let mut picking = HashMap::from([(3, "browser-3-2".to_string())]);
+        // 別的瀏覽器的分頁替 3 號送：不收
+        assert!(!take_pick(&mut picking, PickClaim { id: 3, caller: "browser-5-1" }));
+        // 沒在選取的瀏覽器：不收
+        assert!(!take_pick(&mut picking, PickClaim { id: 5, caller: "browser-5-1" }));
+        // 同一個瀏覽器但不是注入選取腳本的那個分頁：不收
+        assert!(!take_pick(&mut picking, PickClaim { id: 3, caller: "browser-3-1" }));
+        // 正確的分頁：收一次，之後再送就不收
+        assert!(take_pick(&mut picking, PickClaim { id: 3, caller: "browser-3-2" }));
+        assert!(!take_pick(&mut picking, PickClaim { id: 3, caller: "browser-3-2" }));
+    }
+
+    fn png_of(width: u32, height: u32) -> Vec<u8> {
+        let image = image::RgbaImage::from_fn(width, height, |x, y| image::Rgba([x as u8, y as u8, 0, 255]));
+        let mut out = Vec::new();
+        image.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).unwrap();
+        out
+    }
+
+    fn size_of(png: &[u8]) -> (u32, u32) {
+        let image = image::load_from_memory(png).unwrap();
+        (image.width(), image.height())
+    }
+
+    #[test]
+    fn crop_scales_page_coordinates_to_screenshot_pixels() {
+        // 截圖是網頁的 2 倍大（高 DPI）：網頁上的 10×5 要裁出 20×10 像素
+        let cropped = crop_png(&png_of(200, 100), CropArea { x: 10.0, y: 5.0, width: 10.0, height: 5.0 }, 100.0).unwrap();
+        assert_eq!(size_of(&cropped), (20, 10));
+        let pixel = image::load_from_memory(&cropped).unwrap().to_rgba8().get_pixel(0, 0).0;
+        assert_eq!((pixel[0], pixel[1]), (20, 10));
+    }
+
+    #[test]
+    fn screenshot_file_is_named_by_timestamp() {
+        assert_eq!(screenshot_name(1_765_000_000_123), "browser-1765000000123.png");
+    }
+
+    #[test]
+    fn crop_stays_inside_the_screenshot() {
+        let cropped = crop_png(&png_of(50, 40), CropArea { x: 40.0, y: 30.0, width: 500.0, height: 500.0 }, 50.0).unwrap();
+        assert_eq!(size_of(&cropped), (10, 10));
+        let tiny = crop_png(&png_of(50, 40), CropArea { x: 999.0, y: 999.0, width: 0.0, height: 0.0 }, 50.0).unwrap();
+        assert_eq!(size_of(&tiny), (1, 1));
+    }
+
+    #[test]
+    fn hidden_tabs_are_suspended_once_after_the_idle_period() {
+        let all = vec!["browser-901-1".to_string(), "browser-901-2".to_string()];
+        let visible: std::collections::HashSet<String> = std::iter::once("browser-901-1".to_string()).collect();
+        // 剛藏起來：還不暫停
+        assert!(tabs_to_suspend(&all, &visible).is_empty());
+        // 把「藏起來的時間」往前撥，超過閒置時間就該暫停，而且只叫一次
+        HIDDEN_SINCE.lock().unwrap().as_mut().unwrap().insert("browser-901-2".to_string(), std::time::Instant::now() - SUSPEND_AFTER);
+        assert_eq!(tabs_to_suspend(&all, &visible), ["browser-901-2"]);
+        assert!(tabs_to_suspend(&all, &visible).is_empty());
+        // 又看得到了：紀錄清掉，之後再藏起來要重新計時
+        let both: std::collections::HashSet<String> = all.iter().cloned().collect();
+        assert!(tabs_to_suspend(&all, &both).is_empty());
+        assert!(tabs_to_suspend(&all, &visible).is_empty());
+    }
+}

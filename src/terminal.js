@@ -1,0 +1,240 @@
+// 內嵌終端機的加強：
+// 1. 字級與字型：pixel-agents 把 xterm 寫死 13px、字型清單在 Windows 落到 Consolas，Claude Code 的字太小。
+//    改成 16px＋Windows Terminal 預設的 Cascadia Mono；Mac 沒裝它，會沿用原清單的 ui-monospace（SF Mono）。
+// 2. Claude 啟動畫面左上角的吉祥物換成這個 agent 在辦公室裡的角色頭像（蓋一層圖，Claude 的輸出不動）。
+// 3. 終端機裡按右鍵不要有反應：xterm 會把輸入框移到滑鼠下（Mac 還會選字），接著跳出 WebView 內建的右鍵選單。
+// xterm Terminal 實例沒有對外公開：從 .xterm 元素沿 React fiber 往上找終端機元件，在它的 useRef 裡拿。
+// 官方改版、找不到實例或元素時什麼都不做，只會維持原樣。
+(() => {
+  if (location.hostname !== '127.0.0.1') return;
+
+  const FONT_SIZE_PX = 16;
+  // 比一個字寬（16px 等寬字約 9～10px）多一點，保證欄數少一欄
+  const ONE_COLUMN_NUDGE_PX = 12;
+  const PREFERRED_FONT = '"Cascadia Mono"';
+  const MAX_FIBER_DEPTH = 8;
+  const MIN_FIT_WIDTH_PX = 300;
+
+  // Claude Code 的吉祥物：「Claude Code vX」那一行起算 3 行、左邊 10 欄
+  const LOGO_MARKER = 'Claude Code v';
+  const LOGO_ROWS = 3;
+  const LOGO_COLS = 10;
+  // 定時檢查：位置跟上、卡片晚畫好時補畫（畫好後不再跟著卡片動畫重畫）
+  const AVATAR_REDRAW_MS = 500;
+  const AVATAR_CLASS = 'pa-terminal-avatar';
+  const SELECTED_CARD = '.border-accent canvas';
+
+  const fontPatched = new WeakSet();
+
+  const fiberOf = (el) => {
+    const key = Object.keys(el).find((k) => k.startsWith('__reactFiber$'));
+    return key ? el[key] : null;
+  };
+
+  // 一個 function component 的所有 useRef 值
+  const refValuesOf = (fiber) => {
+    const values = [];
+    for (let hook = fiber.memoizedState; hook && typeof hook === 'object'; hook = hook.next) {
+      const state = hook.memoizedState;
+      if (state && typeof state === 'object' && 'current' in state && state.current) values.push(state.current);
+    }
+    return values;
+  };
+
+  const isTerminal = (v) => typeof v.loadAddon === 'function' && v.options && 'fontSize' in v.options;
+
+  const findTerminal = (xtermEl) => {
+    let fiber = fiberOf(xtermEl.parentElement ?? xtermEl);
+    for (let depth = 0; fiber && depth < MAX_FIBER_DEPTH; depth++, fiber = fiber.return) {
+      const terminal = refValuesOf(fiber).find(isTerminal);
+      if (terminal) return terminal;
+    }
+    return null;
+  };
+  window.__pixelAgentsApp.terminalOf = findTerminal;
+
+  // pixel-agents 只在終端機容器的 ResizeObserver 觸發時才 fit 並把欄列數送給 pty；
+  // 直接呼叫 fit() 只改畫面，Claude 會照舊欄寬畫而亂掉。讓容器寬度暫時差 1px，走它自己的流程。
+  // pixel-agents 收到 ResizeObserver 後等 100ms 才送尺寸，縮窄要撐過這段才會真的送出
+  const RESIZE_NUDGE_MS = 250;
+  const LATE_RESYNC_DELAYS_MS = [1500, 4000];
+  // 尺寸跟 pty 現有的一樣時 pty 不會通知 Claude，所以先少一欄再恢復，讓它收到兩次真的變化
+  const resyncPtySize = (container) => {
+    container.style.paddingRight = `${ONE_COLUMN_NUDGE_PX}px`;
+    setTimeout(() => {
+      container.style.paddingRight = '';
+    }, RESIZE_NUDGE_MS);
+  };
+
+  // 收起或展開動畫中的終端機寬度極窄；這時 fit 會把 pty 欄寬一起縮掉
+  const isShownWide = (xtermEl) => xtermEl.getBoundingClientRect().width >= MIN_FIT_WIDTH_PX;
+
+  const enlargeFont = (xtermEl) => {
+    if (fontPatched.has(xtermEl) || !isShownWide(xtermEl)) return;
+    const terminal = findTerminal(xtermEl);
+    if (!terminal) return;
+    fontPatched.add(xtermEl);
+    const fontFamily = terminal.options.fontFamily.startsWith(PREFERRED_FONT)
+      ? terminal.options.fontFamily
+      : `${PREFERRED_FONT}, ${terminal.options.fontFamily}`;
+    // 字型還沒載入就量字寬，欄數會算錯；載入失敗（Mac 沒裝）也照樣套用，交給後備字型
+    const fontLoaded = document.fonts.load(`${FONT_SIZE_PX}px ${PREFERRED_FONT}`).catch(() => []);
+    fontLoaded.then(() => {
+      terminal.options.fontFamily = fontFamily;
+      terminal.options.fontSize = FONT_SIZE_PX;
+      resyncPtySize(xtermEl.parentElement);
+      // Claude 啟動中有一段時間不理會尺寸變化：先讀到舊欄寬、又漏掉新的，就會照舊欄寬畫到亂掉。
+      // 收到第一段輸出（Claude 已在啟動）後隔幾秒再同步，確保它跑起來後拿到正確尺寸
+      const firstOutput = terminal.onWriteParsed(() => {
+        firstOutput.dispose();
+        LATE_RESYNC_DELAYS_MS.forEach((delay) => setTimeout(() => resyncPtySize(xtermEl.parentElement), delay));
+      });
+    });
+  };
+
+  // 吉祥物所在的列（只看畫面上的列；捲出畫面就是 -1）
+  const logoRowIndex = (rows) => rows.findIndex((row) => row.textContent.includes(LOGO_MARKER));
+
+  const avatarCanvasOf = (screen) => {
+    const existing = screen.querySelector(`.${AVATAR_CLASS}`);
+    if (existing) return existing;
+    const canvas = document.createElement('canvas');
+    canvas.className = AVATAR_CLASS;
+    Object.assign(canvas.style, {
+      position: 'absolute',
+      left: '0',
+      zIndex: '5',
+      pointerEvents: 'none',
+      imageRendering: 'pixelated',
+    });
+    screen.appendChild(canvas);
+    return canvas;
+  };
+
+  // 透明底：終端機可能有背景圖，實心底色會變成一個色塊；吉祥物的字另外藏起來
+  const drawAvatar = ({ canvas, source }) => {
+    const ctx = canvas.getContext('2d');
+    ctx.imageSmoothingEnabled = false;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const size = canvas.height;
+    ctx.drawImage(source, Math.round((canvas.width - size) / 2), 0, size, size);
+  };
+  const hasPixels = (canvas) =>
+    canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data.some((value, i) => i % 4 === 3 && value > 0);
+
+  // 卡片上的人物有動畫（眨眼、表情）。終端機輸出、滑鼠移動都會觸發更新，每次都重畫就會把動畫一格格搬過來，看起來在閃。
+  // 所以只在來源卡片換了、尺寸變了、或上次還沒畫出東西（卡片還沒畫好）時才重畫，畫好就定住
+  const drawnSources = new WeakMap();
+  const refreshAvatar = ({ canvas, source, isResized }) => {
+    if (!isResized && drawnSources.get(canvas) === source) return;
+    drawAvatar({ canvas, source });
+    if (hasPixels(canvas)) drawnSources.set(canvas, source);
+    else drawnSources.delete(canvas);
+  };
+
+  // 終端機正在顯示的 agent 的卡片；點了外部 agent 的頭像時選取框會移走，不能只看選取中的卡片
+  const avatarSource = () => {
+    const shownAgentId = window.__pixelAgentsApp?.terminalState().shownAgentId;
+    return (shownAgentId != null && window.__pixelAgentsApp.cardCanvasOf(shownAgentId)) || document.querySelector(SELECTED_CARD);
+  };
+
+  const placeAvatar = (xtermEl) => {
+    const screen = xtermEl.querySelector('.xterm-screen');
+    const rowsEl = xtermEl.querySelector('.xterm-rows');
+    const source = avatarSource();
+    if (!screen || !rowsEl) return;
+    const rows = [...rowsEl.children];
+    const index = logoRowIndex(rows);
+    const terminal = findTerminal(xtermEl);
+    if (index < 0 || !source || !terminal || !isShownWide(xtermEl)) {
+      screen.querySelector(`.${AVATAR_CLASS}`)?.remove();
+      return;
+    }
+    const cellHeight = rows[index].getBoundingClientRect().height;
+    const cellWidth = screen.getBoundingClientRect().width / terminal.cols;
+    const canvas = avatarCanvasOf(screen);
+    const width = Math.round(cellWidth * LOGO_COLS);
+    const height = Math.round(cellHeight * LOGO_ROWS);
+    const isResized = canvas.width !== width || canvas.height !== height;
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
+    // 改 style 會觸發自己的 MutationObserver，值沒變就別寫
+    const top = `${rowsEl.offsetTop + rows[index].offsetTop}px`;
+    if (canvas.style.top !== top) canvas.style.top = top;
+    refreshAvatar({ canvas, source, isResized });
+    hideMascotGlyphs(rows.slice(index, index + LOGO_ROWS));
+  };
+
+  // 吉祥物是前 LOGO_COLS 格有顏色的字（span）；空白是純文字節點，本來就看不到。
+  // 用字數推算欄位，不量版面；可見字元都落在前 LOGO_COLS 格內的 span 才藏，避免藏到後面的版本文字
+  const hideMascotGlyphs = (logoRows) =>
+    logoRows.forEach((row) =>
+      [...row.childNodes].reduce((col, node) => {
+        const end = col + node.textContent.length;
+        // 吉祥物的 span 尾端可能帶空白（「█▀  」），只看到最後一個可見字元
+        const visibleEnd = col + node.textContent.trimEnd().length;
+        const isMascot = node.nodeType === Node.ELEMENT_NODE && visibleEnd <= LOGO_COLS;
+        if (isMascot && node.style.visibility !== 'hidden') node.style.visibility = 'hidden';
+        return end;
+      }, 0),
+    );
+
+  // xterm 重畫列時吉祥物會重新出現；在同一輪 microtask 就藏掉，不等下一個 frame，避免閃一下
+  // 有角色圖的才處理（placeAvatar 已經判斷過顯示中、夠寬），這裡不量版面
+  const hideMascotNow = () =>
+    [...document.querySelectorAll('.xterm')]
+      .filter((xtermEl) => xtermEl.querySelector(`.${AVATAR_CLASS}`))
+      .forEach((xtermEl) => {
+        const rows = [...(xtermEl.querySelector('.xterm-rows')?.children ?? [])];
+        const index = logoRowIndex(rows);
+        if (index >= 0) hideMascotGlyphs(rows.slice(index, index + LOGO_ROWS));
+      });
+
+  // 只有顯示中的終端機需要頭像；其他的藏在後面，切過去時會重新觸發
+  const shownTerminals = () => [...document.querySelectorAll('.xterm')].filter(isShownWide);
+
+  // window 的 capture 比 xterm 掛在 .xterm 上的監聽早跑，擋掉後 xterm 收不到、也不會跳出內建選單
+  const ignoreTerminalRightClick = (event) => {
+    if (!(event.target instanceof Element) || !event.target.closest('.xterm')) return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+
+  const start = () => {
+    window.addEventListener('contextmenu', ignoreTerminalRightClick, true);
+    let isFontScheduled = false;
+    let isAvatarScheduled = false;
+    const scheduleUpdate = () => {
+      hideMascotNow();
+      if (!isAvatarScheduled) {
+        isAvatarScheduled = true;
+        // 捲動時頭像要跟上，下一個 frame 就重新定位
+        requestAnimationFrame(() => {
+          isAvatarScheduled = false;
+          shownTerminals().forEach(placeAvatar);
+        });
+      }
+      if (isFontScheduled) return;
+      isFontScheduled = true;
+      // 越早換字型，Claude 啟動時讀到的欄寬越可能就是對的；展開動畫中太窄的會在下次變動再試
+      requestAnimationFrame(() => {
+        isFontScheduled = false;
+        document.querySelectorAll('.xterm').forEach(enlargeFont);
+      });
+    };
+    // 面板開關、切換 agent 是改 style／class，終端機輸出是改文字，三種都要看
+    new MutationObserver(scheduleUpdate).observe(document.body, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ['style', 'class'],
+    });
+    window.addEventListener('resize', scheduleUpdate);
+    window.__paEvery(() => shownTerminals().forEach(placeAvatar), AVATAR_REDRAW_MS);
+    scheduleUpdate();
+  };
+
+  if (document.body) start();
+  else document.addEventListener('DOMContentLoaded', start, { once: true });
+})();

@@ -1,0 +1,168 @@
+// 共用的介面元件：彈窗（取代瀏覽器的 alert／confirm／prompt）、按鈕、勾選列、字型與字級。
+// 49 支注入腳本以前各自長出自己的彈窗與按鈕，外觀不一致；新功能一律用這裡的，才不會再多一種樣式。
+// 用法：window.__paUi.notice / confirm / ask / button / checkRow（都是具名參數）。
+// 要在 theme.js 之後、其他功能腳本之前注入（main.rs），其他腳本執行時 __paUi 就已經在了。
+(() => {
+  if (location.hostname !== '127.0.0.1') return;
+
+  const STYLE_ID = 'pa-ui-style';
+  const DIALOG_ID = 'pa-ui-dialog';
+  // 點擊區至少這麼大：之前收合按鈕太小、不好按
+  const MIN_HIT_PX = 28;
+
+  const css = `
+    :root {
+      --pa-font: "Segoe UI Variable Text", "Segoe UI", "SF Pro Text", -apple-system, "PingFang TC", "Microsoft JhengHei UI", "Noto Sans TC", system-ui, sans-serif;
+      --pa-font-size: 14px;
+      --pa-font-size-small: 13px;
+      --pa-font-size-title: 16px;
+    }
+    .pa-ui-button {
+      min-height: ${MIN_HIT_PX}px; min-width: ${MIN_HIT_PX}px; padding: 4px 14px; box-sizing: border-box; cursor: pointer;
+      font-family: var(--pa-font) !important; font-size: var(--pa-font-size) !important; color: var(--color-text, #ffffffe6);
+      background: var(--color-btn-bg, #2a2a3e); border: 1px solid var(--color-border, #4a4a6a);
+    }
+    .pa-ui-button:hover { background: var(--color-panel-hover, #3a3a52); }
+    .pa-ui-button:focus-visible { outline: 2px solid var(--color-accent-bright, #8b7bff); outline-offset: 1px; }
+    .pa-ui-button.pa-ui-primary { color: #fff; background: var(--color-accent, #5b4bd5); border-color: var(--color-accent-bright, #8b7bff); }
+    .pa-ui-button:disabled { opacity: .5; cursor: default; }
+    #${DIALOG_ID} { position: fixed; inset: 0; z-index: 2000; display: flex; align-items: center; justify-content: center; background: #0006; }
+    #${DIALOG_ID} .pa-ui-box {
+      width: min(480px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; box-sizing: border-box;
+      color: var(--color-text, #ffffffe6); background: var(--color-bg, #1e1e2e); border: 2px solid var(--color-border, #4a4a6a); box-shadow: 4px 4px 0 var(--color-shadow, #0008);
+    }
+    #${DIALOG_ID}, #${DIALOG_ID} * { font-family: var(--pa-font) !important; font-size: var(--pa-font-size); }
+    #${DIALOG_ID} h3 { margin: 0; font-size: var(--pa-font-size-title) !important; }
+    #${DIALOG_ID} .pa-ui-text { line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 50vh; overflow: auto; }
+    #${DIALOG_ID} .pa-ui-warning { padding: 8px 10px; line-height: 1.6; font-size: var(--pa-font-size-small) !important; color: #ffd27a; background: color-mix(in srgb, #ffb020 14%, transparent); border-left: 3px solid #ffb020; }
+    #${DIALOG_ID} .pa-ui-input {
+      min-height: ${MIN_HIT_PX}px; padding: 4px 8px; box-sizing: border-box; color: inherit;
+      background: var(--color-bg-dark, #00000040); border: 1px solid var(--color-border, #4a4a6a);
+    }
+    #${DIALOG_ID} .pa-ui-input:focus { outline: 2px solid var(--color-accent-bright, #8b7bff); outline-offset: -1px; }
+    #${DIALOG_ID} .pa-ui-buttons { display: flex; gap: 8px; justify-content: flex-end; margin-top: 4px; }
+    .pa-ui-check { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: ${MIN_HIT_PX}px; cursor: pointer; user-select: none; font-family: var(--pa-font) !important; font-size: var(--pa-font-size); }
+    .pa-ui-check-box {
+      width: 14px; height: 14px; flex: none; display: flex; align-items: center; justify-content: center; line-height: 1;
+      font-size: 11px; color: #fff; border: 2px solid #ffffff80;
+    }
+    .pa-ui-check[aria-checked="true"] .pa-ui-check-box { background: var(--color-accent, #5b4bd5); }
+    .pa-ui-check:focus-visible { outline: 2px solid var(--color-accent-bright, #8b7bff); outline-offset: 1px; }
+  `;
+
+  const installStyle = () => {
+    if (document.getElementById(STYLE_ID)) return;
+    const style = Object.assign(document.createElement('style'), { id: STYLE_ID, textContent: css });
+    (document.head ?? document.documentElement).append(style);
+  };
+
+  const make = ({ tag = 'div', className = '', text = '' }) => Object.assign(document.createElement(tag), { className, textContent: text });
+
+  const button = ({ text, title = '', isPrimary = false, onClick }) => {
+    installStyle();
+    const node = make({ tag: 'button', className: isPrimary ? 'pa-ui-button pa-ui-primary' : 'pa-ui-button', text });
+    node.type = 'button';
+    node.title = title;
+    node.addEventListener('click', onClick);
+    return node;
+  };
+
+  // 回傳按下的按鈕的 value；按 Esc 或點外面＝null。input 給了就多一個輸入框，Enter＝按主要按鈕，
+  // 這時回傳 { value, text }（彈窗關掉後輸入框就不在了，要在關之前把文字帶出來）
+  const showDialog = ({ title, lines = [], warning = '', input = null, buttons }) =>
+    new Promise((resolve) => {
+      installStyle();
+      document.getElementById(DIALOG_ID)?.remove();
+      const backdrop = make({});
+      backdrop.id = DIALOG_ID;
+      const box = make({ className: 'pa-ui-box' });
+      box.setAttribute('role', 'dialog');
+      box.setAttribute('aria-modal', 'true');
+      box.setAttribute('aria-label', title);
+      const field = input ? Object.assign(make({ tag: 'input', className: 'pa-ui-input' }), { type: 'text', value: input.value ?? '', placeholder: input.placeholder ?? '' }) : null;
+      const primary = buttons.find((choice) => choice.isPrimary);
+      const finish = (value) => {
+        document.removeEventListener('keydown', onKey, true);
+        backdrop.remove();
+        resolve(field ? { value, text: field.value } : value);
+      };
+      // 捕獲階段處理，避免 Esc／Enter 漏到底下的終端機或 pixel-agents 的快捷鍵
+      const onKey = (event) => {
+        if (event.key === 'Escape') {
+          event.stopPropagation();
+          return finish(null);
+        }
+        if (event.key === 'Enter' && field && event.target === field && primary && !event.isComposing) {
+          event.preventDefault();
+          event.stopPropagation();
+          finish(primary.value);
+        }
+      };
+      const buttonRow = make({ className: 'pa-ui-buttons' });
+      buttonRow.append(...buttons.map(({ text, value, isPrimary = false }) => button({ text, isPrimary, onClick: () => finish(value) })));
+      box.append(
+        make({ tag: 'h3', text: title }),
+        ...lines.map((line) => make({ className: 'pa-ui-text', text: line })),
+        ...(field ? [field] : []),
+        ...(warning ? [make({ className: 'pa-ui-warning', text: warning })] : []),
+        buttonRow,
+      );
+      backdrop.append(box);
+      backdrop.addEventListener('pointerdown', (event) => event.target === backdrop && finish(null));
+      document.addEventListener('keydown', onKey, true);
+      document.body.append(backdrop);
+      (field ?? buttonRow.querySelector('.pa-ui-primary'))?.focus();
+      field?.select();
+    });
+
+  const OK = '知道了';
+  const notice = ({ title, lines = [] }) => showDialog({ title, lines, buttons: [{ text: OK, value: true, isPrimary: true }] }).then(() => undefined);
+  // 按確定＝true；取消、Esc、點外面＝false
+  const confirm = ({ title, lines = [], warning = '', okText = '確定', cancelText = '取消' }) =>
+    showDialog({ title, lines, warning, buttons: [{ text: cancelText, value: false }, { text: okText, value: true, isPrimary: true }] }).then((value) => value === true);
+  // 回傳輸入的文字（前後空白去掉）；取消＝null，空白＝null（isEmptyAllowed 時空白回 ''，用在「可不填」的欄位）
+  const ask = ({ title, lines = [], value = '', placeholder = '', okText = '確定', isEmptyAllowed = false }) =>
+    showDialog({ title, lines, input: { value, placeholder }, buttons: [{ text: '取消', value: null }, { text: okText, value: 'ok', isPrimary: true }] }).then((result) =>
+      result.value === 'ok' ? result.text.trim() || (isEmptyAllowed ? '' : null) : null,
+    );
+
+  // 勾選列：文字＋右邊方塊，勾起來是 accent 底加勾勾（跟設定面板原生的勾選列同一個樣子；設定面板裡請沿用 settings-integration.js 複製原生列的做法）。
+  // read：讀目前狀態（可以是 Promise）；write：存新狀態，失敗就 throw，畫面維持原狀
+  const checkRow = ({ label, title = '', read, write }) => {
+    installStyle();
+    const row = make({ className: 'pa-ui-check' });
+    row.setAttribute('role', 'checkbox');
+    row.tabIndex = 0;
+    row.title = title;
+    const box = make({ className: 'pa-ui-check-box' });
+    const show = (isOn) => {
+      row.setAttribute('aria-checked', String(isOn));
+      box.textContent = isOn ? '✓' : '';
+    };
+    const isOn = () => row.getAttribute('aria-checked') === 'true';
+    row.append(make({ tag: 'span', text: label }), box);
+    show(false);
+    Promise.resolve(read()).then((saved) => show(Boolean(saved)));
+    const toggle = async () => {
+      const next = !isOn();
+      try {
+        await write(next);
+        show(next);
+      } catch (error) {
+        notice({ title: '設定沒有存起來', lines: [String(error?.message ?? error)] });
+      }
+    };
+    row.addEventListener('click', toggle);
+    row.addEventListener('keydown', (event) => {
+      if (event.key !== ' ' && event.key !== 'Enter') return;
+      event.preventDefault();
+      toggle();
+    });
+    return row;
+  };
+
+  window.__paUi = Object.freeze({ notice, confirm, ask, button, checkRow });
+  // 字型變數（--pa-font）其他腳本的樣式一開始就在用，不能等到第一次開彈窗才裝
+  if (document.head) installStyle();
+  else document.addEventListener('DOMContentLoaded', installStyle, { once: true });
+})();

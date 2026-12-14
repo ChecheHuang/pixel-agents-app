@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-sync-agent-names"
+description = "Enables the sync_agent_names command without any pre-configured scope."
+commands.allow = ["sync_agent_names"]
+
+[[permission]]
+identifier = "deny-sync-agent-names"
+description = "Denies the sync_agent_names command without any pre-configured scope."
+commands.deny = ["sync_agent_names"]

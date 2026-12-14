@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-page-reveal"
+description = "Enables the page_reveal command without any pre-configured scope."
+commands.allow = ["page_reveal"]
+
+[[permission]]
+identifier = "deny-page-reveal"
+description = "Denies the page_reveal command without any pre-configured scope."
+commands.deny = ["page_reveal"]

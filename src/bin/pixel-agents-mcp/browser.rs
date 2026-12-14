@@ -1,0 +1,282 @@
+//! 內建瀏覽器的工具：連小程式的控制埠（埠號與 token 在 app 資料夾的 browser-control.json，見 src/browser.rs），
+//! 送一行 JSON 請求、讀一行 JSON 回應。
+
+use std::{
+    io::{BufRead, BufReader, Write},
+    net::TcpStream,
+    time::Duration,
+};
+
+use serde_json::{json, Value};
+
+use crate::{caller, mcp_bridge};
+
+const CONTROL_FILE: &str = "browser-control.json";
+// 開網址最多等 30 秒載入，留一點餘裕
+const RESPONSE_TIMEOUT: Duration = Duration::from_secs(45);
+// browser_eval 腳本最多可以跑 60 秒，再留一點餘裕
+const EVAL_RESPONSE_TIMEOUT: Duration = Duration::from_secs(70);
+// 確認視窗：要給使用者讀完長腳本，小程式那邊最多等 180 秒（desktop_ops.rs 的 MAX_CONFIRM_SECS），這邊多留一點
+const CONFIRM_RESPONSE_TIMEOUT: Duration = Duration::from_secs(190);
+// 停止錄影要等影片合成（第一次還可能在等 ffmpeg 下載完）
+const RECORD_STOP_TIMEOUT: Duration = Duration::from_secs(600);
+
+pub fn request(op: &str, args: Value) -> Result<String, String> {
+    let file = mcp_bridge::app_dir()
+        .ok_or("找不到小程式資料夾")?
+        .join(CONTROL_FILE);
+    let control: Value = std::fs::read_to_string(&file)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .ok_or("小程式沒在執行（找不到瀏覽器控制資訊），請先打開小黑工作室")?;
+    let port = control["port"].as_u64().ok_or("瀏覽器控制資訊不完整")?;
+    let mut stream = TcpStream::connect(("127.0.0.1", port as u16))
+        .map_err(|_| "連不上小程式，請確認小黑工作室開著".to_string())?;
+    stream
+        .set_read_timeout(Some(match op {
+            "record_stop" => RECORD_STOP_TIMEOUT,
+            "eval" => EVAL_RESPONSE_TIMEOUT,
+            "confirm" => CONFIRM_RESPONSE_TIMEOUT,
+            _ => RESPONSE_TIMEOUT,
+        }))
+        .map_err(|e| e.to_string())?;
+    let caller = caller::current();
+    writeln!(
+        stream,
+        "{}",
+        json!({ "token": control["token"], "op": op, "args": args, "session": caller.as_ref().map(|c| &c.session), "session_cwd": caller.as_ref().and_then(|c| c.cwd.as_ref()) })
+    )
+    .map_err(|e| e.to_string())?;
+    let mut line = String::new();
+    BufReader::new(stream)
+        .read_line(&mut line)
+        .map_err(|e| format!("等小程式回應逾時：{e}"))?;
+    let response: Value =
+        serde_json::from_str(&line).map_err(|e| format!("小程式回應看不懂：{e}"))?;
+    match response["ok"].as_bool() {
+        Some(true) => Ok(response["text"].as_str().unwrap_or_default().to_string()),
+        _ => Err(response["error"]
+            .as_str()
+            .unwrap_or("瀏覽器操作失敗")
+            .to_string()),
+    }
+}
+
+// 每個工具都可以用 browser 指定是哪一個瀏覽器角色（browser_list 給的數字）
+fn browser_arg(description: &str) -> Value {
+    json!({ "type": ["integer", "string"], "description": description })
+}
+
+const PICK: &str = "哪一個瀏覽器（browser_list 的數字）。不填就用這個 session 自己的瀏覽器";
+
+pub fn definitions() -> Vec<Value> {
+    vec![
+        json!({
+            "name": "browser_list",
+            "title": "列出內建瀏覽器",
+            "description": "列出小黑工作室裡的瀏覽器：編號、目前網址、綁在哪個 session。一般不用先呼叫：browser_open 不填 browser 就會用這個 session 自己的瀏覽器。",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "annotations": { "readOnlyHint": true, "openWorldHint": false }
+        }),
+        json!({
+            "name": "browser_open",
+            "title": "內建瀏覽器開網址",
+            "description": "在小黑工作室的內建瀏覽器開網址（也可以給搜尋字，會用 Google 搜尋），等頁面載入完。預設在背景進行，不會切換使用者正在看的畫面；需要使用者看（登入、驗證碼、確認）時加 foreground: true 或之後呼叫 browser_show。瀏覽器共用使用者的登入狀態。不填 browser 就用這個 session 自己的瀏覽器（顯示在 session 右邊的工作區，沒有就自動開一個，不會在辦公室多一個角色）；數字＝改用那一個瀏覽器；\"new\"＝在自己的瀏覽器多開一個分頁。點到下載連結時，檔案會存到使用者的「下載」資料夾，操作結果會附上完整路徑。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "url": { "type": "string", "description": "網址或搜尋字" },
+                    "foreground": { "type": "boolean", "description": "true＝切到這個瀏覽器讓使用者看（預設 false，在背景操作不打斷使用者）" },
+                    "browser": browser_arg("不填＝這個 session 自己的瀏覽器；數字＝用那一個；\"new\"＝多開一個分頁")
+                },
+                "required": ["url"],
+                "additionalProperties": false
+            },
+            "annotations": { "readOnlyHint": false, "openWorldHint": true }
+        }),
+        json!({
+            "name": "browser_read",
+            "title": "讀內建瀏覽器的頁面",
+            "description": "讀瀏覽器目前頁面：標題、網址、頁面文字，以及可操作元素的清單（每個有編號，給 browser_click／browser_type 用）。元素編號在同一頁內不會變，點擊後不用整頁重讀。想省 token：mode 選 elements（只要元素）或 content（只要主要內容），或用 selector 只讀某個區塊、max_chars 限制字數；找特定東西用 browser_find、讀表格用 browser_extract。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "mode": { "type": "string", "enum": ["full", "elements", "content"], "description": "full＝文字＋元素（預設）；elements＝只要元素；content＝只要主要內容（去掉導覽列、頁首頁尾）" },
+                    "selector": { "type": "string", "description": "CSS 選擇器，只讀這個區塊" },
+                    "max_chars": { "type": "integer", "description": "頁面文字的字數上限" },
+                    "browser": browser_arg(PICK)
+                },
+                "additionalProperties": false
+            },
+            "annotations": { "readOnlyHint": true, "openWorldHint": true }
+        }),
+        json!({
+            "name": "browser_click",
+            "title": "點內建瀏覽器的元素",
+            "description": "點 browser_read／browser_find 列出的某個元素（用編號）。回傳新的網址與標題，以及元素的「變化」（新增、消失的元素）；沒變的元素編號不變，不用重新 browser_read。",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "ref": { "type": "integer", "description": "browser_read 給的編號" }, "browser": browser_arg(PICK) },
+                "required": ["ref"],
+                "additionalProperties": false
+            },
+            "annotations": { "readOnlyHint": false, "openWorldHint": true }
+        }),
+        json!({
+            "name": "browser_type",
+            "title": "在內建瀏覽器輸入文字",
+            "description": "在 browser_read 列出的輸入框（用編號）填入文字，會取代原本的內容；對下拉選單（select）填選項的文字或 value 就會選到，選不到會回錯誤並列出可選項；submit 為 true 時順便按 Enter 送出。回傳元素的「變化」。要連續填好幾個欄位再送出，用 browser_do 一次做完。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "ref": { "type": "integer", "description": "browser_read 給的編號" },
+                    "text": { "type": "string" },
+                    "submit": { "type": "boolean", "description": "輸入後按 Enter 送出，預設 false" },
+                    "browser": browser_arg(PICK)
+                },
+                "required": ["ref", "text"],
+                "additionalProperties": false
+            },
+            "annotations": { "readOnlyHint": false, "openWorldHint": true }
+        }),
+        json!({
+            "name": "browser_tabs",
+            "title": "列出／切換內建瀏覽器的分頁",
+            "description": "列出瀏覽器的所有分頁（編號、標題、網址，標出目前的那一個）；給 tab 就先切到那個分頁。browser_read、browser_click 等都作用在目前的分頁。",
+            "inputSchema": { "type": "object", "properties": { "tab": { "type": "integer", "description": "要切換到的分頁編號（不填只列出）" }, "browser": browser_arg(PICK) }, "additionalProperties": false },
+            "annotations": { "readOnlyHint": false, "openWorldHint": false }
+        }),
+        json!({
+            "name": "browser_new_tab",
+            "title": "內建瀏覽器開新分頁",
+            "description": "在瀏覽器開一個新分頁並切過去（像 Chrome 的 Ctrl+T）；給 url 就開那個網址（也可以給搜尋字），沒給開首頁。想保留目前頁面又要開別的網址時用它，不要覆蓋掉使用者正在看的分頁。",
+            "inputSchema": { "type": "object", "properties": { "url": { "type": "string", "description": "網址或搜尋字，可不填" }, "foreground": { "type": "boolean", "description": "true＝切到這個瀏覽器讓使用者看（預設 false）" }, "browser": browser_arg(PICK) }, "additionalProperties": false },
+            "annotations": { "readOnlyHint": false, "openWorldHint": true }
+        }),
+        json!({
+            "name": "browser_do",
+            "title": "內建瀏覽器一次做多個動作",
+            "description": "一次做好幾個動作（click、type、wait、read），省下來回的次數與等待。steps 是動作陣列，例如 [{\"action\":\"type\",\"ref\":3,\"text\":\"關鍵字\"},{\"action\":\"click\",\"ref\":4},{\"action\":\"wait\",\"text\":\"結果\"},{\"action\":\"read\",\"mode\":\"content\",\"max_chars\":3000}]。中間步驟只回一行，最後回元素的變化（最後一步是 read 就回讀取結果）；任何一步失敗就停下來。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "steps": {
+                        "type": "array",
+                        "maxItems": 20,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "action": { "type": "string", "enum": ["click", "type", "wait", "read"] },
+                                "ref": { "type": "integer", "description": "click、type 用：元素編號" },
+                                "text": { "type": "string", "description": "type：要輸入的文字；wait：等這段文字出現" },
+                                "submit": { "type": "boolean", "description": "type：輸入後按 Enter" },
+                                "selector": { "type": "string", "description": "wait：等這個元素出現；read：只讀這個區塊" },
+                                "timeout_ms": { "type": "integer", "description": "wait 的逾時（毫秒）" },
+                                "mode": { "type": "string", "enum": ["full", "elements", "content"] },
+                                "max_chars": { "type": "integer" }
+                            },
+                            "required": ["action"]
+                        }
+                    },
+                    "browser": browser_arg(PICK)
+                },
+                "required": ["steps"],
+                "additionalProperties": false
+            },
+            "annotations": { "readOnlyHint": false, "openWorldHint": true }
+        }),
+        json!({
+            "name": "browser_find",
+            "title": "在內建瀏覽器找元素或文字",
+            "description": "用文字找頁面上的可操作元素（回編號，可以直接 browser_click／browser_type）與頁面文字片段，只回符合的，比 browser_read 整頁省很多 token。",
+            "inputSchema": { "type": "object", "properties": { "text": { "type": "string", "description": "要找的文字（不分大小寫）" }, "limit": { "type": "integer", "description": "最多回幾個元素，預設 15" }, "browser": browser_arg(PICK) }, "required": ["text"], "additionalProperties": false },
+            "annotations": { "readOnlyHint": true, "openWorldHint": true }
+        }),
+        json!({
+            "name": "browser_extract",
+            "title": "抽取內建瀏覽器某個區塊",
+            "description": "把某個區塊整理成精簡文字：表格變成表格、清單變成條列，其他給純文字。用 CSS 選擇器指定區塊。",
+            "inputSchema": { "type": "object", "properties": { "selector": { "type": "string", "description": "CSS 選擇器" }, "max_chars": { "type": "integer", "description": "字數上限，預設 8000" }, "browser": browser_arg(PICK) }, "required": ["selector"], "additionalProperties": false },
+            "annotations": { "readOnlyHint": true, "openWorldHint": true }
+        }),
+        json!({
+            "name": "browser_eval",
+            "title": "在內建瀏覽器的頁面執行 JavaScript",
+            "description": "在目前分頁執行一段 JavaScript，回傳結果。script 是 async 函式的本體：用 return 回傳值（要是 JSON 可序列化的），可以直接 await。跟頁面自己的程式同一個環境，拿得到頁面的物件（例如富文字編輯器的實例）。\n用在 browser_click／browser_type 做不到的事，例如保留格式地改富文字欄位、讀頁面的狀態。優先用 browser_read／find／extract／click／type；只有它們不夠才用這個。\n注意：第一次執行一定會請使用者確認（會顯示網址與完整腳本）；使用者可以選「本 session 對這個網域不再問」，之後同網域就不再跳，但換網域或新 session 仍會問。腳本寫短、一次把事情做完；內建瀏覽器共用使用者的登入狀態，不要讀或回傳密碼、token、cookie。回傳最多 20000 字，太長會被截斷；預設 15 秒逾時，用 timeout_ms 可調到 60000。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "script": { "type": "string", "description": "async 函式本體，用 return 回傳值。例：`return document.title;`" },
+                    "timeout_ms": { "type": "integer", "description": "逾時毫秒數，預設 15000，上限 60000" },
+                    "browser": browser_arg(PICK)
+                },
+                "required": ["script"],
+                "additionalProperties": false
+            },
+            "annotations": { "readOnlyHint": false, "destructiveHint": true, "openWorldHint": true }
+        }),
+        json!({
+            "name": "browser_wait",
+            "title": "等內建瀏覽器頁面出現某個東西",
+            "description": "等頁面出現某段文字或某個元素（text 或 selector），取代固定等待；最多等 timeout_ms（預設 10 秒，上限 13 秒）。",
+            "inputSchema": { "type": "object", "properties": { "text": { "type": "string" }, "selector": { "type": "string" }, "timeout_ms": { "type": "integer" }, "browser": browser_arg(PICK) }, "additionalProperties": false },
+            "annotations": { "readOnlyHint": true, "openWorldHint": true }
+        }),
+        json!({
+            "name": "browser_show",
+            "title": "把內建瀏覽器切到前景給使用者看",
+            "description": "切到這個瀏覽器（綁在某個 session 的就開那個 session 的瀏覽器分頁）讓使用者看。預設所有操作都在背景進行，只有需要使用者看或操作（登入、驗證碼、要使用者確認）時才用。",
+            "inputSchema": { "type": "object", "properties": { "browser": browser_arg(PICK) }, "additionalProperties": false },
+            "annotations": { "readOnlyHint": false, "openWorldHint": false }
+        }),
+        json!({
+            "name": "browser_downloads",
+            "title": "內建瀏覽器的下載紀錄",
+            "description": "列出內建瀏覽器最近下載的檔案（完整路徑、是否完成）。點了下載後操作結果沒附路徑（檔案大、還在下載）時用。",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "annotations": { "readOnlyHint": true, "openWorldHint": false }
+        }),
+        json!({
+            "name": "browser_screenshot",
+            "title": "內建瀏覽器截圖",
+            "description": "截這個瀏覽器目前分頁的畫面，存成 PNG 檔並回傳完整路徑，用 Read 工具讀那個檔案就能看到圖。要確認顏色、形狀、版面這類讀文字看不出來的視覺結果時用。預設截可視範圍；給 selector 就捲到那個元素並只截它。背景操作的瀏覽器也截得到，不會搶使用者的畫面。只有 Windows 版支援；截圖存在小程式資料夾，24 小時後自動清掉。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "selector": { "type": "string", "description": "CSS 選擇器：只截第一個符合的元素。不填就截整個可視範圍" },
+                    "browser": browser_arg(PICK)
+                },
+                "additionalProperties": false
+            },
+            "annotations": { "readOnlyHint": true, "openWorldHint": false }
+        }),
+        json!({
+            "name": "browser_record_start",
+            "title": "內建瀏覽器開始錄影",
+            "description": "開始錄這個瀏覽器的畫面（只錄網頁內容，切分頁會跟著換；錄影中你的點擊會在畫面上畫圈）。使用者要求「錄下來」「錄影」時用；做完一定要用 browser_record_stop 停止。只有 Windows 版支援，最長 30 分鐘自動停。",
+            "inputSchema": { "type": "object", "properties": { "browser": browser_arg(PICK) }, "additionalProperties": false },
+            "annotations": { "readOnlyHint": false, "openWorldHint": false }
+        }),
+        json!({
+            "name": "browser_record_stop",
+            "title": "內建瀏覽器停止錄影",
+            "description": "停止錄影並合成 MP4，存到使用者的「下載」資料夾，回傳影片的完整路徑。合成要幾秒到幾十秒。",
+            "inputSchema": { "type": "object", "properties": { "browser": browser_arg(PICK) }, "additionalProperties": false },
+            "annotations": { "readOnlyHint": false, "openWorldHint": false }
+        }),
+        json!({
+            "name": "browser_back",
+            "title": "內建瀏覽器回上一頁",
+            "description": "瀏覽器回上一頁。",
+            "inputSchema": { "type": "object", "properties": { "browser": browser_arg(PICK) }, "additionalProperties": false },
+            "annotations": { "readOnlyHint": false, "openWorldHint": true }
+        }),
+    ]
+}
+
+/// 是瀏覽器工具就執行並回傳結果；不是回 None
+pub fn call(name: &str, arguments: &Value) -> Option<Result<String, String>> {
+    let op = name.strip_prefix("browser_")?;
+    matches!(op, "list" | "open" | "read" | "click" | "type" | "back" | "tabs" | "new_tab" | "do" | "find" | "extract" | "wait" | "show" | "downloads" | "screenshot" | "record_start" | "record_stop")
+        .then(|| request(op, arguments.clone()))
+}

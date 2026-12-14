@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dev-quick-swap"
+description = "Enables the dev_quick_swap command without any pre-configured scope."
+commands.allow = ["dev_quick_swap"]
+
+[[permission]]
+identifier = "deny-dev-quick-swap"
+description = "Denies the dev_quick_swap command without any pre-configured scope."
+commands.deny = ["dev_quick_swap"]

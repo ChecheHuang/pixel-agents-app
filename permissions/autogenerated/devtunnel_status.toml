@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-devtunnel-status"
+description = "Enables the devtunnel_status command without any pre-configured scope."
+commands.allow = ["devtunnel_status"]
+
+[[permission]]
+identifier = "deny-devtunnel-status"
+description = "Denies the devtunnel_status command without any pre-configured scope."
+commands.deny = ["devtunnel_status"]

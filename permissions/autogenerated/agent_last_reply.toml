@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-agent-last-reply"
+description = "Enables the agent_last_reply command without any pre-configured scope."
+commands.allow = ["agent_last_reply"]
+
+[[permission]]
+identifier = "deny-agent-last-reply"
+description = "Denies the agent_last_reply command without any pre-configured scope."
+commands.deny = ["agent_last_reply"]

@@ -1,0 +1,19 @@
+{
+  "identifier": "browser-report",
+  "description": "內建瀏覽器裡的網頁只能把 agent 要的結果（browser_report）與使用者框選的資料（browser_selection）送回小程式，不能呼叫其他指令；兩個指令都只收自己分頁的請求（見 browser.rs 的 take_report／take_pick）。http://* 不含帶連接埠的網址（例如 localhost:5173），所以另外列出 *:*",
+  "webviews": [
+    "browser-*"
+  ],
+  "remote": {
+    "urls": [
+      "https://*",
+      "http://*",
+      "https://*:*",
+      "http://*:*"
+    ]
+  },
+  "permissions": [
+    "allow-browser-report",
+    "allow-browser-selection"
+  ]
+}

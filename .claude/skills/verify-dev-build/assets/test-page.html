@@ -1,0 +1,19 @@
+<!doctype html><meta charset="utf-8"><title>驗收測試頁</title>
+<body style="font:16px sans-serif;padding:20px">
+<label>業種大分類 <select id="cat" name="category" aria-label="業種大分類">
+  <option value="">請選擇</option><option value="c01">餐飲／食品</option><option value="c02">零售／批發</option><option value="c03">資訊／通訊</option></select></label>
+<br><br>
+<div id="sw1" role="switch" aria-checked="false" tabindex="0" aria-label="Use webhook" style="display:inline-block;width:50px;height:24px;background:#ccc;cursor:pointer">開關1</div>
+<br><br>
+<label id="lab2" style="cursor:pointer;display:inline-block;padding:4px;border:1px solid #888">自動回應訊息 <input id="cb2" type="checkbox" style="position:absolute;opacity:0;width:0;height:0"></label>
+<br><br>
+<div id="secrets">Channel secret 0123456789abcdef0123456789ABCDEF 結束</div>
+<pre id="out">初始</pre>
+<script>
+const out = document.getElementById('out');
+const show = () => out.textContent = JSON.stringify({ cat: document.getElementById('cat').value, sw1: document.getElementById('sw1').getAttribute('aria-checked'), cb2: document.getElementById('cb2').checked });
+document.getElementById('cat').addEventListener('change', show);
+document.getElementById('sw1').addEventListener('click', (e) => { e.target.setAttribute('aria-checked', e.target.getAttribute('aria-checked') === 'true' ? 'false' : 'true'); show(); });
+document.getElementById('cb2').addEventListener('change', show);
+show();
+</script>

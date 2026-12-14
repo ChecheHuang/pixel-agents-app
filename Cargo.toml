@@ -1,0 +1,83 @@
+[package]
+name = "pixel-agents-app"
+version = "0.1.0"
+edition = "2021"
+default-run = "pixel-agents-app"
+description = "把 npx pixel-agents 包成獨立視窗"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# 終端機面板：自己開 PTY 跑 shell（Windows 是 ConPTY）
+portable-pty = "0.9"
+# 內建的 BMAD 角色技能（tar.gz）解壓縮到專案用
+flate2 = "1"
+tar = "0.4"
+# unstable：內建瀏覽器要在主視窗裡疊一個子 webview（Window::add_child）
+tauri = { version = "2", features = ["unstable"] }
+# preserve_order：改 Claude Desktop 設定檔時保留原本的 key 順序
+serde_json = { version = "1", features = ["preserve_order"] }
+# pixel-agents-mcp：連本機 pixel-agents server 的 WebSocket、把終端機畫面排版成純文字
+tungstenite = "0.30"
+vt100 = "0.18"
+# 「瀏覽…」叫出系統的選資料夾視窗
+rfd = "0.15"
+# 「最近」清單右鍵刪除對話：移到資源回收筒（Mac 是垃圾桶）
+trash = "5"
+# Git 面板：監看 repo 檔案變動，有變才通知前端重讀（取代定時輪詢）
+notify = "8"
+# 監看時照 .gitignore 略過被忽略的檔案（ripgrep 用的同一套解析）
+ignore = "0.4"
+# 「檔案」分頁：語法上色（two-face 是 bat 用的擴充語法包，含 TypeScript、TOML 等；fancy-regex 版本不需要 C 編譯器）、Markdown 轉 HTML、圖片轉 base64
+syntect = { version = "5", default-features = false, features = ["parsing", "regex-fancy"] }
+two-face = { version = "0.5", default-features = false, features = ["syntect-fancy"] }
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+base64 = "0.22"
+# 分享頁面：留言小工具的 script hash（頁面自己的 CSP 只放行列出 hash 的 script）
+sha2 = "0.10"
+# 頁面「複製成圖片」：由原生剪貼簿寫入圖片（網頁自己寫要有焦點與使用者操作，在 iframe 裡點按鈕常常寫不進去）
+arboard = { version = "3", default-features = false, features = ["image-data"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+# LINE 遙控：呼叫 LINE Messaging API（HTTPS）。用系統內建的 TLS（Windows SChannel、Mac Security.framework），不必另外編 C 的加密庫
+ureq = { version = "3", default-features = false, features = ["native-tls"] }
+# LINE 遙控：驗證 webhook 的 X-Line-Signature（HMAC-SHA256）
+hmac = "0.12"
+# LINE 遙控：Channel secret／access token 存在系統的認證管理員（Windows Credential Manager、Mac Keychain），不留明文檔案
+keyring = { version = "3", features = ["windows-native", "apple-native"] }
+# LINE 遙控：綁定碼要猜不到
+getrandom = "0.3"
+# 手機連線（同一個 Wi‑Fi）：設定裡顯示 QR Code 讓手機掃。只要產生 SVG，不需要圖片庫
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+
+[target.'cfg(windows)'.dependencies]
+# 拖放：從 WebView2 的網頁訊息取出檔案物件的真實路徑；版本跟 tauri-runtime-wry 用的一致
+webview2-com = "0.39"
+windows-core = "0.62"
+# 瀏覽器框選截圖：WebView2 原生截圖要用的記憶體串流（版本跟 webview2-com 用的一致）
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Diagnostics_ToolHelp", "Win32_System_SystemInformation", "Win32_UI_WindowsAndMessaging"] }
+win32job = "2"
+# 系統通知：要能收到點擊（tauri-plugin-notification 桌面版沒有點擊回呼）
+tauri-winrt-notification = "0.8"
+windows-registry = "0.101"
+# 錄影的聲音：系統音效（WASAPI loopback）與麥克風，錄成 WAV 再由 ffmpeg 混進影片
+cpal = "0.18"
+hound = "3.5"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# 預設 feature 會拉進 Linux 用的 zbus
+notify-rust = { version = "4", default-features = false }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[features]
+# 沒有 tauri-cli 時直接 cargo build，要靠這個 feature 才會把 dist 內嵌進 exe
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[profile.release]
+strip = true
+lto = true
+# 整個 crate 一起最佳化：編譯慢一點，執行檔小一點、快一點
+codegen-units = 1

@@ -1,0 +1,37 @@
+name: build-macos
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      # 沒有 Apple 開發者憑證，tauri.conf.json 用 signingIdentity "-" 做 ad-hoc 簽章，
+      # 否則 Apple Silicon 上會被判定為「已損毀」
+      # Claude Desktop 用的 MCP server 要放進 .app/Contents/MacOS；tauri 打包時才拿得到，所以先編好
+      - name: Build MCP server
+        run: cargo build --release --target aarch64-apple-darwin --bin pixel-agents-mcp
+
+      - name: Build app and dmg
+        run: npx --yes @tauri-apps/cli@2 build --target aarch64-apple-darwin --bundles app,dmg
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pixel-agents-macos-arm64
+          path: target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
+          if-no-files-found: error

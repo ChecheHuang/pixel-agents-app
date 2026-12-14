@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pages-find-projects"
+description = "Enables the pages_find_projects command without any pre-configured scope."
+commands.allow = ["pages_find_projects"]
+
+[[permission]]
+identifier = "deny-pages-find-projects"
+description = "Denies the pages_find_projects command without any pre-configured scope."
+commands.deny = ["pages_find_projects"]

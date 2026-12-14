@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-browser-countdown"
+description = "Enables the browser_countdown command without any pre-configured scope."
+commands.allow = ["browser_countdown"]
+
+[[permission]]
+identifier = "deny-browser-countdown"
+description = "Denies the browser_countdown command without any pre-configured scope."
+commands.deny = ["browser_countdown"]

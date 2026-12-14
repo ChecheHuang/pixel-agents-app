@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-browser-popout"
+description = "Enables the browser_popout command without any pre-configured scope."
+commands.allow = ["browser_popout"]
+
+[[permission]]
+identifier = "deny-browser-popout"
+description = "Denies the browser_popout command without any pre-configured scope."
+commands.deny = ["browser_popout"]

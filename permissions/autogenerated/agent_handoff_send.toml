@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-agent-handoff-send"
+description = "Enables the agent_handoff_send command without any pre-configured scope."
+commands.allow = ["agent_handoff_send"]
+
+[[permission]]
+identifier = "deny-agent-handoff-send"
+description = "Denies the agent_handoff_send command without any pre-configured scope."
+commands.deny = ["agent_handoff_send"]

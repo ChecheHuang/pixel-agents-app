@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-page-open-external"
+description = "Enables the page_open_external command without any pre-configured scope."
+commands.allow = ["page_open_external"]
+
+[[permission]]
+identifier = "deny-page-open-external"
+description = "Denies the page_open_external command without any pre-configured scope."
+commands.deny = ["page_open_external"]

@@ -1,0 +1,1107 @@
+//! 「Git」面板（src/git.js）的後端：呼叫使用者本機的 git，結果跟終端機打 `git status`、`git diff` 一致。
+//! - 純計算（不啟動 git）在子模組：status 輸出解析、並排 diff 整理與折疊、圖譜線排版、檔案監看的過濾規則
+//! - 效能：repo 根目錄快取；status 一個 git 程序就拿到分支／stash／變更；查詢加 GIT_OPTIONAL_LOCKS=0；
+//!   status／log／diff 回傳簽章，前端帶上次的簽章來問，沒變就只回 { unchanged: true }
+
+mod diffview;
+mod graph;
+mod status;
+mod watch;
+// 開在獨立分支（worktree）的 agent：建立、合併回原分支、丟棄
+pub mod worktree;
+
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{LazyLock, Mutex};
+
+/// 單一檔案 diff 的上限；超過就截斷，免得巨大的檔案（鎖定檔、產生物）卡住畫面
+const MAX_DIFF_BYTES: usize = 1_000_000;
+/// 要求 git 把整個檔案當成 context 輸出：並排檢視要自己折疊沒改的行，點開「隱藏行」才有內容可以展開
+const FULL_FILE_CONTEXT: &str = "--unified=1000000";
+/// Windows：不要為了每次 git 查詢閃出黑色命令列視窗
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+pub(crate) fn git_command(dir: &Path) -> Command {
+    let mut command = Command::new("git");
+    // quotepath=false：中文檔名照原樣輸出，不要變成 \344\270\255 這種跳脫字串
+    command.arg("-c").arg("core.quotepath=false").arg("-C").arg(dir);
+    // 查詢時不要順手更新 index：避免觸發檔案監看自己吵自己，也不跟 agent 自己跑的 git 搶 index.lock
+    command.env("GIT_OPTIONAL_LOCKS", "0");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
+pub(crate) struct GitOutput {
+    pub(crate) code: Option<i32>,
+    pub(crate) stdout: Vec<u8>,
+    pub(crate) stderr: String,
+}
+
+pub(crate) fn run_git(dir: &Path, args: &[&str]) -> Result<GitOutput, String> {
+    let output = git_command(dir).args(args).output().map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => "找不到 git，請先安裝 git 並確認它在 PATH 上".to_string(),
+        _ => format!("執行 git 失敗：{e}"),
+    })?;
+    Ok(GitOutput {
+        code: output.status.code(),
+        stdout: output.stdout,
+        stderr: String::from_utf8_lossy(&output.stderr).trim().to_string(),
+    })
+}
+
+/// 成功才回標準輸出；失敗把 git 的錯誤訊息帶出去
+fn run_git_ok(dir: &Path, args: &[&str]) -> Result<String, String> {
+    let output = run_git(dir, args)?;
+    if output.code == Some(0) {
+        return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
+    }
+    Err(if output.stderr.is_empty() { "git 執行失敗".to_string() } else { output.stderr })
+}
+
+/// 只收 repo 內的相對路徑：擋掉絕對路徑與「..」，免得查到 repo 外的檔案
+pub(crate) fn is_safe_relative_path(path: &str) -> bool {
+    let path = Path::new(path);
+    !path.as_os_str().is_empty()
+        && path.is_relative()
+        && path.components().all(|part| matches!(part, std::path::Component::Normal(_)))
+}
+
+fn truncate_diff(text: String) -> String {
+    if text.len() <= MAX_DIFF_BYTES {
+        return text;
+    }
+    format!("{}\n\n… 內容太長，只顯示前 {} KB", cut_at_char_boundary(&text, MAX_DIFF_BYTES), MAX_DIFF_BYTES / 1000)
+}
+
+/// 資料夾 → repo 根目錄。每次查詢都問 git 要多花一個程序（Windows 上約 45ms），所以記起來；
+/// 之後只確認那個根目錄的 .git 還在
+static ROOT_CACHE: LazyLock<Mutex<HashMap<String, PathBuf>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn repo_root(dir: &str) -> Result<PathBuf, String> {
+    if let Some(root) = ROOT_CACHE.lock().ok().and_then(|cache| cache.get(dir).cloned()) {
+        if root.join(".git").exists() {
+            return Ok(root);
+        }
+    }
+    let output = run_git_ok(Path::new(dir), &["rev-parse", "--show-toplevel"]).map_err(|e| format!("這個資料夾不是 git 專案（{e}）"))?;
+    let root = PathBuf::from(output.trim());
+    if let Ok(mut cache) = ROOT_CACHE.lock() {
+        cache.insert(dir.to_string(), root.clone());
+    }
+    Ok(root)
+}
+
+/// 內容的簽章（不是密碼學用途，只用來比對「跟上次一不一樣」）
+fn signature_of(text: &str) -> String {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
+}
+
+/// 簽章跟前端帶來的一樣就只回 { unchanged: true }；否則把簽章加進內容一起回傳
+fn answer_with_signature(mut value: Value, signature: String, known: Option<&str>) -> Value {
+    if known == Some(signature.as_str()) {
+        return json!({ "unchanged": true });
+    }
+    value["signature"] = json!(signature);
+    value
+}
+
+/// 一個 git 程序就讀完 status、分支、stash；git 太舊（沒有 --show-stash）就退回 v1，分支與 stash 另外查
+fn read_status(root: &Path) -> Result<status::StatusSummary, String> {
+    let output = run_git(root, &["status", "--porcelain=v2", "--branch", "--show-stash", "-z", "--untracked-files=all"])?;
+    if output.code == Some(0) {
+        return Ok(status::parse_v2(&String::from_utf8_lossy(&output.stdout)));
+    }
+    let v1 = run_git_ok(root, &["status", "--porcelain=v1", "-z", "--untracked-files=all"])?;
+    // 剛 init、還沒有 commit 時 HEAD 不存在，查不到分支名就當作沒有 commit
+    let branch = run_git_ok(root, &["rev-parse", "--abbrev-ref", "HEAD"]).ok().map(|name| name.trim().to_string());
+    let stashes = run_git_ok(root, &["stash", "list"]).map(|list| list.lines().count()).unwrap_or(0);
+    Ok(status::StatusSummary { branch, stashes, changes: status::parse_v1(&v1), ..Default::default() })
+}
+
+/// 回傳 { root, branch, upstream, ahead, behind, stashes, changes: [{ path, index, worktree }], signature }；
+/// index／worktree 是 git status 的兩個狀態字元（M 修改、A 新增、D 刪除、R 改名、? 未追蹤…）。
+/// known 是前端上次拿到的簽章，沒變就只回 { unchanged: true }
+#[tauri::command]
+pub async fn git_status(dir: String, known: Option<String>) -> Result<Value, String> {
+    let root = repo_root(&dir)?;
+    let summary = read_status(&root)?;
+    let changes: Vec<Value> = summary
+        .changes
+        .iter()
+        .map(|entry| json!({ "path": entry.path, "index": entry.index.to_string(), "worktree": entry.worktree.to_string() }))
+        .collect();
+    let value = json!({
+        "root": root.to_string_lossy(),
+        "branch": summary.branch.unwrap_or_else(|| "（還沒有 commit）".to_string()),
+        "upstream": summary.upstream,
+        "ahead": summary.ahead,
+        "behind": summary.behind,
+        "stashes": summary.stashes,
+        "changes": changes,
+    });
+    let signature = signature_of(&value.to_string());
+    Ok(answer_with_signature(value, signature, known.as_deref()))
+}
+
+/// 決定一個檔案 diff 結果的東西：檔案本身、index、HEAD 指到哪裡（HEAD 內容、它指的分支檔、packed-refs）。
+/// 都沒變就沿用上次的 diff，不必再開 git（agent 一直在改別的檔案時，正在看的這個檔案每次都會被重問）。
+/// worktree／submodule 的 .git 是檔案、不是資料夾：不快取
+fn diff_fingerprint(root: &Path, path: &str) -> Option<String> {
+    let git = root.join(".git");
+    if !git.is_dir() {
+        return None;
+    }
+    let meta = |file: PathBuf| std::fs::metadata(file).ok().map(|metadata| (metadata.len(), metadata.modified().ok()));
+    let head = std::fs::read_to_string(git.join("HEAD")).ok()?;
+    let branch = head.strip_prefix("ref: ").map(|reference| meta(git.join(reference.trim())));
+    Some(format!("{:?}", (meta(root.join(path)), meta(git.join("index")), &head, branch, meta(git.join("packed-refs")))))
+}
+
+/// 最近讀過的 diff：(repo, 路徑, 種類) → (fingerprint, diff 原文)；滿了就整個清掉
+const MAX_CACHED_DIFFS: usize = 64;
+type DiffKey = (PathBuf, String, String);
+static DIFF_CACHE: Mutex<Option<HashMap<DiffKey, (String, String)>>> = Mutex::new(None);
+
+fn cached_diff(key: &DiffKey, fingerprint: &str) -> Option<String> {
+    let cache = DIFF_CACHE.lock().ok()?;
+    cache.as_ref()?.get(key).filter(|(saved, _)| saved == fingerprint).map(|(_, diff)| diff.clone())
+}
+
+fn remember_diff(key: DiffKey, entry: (String, String)) {
+    let Ok(mut cache) = DIFF_CACHE.lock() else {
+        return;
+    };
+    let diffs = cache.get_or_insert_with(HashMap::new);
+    if diffs.len() >= MAX_CACHED_DIFFS {
+        diffs.clear();
+    }
+    diffs.insert(key, entry);
+}
+
+/// 讀一個檔案的 diff 原文（整個檔案當 context，折疊由 diffview 處理），有快取（見 diff_fingerprint）。
+/// kind：'unstaged'（工作區對暫存區）、'staged'（暫存區對 HEAD）、'untracked'（整個新檔案當成新增）
+fn read_diff(dir: &str, path: &str, kind: &str) -> Result<String, String> {
+    if !is_safe_relative_path(path) {
+        return Err(format!("路徑不合法：{path}"));
+    }
+    let root = repo_root(dir)?;
+    let key: DiffKey = (root.clone(), path.to_string(), kind.to_string());
+    let fingerprint = diff_fingerprint(&root, path);
+    if let Some(diff) = fingerprint.as_deref().and_then(|saved| cached_diff(&key, saved)) {
+        return Ok(diff);
+    }
+    let diff = run_diff(&root, path, kind)?;
+    if let Some(fingerprint) = fingerprint {
+        remember_diff(key, (fingerprint, diff.clone()));
+    }
+    Ok(diff)
+}
+
+fn run_diff(root: &Path, path: &str, kind: &str) -> Result<String, String> {
+    let args: Vec<&str> = match kind {
+        "unstaged" => vec!["diff", "--no-color", FULL_FILE_CONTEXT, "--", path],
+        "staged" => vec!["diff", "--cached", "--no-color", FULL_FILE_CONTEXT, "--", path],
+        "untracked" => vec!["diff", "--no-index", "--no-color", "--", "/dev/null", path],
+        other => return Err(format!("不認得的 diff 種類：{other}")),
+    };
+    let output = run_git(&root, &args)?;
+    // --no-index 有差異時結束碼是 1，不是錯誤
+    let is_ok = output.code == Some(0) || (kind == "untracked" && output.code == Some(1));
+    if !is_ok {
+        return Err(if output.stderr.is_empty() { "git diff 失敗".to_string() } else { output.stderr });
+    }
+    Ok(truncate_diff(String::from_utf8_lossy(&output.stdout).into_owned()))
+}
+
+/// 整理好的並排 diff（見 diffview::view_json）＋簽章；diff 原文沒變就只回 { unchanged: true }
+fn diff_answer(diff: &str, known: Option<&str>) -> Value {
+    answer_with_signature(diffview::view_json(diff), signature_of(diff), known)
+}
+
+/// 工作區的檔案 diff：{ kind: "empty" | "raw" | "rows", … , signature } 或 { unchanged: true }
+#[tauri::command]
+pub async fn git_diff(dir: String, path: String, kind: String, known: Option<String>) -> Result<Value, String> {
+    Ok(diff_answer(&read_diff(&dir, &path, &kind)?, known.as_deref()))
+}
+
+/// 展開某一段隱藏行（id 來自 git_diff 回傳的 fold.id）：回傳那一段的列
+#[tauri::command]
+pub async fn git_diff_fold(dir: String, path: String, kind: String, id: usize) -> Result<Value, String> {
+    Ok(diffview::fold_json(&read_diff(&dir, &path, &kind)?, id))
+}
+
+// ---- Git Graph：commit 歷史 ----
+
+const LOG_FIELD_SEP: char = '\u{1f}';
+const LOG_RECORD_SEP: char = '\u{1e}';
+/// 一次最多讀幾筆；大型 repo 由前端分頁往下載
+const MAX_LOG_COMMITS: usize = 1000;
+/// `git log --format` 的欄位：hash、父 commit、作者、時間（秒）、分支／標籤、標題；用控制字元分隔，標題裡有什麼字元都不會混淆
+const LOG_FORMAT: &str = "--format=%H%x1f%P%x1f%an%x1f%at%x1f%D%x1f%s%x1e";
+
+#[derive(Debug, PartialEq)]
+struct Commit {
+    hash: String,
+    parents: Vec<String>,
+    author: String,
+    time: i64,
+    refs: Vec<String>,
+    subject: String,
+}
+
+fn parse_log(output: &str) -> Vec<Commit> {
+    output
+        .split(LOG_RECORD_SEP)
+        .filter_map(|record| {
+            let fields: Vec<&str> = record.trim_start_matches('\n').split(LOG_FIELD_SEP).collect();
+            let [hash, parents, author, time, refs, subject] = fields[..] else {
+                return None;
+            };
+            Some(Commit {
+                hash: hash.to_string(),
+                parents: parents.split_whitespace().map(String::from).collect(),
+                author: author.to_string(),
+                time: time.parse().unwrap_or(0),
+                refs: refs.split(", ").filter(|name| !name.is_empty()).map(String::from).collect(),
+                subject: subject.to_string(),
+            })
+        })
+        .collect()
+}
+
+/// commit 的 hash 只收 4～40 碼 16 進位，擋掉以「-」開頭被當成 git 選項的字串
+fn is_commit_hash(hash: &str) -> bool {
+    (4..=40).contains(&hash.len()) && hash.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// 回傳 { commits: [{ hash, parents, author, time, refs, subject }], rows, lanes, signature }：
+/// 由新到舊（拓樸順序，父 commit 一定在子 commit 後面），包含分支、遠端分支、標籤與 HEAD（不含 stash）；
+/// skip／limit 給前端分頁。rows 是圖譜線的排版（見 graph.rs），lanes 是排完之後各線等待的 commit——
+/// 載入下一頁時由前端原樣帶回來，就能接著排。known 是上次的簽章，沒變就只回 { unchanged: true }
+#[tauri::command]
+pub async fn git_log(dir: String, skip: usize, limit: usize, lanes: Option<graph::Lanes>, known: Option<String>) -> Result<Value, String> {
+    let root = repo_root(&dir)?;
+    let skip_arg = format!("--skip={skip}");
+    let max_arg = format!("--max-count={}", limit.clamp(1, MAX_LOG_COMMITS));
+    let output = run_git(&root, &["log", "--branches", "--remotes", "--tags", "HEAD", "--topo-order", "--decorate=full", &skip_arg, &max_arg, LOG_FORMAT])?;
+    // 還沒有任何 commit 的新 repo（HEAD 不存在）：當作空歷史，不算錯
+    let is_empty_repo = output.code != Some(0) && (output.stderr.contains("does not have any commits") || output.stderr.contains("unknown revision"));
+    if output.code != Some(0) && !is_empty_repo {
+        return Err(if output.stderr.is_empty() { "git log 失敗".to_string() } else { output.stderr });
+    }
+    let text = if is_empty_repo { String::new() } else { String::from_utf8_lossy(&output.stdout).into_owned() };
+    let signature = signature_of(&text);
+    // 沒變就不必排版、也不必把整批 commit 再傳一次
+    if known.as_deref() == Some(signature.as_str()) {
+        return Ok(json!({ "unchanged": true }));
+    }
+    let commits = parse_log(&text);
+    let pairs: Vec<(String, Vec<String>)> = commits.iter().map(|c| (c.hash.clone(), c.parents.clone())).collect();
+    let (rows, lanes_after) = graph::layout_graph(&pairs, lanes.unwrap_or_default());
+    let width = rows.iter().map(|row| row.width).max().unwrap_or(1);
+    Ok(json!({
+        "commits": commits.iter().map(|c| json!({ "hash": c.hash, "parents": c.parents, "author": c.author, "time": c.time, "refs": c.refs, "subject": c.subject })).collect::<Vec<_>>(),
+        "rows": rows.iter().map(|r| json!({ "index": r.index, "hasAbove": r.has_above, "merges": r.merges, "passing": r.passing, "links": r.links, "width": r.width })).collect::<Vec<_>>(),
+        "lanes": lanes_after,
+        "width": width,
+        "signature": signature,
+    }))
+}
+
+/// 解析 `git show --name-status -z --no-renames`：「狀態、路徑」成對以 NUL 分隔
+fn parse_name_status(output: &str) -> Vec<(String, String)> {
+    let parts: Vec<&str> = output.split('\0').filter(|part| !part.is_empty()).collect();
+    parts.chunks_exact(2).map(|pair| (pair[0].to_string(), pair[1].to_string())).collect()
+}
+
+/// 合併 commit 只跟第一個父 commit 比（-m --first-parent），跟 VS Code Git Graph 的預設一樣
+const SHOW_BASE: [&str; 5] = ["show", "--format=", "--no-color", "--no-renames", "-m"];
+
+/// 完整的 commit 訊息（標題＋內文）；清單只帶標題，點開某個 commit 才讀
+#[tauri::command]
+pub async fn git_commit_message(dir: String, hash: String) -> Result<String, String> {
+    if !is_commit_hash(&hash) {
+        return Err(format!("commit 格式不對：{hash}"));
+    }
+    let root = repo_root(&dir)?;
+    run_git_ok(&root, &["show", "-s", "--format=%B", &hash]).map(|message| message.trim().to_string())
+}
+
+/// 這個 commit 改了哪些檔案：[{ status, path }]
+#[tauri::command]
+pub async fn git_commit_files(dir: String, hash: String) -> Result<Value, String> {
+    if !is_commit_hash(&hash) {
+        return Err(format!("commit 格式不對：{hash}"));
+    }
+    let root = repo_root(&dir)?;
+    let args: Vec<&str> = SHOW_BASE.iter().copied().chain(["--first-parent", "--name-status", "-z", &hash]).collect();
+    let output = run_git_ok(&root, &args)?;
+    let files: Vec<Value> = parse_name_status(&output)
+        .into_iter()
+        .map(|(status, path)| json!({ "status": status, "path": path }))
+        .collect();
+    Ok(json!(files))
+}
+
+/// 讀 commit 裡單一檔案的 diff 原文（整個檔案當 context）
+fn read_commit_diff(dir: &str, hash: &str, path: &str) -> Result<String, String> {
+    if !is_commit_hash(hash) {
+        return Err(format!("commit 格式不對：{hash}"));
+    }
+    if !is_safe_relative_path(path) {
+        return Err(format!("路徑不合法：{path}"));
+    }
+    let root = repo_root(dir)?;
+    let args: Vec<&str> = SHOW_BASE.iter().copied().chain(["--first-parent", FULL_FILE_CONTEXT, hash, "--", path]).collect();
+    Ok(truncate_diff(run_git_ok(&root, &args)?))
+}
+
+/// 這個 commit 裡單一檔案的並排 diff（格式同 git_diff）
+#[tauri::command]
+pub async fn git_commit_diff(dir: String, hash: String, path: String, known: Option<String>) -> Result<Value, String> {
+    Ok(diff_answer(&read_commit_diff(&dir, &hash, &path)?, known.as_deref()))
+}
+
+/// 展開 commit diff 裡某一段隱藏行
+#[tauri::command]
+pub async fn git_commit_diff_fold(dir: String, hash: String, path: String, id: usize) -> Result<Value, String> {
+    Ok(diffview::fold_json(&read_commit_diff(&dir, &hash, &path)?, id))
+}
+
+// ---- 檔案監看：有變動才通知前端，取代每隔幾秒輪詢 ----
+
+/// 開始監看這個資料夾所在的 repo；變動安靜下來後向前端發出 `git-changed` 事件（內容是呼叫時給的 dir）。
+/// 重複呼叫沒有副作用；失敗（系統不給監看、資料夾太多…）時前端維持原本的輪詢
+#[tauri::command]
+pub async fn git_watch(app: tauri::AppHandle, dir: String) -> Result<(), String> {
+    use tauri::Emitter;
+    let root = repo_root(&dir)?;
+    watch::start(&root, move || {
+        let _ = app.emit("git-changed", &dir);
+    })
+}
+
+// ---- 寫入：只開這幾個固定動作（暫存、取消暫存、提交、捨棄），不提供任意 git 指令 ----
+
+/// 一次最多帶幾個路徑給 git，免得很多檔案時超過 Windows 的命令列長度上限
+const PATHS_PER_COMMAND: usize = 100;
+
+fn checked_paths(paths: &[String]) -> Result<(), String> {
+    match paths.iter().find(|path| !is_safe_relative_path(path)) {
+        Some(path) => Err(format!("路徑不合法：{path}")),
+        None => Ok(()),
+    }
+}
+
+/// 對每一批路徑跑一次 `git <前綴> -- <路徑…>`
+fn run_git_on_paths(root: &Path, prefix: &[&str], paths: &[String]) -> Result<(), String> {
+    paths.chunks(PATHS_PER_COMMAND).try_for_each(|chunk| {
+        let args: Vec<&str> = prefix.iter().copied().chain(["--"]).chain(chunk.iter().map(String::as_str)).collect();
+        run_git_ok(root, &args).map(|_| ())
+    })
+}
+
+// ---- 跟遠端同步與切換：pull、push、checkout ----
+
+/// 連遠端的 git（pull、push）：不要讓 git 在背景等帳號密碼輸入（沒有終端機可以打，會一直卡著），要驗證就直接失敗、把原因帶回來
+fn run_git_remote(root: &Path, args: &[&str]) -> Result<String, String> {
+    let output = git_command(root).env("GIT_TERMINAL_PROMPT", "0").args(args).output().map_err(|e| format!("執行 git 失敗：{e}"))?;
+    let text = [String::from_utf8_lossy(&output.stdout).trim().to_string(), String::from_utf8_lossy(&output.stderr).trim().to_string()]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    if output.status.success() {
+        Ok(text)
+    } else {
+        Err(if text.is_empty() { "git 執行失敗".to_string() } else { text })
+    }
+}
+
+/// 拉下遠端的更新（照使用者自己的 git 設定合併或 rebase）
+#[tauri::command]
+pub async fn git_pull(dir: String) -> Result<String, String> {
+    let root = repo_root(&dir)?;
+    tauri::async_runtime::spawn_blocking(move || run_git_remote(&root, &["pull", "--no-edit"])).await.map_err(|e| e.to_string())?
+}
+
+/// 推上遠端；這個分支還沒有對應的遠端分支時，推到 origin 的同名分支並設成上游
+#[tauri::command]
+pub async fn git_push(dir: String) -> Result<String, String> {
+    let root = repo_root(&dir)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let has_upstream = run_git(&root, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]).is_ok_and(|output| output.code == Some(0));
+        if has_upstream {
+            return run_git_remote(&root, &["push"]);
+        }
+        let branch = run_git_ok(&root, &["symbolic-ref", "--short", "HEAD"]).map_err(|_| "現在不在任何分支上（detached HEAD），沒有東西可以推".to_string())?;
+        run_git_remote(&root, &["push", "-u", "origin", branch.trim()])
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// 切換到某個分支或 commit。target 只收分支名、遠端分支（origin/x）、標籤或 commit hash 會用到的字元，
+/// 而且不能以 - 開頭（免得被當成 git 的參數）
+fn is_safe_ref(target: &str) -> bool {
+    !target.is_empty()
+        && !target.starts_with('-')
+        && !target.contains("..")
+        && target.chars().all(|c| c.is_ascii_alphanumeric() || "/._-".contains(c))
+}
+
+/// 遠端分支（origin/feature）切過去時，建立同名的本機分支並追蹤它；本機已經有同名分支就直接切過去
+fn checkout_args(target: &str, remotes: &[String], local_branches: &[String]) -> Vec<String> {
+    let remote_branch = remotes.iter().find_map(|remote| target.strip_prefix(&format!("{remote}/")));
+    match remote_branch {
+        Some(branch) if !local_branches.iter().any(|local| local == branch) => vec!["checkout".into(), "--track".into(), target.into()],
+        Some(branch) => vec!["checkout".into(), branch.into()],
+        None => vec!["checkout".into(), target.into()],
+    }
+}
+
+#[tauri::command]
+pub async fn git_checkout(dir: String, target: String) -> Result<String, String> {
+    if !is_safe_ref(&target) {
+        return Err(format!("不能切換到「{target}」"));
+    }
+    let root = repo_root(&dir)?;
+    let lines = |args: &[&str]| run_git_ok(&root, args).map(|text| text.lines().map(str::to_string).collect::<Vec<_>>()).unwrap_or_default();
+    let args = checkout_args(&target, &lines(&["remote"]), &lines(&["branch", "--format=%(refname:short)"]));
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let output = run_git(&root, &args)?;
+    // git checkout 的成功訊息也印在標準錯誤（Switched to branch…）
+    if output.code == Some(0) {
+        return Ok(output.stderr);
+    }
+    Err(if output.stderr.is_empty() { "切換失敗".to_string() } else { output.stderr })
+}
+
+/// 加進暫存區（含新檔案與刪除）
+#[tauri::command]
+pub async fn git_stage(dir: String, paths: Vec<String>) -> Result<(), String> {
+    checked_paths(&paths)?;
+    run_git_on_paths(&repo_root(&dir)?, &["add", "-A"], &paths)
+}
+
+/// 從暫存區移出；檔案內容不變。還沒有任何 commit 時沒有 HEAD 可以還原，改成直接從索引移除
+#[tauri::command]
+pub async fn git_unstage(dir: String, paths: Vec<String>) -> Result<(), String> {
+    checked_paths(&paths)?;
+    let root = repo_root(&dir)?;
+    let has_head = run_git(&root, &["rev-parse", "--verify", "-q", "HEAD"])?.code == Some(0);
+    let prefix: &[&str] = if has_head { &["restore", "--staged"] } else { &["rm", "--cached", "-r", "-q", "--ignore-unmatch"] };
+    run_git_on_paths(&root, prefix, &paths)
+}
+
+/// 提交暫存區。訊息不能是空的；沒有暫存的內容 git 自己會拒絕。專案的 pre-commit 等 hook 照常執行，失敗時把 git 的訊息帶回去
+#[tauri::command]
+pub async fn git_commit(dir: String, message: String) -> Result<String, String> {
+    if message.trim().is_empty() {
+        return Err("提交訊息不能是空的".to_string());
+    }
+    let root = repo_root(&dir)?;
+    let output = run_git(&root, &["commit", "-m", &message])?;
+    if output.code == Some(0) {
+        return Ok(String::from_utf8_lossy(&output.stdout).lines().next().unwrap_or("").to_string());
+    }
+    // git commit 把大部分失敗原因印在標準輸出（例如「nothing to commit」），標準錯誤常是空的
+    let detail = [String::from_utf8_lossy(&output.stdout).trim().to_string(), output.stderr].join("\n");
+    Err(detail.trim().to_string())
+}
+
+/// 捨棄前的備份最多留幾份
+const MAX_DISCARD_BACKUPS: usize = 30;
+/// 同一毫秒內連續捨棄好幾個檔案時，靠這個序號避免備份檔重名
+static BACKUP_COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn discard_backup_dir() -> Result<PathBuf, String> {
+    crate::platform::app_dir().map(|dir| dir.join("discarded-changes")).ok_or_else(|| "找不到小程式資料夾".to_string())
+}
+
+/// 備份檔名只收英數、「-」「_」「.」並以 .patch 結尾，擋掉路徑字元
+fn is_backup_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 80
+        && id.ends_with(".patch")
+        && !id.contains("..")
+        && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+/// 只留最新的 max 份（檔名開頭是時間，排序後前面的最舊）
+fn prune_backups(dir: &Path, max: usize) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let mut names: Vec<String> = entries.flatten().filter_map(|e| e.file_name().into_string().ok()).filter(|n| is_backup_id(n)).collect();
+    names.sort();
+    let excess = names.len().saturating_sub(max);
+    names.iter().take(excess).for_each(|name| {
+        let _ = std::fs::remove_file(dir.join(name));
+    });
+}
+
+/// 把「這個檔案工作區對暫存區的差異」（即將被捨棄的內容）存成 patch，回傳備份檔名；沒有差異回 None
+fn save_discard_backup(root: &Path, path: &str, backup_dir: &Path) -> Result<Option<String>, String> {
+    let output = run_git(root, &["diff", "--binary", "--no-color", "--", path])?;
+    if output.code != Some(0) || output.stdout.is_empty() {
+        return Ok(None);
+    }
+    std::fs::create_dir_all(backup_dir).map_err(|e| format!("無法建立備份資料夾：{e}"))?;
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    let id = format!("{stamp}-{}.patch", BACKUP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    std::fs::write(backup_dir.join(&id), &output.stdout).map_err(|e| format!("無法寫入備份：{e}"))?;
+    prune_backups(backup_dir, MAX_DISCARD_BACKUPS);
+    Ok(Some(id))
+}
+
+/// 已追蹤的檔案：先備份再還原成暫存區（沒暫存過就是 HEAD）的內容。備份失敗就不捨棄，免得變更真的找不回來
+fn discard_tracked(root: &Path, path: &str, backup_dir: &Path) -> Result<Option<String>, String> {
+    let backup = save_discard_backup(root, path, backup_dir)?;
+    run_git_on_paths(root, &["restore", "--worktree"], &[path.to_string()])?;
+    Ok(backup)
+}
+
+/// 捨棄工作區的變更：已追蹤的檔案先存 patch 備份再還原；未追蹤的新檔案移到資源回收筒（不是永久刪除）。
+/// 回傳 { backup }：備份檔名（可交給 git_restore_discarded 復原），沒有備份時是 null。呼叫前由前端二次確認
+#[tauri::command]
+pub async fn git_discard(dir: String, path: String, kind: String) -> Result<Value, String> {
+    if !is_safe_relative_path(&path) {
+        return Err(format!("路徑不合法：{path}"));
+    }
+    let root = repo_root(&dir)?;
+    match kind.as_str() {
+        "tracked" => Ok(json!({ "backup": discard_tracked(&root, &path, &discard_backup_dir()?)? })),
+        "untracked" => {
+            trash::delete(root.join(&path)).map_err(|e| format!("移到資源回收筒失敗：{e}"))?;
+            Ok(json!({ "backup": null }))
+        }
+        other => Err(format!("不認得的捨棄種類：{other}")),
+    }
+}
+
+/// 把捨棄前的備份套回去；檔案之後又被改過導致套不上時，git 會回錯誤，備份仍保留
+fn restore_backup(root: &Path, id: &str, backup_dir: &Path) -> Result<(), String> {
+    if !is_backup_id(id) {
+        return Err(format!("備份編號格式不對：{id}"));
+    }
+    let patch = backup_dir.join(id);
+    let patch_arg = patch.to_string_lossy().into_owned();
+    run_git_ok(root, &["apply", "--whitespace=nowarn", &patch_arg]).map_err(|e| format!("無法復原（檔案之後又被改過？）：{e}"))?;
+    let _ = std::fs::remove_file(patch);
+    Ok(())
+}
+
+/// 復原剛捨棄的變更
+#[tauri::command]
+pub async fn git_restore_discarded(dir: String, backup: String) -> Result<(), String> {
+    restore_backup(&repo_root(&dir)?, &backup, &discard_backup_dir()?)
+}
+
+// ---- 在 VS Code 開啟 ----
+
+/// 路徑編成 URL 用的：保留英數與 - _ . ~ / :，其餘（中文、空白…）逐位元組轉成 %XX
+fn percent_encode_path(path: &str) -> String {
+    path.bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' | b':' => (byte as char).to_string(),
+            other => format!("%{other:02X}"),
+        })
+        .collect()
+}
+
+/// vscode://file/<路徑>（Insiders 是 vscode-insiders）；Windows 的磁碟機路徑變成 C:/…，Mac／Linux 去掉開頭的 /
+fn editor_url(scheme: &str, path: &Path) -> String {
+    let normalized = path.to_string_lossy().replace('\\', "/");
+    format!("{scheme}://file/{}", percent_encode_path(normalized.trim_start_matches('/')))
+}
+
+/// 請作業系統用預設程式開啟網址
+pub(crate) fn open_url(url: &str) -> Result<(), String> {
+    #[cfg(windows)]
+    let mut command = {
+        use std::os::windows::process::CommandExt;
+        // rundll32 不經 shell，網址裡有 & 之類的字元也安全
+        let mut command = Command::new("rundll32");
+        command.args(["url.dll,FileProtocolHandler", url]).creation_flags(CREATE_NO_WINDOW);
+        command
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut command = Command::new("open");
+        command.arg(url);
+        command
+    };
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    let mut command = {
+        let mut command = Command::new("xdg-open");
+        command.arg(url);
+        command
+    };
+    command.spawn().map(|_| ()).map_err(|e| format!("無法開啟：{e}"))
+}
+
+/// editor：'vscode' 或 'vscode-insiders'；path 是 repo 內的相對路徑，檔案要存在
+#[tauri::command]
+pub async fn git_open_in_editor(dir: String, path: String, editor: String) -> Result<(), String> {
+    if !matches!(editor.as_str(), "vscode" | "vscode-insiders") {
+        return Err(format!("不認得的編輯器：{editor}"));
+    }
+    if !is_safe_relative_path(&path) {
+        return Err(format!("路徑不合法：{path}"));
+    }
+    let full = repo_root(&dir)?.join(&path);
+    if !full.exists() {
+        return Err(format!("檔案不存在（可能已被刪除）：{path}"));
+    }
+    open_url(&editor_url(&editor, &full))
+}
+
+// ---- 請 Claude 產生提交訊息 ----
+
+/// 送給 Claude 的 diff 上限；超過就截斷（訊息只需要看出做了什麼，不需要整份）
+const MAX_PROMPT_DIFF_BYTES: usize = 60_000;
+/// 等 Claude 回答最久多久
+const CLAUDE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+const CLAUDE_POLL: std::time::Duration = std::time::Duration::from_millis(100);
+/// 參考最近幾則 commit 的標題，讓新訊息的語言與風格跟專案一致
+const RECENT_SUBJECTS: &str = "-n10";
+/// -p：印出回答就結束；不存對話（不會出現在「最近」清單）；不載入 skill。
+/// 沒有開放工具，Claude 只能根據我們給的文字回答，不會動到專案
+const CLAUDE_ARGS: [&str; 5] = ["-p", "--no-session-persistence", "--disable-slash-commands", "--model", "haiku"];
+
+/// 沒有超過上限就原樣回傳；超過就在字元邊界截斷
+fn cut_at_char_boundary(text: &str, max_bytes: usize) -> &str {
+    if text.len() <= max_bytes {
+        return text;
+    }
+    let cut = (0..=max_bytes).rev().find(|&i| text.is_char_boundary(i)).unwrap_or(0);
+    &text[..cut]
+}
+
+fn build_commit_prompt(recent_subjects: &str, diff_stat: &str, diff: &str) -> String {
+    format!(
+        "你是資深工程師。根據下面「已暫存」的 git 變更，寫一則 commit 訊息。\n\
+         規則：\n\
+         - 第一行是摘要，用繁體中文，50 字以內，說明「做了什麼」，結尾不加句號\n\
+         - 變更很多或需要交代原因時，空一行後用「- 」條列 2～4 點重點；小變更只要第一行\n\
+         - 只輸出訊息本身：不要前言、不要 markdown 程式碼框、不要引號\n\
+         - 風格參考這個專案最近的 commit 標題：\n{recent_subjects}\n\n\
+         ===== 變更統計 =====\n{diff_stat}\n\n===== 變更內容 =====\n{diff}\n"
+    )
+}
+
+/// Claude 有時會把答案包在 ``` 裡或前後多空行；去掉再回傳
+fn clean_commit_message(output: &str) -> String {
+    let text = output.trim();
+    let unfenced = text
+        .strip_prefix("```")
+        .and_then(|rest| rest.split_once('\n').map(|(_, body)| body))
+        .and_then(|body| body.trim_end().strip_suffix("```"))
+        .unwrap_or(text);
+    unfenced.trim().to_string()
+}
+
+#[cfg(windows)]
+fn claude_command() -> Command {
+    // claude 在 Windows 是 npm 的 .cmd，要經 cmd 才找得到
+    use std::os::windows::process::CommandExt;
+    let mut command = Command::new("cmd");
+    command.args(["/C", "claude"]).creation_flags(CREATE_NO_WINDOW);
+    command
+}
+
+#[cfg(not(windows))]
+fn claude_command() -> Command {
+    // 從 Finder 開的 App 沒有使用者的 PATH（nvm、homebrew…），借登入 shell 的 PATH 來找 claude
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
+    let mut command = Command::new(shell);
+    command.args(["-lc", "claude \"$@\"", "claude"]);
+    command
+}
+
+/// 把 prompt 從標準輸入交給 `claude -p`，等它回答；逾時就結束它
+fn ask_claude(prompt: &str) -> Result<String, String> {
+    use std::io::{Read, Write};
+    let mut child = claude_command()
+        .args(CLAUDE_ARGS)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("無法執行 claude：{e}（請確認已安裝 Claude Code）"))?;
+    let mut stdin = child.stdin.take().ok_or("無法開啟 claude 的輸入")?;
+    stdin.write_all(prompt.as_bytes()).map_err(|e| format!("無法把變更交給 claude：{e}"))?;
+    // 關掉輸入，claude 才知道內容送完了
+    drop(stdin);
+    let started = std::time::Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            break status;
+        }
+        if started.elapsed() > CLAUDE_TIMEOUT {
+            let _ = child.kill();
+            return Err(format!("claude 超過 {} 秒沒有回應，已取消", CLAUDE_TIMEOUT.as_secs()));
+        }
+        std::thread::sleep(CLAUDE_POLL);
+    };
+    let mut stdout = String::new();
+    let mut stderr = String::new();
+    child.stdout.take().map(|mut out| out.read_to_string(&mut stdout));
+    child.stderr.take().map(|mut err| err.read_to_string(&mut stderr));
+    if !status.success() {
+        let detail = if stderr.trim().is_empty() { stdout } else { stderr };
+        return Err(format!("claude 執行失敗：{}", detail.trim()));
+    }
+    Ok(stdout)
+}
+
+/// 讀已暫存的變更，請 Claude 寫一則提交訊息；只回傳文字，不會自動提交
+#[tauri::command]
+pub async fn git_generate_message(dir: String) -> Result<String, String> {
+    let root = repo_root(&dir)?;
+    let stat = run_git_ok(&root, &["diff", "--cached", "--no-color", "--stat"])?;
+    if stat.trim().is_empty() {
+        return Err("沒有已暫存的變更，先暫存要提交的檔案".to_string());
+    }
+    let diff = run_git_ok(&root, &["diff", "--cached", "--no-color"])?;
+    // 新 repo 還沒有 commit 時 git log 會失敗，當作沒有可參考的風格
+    let recent = run_git_ok(&root, &["log", RECENT_SUBJECTS, "--format=%s"]).unwrap_or_default();
+    let prompt = build_commit_prompt(recent.trim(), stat.trim(), cut_at_char_boundary(&diff, MAX_PROMPT_DIFF_BYTES));
+    let message = clean_commit_message(&ask_claude(&prompt)?);
+    if message.is_empty() {
+        return Err("claude 沒有產生訊息，請再試一次".to_string());
+    }
+    Ok(message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        build_commit_prompt, clean_commit_message, cut_at_char_boundary, editor_url, is_backup_id, is_commit_hash,
+        Path, answer_with_signature, is_safe_relative_path, parse_log, parse_name_status, signature_of, truncate_diff, Commit,
+        MAX_DIFF_BYTES,
+    };
+
+    #[test]
+    fn parses_log_records_with_merge_parents_and_refs() {
+        let output = "aaa111\u{1f}bbb222 ccc333\u{1f}小黑\u{1f}1700000000\u{1f}HEAD -> main, tag: v1\u{1f}合併：加功能\u{1e}\n\
+                      bbb222\u{1f}\u{1f}Alice\u{1f}1690000000\u{1f}\u{1f}第一個 commit\u{1e}\n";
+        assert_eq!(
+            parse_log(output),
+            vec![
+                Commit {
+                    hash: "aaa111".into(),
+                    parents: vec!["bbb222".into(), "ccc333".into()],
+                    author: "小黑".into(),
+                    time: 1_700_000_000,
+                    refs: vec!["HEAD -> main".into(), "tag: v1".into()],
+                    subject: "合併：加功能".into(),
+                },
+                Commit {
+                    hash: "bbb222".into(),
+                    parents: vec![],
+                    author: "Alice".into(),
+                    time: 1_690_000_000,
+                    refs: vec![],
+                    subject: "第一個 commit".into(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn empty_log_has_no_commits() {
+        assert!(parse_log("").is_empty());
+    }
+
+    #[test]
+    fn parses_name_status_pairs() {
+        assert_eq!(
+            parse_name_status("M\0src/a.rs\0A\0說明.md\0"),
+            vec![("M".to_string(), "src/a.rs".to_string()), ("A".to_string(), "說明.md".to_string())]
+        );
+    }
+
+    #[test]
+    fn cleans_fenced_and_padded_claude_output() {
+        assert_eq!(clean_commit_message("\n  新增 Git 面板  \n"), "新增 Git 面板");
+        assert_eq!(clean_commit_message("```\n新增面板\n\n- 重點\n```"), "新增面板\n\n- 重點");
+        assert_eq!(clean_commit_message("```text\n只有一行\n```\n"), "只有一行");
+        assert_eq!(clean_commit_message("   "), "");
+    }
+
+    #[test]
+    fn prompt_contains_diff_and_recent_style() {
+        let prompt = build_commit_prompt("feat: 舊的標題", " a.rs | 2 +-", "+新增一行");
+        assert!(prompt.contains("feat: 舊的標題") && prompt.contains("a.rs | 2 +-") && prompt.contains("+新增一行"));
+    }
+
+    #[test]
+    fn cut_never_splits_a_character() {
+        assert_eq!(cut_at_char_boundary("中文字", 4), "中");
+        assert_eq!(cut_at_char_boundary("abc", 10), "abc");
+    }
+
+    #[test]
+    fn editor_url_encodes_chinese_and_spaces() {
+        assert_eq!(
+            editor_url("vscode", Path::new("C:\\Users\\小黑\\my project\\a.rs")),
+            "vscode://file/C:/Users/%E5%B0%8F%E9%BB%91/my%20project/a.rs"
+        );
+        assert_eq!(editor_url("vscode-insiders", Path::new("/Users/me/a.rs")), "vscode-insiders://file/Users/me/a.rs");
+    }
+
+    #[test]
+    fn backup_ids_reject_path_characters() {
+        assert!(is_backup_id("1733800000000-3.patch"));
+        assert!(!is_backup_id("../x.patch"));
+        assert!(!is_backup_id("a/b.patch"));
+        assert!(!is_backup_id("x.txt"));
+        assert!(!is_backup_id(""));
+    }
+
+    #[test]
+    fn accepts_only_hex_commit_hashes() {
+        assert!(is_commit_hash("9d87439"));
+        assert!(is_commit_hash("9d874399d957b3df6ab427af13df705977ceaa87"));
+        assert!(!is_commit_hash("abc"));
+        assert!(!is_commit_hash("--output=/tmp/x"));
+        assert!(!is_commit_hash("HEAD"));
+    }
+
+    #[test]
+    fn signature_is_stable_and_detects_change() {
+        assert_eq!(signature_of("abc"), signature_of("abc"));
+        assert_ne!(signature_of("abc"), signature_of("abd"));
+    }
+
+    #[test]
+    fn unchanged_answer_skips_the_payload() {
+        let value = serde_json::json!({ "x": 1 });
+        let signature = signature_of("x");
+        assert_eq!(answer_with_signature(value.clone(), signature.clone(), Some(&signature)), serde_json::json!({ "unchanged": true }));
+        let fresh = answer_with_signature(value, signature.clone(), Some("old"));
+        assert_eq!((fresh["x"].clone(), fresh["signature"].clone()), (1.into(), signature.into()));
+    }
+
+    #[test]
+    fn accepts_only_repo_relative_paths() {
+        assert!(is_safe_relative_path("src/main.rs"));
+        assert!(is_safe_relative_path("說明.md"));
+        assert!(!is_safe_relative_path(""));
+        assert!(!is_safe_relative_path("../secret"));
+        assert!(!is_safe_relative_path("a/../../b"));
+        assert!(!is_safe_relative_path("/etc/passwd"));
+    }
+
+    #[test]
+    fn truncates_long_diff_on_char_boundary() {
+        let long = "中".repeat(MAX_DIFF_BYTES);
+        let result = truncate_diff(long);
+        assert!(result.contains("內容太長"));
+        assert!(result.len() < MAX_DIFF_BYTES + 200);
+    }
+}
+
+/// 真的建一個暫時的 git repo 跑一遍：暫存、取消暫存、提交、捨棄
+#[cfg(test)]
+mod write_tests {
+    use super::{git_commit, git_discard, git_stage, git_status, git_unstage};
+    use tauri::async_runtime::block_on;
+
+    fn git(dir: &std::path::Path, args: &[&str]) {
+        assert!(super::git_command(dir).args(args).status().unwrap().success(), "git {args:?} 失敗");
+    }
+
+    fn change_letters(dir: &str) -> Vec<(String, String, String)> {
+        let status = block_on(git_status(dir.to_string(), None)).unwrap();
+        status["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| (c["path"].as_str().unwrap().into(), c["index"].as_str().unwrap().into(), c["worktree"].as_str().unwrap().into()))
+            .collect()
+    }
+
+    /// diff 快取：檔案、暫存、commit 有變就要拿到新的 diff，不能沿用舊的
+    #[test]
+    fn cached_diff_follows_edits_staging_and_commits() {
+        let dir = std::env::temp_dir().join(format!("pa-diff-cache-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        git(&dir, &["init", "-q"]);
+        git(&dir, &["config", "user.email", "t@example.com"]);
+        git(&dir, &["config", "user.name", "tester"]);
+        let d = dir.to_string_lossy().to_string();
+        std::fs::write(dir.join("a.txt"), "one\n").unwrap();
+        git(&dir, &["add", "a.txt"]);
+        git(&dir, &["commit", "-q", "-m", "init"]);
+
+        std::fs::write(dir.join("a.txt"), "one\ntwo\n").unwrap();
+        let first = super::read_diff(&d, "a.txt", "unstaged").unwrap();
+        assert!(first.contains("+two"));
+        assert_eq!(super::read_diff(&d, "a.txt", "unstaged").unwrap(), first, "沒變時拿快取，內容一樣");
+
+        // 檔案又改了（大小也變）：要是新的
+        std::fs::write(dir.join("a.txt"), "one\ntwo\nthree\n").unwrap();
+        assert!(super::read_diff(&d, "a.txt", "unstaged").unwrap().contains("+three"));
+
+        // 暫存之後：工作區對暫存區沒差異了，暫存區對 HEAD 有
+        git(&dir, &["add", "a.txt"]);
+        assert!(!super::read_diff(&d, "a.txt", "unstaged").unwrap().contains("+three"));
+        assert!(super::read_diff(&d, "a.txt", "staged").unwrap().contains("+three"));
+
+        // commit 之後（HEAD 換了）：暫存區對 HEAD 也沒差異了
+        git(&dir, &["commit", "-q", "-m", "more"]);
+        assert!(!super::read_diff(&d, "a.txt", "staged").unwrap().contains("+three"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stage_unstage_commit_and_discard() {
+        let dir = std::env::temp_dir().join(format!("pa-git-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        git(&dir, &["init", "-q"]);
+        git(&dir, &["config", "user.email", "t@example.com"]);
+        git(&dir, &["config", "user.name", "tester"]);
+        let d = dir.to_string_lossy().to_string();
+        std::fs::write(dir.join("說明.md"), "one\n").unwrap();
+        std::fs::write(dir.join("b.txt"), "b\n").unwrap();
+
+        // 還沒有 commit 時：暫存、取消暫存
+        block_on(git_stage(d.clone(), vec!["說明.md".into()])).unwrap();
+        assert!(change_letters(&d).contains(&("說明.md".into(), "A".into(), " ".into())));
+        block_on(git_unstage(d.clone(), vec!["說明.md".into()])).unwrap();
+        assert!(change_letters(&d).contains(&("說明.md".into(), "?".into(), "?".into())));
+
+        // 空訊息被擋；正常提交
+        block_on(git_stage(d.clone(), vec!["說明.md".into(), "b.txt".into()])).unwrap();
+        assert!(block_on(git_commit(d.clone(), "  ".into())).is_err());
+        block_on(git_commit(d.clone(), "第一次提交".into())).unwrap();
+        assert!(change_letters(&d).is_empty());
+
+        // 有 commit 之後：修改→暫存→取消暫存→捨棄
+        std::fs::write(dir.join("b.txt"), "changed\n").unwrap();
+        block_on(git_stage(d.clone(), vec!["b.txt".into()])).unwrap();
+        assert!(change_letters(&d).contains(&("b.txt".into(), "M".into(), " ".into())));
+        block_on(git_unstage(d.clone(), vec!["b.txt".into()])).unwrap();
+        assert!(change_letters(&d).contains(&("b.txt".into(), " ".into(), "M".into())));
+        block_on(git_discard(d.clone(), "b.txt".into(), "tracked".into())).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("b.txt")).unwrap(), "b\n");
+
+        // stash：暫放一個變更後筆數是 1，status 回報得出來
+        let stashes = |dir: &str| block_on(git_status(dir.to_string(), None)).unwrap()["stashes"].as_u64().unwrap();
+        assert_eq!(stashes(&d), 0);
+        std::fs::write(dir.join("b.txt"), "stash me\n").unwrap();
+        git(&dir, &["stash", "-q"]);
+        assert_eq!(stashes(&d), 1);
+
+        // 路徑不能跳出 repo；沒有東西可提交會回錯誤
+        assert!(block_on(git_stage(d.clone(), vec!["../x".into()])).is_err());
+        assert!(block_on(git_commit(d.clone(), "沒東西".into())).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// 會真的呼叫本機的 `claude -p`（要登入、會用到額度），所以預設不跑：`cargo test -- --ignored claude`
+#[cfg(test)]
+mod claude_tests {
+    use super::{git_generate_message, git_stage};
+    use tauri::async_runtime::block_on;
+
+    #[test]
+    #[ignore]
+    fn generates_a_commit_message_with_real_claude() {
+        let dir = std::env::temp_dir().join(format!("pa-claude-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let run = |args: &[&str]| assert!(super::git_command(&dir).args(args).status().unwrap().success());
+        run(&["init", "-q"]);
+        std::fs::write(dir.join("hello.rs"), "fn main() {\n    println!(\"hi\");\n}\n").unwrap();
+        let d = dir.to_string_lossy().to_string();
+        // 沒暫存時要回錯誤
+        assert!(block_on(git_generate_message(d.clone())).is_err());
+        block_on(git_stage(d.clone(), vec!["hello.rs".into()])).unwrap();
+        let message = block_on(git_generate_message(d)).unwrap();
+        println!("產生的訊息：\n{message}");
+        assert!(!message.trim().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// 捨棄前備份與復原：用暫時的備份資料夾，不動到真實的 app 資料夾
+#[cfg(test)]
+mod discard_tests {
+    use super::{discard_tracked, prune_backups, restore_backup, run_git_ok};
+
+    fn git(dir: &std::path::Path, args: &[&str]) {
+        assert!(super::git_command(dir).args(args).status().unwrap().success(), "git {args:?} 失敗");
+    }
+
+    #[test]
+    fn discard_makes_a_backup_that_restores_the_changes() {
+        let base = std::env::temp_dir().join(format!("pa-discard-test-{}", std::process::id()));
+        let repo = base.join("repo");
+        let backups = base.join("backups");
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q"]);
+        git(&repo, &["config", "user.email", "t@example.com"]);
+        git(&repo, &["config", "user.name", "tester"]);
+        std::fs::write(repo.join("說明.md"), "原本\n").unwrap();
+        git(&repo, &["add", "-A"]);
+        git(&repo, &["commit", "-qm", "first"]);
+
+        std::fs::write(repo.join("說明.md"), "原本\n我改了很多\n").unwrap();
+        let id = discard_tracked(&repo, "說明.md", &backups).unwrap().expect("有差異就要有備份");
+        assert_eq!(std::fs::read_to_string(repo.join("說明.md")).unwrap(), "原本\n");
+        assert!(backups.join(&id).exists());
+
+        restore_backup(&repo, &id, &backups).unwrap();
+        assert_eq!(std::fs::read_to_string(repo.join("說明.md")).unwrap(), "原本\n我改了很多\n");
+        assert!(!backups.join(&id).exists(), "復原後備份就刪掉");
+        assert!(run_git_ok(&repo, &["status", "--porcelain"]).unwrap().contains("說明.md"));
+
+        // 沒有差異就沒有備份；不合法的備份編號被擋
+        git(&repo, &["checkout", "--", "說明.md"]);
+        assert_eq!(discard_tracked(&repo, "說明.md", &backups).unwrap(), None);
+        assert!(restore_backup(&repo, "../evil.patch", &backups).is_err());
+
+        // 只留最新的幾份
+        std::fs::create_dir_all(&backups).unwrap();
+        (0..5).for_each(|n| std::fs::write(backups.join(format!("100{n}-0.patch")), "x").unwrap());
+        prune_backups(&backups, 2);
+        let mut left: Vec<String> = std::fs::read_dir(&backups).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        left.sort();
+        assert_eq!(left, vec!["1003-0.patch", "1004-0.patch"]);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+#[cfg(test)]
+mod sync_tests {
+    use super::{checkout_args, is_safe_ref};
+
+    #[test]
+    fn checkout_refs_are_restricted() {
+        assert!(is_safe_ref("main") && is_safe_ref("origin/feature/a-b_c.1") && is_safe_ref("1a2b3c4"));
+        assert!(!is_safe_ref("-b") && !is_safe_ref("a..b") && !is_safe_ref("a b") && !is_safe_ref("x;rm") && !is_safe_ref(""));
+    }
+
+    #[test]
+    fn remote_branches_become_tracking_branches() {
+        let remotes = vec!["origin".to_string()];
+        let none: Vec<String> = Vec::new();
+        assert_eq!(checkout_args("origin/feat", &remotes, &none), ["checkout", "--track", "origin/feat"]);
+        assert_eq!(checkout_args("origin/feat", &remotes, &["feat".to_string()]), ["checkout", "feat"]);
+        assert_eq!(checkout_args("main", &remotes, &none), ["checkout", "main"]);
+        assert_eq!(checkout_args("1a2b3c4", &remotes, &none), ["checkout", "1a2b3c4"]);
+    }
+}

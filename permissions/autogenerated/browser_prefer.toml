@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-browser-prefer"
+description = "Enables the browser_prefer command without any pre-configured scope."
+commands.allow = ["browser_prefer"]
+
+[[permission]]
+identifier = "deny-browser-prefer"
+description = "Denies the browser_prefer command without any pre-configured scope."
+commands.deny = ["browser_prefer"]

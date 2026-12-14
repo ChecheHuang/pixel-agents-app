@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-browser-pop-annotating"
+description = "Enables the browser_pop_annotating command without any pre-configured scope."
+commands.allow = ["browser_pop_annotating"]
+
+[[permission]]
+identifier = "deny-browser-pop-annotating"
+description = "Denies the browser_pop_annotating command without any pre-configured scope."
+commands.deny = ["browser_pop_annotating"]

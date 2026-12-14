@@ -1,0 +1,839 @@
+//! 手機連線（同一個 Wi‑Fi）：在區網開一個小伺服器，手機掃 QR Code 打開精簡頁（lan-page.html）：
+//! 看每個 agent 的狀態與最後一則回覆、回答它的選單（按數字或 Esc）、傳一句話（可以附圖片、影片）給它；
+//! 也能看終端機畫面（最後幾十行）、按特殊鍵（Enter、方向鍵、Ctrl+C…）、在「+」清單的資料夾開新 agent、關掉 agent。
+//! - 對話（GET /api/agents/{id}/conversation）：讀 Claude Code 的對話紀錄，你說的話、AI 的回覆，工具步驟縮成一行；
+//!   手機帶上次的檔案長度來，沒變就只回「沒變」，不重讀
+//! - 圖片、影片先 POST /api/upload 存成檔案（跟 LINE 的同一個資料夾，7 天後清掉），再把路徑接在訊息後面送給 agent
+//! - 綁定第一支手機：第一個用連線碼來 POST /api/pair 的裝置拿到裝置碼，之後所有 API 都要兩個碼都對；
+//!   別台裝置拿到同一個 QR Code（例如偷拍螢幕）也綁不上。換手機就在電腦上關掉再開（換新的連線碼）
+//! - 預設關，使用者在設定裡手動開；每次開都換一組新的隨機密碼（token），關掉或小程式結束就失效
+//! - 只接受區網（私有 IP、loopback、link-local）來的連線，被轉送到公網也連不進來
+//! - 頁面網址帶 token（QR Code 裡）；API 一律要 X-PA-Token 標頭，別的網站的網頁不能代替手機送請求（跨站送不了自訂標頭）
+//! - agent 清單問主畫面（lan.js 的 snapshot，名字、狀態跟畫面上一致）；選單與回覆讀終端機與對話紀錄
+//! - 區網走 http 不加密：同一個 Wi‑Fi 上的人看得到傳輸內容，設定裡會提醒只在信任的網路開
+//! 一條連線一條執行緒、一次一個請求（Connection: close），跟 tunnels.rs 的小伺服器同一種寫法。
+
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    io::{Read, Write},
+    net::{IpAddr, SocketAddr, TcpListener, TcpStream, UdpSocket},
+    sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        Arc, LazyLock, Mutex,
+    },
+    time::Duration,
+};
+use tauri::AppHandle;
+
+use crate::browser::run_in_main;
+use crate::line::logic::screen_excerpt;
+use crate::terminal;
+
+const PAGE: &str = include_str!("lan-page.html");
+// 固定一個好記的埠，被佔用才讓系統挑
+const PREFERRED_PORT: u16 = 3190;
+const ACCEPT_POLL: Duration = Duration::from_millis(100);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_HEAD_BYTES: usize = 8 * 1024;
+const MAX_BODY_BYTES: usize = 16 * 1024;
+// 手機錄 1～2 分鐘的影片放得下；邊收邊寫進檔案，不整個放在記憶體
+const MAX_UPLOAD_BYTES: usize = 200 << 20;
+// 判斷檔案類型要看的開頭長度（ftyp 的品牌在第 8～12 byte）
+const SNIFF_BYTES: usize = 12;
+const MAX_CONNECTIONS: usize = 32;
+const TOKEN_BYTES: usize = 16;
+const TOKEN_HEADER: &str = "x-pa-token";
+const DEVICE_HEADER: &str = "x-pa-device";
+// 手機上看的終端機畫面：一般手機直放大概看得到這麼多行
+const SCREEN_LINES: usize = 60;
+const LAUNCH_TIMEOUT: Duration = Duration::from_secs(15);
+// 選單在終端機最下面，讀最後這麼多行就夠
+const MENU_LINES: usize = 40;
+// 一則訊息最多顯示這麼多字（超過的留最後面）
+const REPLY_MAX_CHARS: usize = 4000;
+// 手機上的對話：最近這麼多則
+const CONVERSATION_MESSAGES: usize = 60;
+const TOOL_SUMMARY_CHARS: usize = 80;
+const QR_MIN_PX: u32 = 220;
+// 用來找「往外連時用哪張網卡」：connect UDP 不會真的送封包
+const ROUTE_PROBE: &str = "8.8.8.8:80";
+const ESC: &str = "\u{1b}";
+
+struct Server {
+    stop: Arc<AtomicBool>,
+    url: String,
+    // 綁定的那支手機的裝置碼；還沒綁就是 None
+    device: Arc<Mutex<Option<String>>>,
+}
+
+static SERVER: Mutex<Option<Server>> = Mutex::new(None);
+// 對話紀錄檔的位置：sessionId → 路徑（找一次要掃 ~/.claude/projects 底下每個資料夾，記起來）
+static TRANSCRIPTS: LazyLock<Mutex<HashMap<String, std::path::PathBuf>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+// ---- 純計算 ----
+
+/// 只收區網來的：IPv4 私有、loopback、link-local；IPv6 loopback、ULA（fc00::/7）、link-local（fe80::/10）、IPv4 對映
+pub(crate) fn is_lan_peer(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_private() || v4.is_loopback() || v4.is_link_local(),
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_lan_peer(IpAddr::V4(v4));
+            }
+            let first = v6.segments()[0];
+            v6.is_loopback() || (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
+        }
+    }
+}
+
+/// 比對 token：花的時間不因為「前幾個字對了」而不同
+pub(crate) fn is_same_token(expected: &str, given: &str) -> bool {
+    expected.len() == given.len() && expected.bytes().zip(given.bytes()).fold(0u8, |diff, (a, b)| diff | (a ^ b)) == 0
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) enum Route {
+    Page,
+    Agents,
+    Key(u64),
+    Text(u64),
+    Upload,
+    Screen(u64),
+    Conversation(u64),
+    Control(u64),
+    Close(u64),
+    Folders,
+    Launch,
+    Pair,
+    NotFound,
+}
+
+pub(crate) fn route_of(method: &str, path: &str) -> Route {
+    let path = path.split('?').next().unwrap_or_default();
+    let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
+    match (method, parts.as_slice()) {
+        ("GET", [""]) => Route::Page,
+        ("GET", ["api", "agents"]) => Route::Agents,
+        ("POST", ["api", "agents", id, "key"]) => id.parse().map_or(Route::NotFound, Route::Key),
+        ("POST", ["api", "agents", id, "text"]) => id.parse().map_or(Route::NotFound, Route::Text),
+        ("POST", ["api", "upload"]) => Route::Upload,
+        ("GET", ["api", "agents", id, "screen"]) => id.parse().map_or(Route::NotFound, Route::Screen),
+        ("GET", ["api", "agents", id, "conversation"]) => id.parse().map_or(Route::NotFound, Route::Conversation),
+        ("POST", ["api", "agents", id, "control"]) => id.parse().map_or(Route::NotFound, Route::Control),
+        ("POST", ["api", "agents", id, "close"]) => id.parse().map_or(Route::NotFound, Route::Close),
+        ("GET", ["api", "folders"]) => Route::Folders,
+        ("POST", ["api", "launch"]) => Route::Launch,
+        ("POST", ["api", "pair"]) => Route::Pair,
+        _ => Route::NotFound,
+    }
+}
+
+/// 網址查詢字串裡的 t=（頁面網址帶 token）
+pub(crate) fn query_token(path: &str) -> Option<&str> {
+    path.split_once('?')?.1.split('&').find_map(|pair| pair.strip_prefix("t="))
+}
+
+/// 選單的按鍵：數字直接送（Claude Code 的選單按數字就選），「esc」送 Esc
+pub(crate) fn key_sequence(key: &str) -> Option<&'static str> {
+    const DIGITS: [&str; 9] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
+    if key == "esc" {
+        return Some(ESC);
+    }
+    DIGITS.iter().copied().find(|digit| *digit == key)
+}
+
+/// 手機直接操作終端機時能按的鍵：選單數字、Enter、Esc、方向鍵、Tab、Shift+Tab（切換模式）、Ctrl+C（中斷）
+pub(crate) fn control_sequence(key: &str) -> Option<&'static str> {
+    match key {
+        "enter" => Some("\r"),
+        "up" => Some("\u{1b}[A"),
+        "down" => Some("\u{1b}[B"),
+        "left" => Some("\u{1b}[D"),
+        "right" => Some("\u{1b}[C"),
+        "tab" => Some("\t"),
+        "shift-tab" => Some("\u{1b}[Z"),
+        "ctrl-c" => Some("\u{3}"),
+        "backspace" => Some("\u{7f}"),
+        _ => key_sequence(key),
+    }
+}
+
+pub(crate) struct Head {
+    pub method: String,
+    pub path: String,
+    pub token: Option<String>,
+    pub device: Option<String>,
+    pub content_length: usize,
+}
+
+pub(crate) fn parse_head(head: &str) -> Option<Head> {
+    let mut lines = head.split("\r\n");
+    let mut first = lines.next()?.split(' ');
+    let (method, path) = (first.next()?.to_string(), first.next()?.to_string());
+    let headers: Vec<(String, &str)> = lines.filter_map(|line| line.split_once(':')).map(|(name, value)| (name.trim().to_ascii_lowercase(), value.trim())).collect();
+    let header = |name: &str| headers.iter().find(|(key, _)| key == name).map(|(_, value)| *value);
+    Some(Head {
+        method,
+        path,
+        token: header(TOKEN_HEADER).map(str::to_string),
+        device: header(DEVICE_HEADER).map(str::to_string),
+        content_length: header("content-length").and_then(|value| value.parse().ok()).unwrap_or(0),
+    })
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) enum MediaKind {
+    Image,
+    Video,
+}
+
+/// 看檔案開頭判斷類型（不信手機給的檔名或 Content-Type）；不是圖片或影片就不收
+pub(crate) fn media_type(bytes: &[u8]) -> Option<(MediaKind, &'static str)> {
+    match bytes {
+        [0xff, 0xd8, 0xff, ..] => Some((MediaKind::Image, "jpg")),
+        [0x89, b'P', b'N', b'G', ..] => Some((MediaKind::Image, "png")),
+        [b'G', b'I', b'F', b'8', ..] => Some((MediaKind::Image, "gif")),
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some((MediaKind::Image, "webp")),
+        [0x1a, 0x45, 0xdf, 0xa3, ..] => Some((MediaKind::Video, "webm")),
+        [_, _, _, _, b'f', b't', b'y', b'p', brand @ ..] => Some(match brand.get(..4) {
+            Some(b"heic" | b"heix" | b"heim" | b"heis" | b"mif1" | b"msf1") => (MediaKind::Image, "heic"),
+            Some(b"qt  ") => (MediaKind::Video, "mov"),
+            _ => (MediaKind::Video, "mp4"),
+        }),
+        _ => None,
+    }
+}
+
+fn is_waiting(status: &str) -> bool {
+    matches!(status, "question" | "permission")
+}
+
+fn clipped(text: &str) -> String {
+    let count = text.chars().count();
+    if count <= REPLY_MAX_CHARS {
+        return text.to_string();
+    }
+    format!("…{}", text.chars().skip(count - REPLY_MAX_CHARS).collect::<String>())
+}
+
+// ---- 對話紀錄 ----
+
+/// 工具步驟的一行摘要：「🔧 Bash：cargo build」；看得出 AI 在忙什麼就好，不放輸出
+fn tool_line(block: &Value) -> String {
+    let name = block["name"].as_str().unwrap_or("工具");
+    let input = &block["input"];
+    let detail = ["description", "file_path", "command", "pattern", "url", "query", "path", "prompt"]
+        .iter()
+        .find_map(|key| input[*key].as_str())
+        .unwrap_or_default();
+    let first_line = detail.lines().next().unwrap_or_default();
+    let short: String = first_line.chars().take(TOOL_SUMMARY_CHARS).collect();
+    let more = if first_line.chars().count() > TOOL_SUMMARY_CHARS { "…" } else { "" };
+    if short.is_empty() { format!("🔧 {name}") } else { format!("🔧 {name}：{short}{more}") }
+}
+
+/// 使用者那一則的文字；工具結果、系統插進來的（isMeta、<command-…>、<system-reminder> 這類標籤開頭）不算
+fn user_text(entry: &Value) -> Option<String> {
+    if entry["isMeta"] == true {
+        return None;
+    }
+    let text = match &entry["message"]["content"] {
+        Value::String(text) => text.clone(),
+        Value::Array(blocks) => blocks
+            .iter()
+            .filter_map(|block| match block["type"].as_str() {
+                Some("text") => block["text"].as_str().map(str::to_string),
+                Some("image") => Some("［圖片］".to_string()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => String::new(),
+    };
+    let trimmed = text.trim();
+    (!trimmed.is_empty() && !trimmed.starts_with('<')).then(|| trimmed.to_string())
+}
+
+/// 對話紀錄（每行一個 JSON）→ 手機要顯示的訊息：user／assistant／tool。子代理（isSidechain）的不算；
+/// 從尾端讀時第一行可能被截斷，解析失敗的行略過
+pub(crate) fn conversation_of(jsonl: &str) -> Vec<Value> {
+    let messages: Vec<Value> = jsonl
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|entry| entry["isSidechain"] != true)
+        .flat_map(|entry| match entry["type"].as_str() {
+            Some("user") => user_text(&entry).map(|text| json!({ "role": "user", "text": clipped(&text) })).into_iter().collect::<Vec<_>>(),
+            Some("assistant") => entry["message"]["content"]
+                .as_array()
+                .map(|blocks| {
+                    blocks
+                        .iter()
+                        .filter_map(|block| match block["type"].as_str() {
+                            Some("text") => block["text"].as_str().map(str::trim).filter(|text| !text.is_empty()).map(|text| json!({ "role": "assistant", "text": clipped(text) })),
+                            Some("tool_use") => Some(json!({ "role": "tool", "text": tool_line(block) })),
+                            _ => None,
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        })
+        .collect();
+    let skip = messages.len().saturating_sub(CONVERSATION_MESSAGES);
+    messages.into_iter().skip(skip).collect()
+}
+
+fn transcript_path(session_id: &str) -> Option<std::path::PathBuf> {
+    let cached = TRANSCRIPTS.lock().ok().and_then(|cache| cache.get(session_id).cloned());
+    if let Some(path) = cached.filter(|path| path.is_file()) {
+        return Some(path);
+    }
+    let path = crate::transcript::find_transcript(session_id)?;
+    if let Ok(mut cache) = TRANSCRIPTS.lock() {
+        cache.insert(session_id.to_string(), path.clone());
+    }
+    Some(path)
+}
+
+/// 網址查詢字串裡的 since=（手機上次拿到的紀錄檔長度）
+fn query_since(path: &str) -> Option<u64> {
+    path.split_once('?')?.1.split('&').find_map(|pair| pair.strip_prefix("since="))?.parse().ok()
+}
+
+fn conversation(app: &AppHandle, Conversation { agent_id, since }: Conversation) -> Result<Value, String> {
+    let agents = snapshot(app)?;
+    let agent = agent_in(&agents, agent_id)?;
+    let session_id = agent["sessionId"].as_str().ok_or("讀不到這個 agent 的對話紀錄（不是從「+」清單的資料夾開的）")?;
+    let path = transcript_path(session_id).ok_or("找不到這個 agent 的對話紀錄")?;
+    let length = std::fs::metadata(&path).map_err(|e| e.to_string())?.len();
+    // 檔案沒變長就不重讀（手機每 2 秒問一次，多半沒變）
+    if since == Some(length) {
+        return Ok(json!({ "length": length, "isUnchanged": true }));
+    }
+    let jsonl = crate::transcript::read_tail(&path).ok_or("讀不到對話紀錄")?;
+    Ok(json!({ "length": length, "messages": conversation_of(&jsonl) }))
+}
+
+struct Conversation {
+    agent_id: u64,
+    since: Option<u64>,
+}
+
+// ---- HTTP ----
+
+struct Response {
+    status: &'static str,
+    content_type: &'static str,
+    body: String,
+}
+
+fn json_response(value: Value) -> Response {
+    Response { status: "200 OK", content_type: "application/json; charset=utf-8", body: value.to_string() }
+}
+
+fn error_response(status: &'static str, message: &str) -> Response {
+    Response { status, content_type: "application/json; charset=utf-8", body: json!({ "error": message }).to_string() }
+}
+
+fn write_response(stream: &mut TcpStream, response: Response) {
+    // no-referrer：頁面網址帶 token，不要經由 Referer 外流；no-store：不要留在手機快取
+    let head = format!(
+        "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nConnection: close\r\n\r\n",
+        response.status,
+        response.content_type,
+        response.body.len()
+    );
+    let _ = stream.write_all(head.as_bytes()).and_then(|_| stream.write_all(response.body.as_bytes()));
+}
+
+/// 讀到標頭結束為止；回傳標頭，以及跟著標頭一起讀進來的那一段內容
+fn read_head(stream: &mut TcpStream) -> Result<(Head, Vec<u8>), String> {
+    let mut buffer = Vec::new();
+    let mut chunk = [0u8; 2048];
+    let head_end = loop {
+        if let Some(end) = buffer.windows(4).position(|w| w == b"\r\n\r\n") {
+            break end;
+        }
+        if buffer.len() > MAX_HEAD_BYTES {
+            return Err("標頭太長".into());
+        }
+        let read = stream.read(&mut chunk).map_err(|e| e.to_string())?;
+        if read == 0 {
+            return Err("連線中斷".into());
+        }
+        buffer.extend_from_slice(&chunk[..read]);
+    };
+    let head = parse_head(&String::from_utf8_lossy(&buffer[..head_end])).ok_or("看不懂的請求")?;
+    Ok((head, buffer[head_end + 4..].to_vec()))
+}
+
+/// 一般 API 的內容（很短）：整個讀進來
+fn read_small_body(Pending { stream, head, received }: Pending) -> Result<Vec<u8>, String> {
+    if head.content_length > MAX_BODY_BYTES {
+        return Err("內容太長".into());
+    }
+    let mut body = received;
+    let mut chunk = [0u8; 2048];
+    while body.len() < head.content_length {
+        let read = stream.read(&mut chunk).map_err(|e| e.to_string())?;
+        if read == 0 {
+            break;
+        }
+        body.extend_from_slice(&chunk[..read]);
+    }
+    body.truncate(head.content_length);
+    Ok(body)
+}
+
+struct Pending<'a> {
+    stream: &'a mut TcpStream,
+    head: &'a Head,
+    received: Vec<u8>,
+}
+
+/// 上傳的圖片或影片：先讀開頭判斷類型，再把整個內容邊收邊寫進檔案；沒收完就刪掉半個檔案
+fn receive_upload(Pending { stream, head, received }: Pending) -> Result<Value, String> {
+    let total = head.content_length;
+    if total == 0 {
+        return Err("沒有收到檔案".into());
+    }
+    if total > MAX_UPLOAD_BYTES {
+        return Err(format!("檔案太大（上限 {} MB）", MAX_UPLOAD_BYTES >> 20));
+    }
+    let mut first = received;
+    let mut chunk = [0u8; 2048];
+    while first.len() < SNIFF_BYTES.min(total) {
+        let read = stream.read(&mut chunk).map_err(|e| e.to_string())?;
+        if read == 0 {
+            return Err("連線中斷".into());
+        }
+        first.extend_from_slice(&chunk[..read]);
+    }
+    first.truncate(total);
+    let (kind, extension) = media_type(&first).ok_or("只能傳圖片或影片")?;
+    let mut random = [0u8; 8];
+    getrandom::fill(&mut random).map_err(|e| e.to_string())?;
+    let number = u64::from_le_bytes(random) % 1_000_000_000;
+    let (path, mut file) = crate::line::images::create_upload(crate::line::images::Upload { number, extension })?;
+    let remaining = (total - first.len()) as u64;
+    let written = file
+        .write_all(&first)
+        .and_then(|_| std::io::copy(&mut std::io::Read::by_ref(stream).take(remaining), &mut file))
+        .map_err(|e| e.to_string());
+    let path_text = path.to_string_lossy().into_owned();
+    match written {
+        Ok(copied) if copied == remaining => Ok(json!({ "path": path_text, "kind": if kind == MediaKind::Image { "image" } else { "video" } })),
+        Ok(_) | Err(_) => {
+            drop(file);
+            let _ = std::fs::remove_file(&path);
+            Err("檔案沒有傳完（Wi‑Fi 斷了？），請再傳一次".into())
+        }
+    }
+}
+
+// ---- agent 資料 ----
+
+/// 主畫面上的 agent 清單（lan.js 的 snapshot）
+fn snapshot(app: &AppHandle) -> Result<Vec<Value>, String> {
+    let text = run_in_main(app, "return window.__paLan?.snapshot() ?? [];", SNAPSHOT_TIMEOUT)?;
+    serde_json::from_str::<Vec<Value>>(&text).map_err(|e| e.to_string())
+}
+
+fn agent_in(agents: &[Value], agent_id: u64) -> Result<&Value, String> {
+    agents.iter().find(|agent| agent["agentId"].as_u64() == Some(agent_id)).ok_or_else(|| "找不到這個 agent（可能已經關掉了）".to_string())
+}
+
+/// 給手機的清單：在等的 agent 附上終端機最下面的選單（對話另外用 /conversation 讀）
+fn agents_view(app: &AppHandle) -> Result<Value, String> {
+    let agents = snapshot(app)?;
+    let rows: Vec<Value> = agents
+        .into_iter()
+        .map(|mut agent| {
+            let status = agent["status"].as_str().unwrap_or_default().to_string();
+            let agent_id = agent["agentId"].as_u64().unwrap_or_default();
+            let can_type = agent["hasTerminal"].as_bool().unwrap_or(false);
+            if is_waiting(&status) && can_type {
+                agent["menu"] = terminal::read_output(agent_id, MENU_LINES).map(|screen| screen_excerpt(&screen)).map_or(Value::Null, Value::from);
+            }
+            agent
+        })
+        .collect();
+    Ok(json!({ "agents": rows }))
+}
+
+fn body_field(body: &[u8], key: &str) -> Result<String, String> {
+    serde_json::from_slice::<Value>(body).ok().and_then(|value| value[key].as_str().map(str::to_string)).ok_or_else(|| format!("缺少 {key}"))
+}
+
+fn press_key(app: &AppHandle, agent_id: u64, body: &[u8]) -> Result<Value, String> {
+    let key = key_sequence(&body_field(body, "key")?).ok_or("只能按 1～9 或 Esc")?;
+    let agents = snapshot(app)?;
+    let agent = agent_in(&agents, agent_id)?;
+    if !agent["hasTerminal"].as_bool().unwrap_or(false) {
+        return Err("這個 agent 不是小黑工作室開的，沒辦法替它按鍵".into());
+    }
+    // 選單已經不在了（在電腦上回答過）就不按，免得數字被當成打字
+    if !is_waiting(agent["status"].as_str().unwrap_or_default()) && !terminal::shows_menu(agent_id) {
+        return Err("它已經沒有在等你選了".into());
+    }
+    terminal::send_key(agent_id, key).map(|_| json!({ "ok": true }))
+}
+
+fn send_text(app: &AppHandle, agent_id: u64, body: &[u8]) -> Result<Value, String> {
+    let text = terminal::sanitize_input(&body_field(body, "text")?)?;
+    let agents = snapshot(app)?;
+    let agent = agent_in(&agents, agent_id)?;
+    if !agent["hasTerminal"].as_bool().unwrap_or(false) {
+        return Err("這個 agent 不是小黑工作室開的，沒辦法傳話給它".into());
+    }
+    // 選單在畫面上時打字＋Enter 會選到選項
+    if is_waiting(agent["status"].as_str().unwrap_or_default()) || terminal::shows_menu(agent_id) {
+        return Err("它正在等你從選單選一個，請用上面的按鈕回答".into());
+    }
+    terminal::send_text(agent_id, &text).map(|_| json!({ "ok": true }))
+}
+
+fn terminal_agent(app: &AppHandle, agent_id: u64) -> Result<Value, String> {
+    let agents = snapshot(app)?;
+    let agent = agent_in(&agents, agent_id)?.clone();
+    if !agent["hasTerminal"].as_bool().unwrap_or(false) {
+        return Err("這個 agent 不是小黑工作室開的，沒辦法操作它".into());
+    }
+    Ok(agent)
+}
+
+fn screen(app: &AppHandle, agent_id: u64) -> Result<Value, String> {
+    terminal_agent(app, agent_id)?;
+    terminal::read_output(agent_id, SCREEN_LINES).map(|screen| json!({ "screen": screen }))
+}
+
+/// 直接按鍵：不像選單按鈕那樣先確認「在等你選」，看著終端機畫面按什麼就送什麼
+fn press_control(app: &AppHandle, agent_id: u64, body: &[u8]) -> Result<Value, String> {
+    let key = control_sequence(&body_field(body, "key")?).ok_or("沒有這個按鍵")?;
+    terminal_agent(app, agent_id)?;
+    terminal::send_key(agent_id, key).map(|_| json!({ "ok": true }))
+}
+
+/// 主畫面的 lan.js 去做（關 agent、開 agent 都要用 pixel-agents 畫面裡的功能）；參數一律 JSON 編碼後才放進腳本
+fn ask_main(app: &AppHandle, call: &str, args: Value, timeout: Duration) -> Result<Value, String> {
+    let text = run_in_main(app, &format!("return await window.__paLan.{call}({args});"), timeout)?;
+    serde_json::from_str(&text).map_err(|e| e.to_string())
+}
+
+fn close_agent(app: &AppHandle, agent_id: u64) -> Result<Value, String> {
+    terminal_agent(app, agent_id)?;
+    ask_main(app, "closeAgent", json!(agent_id), SNAPSHOT_TIMEOUT)
+}
+
+fn launch(app: &AppHandle, body: &[u8]) -> Result<Value, String> {
+    let request: Value = serde_json::from_slice(body).map_err(|_| "看不懂的請求".to_string())?;
+    let path = request["path"].as_str().ok_or("缺少 path")?;
+    let name = request["name"].as_str().unwrap_or_default();
+    ask_main(app, "launch", json!({ "path": path, "name": name }), LAUNCH_TIMEOUT)
+}
+
+/// 綁定手機：還沒綁就發一組新的裝置碼；已經綁了，只有原本那支（帶著對的裝置碼）能再確認一次
+fn pair(device: &Mutex<Option<String>>, given: Option<&str>) -> Result<Value, String> {
+    let mut slot = device.lock().map_err(|e| e.to_string())?;
+    if let Some(bound) = slot.as_deref() {
+        return match given {
+            Some(given) if is_same_token(bound, given) => Ok(json!({ "device": bound })),
+            _ => Err("已經有別支手機綁定了。要換手機，請在電腦的小黑工作室把手機連線關掉再打開，掃新的 QR Code".into()),
+        };
+    }
+    let mut random = [0u8; TOKEN_BYTES];
+    getrandom::fill(&mut random).map_err(|e| format!("產生不了裝置碼：{e}"))?;
+    let fresh = hex(&random);
+    *slot = Some(fresh.clone());
+    Ok(json!({ "device": fresh }))
+}
+
+fn is_paired_device(device: &Mutex<Option<String>>, given: Option<&str>) -> bool {
+    let Ok(slot) = device.lock() else { return false };
+    matches!((slot.as_deref(), given), (Some(bound), Some(given)) if is_same_token(bound, given))
+}
+
+fn handle(app: &AppHandle, mut stream: TcpStream, Auth { token, device }: Auth) {
+    let _ = stream.set_read_timeout(Some(REQUEST_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(REQUEST_TIMEOUT));
+    let Ok((head, received)) = read_head(&mut stream) else { return };
+    let route = route_of(&head.method, &head.path);
+    let given = if route == Route::Page { query_token(&head.path).map(str::to_string) } else { head.token.clone() };
+    // 先驗連線碼，才讀內容（上傳的檔案也是驗過才開始收）
+    if !given.is_some_and(|given| is_same_token(token, &given)) {
+        return write_response(&mut stream, error_response("403 Forbidden", "連線碼不對或已經過期。請在電腦的小黑工作室重新掃 QR Code"));
+    }
+    // 頁面本身不含資料，誰拿到連線碼都能打開；API 要再對裝置碼（綁定的那支手機才有）
+    if route == Route::Pair {
+        let response = pair(device, head.device.as_deref()).map_or_else(|error| error_response("403 Forbidden", &error), json_response);
+        return write_response(&mut stream, response);
+    }
+    if route != Route::Page && !is_paired_device(device, head.device.as_deref()) {
+        return write_response(&mut stream, error_response("403 Forbidden", "這支手機沒有綁定。請在電腦的小黑工作室重新打開手機連線，掃新的 QR Code"));
+    }
+    let pending = Pending { stream: &mut stream, head: &head, received };
+    let result = match route {
+        Route::Page => return write_response(&mut stream, Response { status: "200 OK", content_type: "text/html; charset=utf-8", body: PAGE.to_string() }),
+        Route::NotFound => return write_response(&mut stream, error_response("404 Not Found", "沒有這個路徑")),
+        Route::Upload => receive_upload(pending),
+        Route::Agents => agents_view(app),
+        Route::Key(agent_id) => read_small_body(pending).and_then(|body| press_key(app, agent_id, &body)),
+        Route::Text(agent_id) => read_small_body(pending).and_then(|body| send_text(app, agent_id, &body)),
+        Route::Screen(agent_id) => screen(app, agent_id),
+        Route::Conversation(agent_id) => conversation(app, Conversation { agent_id, since: query_since(&head.path) }),
+        Route::Control(agent_id) => read_small_body(pending).and_then(|body| press_control(app, agent_id, &body)),
+        Route::Close(agent_id) => close_agent(app, agent_id),
+        Route::Folders => ask_main(app, "folders", Value::Null, SNAPSHOT_TIMEOUT),
+        Route::Launch => read_small_body(pending).and_then(|body| launch(app, &body)),
+        Route::Pair => unreachable!("上面已經處理"),
+    };
+    let response = result.map_or_else(|error| error_response("400 Bad Request", &error), json_response);
+    write_response(&mut stream, response);
+}
+
+struct Auth<'a> {
+    token: &'a str,
+    device: &'a Mutex<Option<String>>,
+}
+
+fn serve(Serving { app, listener, token, device, stop }: Serving) {
+    let active = Arc::new(AtomicUsize::new(0));
+    while !stop.load(Ordering::Relaxed) {
+        match listener.accept() {
+            Ok((stream, peer)) => {
+                if !is_lan_peer(peer.ip()) || active.load(Ordering::Relaxed) >= MAX_CONNECTIONS {
+                    continue;
+                }
+                let _ = stream.set_nonblocking(false);
+                let (app, token, device, active) = (app.clone(), token.clone(), device.clone(), active.clone());
+                active.fetch_add(1, Ordering::Relaxed);
+                std::thread::spawn(move || {
+                    handle(&app, stream, Auth { token: &token, device: &device });
+                    active.fetch_sub(1, Ordering::Relaxed);
+                });
+            }
+            Err(_) => std::thread::sleep(ACCEPT_POLL),
+        }
+    }
+}
+
+struct Serving {
+    app: AppHandle,
+    listener: TcpListener,
+    token: String,
+    device: Arc<Mutex<Option<String>>>,
+    stop: Arc<AtomicBool>,
+}
+
+// ---- 開關 ----
+
+fn lan_ip() -> Result<IpAddr, String> {
+    let socket = UdpSocket::bind("0.0.0.0:0").map_err(|e| e.to_string())?;
+    socket.connect(ROUTE_PROBE).map_err(|_| "這台電腦沒有連上網路（找不到區網 IP）".to_string())?;
+    let ip = socket.local_addr().map_err(|e| e.to_string())?.ip();
+    if !is_lan_peer(ip) {
+        return Err(format!("這台電腦的 IP（{ip}）不是區網位址，手機連線只在家裡或公司的 Wi‑Fi 用"));
+    }
+    Ok(ip)
+}
+
+fn bind() -> Result<TcpListener, String> {
+    TcpListener::bind(("0.0.0.0", PREFERRED_PORT))
+        .or_else(|_| TcpListener::bind(("0.0.0.0", 0)))
+        .map_err(|e| format!("開不了區網連接埠：{e}"))
+}
+
+fn qr_svg(url: &str) -> Result<String, String> {
+    let code = qrcode::QrCode::new(url.as_bytes()).map_err(|e| e.to_string())?;
+    Ok(code.render::<qrcode::render::svg::Color>().min_dimensions(QR_MIN_PX, QR_MIN_PX).build())
+}
+
+fn status_of(server: Option<&Server>) -> Result<Value, String> {
+    let Some(server) = server else { return Ok(json!({ "isRunning": false })) };
+    let is_paired = server.device.lock().is_ok_and(|device| device.is_some());
+    Ok(json!({ "isRunning": true, "url": server.url, "qrSvg": qr_svg(&server.url)?, "isPaired": is_paired }))
+}
+
+fn start(app: AppHandle) -> Result<Value, String> {
+    let mut slot = SERVER.lock().map_err(|e| e.to_string())?;
+    if slot.is_some() {
+        return status_of(slot.as_ref());
+    }
+    let ip = lan_ip()?;
+    let listener = bind()?;
+    listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    let mut random = [0u8; TOKEN_BYTES];
+    getrandom::fill(&mut random).map_err(|e| format!("產生不了連線碼：{e}"))?;
+    let token = hex(&random);
+    let url = format!("http://{}/?t={token}", SocketAddr::new(ip, port));
+    let stop = Arc::new(AtomicBool::new(false));
+    let device = Arc::new(Mutex::new(None));
+    let serving = Serving { app, listener, token, device: device.clone(), stop: stop.clone() };
+    std::thread::spawn(move || serve(serving));
+    *slot = Some(Server { stop, url, device });
+    status_of(slot.as_ref())
+}
+
+#[tauri::command]
+pub fn lan_status() -> Result<Value, String> {
+    status_of(SERVER.lock().map_err(|e| e.to_string())?.as_ref())
+}
+
+#[tauri::command]
+pub async fn lan_start(app: AppHandle) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || start(app)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn lan_stop() -> Result<(), String> {
+    if let Some(server) = SERVER.lock().map_err(|e| e.to_string())?.take() {
+        server.stop.store(true, Ordering::Relaxed);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_lan_peers_are_allowed() {
+        let allowed = ["192.168.1.5", "10.0.0.2", "172.16.3.4", "127.0.0.1", "169.254.1.1", "::1", "fd12::1", "fe80::1", "::ffff:192.168.0.9"];
+        let refused = ["8.8.8.8", "172.32.0.1", "100.64.0.1", "2001:4860::8888", "::ffff:1.1.1.1"];
+        assert!(allowed.iter().all(|ip| is_lan_peer(ip.parse().unwrap())), "允許的被擋了");
+        assert!(refused.iter().all(|ip| !is_lan_peer(ip.parse().unwrap())), "外面的被放行了");
+    }
+
+    #[test]
+    fn token_comparison() {
+        assert!(is_same_token("abc123", "abc123"));
+        assert!(!is_same_token("abc123", "abc124"));
+        assert!(!is_same_token("abc123", "abc12"));
+        assert!(!is_same_token("abc", ""));
+    }
+
+    #[test]
+    fn routes() {
+        assert_eq!(route_of("GET", "/?t=x"), Route::Page);
+        assert_eq!(route_of("GET", "/api/agents"), Route::Agents);
+        assert_eq!(route_of("POST", "/api/agents/7/key"), Route::Key(7));
+        assert_eq!(route_of("POST", "/api/agents/12/text"), Route::Text(12));
+        assert_eq!(route_of("POST", "/api/upload"), Route::Upload);
+        assert_eq!(route_of("GET", "/api/agents/4/screen"), Route::Screen(4));
+        assert_eq!(route_of("POST", "/api/agents/4/control"), Route::Control(4));
+        assert_eq!(route_of("POST", "/api/agents/4/close"), Route::Close(4));
+        assert_eq!(route_of("GET", "/api/folders"), Route::Folders);
+        assert_eq!(route_of("POST", "/api/launch"), Route::Launch);
+        assert_eq!(route_of("POST", "/api/pair"), Route::Pair);
+        assert_eq!(route_of("GET", "/api/agents/4/close"), Route::NotFound);
+        assert_eq!(route_of("GET", "/api/upload"), Route::NotFound);
+        assert_eq!(route_of("GET", "/api/agents/7/key"), Route::NotFound);
+        assert_eq!(route_of("POST", "/api/agents/x/key"), Route::NotFound);
+        assert_eq!(route_of("GET", "/../etc"), Route::NotFound);
+    }
+
+    #[test]
+    fn head_and_query_token() {
+        let head = parse_head("POST /api/agents/3/text HTTP/1.1\r\nHost: 192.168.1.2:3190\r\nX-PA-Token: abc\r\nContent-Length: 12").unwrap();
+        assert_eq!((head.method.as_str(), head.path.as_str(), head.token.as_deref(), head.content_length), ("POST", "/api/agents/3/text", Some("abc"), 12));
+        assert_eq!(query_token("/?t=abc&x=1"), Some("abc"));
+        assert_eq!(query_token("/?x=1"), None);
+        assert_eq!(query_token("/"), None);
+    }
+
+    #[test]
+    fn only_menu_keys() {
+        assert_eq!(key_sequence("3"), Some("3"));
+        assert_eq!(key_sequence("esc"), Some(ESC));
+        assert_eq!(key_sequence("0"), None);
+        assert_eq!(key_sequence("12"), None);
+        assert_eq!(key_sequence("\u{3}"), None);
+    }
+
+    #[test]
+    fn control_keys() {
+        assert_eq!(control_sequence("enter"), Some("\r"));
+        assert_eq!(control_sequence("shift-tab"), Some("\u{1b}[Z"));
+        assert_eq!(control_sequence("ctrl-c"), Some("\u{3}"));
+        assert_eq!(control_sequence("2"), Some("2"));
+        assert_eq!(control_sequence("esc"), Some(ESC));
+        assert_eq!(control_sequence("ctrl-d"), None, "沒列出來的組合鍵不送");
+        assert_eq!(control_sequence("rm -rf"), None);
+    }
+
+    #[test]
+    fn first_device_pairs_and_others_are_refused() {
+        let device = Mutex::new(None);
+        assert!(!is_paired_device(&device, Some("x")), "還沒綁就不能用");
+        let first = pair(&device, None).unwrap()["device"].as_str().unwrap().to_string();
+        assert!(is_paired_device(&device, Some(&first)));
+        assert_eq!(pair(&device, Some(&first)).unwrap()["device"], first.as_str(), "原本那支重新整理頁面可以再確認");
+        assert!(pair(&device, None).is_err(), "第二支手機綁不上");
+        assert!(pair(&device, Some("guess")).is_err());
+        assert!(!is_paired_device(&device, Some("guess")));
+        assert!(!is_paired_device(&device, None));
+    }
+
+    #[test]
+    fn conversation_keeps_text_and_summarizes_tools() {
+        let lines = [
+            json!({ "type": "user", "message": { "content": "幫我編譯" } }),
+            json!({ "type": "user", "isMeta": true, "message": { "content": "系統插的" } }),
+            json!({ "type": "user", "message": { "content": "<command-name>/clear</command-name>" } }),
+            json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": "好，開始。" }, { "type": "tool_use", "name": "Bash", "input": { "command": "cargo build\n--release", "description": "編譯" } }] } }),
+            json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "content": "很長的輸出" }] } }),
+            json!({ "type": "assistant", "isSidechain": true, "message": { "content": [{ "type": "text", "text": "子代理的" }] } }),
+            json!({ "type": "assistant", "message": { "content": [{ "type": "tool_use", "name": "Read", "input": { "file_path": "C:/a/lan.rs" } }, { "type": "text", "text": "編好了。" }] } }),
+        ];
+        let jsonl = format!("{{\"type\":\"assi\n{}", lines.iter().map(Value::to_string).collect::<Vec<_>>().join("\n"));
+        let got: Vec<(String, String)> = conversation_of(&jsonl).iter().map(|m| (m["role"].as_str().unwrap().into(), m["text"].as_str().unwrap().into())).collect();
+        let want = [("user", "幫我編譯"), ("assistant", "好，開始。"), ("tool", "🔧 Bash：編譯"), ("tool", "🔧 Read：C:/a/lan.rs"), ("assistant", "編好了。")];
+        assert_eq!(got, want.map(|(role, text)| (role.to_string(), text.to_string())));
+    }
+
+    #[test]
+    fn conversation_keeps_only_the_latest_messages() {
+        let jsonl = (0..CONVERSATION_MESSAGES + 5).map(|n| json!({ "type": "user", "message": { "content": format!("第{n}則") } }).to_string()).collect::<Vec<_>>().join("\n");
+        let got = conversation_of(&jsonl);
+        assert_eq!(got.len(), CONVERSATION_MESSAGES);
+        assert_eq!(got[0]["text"], "第5則");
+        assert_eq!(query_since("/api/agents/1/conversation?since=123"), Some(123));
+        assert_eq!(query_since("/api/agents/1/conversation"), None);
+    }
+
+    #[test]
+    fn long_replies_keep_the_end() {
+        let long = "字".repeat(REPLY_MAX_CHARS + 10);
+        let kept = clipped(&long);
+        assert!(kept.starts_with('…'));
+        assert_eq!(kept.chars().count(), REPLY_MAX_CHARS + 1);
+        assert_eq!(clipped("短"), "短");
+    }
+
+    #[test]
+    fn media_types_by_content() {
+        let ftyp = |brand: &[u8; 4]| [&[0, 0, 0, 0x18][..], b"ftyp", brand].concat();
+        assert_eq!(media_type(&[0xff, 0xd8, 0xff, 0xe0]), Some((MediaKind::Image, "jpg")));
+        assert_eq!(media_type(b"\x89PNG\r\n"), Some((MediaKind::Image, "png")));
+        assert_eq!(media_type(b"RIFF\0\0\0\0WEBPVP8"), Some((MediaKind::Image, "webp")));
+        assert_eq!(media_type(&ftyp(b"heic")), Some((MediaKind::Image, "heic")));
+        assert_eq!(media_type(&ftyp(b"qt  ")), Some((MediaKind::Video, "mov")));
+        assert_eq!(media_type(&ftyp(b"isom")), Some((MediaKind::Video, "mp4")));
+        assert_eq!(media_type(&[0x1a, 0x45, 0xdf, 0xa3]), Some((MediaKind::Video, "webm")));
+        assert_eq!(media_type(b"MZ\x90\0"), None, "執行檔不收");
+        assert_eq!(media_type(b"<html>"), None);
+        assert_eq!(media_type(&[]), None);
+    }
+
+    #[test]
+    fn qr_code_is_svg() {
+        assert!(qr_svg("http://192.168.1.2:3190/?t=abc").unwrap().contains("<svg"));
+    }
+}

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-line-set-enabled"
+description = "Enables the line_set_enabled command without any pre-configured scope."
+commands.allow = ["line_set_enabled"]
+
+[[permission]]
+identifier = "deny-line-set-enabled"
+description = "Denies the line_set_enabled command without any pre-configured scope."
+commands.deny = ["line_set_enabled"]

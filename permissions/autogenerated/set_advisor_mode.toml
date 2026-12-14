@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-advisor-mode"
+description = "Enables the set_advisor_mode command without any pre-configured scope."
+commands.allow = ["set_advisor_mode"]
+
+[[permission]]
+identifier = "deny-set-advisor-mode"
+description = "Denies the set_advisor_mode command without any pre-configured scope."
+commands.deny = ["set_advisor_mode"]

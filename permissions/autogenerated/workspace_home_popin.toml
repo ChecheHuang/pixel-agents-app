@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-workspace-home-popin"
+description = "Enables the workspace_home_popin command without any pre-configured scope."
+commands.allow = ["workspace_home_popin"]
+
+[[permission]]
+identifier = "deny-workspace-home-popin"
+description = "Denies the workspace_home_popin command without any pre-configured scope."
+commands.deny = ["workspace_home_popin"]

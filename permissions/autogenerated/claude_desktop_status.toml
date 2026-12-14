@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-claude-desktop-status"
+description = "Enables the claude_desktop_status command without any pre-configured scope."
+commands.allow = ["claude_desktop_status"]
+
+[[permission]]
+identifier = "deny-claude-desktop-status"
+description = "Denies the claude_desktop_status command without any pre-configured scope."
+commands.deny = ["claude_desktop_status"]

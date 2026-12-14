@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-create-project-folder"
+description = "Enables the create_project_folder command without any pre-configured scope."
+commands.allow = ["create_project_folder"]
+
+[[permission]]
+identifier = "deny-create-project-folder"
+description = "Denies the create_project_folder command without any pre-configured scope."
+commands.deny = ["create_project_folder"]

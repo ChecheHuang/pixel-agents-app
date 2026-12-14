@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-line-unbind"
+description = "Enables the line_unbind command without any pre-configured scope."
+commands.allow = ["line_unbind"]
+
+[[permission]]
+identifier = "deny-line-unbind"
+description = "Denies the line_unbind command without any pre-configured scope."
+commands.deny = ["line_unbind"]

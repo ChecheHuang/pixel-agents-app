@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pages-list"
+description = "Enables the pages_list command without any pre-configured scope."
+commands.allow = ["pages_list"]
+
+[[permission]]
+identifier = "deny-pages-list"
+description = "Denies the pages_list command without any pre-configured scope."
+commands.deny = ["pages_list"]

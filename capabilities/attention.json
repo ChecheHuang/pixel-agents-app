@@ -1,0 +1,11 @@
+{
+  "identifier": "attention",
+  "description": "工作列上方的提醒泡泡（dist/attention-bubble.html）：點了帶出主視窗並切到那個 agent，或關掉泡泡",
+  "webviews": [
+    "attention"
+  ],
+  "permissions": [
+    "allow-attention-open",
+    "allow-attention-close"
+  ]
+}

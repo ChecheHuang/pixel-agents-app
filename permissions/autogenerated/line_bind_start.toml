@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-line-bind-start"
+description = "Enables the line_bind_start command without any pre-configured scope."
+commands.allow = ["line_bind_start"]
+
+[[permission]]
+identifier = "deny-line-bind-start"
+description = "Denies the line_bind_start command without any pre-configured scope."
+commands.deny = ["line_bind_start"]

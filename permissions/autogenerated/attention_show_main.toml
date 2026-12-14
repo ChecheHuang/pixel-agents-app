@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-attention-show-main"
+description = "Enables the attention_show_main command without any pre-configured scope."
+commands.allow = ["attention_show_main"]
+
+[[permission]]
+identifier = "deny-attention-show-main"
+description = "Denies the attention_show_main command without any pre-configured scope."
+commands.deny = ["attention_show_main"]

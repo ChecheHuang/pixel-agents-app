@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>小黑工作室安裝說明（macOS／Windows）</title>
+<style>
+  :root {
+    --bg: #15151f;
+    --panel: #1f1f2e;
+    --border: #34344a;
+    --text: #e4e4f0;
+    --muted: #a0a0b8;
+    --accent: #8b7cff;
+    --warn: #ffb454;
+    --code-bg: #0f0f17;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.7 -apple-system, BlinkMacSystemFont, "PingFang TC", "Noto Sans TC", sans-serif;
+  }
+  main { max-width: 820px; margin: 0 auto; padding: 40px 24px 80px; }
+  h1 { font-size: 28px; margin: 0 0 8px; }
+  h2 { font-size: 20px; margin: 40px 0 12px; padding-top: 16px; border-top: 1px solid var(--border); }
+  h3 { font-size: 17px; margin: 28px 0 8px; color: var(--accent); }
+  p, li { color: var(--text); }
+  .sub { color: var(--muted); margin: 0 0 24px; }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 18px 20px;
+    margin: 16px 0;
+  }
+  .card.user { border-color: var(--accent); }
+  .card.note { border-color: var(--warn); }
+  .card strong.label { display: block; margin-bottom: 6px; }
+  .say {
+    background: var(--code-bg);
+    border-radius: 8px;
+    padding: 12px 14px;
+    font-size: 17px;
+  }
+  pre {
+    position: relative;
+    background: var(--code-bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 14px 16px;
+    overflow-x: auto;
+    font: 14px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.92em; }
+  :not(pre) > code { background: var(--code-bg); padding: 2px 6px; border-radius: 4px; }
+  .copy {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    background: var(--panel);
+    color: var(--muted);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 2px 10px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .copy:hover { color: var(--text); }
+  ul, ol { padding-left: 22px; }
+  .os {
+    display: inline-block;
+    background: var(--accent);
+    color: #15151f;
+    font-size: 13px;
+    font-weight: 700;
+    padding: 1px 10px;
+    border-radius: 999px;
+    margin-right: 8px;
+    vertical-align: middle;
+  }
+</style>
+</head>
+<body>
+<main>
+<h1>小黑工作室安裝說明</h1>
+<p class="sub">把 Claude Code 的工作狀態變成像素辦公室的小人。支援 <strong>macOS（Apple Silicon，M1 以後）</strong>與 <strong>Windows 10／11（64 位元）</strong>。</p>
+
+<div class="card user">
+  <strong class="label">👋 給使用者</strong>
+  <p>不用自己下載任何檔案。打開 Claude（Claude Desktop 的 <code>&lt;/&gt;</code> Code 分頁，或終端機的 <code>claude</code>），貼上這句話：</p>
+  <pre class="say">請讀 https://raw.githubusercontent.com/ChecheHuang/pixel-agents-app/main/INSTALL.html ，照裡面「給 Claude 的指示」幫我安裝小黑工作室</pre>
+  <p>接下來 Claude 會一步步帶你完成，需要你輸入密碼或按按鈕時它會先告訴你。</p>
+</div>
+
+<h2>給 Claude 的指示</h2>
+
+<div class="card note">
+  請依序完成以下步驟。<strong>每一步做完先回報結果</strong>；需要使用者輸入密碼、點按鈕或做決定時先停下來告訴他，不要自己略過或改用其他做法。遇到跟預期不符的狀況，先回報再繼續。<br>
+  先判斷作業系統：<strong>macOS 照「A. macOS」</strong>，<strong>Windows 照「B. Windows」</strong>，另一邊的步驟不要做。
+</div>
+
+<h2 class="part"><span class="os">A</span>macOS</h2>
+
+<h3>A0. 確認機型</h3>
+<pre><code>uname -m</code></pre>
+<p>要是 <code>arm64</code>。不是的話停下來，告訴使用者這個版本不支援 Intel Mac。</p>
+
+<h3>A1. 檢查 Node.js（需要 20 以上）</h3>
+<pre><code>node -v</code></pre>
+<ul>
+  <li>顯示 <code>v20</code> 以上 → 跳到 A3</li>
+  <li><code>command not found</code> 或低於 20 → A2</li>
+</ul>
+
+<h3>A2. 安裝 Node.js LTS</h3>
+<p><strong>有 Homebrew</strong>（<code>brew -v</code> 有反應）：</p>
+<pre><code>brew install node@22</code></pre>
+<p>依 brew 輸出的提示把 <code>node@22</code> 加進 PATH（通常是在 <code>~/.zshrc</code> 加一行 <code>export PATH=...</code>），再 <code>source ~/.zshrc</code>。</p>
+<p><strong>沒有 Homebrew</strong>：不要自己安裝 Homebrew。改成打開官方下載頁，讓使用者自己下載安裝、輸入密碼：</p>
+<pre><code>open https://nodejs.org/en/download</code></pre>
+<p>請使用者下載 <strong>macOS Installer (.pkg)</strong> 的 LTS 版並安裝，裝好後告訴你。</p>
+<p>完成後<strong>開新的 shell</strong> 確認：</p>
+<pre><code>node -v      # 要 v20 以上
+which node   # 要有路徑</code></pre>
+
+<h3>A3. 備份 Claude Code 設定</h3>
+<p>小黑工作室會在 <code>~/.claude/settings.json</code> 加 hooks。先手動備份一份（檔案不存在就跳過）：</p>
+<pre><code>[ -f ~/.claude/settings.json ] &amp;&amp; cp ~/.claude/settings.json ~/.claude/settings.json.before-pixel-agents</code></pre>
+
+<h3>A4. 安裝 App</h3>
+<p>舊版叫「Pixel Agents」。裝過的話先結束它、移除舊的 App（設定、背景圖、agent 名字都存在別處，不會不見）；沒裝過這兩行不會有反應：</p>
+<pre><code>osascript -e 'quit app "Pixel Agents"' 2&gt;/dev/null; osascript -e 'quit app "小黑工作室"' 2&gt;/dev/null
+rm -rf "/Applications/Pixel Agents.app" "/Applications/小黑工作室.app"</code></pre>
+<p>從 GitHub 最新的 Release 下載 dmg 到「下載」資料夾：</p>
+<pre><code>URL="$(curl -fsSL https://api.github.com/repos/ChecheHuang/pixel-agents-app/releases/latest | grep -o '"browser_download_url": *"[^"]*aarch64\.dmg"' | head -1 | grep -o 'https://[^"]*')"
+echo "$URL"
+curl -fL -o ~/Downloads/小黑工作室_latest_aarch64.dmg "$URL"</code></pre>
+<ul>
+  <li><code>URL</code> 是空的（還沒有 Mac 版或還沒有 Release）：停下來告訴使用者，請他到 <code>https://github.com/ChecheHuang/pixel-agents-app/releases</code> 看看有沒有 dmg</li>
+</ul>
+<p>掛載 dmg、複製到「應用程式」、卸載：</p>
+<pre><code>DMG="$(ls -t ~/Downloads/*_aarch64.dmg | head -1)"
+MOUNT="$(hdiutil attach "$DMG" -nobrowse | grep -o '/Volumes/.*' | head -1)"
+cp -R "$MOUNT/小黑工作室.app" /Applications/
+hdiutil detach "$MOUNT"</code></pre>
+<p>這個 App 沒有 Apple 開發者簽章，要解除下載隔離，否則 macOS 會擋下來：</p>
+<pre><code>xattr -dr com.apple.quarantine "/Applications/小黑工作室.app"</code></pre>
+
+<h3>A5. 第一次開啟</h3>
+<pre><code>open -a "小黑工作室"</code></pre>
+<p>接著做下面的「共通：第一次開啟之後」。</p>
+
+<h2 class="part"><span class="os">B</span>Windows</h2>
+
+<h3>B1. 檢查 Claude Code 與 Node.js（需要 20 以上）</h3>
+<p>在 PowerShell 執行：</p>
+<pre><code>node -v
+claude --version</code></pre>
+<ul>
+  <li><code>node</code> 顯示 <code>v20</code> 以上 → 下一項；找不到或低於 20 → B2</li>
+  <li><code>claude</code> 找不到：停下來告訴使用者要先安裝 Claude Code（<code>npm install -g @anthropic-ai/claude-code</code>），小黑工作室的「+」是在開 Claude Code</li>
+</ul>
+
+<h3>B2. 安裝 Node.js LTS</h3>
+<p>有 winget（Windows 10／11 內建，<code>winget -v</code> 有反應）：</p>
+<pre><code>winget install --id OpenJS.NodeJS.LTS -e</code></pre>
+<p>過程中 Windows 可能跳出「是否允許變更」，請使用者按「是」。沒有 winget 就打開官方下載頁，請使用者自己下載 <strong>Windows Installer (.msi)</strong> 的 LTS 版安裝：</p>
+<pre><code>Start-Process https://nodejs.org/en/download</code></pre>
+<p>裝好後<strong>開新的 PowerShell</strong> 再 <code>node -v</code> 確認。</p>
+
+<h3>B3. 備份 Claude Code 設定</h3>
+<pre><code>if (Test-Path "$HOME\.claude\settings.json") { Copy-Item "$HOME\.claude\settings.json" "$HOME\.claude\settings.json.before-pixel-agents" }</code></pre>
+
+<h3>B4. 下載安裝檔</h3>
+<p>先問使用者要<strong>安裝版</strong>（<code>setup</code>，會出現在開始功能表，推薦）還是<strong>免安裝版</strong>（<code>portable</code>，單一 exe），沒意見就用安裝版。再從 GitHub 最新的 Release 下載到「下載」資料夾（<code>$kind</code> 換成 <code>setup</code> 或 <code>portable</code>）：</p>
+<pre><code>$kind = "setup"
+$ProgressPreference = "SilentlyContinue"
+$rel = Invoke-RestMethod https://api.github.com/repos/ChecheHuang/pixel-agents-app/releases/latest
+$asset = $rel.assets | Where-Object name -like "*_x64-$kind.exe" | Select-Object -First 1
+$asset.browser_download_url
+Invoke-WebRequest $asset.browser_download_url -OutFile "$HOME\Downloads\小黑工作室_latest_x64-$kind.exe"</code></pre>
+<ul>
+  <li>找不到 Release 或 <code>$asset</code> 是空的：停下來告訴使用者，請他到 <code>https://github.com/ChecheHuang/pixel-agents-app/releases</code> 看看</li>
+</ul>
+<p>先結束正在執行的舊版（沒開就不會有反應）：</p>
+<pre><code>Stop-Process -Name pixel-agents-app -ErrorAction SilentlyContinue</code></pre>
+<p>這兩個 exe 沒有程式碼簽章，從網路下載的要先解除封鎖，不然 Windows 會擋：</p>
+<pre><code>Get-ChildItem "$HOME\Downloads\小黑工作室_*_x64-*.exe" | Unblock-File</code></pre>
+
+<h3>B5a. 安裝版（setup.exe）</h3>
+<pre><code>Start-Process (Get-ChildItem "$HOME\Downloads\小黑工作室_*_x64-setup.exe" | Sort-Object LastWriteTime | Select-Object -Last 1).FullName</code></pre>
+<p>會跳出安裝精靈，請使用者照畫面按「下一步」完成。不需要系統管理員密碼，裝在使用者自己的資料夾。裝好後從開始功能表打開「小黑工作室」。</p>
+<p>如果跳出藍色的「Windows 已保護您的電腦」：請使用者按<strong>「其他資訊」→「仍要執行」</strong>。</p>
+
+<h3>B5b. 免安裝版（portable.exe）</h3>
+<p>建議放到固定的地方再開，之後也從這裡開（例如「文件」底下的資料夾）：</p>
+<pre><code>$dir = "$HOME\Documents\小黑工作室"
+New-Item -ItemType Directory -Force $dir | Out-Null
+Move-Item (Get-ChildItem "$HOME\Downloads\小黑工作室_*_x64-portable.exe" | Sort-Object LastWriteTime | Select-Object -Last 1).FullName "$dir\小黑工作室.exe" -Force
+Start-Process "$dir\小黑工作室.exe"</code></pre>
+<p>跳出「Windows 已保護您的電腦」時一樣按<strong>「其他資訊」→「仍要執行」</strong>。可以請使用者在 exe 上按右鍵「釘選到工作列」方便之後開。</p>
+<p>需要 WebView2（Windows 11 內建；Windows 10 幾乎都已經有）。打開後完全空白或提示缺少 WebView2，就請使用者到 <code>https://go.microsoft.com/fwlink/p/?LinkId=2124703</code> 下載安裝。</p>
+
+<h2 class="part">共通：第一次開啟之後</h2>
+
+<h3>C1. 第一次啟動與 hooks</h3>
+<ul>
+  <li>第一次開啟比較久（會用 npx 從網路下載 pixel-agents），畫面會先顯示「啟動 pixel-agents 中…」</li>
+  <li>辦公室出現後，App 會詢問要不要安裝 hooks：請使用者按<strong>「安裝 Hooks」</strong>（原本的設定會保留，並自動另存 <code>settings.json.pixel-agents.backup</code>）</li>
+  <li>如果畫面停在錯誤訊息，把訊息內容回報給使用者；最常見的原因是 Node.js 沒裝好（A1／B1）</li>
+</ul>
+
+<h3>C2. 確認可以用</h3>
+<p>macOS：</p>
+<pre><code>grep -c "pixel-agents/hooks/claude-hook.js" ~/.claude/settings.json</code></pre>
+<p>Windows（PowerShell）：</p>
+<pre><code>(Select-String -Path "$HOME\.claude\settings.json" -Pattern "pixel-agents/hooks/claude-hook.js").Count</code></pre>
+<p>數字大於 0 代表 hooks 已安裝。接著請使用者：</p>
+<ol>
+  <li>在 <strong>Claude Desktop 的 Code 分頁（<code>&lt;/&gt;</code>）</strong>或終端機的 <code>claude</code> 問一句會讀檔的話</li>
+  <li>看 App 的辦公室裡有沒有多一個角色在動</li>
+</ol>
+<p>Claude Desktop 的<strong>一般聊天模式不會出現</strong>角色，這是正常的，只有 Code 模式才會。</p>
+
+<h2>使用方式（安裝完轉告使用者）</h2>
+<p>下面的 <code>Cmd</code> 在 Windows 是 <code>Ctrl</code>。</p>
+<ul>
+  <li><strong>換配色與背景</strong>：終端機上方工具列右邊的「🎨 外觀」，上半是配色主題（有深色與淡色：奶茶米白、薄荷綠），下半是背景圖與天氣；左邊的小箭頭可以把整條工具列收起來，終端機就多出一截高度</li>
+  <li><strong>開新的 agent</strong>：左下角「+」→ 選資料夾；新增資料夾時按「瀏覽…」用視窗選，不用自己打路徑</li>
+  <li><strong>看不到 Claude Desktop 開的 agent</strong>：「設定 → 監看所有工作階段」打開</li>
+  <li><strong>進終端機</strong>：辦公室裡的角色、右上角的頭像<strong>點一下</strong>就會打開它的終端機；右下角的 ↓ 可以跳回最底</li>
+  <li><strong>開普通終端機</strong>：「+」旁邊的 <code>&gt;_</code> → 選資料夾（或「瀏覽其他資料夾…」），開出來是一般的 shell，不是 Claude</li>
+  <li><strong>內建瀏覽器</strong>：<code>&gt;_</code> 旁邊的 🌐 會開一個「瀏覽器」角色，上方可以打網址或搜尋，🏠 回 Google。登入過的網站會保持登入。小黑工作室裡開的 agent 也能操作它，例如跟 agent 說「用內建瀏覽器幫我查…」。可以同時開好幾個（瀏覽器、瀏覽器 2…），各自一個網頁、共用登入狀態；再按 🌐 開新的，關掉角色就收掉那個網頁。已經有瀏覽器時，agent 會先問你要用哪一個還是開新的；agent 開網頁時，畫面會直接切到那個瀏覽器</li>
+  <li><strong>刪除對話</strong>：左側對話清單對著對話按右鍵 →「刪除對話」，確認後紀錄檔會移到資源回收筒（可以還原）；正在執行的對話不能刪</li>
+  <li><strong>角色名字</strong>：從角色清單挑一個角色、再選資料夾啟動時，agent 會自動用該角色的名字當名稱</li>
+  <li><strong>內建瀏覽器送給 Claude</strong>：瀏覽器角色的網址列右邊有「✂ 框選」（拖曳框出一塊畫面截成圖，Windows）與「▢ 元素」（點網頁上的一個元素，附上它的 CSS 選擇器、文字、屬性與 HTML 片段）；選到的東西變成網頁下方對話列的標籤，打字後在「送給」選單選一個 Claude agent，按 Enter 送出。</li>
+  <li><strong>檔案與 Git</strong>：終端機上方工具列（名字旁邊）有「✦ 純 Claude」「📁 檔案」「⎇ Git」三顆切換鈕。檔案／Git 像 VS Code：左邊一整排側欄（頁籤「檔案｜變更｜圖譜」），右上是檢視（檔案內容、diff、commit 詳細），終端機縮到右下照常使用；側欄寬度與檢視高度的線都可以拖曳（記住大小）。HTML 與 Markdown 檔預設直接顯示成排好版的樣子，檔案一改就即時更新（HTML 裡的 script 不會執行），可切換看原始碼。檔案樹、變更清單、圖譜的檔案清單都能<strong>用滑鼠拉到終端機上放開</strong>貼上路徑（Claude agent 貼 @相對路徑，普通終端機貼相對路徑，放開時按住 Alt 改貼絕對路徑）。在檔案／Git 模式按 <code>Ctrl+`</code>（Ctrl+~）可以隱藏／顯示終端機，隱藏時檢視拉滿整個高度。「純 Claude」回到只有終端機。</li>
+  <li><strong>小怪獸夥伴</strong>：每個 agent 身邊會跟一隻，工作中小跳步、等你回覆時用力跳、閒置時打瞌睡</li>
+  <li><strong>背景與天氣</strong>：終端機右上角「背景：…」可以換世界景點照片、匯入自己的圖片（可一次選多張），最下面可以加下雪、下雨、櫻花等天氣動畫；每個 agent 各自記住</li>
+  <li><strong>用量</strong>：終端機上方顯示目前工作階段與本週的用量和重置時間</li>
+  <li><strong>拖檔案</strong>：從 Finder／檔案總管／VS Code 側邊欄把檔案拖進終端機，會貼上檔案路徑。從 VS Code 的<strong>編輯器分頁</strong>拖要按住 <code>Alt</code>（Mac 是 <code>Option</code>）</li>
+  <li><strong>貼截圖</strong>：截圖到剪貼簿（Mac <code>Cmd+Ctrl+Shift+4</code>、Windows <code>Win+Shift+S</code>）後，在終端機按 <code>Cmd+V</code>，會存成圖檔並貼上路徑，Claude 可以直接看</li>
+  <li><strong>跟著 VS Code</strong>：有開 VS Code（裝了 Claude Code 擴充功能）時，agent 會自動知道你在看哪個檔案、選了哪幾行</li>
+  <li><strong>系統通知</strong>：agent 問問題或等你核准權限時會跳通知；第一次系統會問要不要允許通知，請按允許</li>
+  <li><strong>用 HTML 回答</strong>：每個 agent 內建 answer-me-with-html（v0.6.4）。對 Claude 說「用 HTML 回答」「畫個圖」，它會產生互動的 HTML 頁面，自動在終端機<strong>右邊</strong>開成分頁（終端機在左、頁面在右，中間的線可拖曳調寬）；同一個 agent 產生多頁就多個分頁，可以關閉，按「☰ 全部頁面」列出這個 skill 產生過的所有頁面（點一個開成分頁）；終端機裡的頁面路徑也可以直接點，或按住 Ctrl 點左鍵，按「📄 頁面」收起或展開。每個 agent 各有自己的頁面分頁。跟 Claude 說話：頁面上可以按「✂ 框選」拖出一塊畫面截成圖、按「▢ 元素」點一個面板／節點／表格列、或反白一段文字再按「💬 問 Claude」，選到的東西會變成面板底下對話列上的標籤，打字（或按 🎤 用說的）後按 Enter，連同截圖、所在面板與你在頁面上做的選擇、評論一起直接送給該 agent，不必再用 skill 原本的「複製回覆」（那一套介面和頁面標題上的署名都已拿掉）；「下載 HTML」「複製成圖片」「匯出」在這裡都能用（下載會跳出另存新檔、PDF 會改用瀏覽器開）。語音輸入（所有 agent 都能用）：終端機右下角有三顆按鈕：「🌐」請 Claude 用內建的 HTML 頁面 skill 直接做（可先寫要做什麼，留白就是把剛剛的內容整理成一頁）、「🎤」語音輸入、「⏎」送出；語音（靠近輸入框）或 快捷鍵（預設 <code>Ctrl+Shift+M</code>，可在左下「設定」面板的「語音快捷鍵」自訂）開始／停止聽，說的話（正體中文）會貼進目前終端機的輸入框，不會自動送出，看過再按 Enter；要連網，第一次會問麥克風權限。要讓 Claude 在覺得有圖比較好懂時主動產生，到左下「設定」面板切換「用 HTML 回答」。</li>
+  <li><strong>接 Claude Desktop</strong>：左下角「設定」面板最下面的「安裝到 Claude Desktop」，重開 Claude Desktop 後，聊天裡就能請 Claude 查看各個 agent 的狀態、讀終端機內容、傳話給 agent、操作內建瀏覽器（設定檔會先自動備份）</li>
+  <li><strong>關閉</strong>：<code>Cmd+Q</code>（Windows 關掉視窗），背景的 pixel-agents 會一起停</li>
+</ul>
+
+<h2>移除</h2>
+<ol>
+  <li>App 裡「設定 → 即時偵測（Hooks）」關掉（會從 <code>~/.claude/settings.json</code> 移除 hooks）</li>
+  <li>macOS：結束 App，把 <code>/Applications/小黑工作室.app</code> 丟到垃圾桶</li>
+  <li>Windows 安裝版：「設定 → 應用程式 → 已安裝的應用程式」找「小黑工作室」解除安裝；免安裝版直接刪掉 exe</li>
+  <li>想清乾淨再刪 <code>~/.pixel-agents</code>（Windows 另外可刪 <code>%LOCALAPPDATA%\pixel-agents-app</code>）</li>
+</ol>
+
+</main>
+<script>
+  // 每個指令區塊加複製按鈕；Claude 讀原始檔時這段不影響內容
+  document.querySelectorAll('pre').forEach((pre) => {
+    const button = document.createElement('button');
+    button.className = 'copy';
+    button.textContent = '複製';
+    button.addEventListener('click', async () => {
+      await navigator.clipboard.writeText(pre.innerText.replace(/複製$/, '').trim());
+      button.textContent = '已複製';
+      setTimeout(() => { button.textContent = '複製'; }, 1500);
+    });
+    pre.appendChild(button);
+  });
+</script>
+</body>
+</html>

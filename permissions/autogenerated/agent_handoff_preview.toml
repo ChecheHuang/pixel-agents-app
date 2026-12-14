@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-agent-handoff-preview"
+description = "Enables the agent_handoff_preview command without any pre-configured scope."
+commands.allow = ["agent_handoff_preview"]
+
+[[permission]]
+identifier = "deny-agent-handoff-preview"
+description = "Denies the agent_handoff_preview command without any pre-configured scope."
+commands.deny = ["agent_handoff_preview"]

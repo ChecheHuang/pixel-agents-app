@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# 產出 Windows 兩種發行檔到 dist-windows/：
+#   <productName>_<版本>_x64-setup.exe     安裝版（Tauri NSIS）
+#   <productName>_<版本>_x64-portable.exe  免安裝版（單一 exe，輔助程式內嵌）
+# 兩階段：先編 claude-shim / pixel-agents-mcp，再編主程式並用 PA_EMBED_DIR 把它們內嵌（見 build.rs）。
+# 安裝版與免安裝版用同一支主程式，所以 NSIS 只需要打包主程式。
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root"
+target_dir="${CARGO_TARGET_DIR:-$root/target}"
+release_dir="$target_dir/release"
+embed_dir="$target_dir/embed"
+out_dir="$root/dist-windows"
+
+# 用 node 讀 tauri.conf.json，避免寫死名稱／版本
+read -r product version < <(node -e 'const c=require("./tauri.conf.json");console.log(c.productName+" "+c.version)')
+
+echo "== 1/3 編輔助程式 =="
+cargo build --release --bin claude-shim --bin pixel-agents-mcp
+mkdir -p "$embed_dir"
+cp "$release_dir/claude-shim.exe" "$release_dir/pixel-agents-mcp.exe" "$embed_dir/"
+
+echo "== 2/3 編主程式並打包 NSIS（內嵌輔助程式）=="
+export PA_EMBED_DIR="$embed_dir"
+npx --yes @tauri-apps/cli@2 build --bundles nsis
+
+echo "== 3/3 整理成品 =="
+mkdir -p "$out_dir"
+# 只拿這個版本的安裝檔：bundle/nsis 裡會留著舊版本的安裝檔，用萬用字元挑第一個會拿到舊的
+setup="$release_dir/bundle/nsis/${product}_${version}_x64-setup.exe"
+[ -f "$setup" ] || { echo "找不到 $setup" >&2; exit 1; }
+cp "$setup" "$out_dir/${product}_${version}_x64-setup.exe"
+cp "$release_dir/pixel-agents-app.exe" "$out_dir/${product}_${version}_x64-portable.exe"
+
+# 內嵌確認：免安裝版要比主程式本身大過兩支輔助程式的總和的量級，且含 MCP 的字串標記
+ls -l "$out_dir"
+echo "完成：$out_dir"

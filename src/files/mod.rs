@@ -1,0 +1,533 @@
+//! 「檔案」分頁的後端：唯讀地瀏覽資料夾（像 VS Code 的檔案總管）。
+//! - 列出一層資料夾（懶載入）、哪些項目被 .gitignore 忽略（不隱藏，由前端用灰色顯示）
+//! - 讀檔案：文字（附語法上色）、圖片、Markdown（附安全的 HTML）、二進位檔（只回大小與類型）
+//! - 依檔名搜尋
+//!
+//! 安全：所有路徑都限制在使用者開啟的資料夾內（含符號連結指到外面也擋掉）；完全不寫入。
+
+mod highlight;
+mod markdown;
+
+use crate::git::{git_command, is_safe_relative_path, run_git};
+use base64::Engine;
+use serde_json::{json, Value};
+use std::collections::HashSet;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+
+/// 一層資料夾最多列幾個項目（node_modules 這種動輒上萬個）
+const MAX_ENTRIES: usize = 5000;
+/// 文字檔最多讀多少；超過的只顯示前面並提示
+const MAX_TEXT_BYTES: usize = 1_000_000;
+/// Markdown 轉 HTML 的上限（太大的 md 只看原始碼）
+const MAX_MARKDOWN_BYTES: usize = 500_000;
+/// 圖片最大多少（轉成 base64 傳進頁面）
+const MAX_IMAGE_BYTES: u64 = 8_000_000;
+/// 判斷是不是二進位時看前多少位元組有沒有 NUL
+const BINARY_SNIFF_BYTES: usize = 8000;
+/// 搜尋結果最多回幾筆、最多掃幾個檔案（不是 git 專案時用走訪的）
+const MAX_SEARCH_RESULTS: usize = 100;
+const MAX_WALKED_FILES: usize = 30_000;
+
+const IMAGE_TYPES: [(&str, &str); 9] = [
+    ("png", "image/png"),
+    ("jpg", "image/jpeg"),
+    ("jpeg", "image/jpeg"),
+    ("gif", "image/gif"),
+    ("webp", "image/webp"),
+    ("bmp", "image/bmp"),
+    ("ico", "image/x-icon"),
+    ("svg", "image/svg+xml"),
+    ("avif", "image/avif"),
+];
+
+/// 工作資料夾與要看的相對路徑 → 兩者的實際路徑（解開符號連結）。結果一定在資料夾裡面，否則回錯誤
+fn resolve(dir: &str, relative: &str) -> Result<(PathBuf, PathBuf), String> {
+    if !relative.is_empty() && !is_safe_relative_path(relative) {
+        return Err(format!("路徑不合法：{relative}"));
+    }
+    let root = std::fs::canonicalize(dir).map_err(|e| format!("無法開啟資料夾 {dir}：{e}"))?;
+    let target = std::fs::canonicalize(root.join(relative)).map_err(|e| format!("找不到 {relative}：{e}"))?;
+    if !target.starts_with(&root) {
+        return Err(format!("{relative} 在資料夾範圍外（符號連結指到外面），不顯示"));
+    }
+    Ok((root, target))
+}
+
+/// 目錄 \ 檔案的先後：資料夾在前，同類依名字（不分大小寫）
+fn entry_order(a: &(String, bool), b: &(String, bool)) -> std::cmp::Ordering {
+    b.1.cmp(&a.1).then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase())).then_with(|| a.0.cmp(&b.0))
+}
+
+/// 問 git 哪些路徑被 .gitignore 忽略（路徑相對於 dir；資料夾要加結尾的 /，「xxx/」這種規則才認得）。
+/// 不是 git 專案或 git 出錯就當作都沒忽略
+fn ignored_paths(dir: &str, paths: &[String]) -> HashSet<String> {
+    if paths.is_empty() {
+        return HashSet::new();
+    }
+    let spawned = git_command(Path::new(dir)).args(["check-ignore", "-z", "--stdin"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
+    let Ok(mut child) = spawned else { return HashSet::new() };
+    let input: Vec<u8> = paths.iter().flat_map(|path| path.bytes().chain(std::iter::once(0))).collect();
+    let Some(mut stdin) = child.stdin.take() else { return HashSet::new() };
+    // 另開執行緒寫入，免得輸入、輸出的管道同時塞滿互相等
+    let writer = std::thread::spawn(move || stdin.write_all(&input));
+    let Ok(output) = child.wait_with_output() else { return HashSet::new() };
+    let _ = writer.join();
+    String::from_utf8_lossy(&output.stdout).split('\0').filter(|path| !path.is_empty()).map(str::to_string).collect()
+}
+
+/// 一層資料夾的內容（還沒問 .gitignore）：排好序、截斷，加上簽章（名字、類型、大小、修改時間與根目錄 .gitignore 都沒變就一樣）
+struct Listing {
+    path: String,
+    entries: Vec<(String, bool, bool, u64)>,
+    truncated: bool,
+    signature: String,
+}
+
+fn modified_ms(metadata: &std::fs::Metadata) -> u128 {
+    metadata.modified().ok().and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |since| since.as_millis())
+}
+
+fn read_listing(dir: &str, path: &str) -> Result<Listing, String> {
+    use std::hash::{Hash, Hasher};
+    let (root, target) = resolve(dir, path)?;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    // .gitignore 改了，灰色標記會變：一起算進簽章
+    std::fs::metadata(root.join(".gitignore")).ok().map(|meta| (meta.len(), modified_ms(&meta))).hash(&mut hasher);
+    // (名字, 是資料夾, 是符號連結, 大小, 修改時間)
+    let mut found: Vec<(String, bool, bool, u64, u128)> = std::fs::read_dir(&target)
+        .map_err(|e| format!("無法讀取資料夾：{e}"))?
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name == ".git" {
+                return None;
+            }
+            let is_symlink = entry.file_type().is_ok_and(|kind| kind.is_symlink());
+            // 符號連結看它指到的東西是資料夾還是檔案
+            let metadata = std::fs::metadata(entry.path()).ok()?;
+            // 資料夾的修改時間與大小不算（macOS 上資料夾的大小會隨項目數變）：裡面多一個檔案它們就會變，
+            // 但那是下一層清單的事，這一層看起來沒變
+            let (size, modified) = if metadata.is_dir() { (0, 0) } else { (metadata.len(), modified_ms(&metadata)) };
+            Some((name, metadata.is_dir(), is_symlink, size, modified))
+        })
+        .collect();
+    // read_dir 的順序不固定：排好序再算簽章
+    found.sort_by(|a, b| entry_order(&(a.0.clone(), a.1), &(b.0.clone(), b.1)));
+    let truncated = found.len() > MAX_ENTRIES;
+    found.truncate(MAX_ENTRIES);
+    found.hash(&mut hasher);
+    let entries = found.into_iter().map(|(name, is_dir, is_symlink, size, _)| (name, is_dir, is_symlink, size)).collect();
+    Ok(Listing { path: path.to_string(), entries, truncated, signature: format!("{:x}", hasher.finish()) })
+}
+
+/// 要問 git 的路徑：相對於 dir，資料夾加結尾的 /
+fn paths_to_check(listing: &Listing) -> Vec<String> {
+    let prefix = if listing.path.is_empty() { String::new() } else { format!("{}/", listing.path) };
+    listing.entries.iter().map(|(name, is_dir, ..)| format!("{prefix}{name}{}", if *is_dir { "/" } else { "" })).collect()
+}
+
+fn listing_json(Answer { listing, ignored }: Answer) -> Value {
+    let items: Vec<Value> = listing
+        .entries
+        .iter()
+        .zip(paths_to_check(listing))
+        .map(|((name, is_dir, is_symlink, size), checked)| {
+            json!({ "name": name, "isDir": is_dir, "isSymlink": is_symlink, "isIgnored": ignored.contains(&checked), "size": if *is_dir { 0 } else { *size } })
+        })
+        .collect();
+    json!({ "entries": items, "truncated": listing.truncated, "signature": listing.signature })
+}
+
+struct Answer<'a> {
+    listing: &'a Listing,
+    ignored: &'a HashSet<String>,
+}
+
+/// 回傳 { entries: [{ name, isDir, isIgnored, isSymlink, size }], truncated, signature }；path 是相對於 dir 的資料夾（空字串＝最上層）。
+/// 排序：資料夾在前。.git 資料夾本身不列出
+#[tauri::command]
+pub async fn files_list(dir: String, path: String) -> Result<Value, String> {
+    // 使用者開了檔案分頁，多半很快就會點檔案：先在背景把常用語言的上色規則編好（只做一次）
+    static WARMED: std::sync::Once = std::sync::Once::new();
+    WARMED.call_once(|| {
+        std::thread::spawn(highlight::warm_up);
+    });
+    let listing = read_listing(&dir, &path)?;
+    let ignored = ignored_paths(&dir, &paths_to_check(&listing));
+    Ok(listing_json(Answer { listing: &listing, ignored: &ignored }))
+}
+
+/// 一次重讀好幾個已展開的資料夾（檔案有變動時用）：known 是各資料夾上次的簽章，沒變的只回 { unchanged: true }；
+/// 有變的合起來只問一次 git check-ignore（原本是每個資料夾各開一個 git）。讀不到的資料夾回 { error }
+#[tauri::command]
+pub async fn files_list_many(dir: String, paths: Vec<String>, known: std::collections::HashMap<String, String>) -> Result<Value, String> {
+    let results: Vec<(String, Result<Listing, String>)> = paths.iter().map(|path| (path.clone(), read_listing(&dir, path))).collect();
+    let changed: Vec<&Listing> = results
+        .iter()
+        .filter_map(|(path, result)| result.as_ref().ok().filter(|listing| known.get(path) != Some(&listing.signature)))
+        .collect();
+    let ignored = ignored_paths(&dir, &changed.iter().flat_map(|listing| paths_to_check(listing)).collect::<Vec<_>>());
+    let listings: serde_json::Map<String, Value> = results
+        .iter()
+        .map(|(path, result)| {
+            let answer = match result {
+                Ok(listing) if known.get(path) == Some(&listing.signature) => json!({ "unchanged": true }),
+                Ok(listing) => listing_json(Answer { listing, ignored: &ignored }),
+                Err(error) => json!({ "entries": [], "truncated": false, "error": error }),
+            };
+            (path.clone(), answer)
+        })
+        .collect();
+    Ok(json!({ "listings": listings }))
+}
+
+fn extension_of(name: &str) -> String {
+    Path::new(name).extension().and_then(|ext| ext.to_str()).unwrap_or_default().to_ascii_lowercase()
+}
+
+fn image_mime(name: &str) -> Option<&'static str> {
+    let extension = extension_of(name);
+    IMAGE_TYPES.iter().find(|(known, _)| *known == extension).map(|(_, mime)| *mime)
+}
+
+/// 前面一段位元組是不是文字：沒有 NUL，且是合法的 UTF-8（結尾被截斷的多位元組字元不算錯）
+fn looks_like_text(bytes: &[u8]) -> bool {
+    let sniff = &bytes[..bytes.len().min(BINARY_SNIFF_BYTES)];
+    if sniff.contains(&0) {
+        return false;
+    }
+    match std::str::from_utf8(bytes) {
+        Ok(_) => true,
+        Err(error) => error.error_len().is_none(),
+    }
+}
+
+/// 位元組轉成字串；結尾如果剛好切在多位元組字元中間就去掉那半個字
+fn text_of(bytes: &[u8]) -> String {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => text.to_string(),
+        Err(error) => String::from_utf8_lossy(&bytes[..error.valid_up_to()]).into_owned(),
+    }
+}
+
+/// 讀一個檔案給畫面顯示，回傳 { kind, name, size, … }：
+/// - `kind: "text"`：lines（每行是 [文字, 顏色或 null, 樣式位元] 的片段）、language、lineCount、truncated；
+///   Markdown 檔另外附 html（已清理過，可安全放進頁面）
+/// - `kind: "image"`：mime、data（base64）；`kind: "binary"`：size、extension
+/// is_light：用淺色或深色的程式碼配色；known：上次拿到的簽章，檔案沒動就只回 { unchanged: true }
+#[tauri::command]
+pub async fn files_read(dir: String, path: String, is_light: bool, known: Option<String>) -> Result<Value, String> {
+    let (_, target) = resolve(&dir, &path)?;
+    let metadata = std::fs::metadata(&target).map_err(|e| e.to_string())?;
+    if metadata.is_dir() {
+        return Err("這是資料夾".to_string());
+    }
+    let size = metadata.len();
+    // 簽章＝大小＋修改時間：前端帶上次的來，檔案沒動就只回 unchanged，不必重讀、重新上色
+    let modified = metadata.modified().ok().and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis());
+    let signature = format!("{size}-{modified}");
+    if known.as_deref() == Some(signature.as_str()) {
+        return Ok(json!({ "unchanged": true }));
+    }
+    let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    if let Some(mime) = image_mime(&name) {
+        if size > MAX_IMAGE_BYTES {
+            return Ok(json!({ "kind": "binary", "name": name, "size": size, "extension": extension_of(&name), "note": "圖片太大，不預覽", "signature": signature }));
+        }
+        let bytes = std::fs::read(&target).map_err(|e| format!("無法讀取：{e}"))?;
+        let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+        return Ok(json!({ "kind": "image", "name": name, "size": size, "mime": mime, "data": data, "signature": signature }));
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(&target)
+        .and_then(|file| file.take(MAX_TEXT_BYTES as u64 + 1).read_to_end(&mut bytes))
+        .map_err(|e| format!("無法讀取：{e}"))?;
+    let is_truncated = bytes.len() > MAX_TEXT_BYTES;
+    bytes.truncate(MAX_TEXT_BYTES);
+    if !looks_like_text(&bytes) {
+        return Ok(json!({ "kind": "binary", "name": name, "size": size, "extension": extension_of(&name), "signature": signature }));
+    }
+    let text = text_of(&bytes);
+    let palette = if is_light { highlight::Palette::Light } else { highlight::Palette::Dark };
+    let (language, lines) = highlight::highlight(&text, &name, palette);
+    let rendered: Vec<Value> = lines
+        .iter()
+        .map(|line| json!(line.iter().map(|token| json!([token.text, token.color, token.bits])).collect::<Vec<_>>()))
+        .collect();
+    let is_markdown = matches!(extension_of(&name).as_str(), "md" | "markdown" | "mdx");
+    let html = (is_markdown && !is_truncated && text.len() <= MAX_MARKDOWN_BYTES).then(|| markdown::to_safe_html(&text));
+    Ok(json!({
+        "kind": "text",
+        "name": name,
+        "size": size,
+        "language": language,
+        "lineCount": lines.len(),
+        "truncated": is_truncated,
+        "lines": rendered,
+        "html": html,
+        "signature": signature,
+    }))
+}
+
+/// 路徑的相似度：檔名完全一樣＞檔名開頭＞檔名包含＞路徑包含＞依序出現的子序列；沒對上回 None。分數越小越前面
+fn rank_of(path: &str, needle: &str) -> Option<(u8, usize)> {
+    let lowered = path.to_lowercase();
+    let file_name = lowered.rsplit('/').next().unwrap_or(&lowered);
+    let tier = if file_name == needle {
+        0
+    } else if file_name.starts_with(needle) {
+        1
+    } else if file_name.contains(needle) {
+        2
+    } else if lowered.contains(needle) {
+        3
+    } else {
+        // 子序列：需要的字元依序出現就算（輸入 gsx 找到 git-style.js）
+        let mut chars = needle.chars();
+        let mut wanted = chars.next();
+        for ch in file_name.chars() {
+            if Some(ch) == wanted {
+                wanted = chars.next();
+            }
+        }
+        if wanted.is_some() {
+            return None;
+        }
+        4
+    };
+    Some((tier, path.len()))
+}
+
+/// 依檔名搜尋：同分時路徑短的在前，最多 limit 筆
+fn rank_paths(paths: &[String], query: &str, limit: usize) -> Vec<String> {
+    let needle = query.trim().to_lowercase();
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    let mut ranked: Vec<((u8, usize), &String)> = paths.iter().filter_map(|path| rank_of(path, &needle).map(|rank| (rank, path))).collect();
+    ranked.sort();
+    ranked.into_iter().take(limit).map(|(_, path)| path.clone()).collect()
+}
+
+/// 資料夾裡的所有檔案（相對路徑）：git 專案用 git 列（追蹤的＋沒被忽略的未追蹤檔），不是 git 專案就自己走訪
+fn all_files(dir: &str, root: &Path) -> Vec<String> {
+    if let Ok(output) = run_git(Path::new(dir), &["ls-files", "-z", "--cached", "--others", "--exclude-standard"]) {
+        if output.code == Some(0) {
+            return String::from_utf8_lossy(&output.stdout).split('\0').filter(|path| !path.is_empty()).map(str::to_string).collect();
+        }
+    }
+    let mut found = Vec::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(folder) = pending.pop() {
+        let Ok(read) = std::fs::read_dir(&folder) else { continue };
+        for entry in read.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let path = entry.path();
+            if name == ".git" || name == "node_modules" || name == "target" {
+                continue;
+            }
+            match entry.file_type() {
+                Ok(kind) if kind.is_dir() => pending.push(path),
+                Ok(kind) if kind.is_file() => {
+                    if let Ok(relative) = path.strip_prefix(root) {
+                        found.push(relative.to_string_lossy().replace('\\', "/"));
+                    }
+                }
+                _ => {}
+            }
+            if found.len() >= MAX_WALKED_FILES {
+                return found;
+            }
+        }
+    }
+    found
+}
+
+/// 依檔名搜尋整個資料夾，回傳相對路徑清單（最多 MAX_SEARCH_RESULTS 筆）；被 .gitignore 忽略的檔案不搜
+#[tauri::command]
+pub async fn files_search(dir: String, query: String) -> Result<Vec<String>, String> {
+    let (root, _) = resolve(&dir, "")?;
+    Ok(rank_paths(&all_files(&dir, &root), &query, MAX_SEARCH_RESULTS))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_folder(name: &str) -> PathBuf {
+        let folder = std::env::temp_dir().join(format!("pa-files-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        folder
+    }
+
+    fn git(dir: &Path, args: &[&str]) {
+        assert!(git_command(dir).args(args).status().unwrap().success());
+    }
+
+    fn block_on<T>(future: impl std::future::Future<Output = T>) -> T {
+        tauri::async_runtime::block_on(future)
+    }
+
+    #[test]
+    fn listing_many_skips_unchanged_folders_and_marks_ignored_entries() {
+        let folder = temp_folder("many");
+        git(&folder, &["init", "-q"]);
+        std::fs::create_dir_all(folder.join("src")).unwrap();
+        std::fs::write(folder.join(".gitignore"), "*.log\n").unwrap();
+        std::fs::write(folder.join("src/a.rs"), "a").unwrap();
+        std::fs::write(folder.join("src/debug.log"), "x").unwrap();
+        let dir = folder.to_string_lossy().into_owned();
+        let paths = vec![String::new(), "src".to_string()];
+        let first = block_on(files_list_many(dir.clone(), paths.clone(), Default::default())).unwrap();
+        let signature_of = |path: &str| first["listings"][path]["signature"].as_str().unwrap().to_string();
+        let src_entries = first["listings"]["src"]["entries"].as_array().unwrap();
+        assert!(src_entries.iter().any(|entry| entry["name"] == "debug.log" && entry["isIgnored"] == true), "被 .gitignore 忽略的要標出來");
+        assert!(src_entries.iter().any(|entry| entry["name"] == "a.rs" && entry["isIgnored"] == false));
+        // 簽章跟單獨列一層的一樣
+        assert_eq!(block_on(files_list(dir.clone(), "src".to_string())).unwrap()["signature"], first["listings"]["src"]["signature"]);
+
+        // 都沒變：兩個都只回 unchanged
+        let known: std::collections::HashMap<String, String> = paths.iter().map(|path| (path.clone(), signature_of(path))).collect();
+        let same = block_on(files_list_many(dir.clone(), paths.clone(), known.clone())).unwrap();
+        assert_eq!(same["listings"][""]["unchanged"], true);
+        assert_eq!(same["listings"]["src"]["unchanged"], true);
+
+        // src 多一個檔案：只有 src 回新內容
+        std::fs::write(folder.join("src/b.rs"), "b").unwrap();
+        let changed = block_on(files_list_many(dir.clone(), paths, known)).unwrap();
+        assert_eq!(changed["listings"][""]["unchanged"], true);
+        assert!(changed["listings"]["src"]["entries"].as_array().unwrap().iter().any(|entry| entry["name"] == "b.rs"));
+
+        // 資料夾不見了：回 error，不影響其他
+        let gone = block_on(files_list_many(dir, vec!["missing".to_string()], Default::default())).unwrap();
+        assert!(gone["listings"]["missing"]["error"].is_string());
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn detects_text_and_binary() {
+        assert!(looks_like_text("你好 hello\n".as_bytes()));
+        assert!(looks_like_text(b""));
+        assert!(!looks_like_text(&[0x89, b'P', b'N', b'G', 0, 1, 2]));
+        // 結尾被截斷的多位元組字元（「你」的前兩個位元組）不算二進位
+        assert!(looks_like_text(&"你".as_bytes()[..2]));
+        // 中間夾著不合法的位元組才是二進位
+        assert!(!looks_like_text(&[b'a', 0xff, 0xfe, b'b']));
+    }
+
+    #[test]
+    fn truncated_utf8_loses_only_the_broken_character() {
+        assert_eq!(text_of(&"ab你".as_bytes()[..4]), "ab");
+        assert_eq!(text_of("ab你".as_bytes()), "ab你");
+    }
+
+    #[test]
+    fn ranks_filenames_before_paths_before_subsequences() {
+        let paths: Vec<String> = ["src/git-style.js", "src/git.js", "docs/gitignore-notes.md", "src/main.rs", "a/b/g/s/x.js"].iter().map(|s| s.to_string()).collect();
+        // 檔名開頭是 git 的在前（短路徑優先），再來是檔名包含
+        assert_eq!(rank_paths(&paths, "git", 10)[..3], ["src/git.js", "src/git-style.js", "docs/gitignore-notes.md"]);
+        assert_eq!(rank_paths(&paths, "main.rs", 10), ["src/main.rs"]);
+        // 依序出現的子序列：gsx 找到 git-style.js（g…s…x：不對，沒有 x）→ 改用 gsj
+        assert!(rank_paths(&paths, "gsj", 10).contains(&"src/git-style.js".to_string()));
+        assert!(rank_paths(&paths, "zzz", 10).is_empty());
+        assert!(rank_paths(&paths, "  ", 10).is_empty());
+        assert_eq!(rank_paths(&paths, "git", 1).len(), 1);
+    }
+
+    #[test]
+    fn rejects_paths_outside_the_folder() {
+        let folder = temp_folder("escape");
+        std::fs::write(folder.join("a.txt"), "x").unwrap();
+        let dir = folder.to_string_lossy().to_string();
+        assert!(block_on(files_read(dir.clone(), "../secret".into(), false, None)).is_err());
+        assert!(block_on(files_list(dir.clone(), "/etc".into())).is_err());
+        assert!(block_on(files_read(dir.clone(), "a.txt".into(), false, None)).is_ok());
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn lists_folders_first_hides_dot_git_and_marks_ignored() {
+        let folder = temp_folder("list");
+        git(&folder, &["init", "-q"]);
+        std::fs::create_dir_all(folder.join("src")).unwrap();
+        std::fs::create_dir_all(folder.join("dist-windows")).unwrap();
+        std::fs::create_dir_all(folder.join("Zeta")).unwrap();
+        std::fs::write(folder.join(".gitignore"), "dist-windows/\n*.log\n").unwrap();
+        std::fs::write(folder.join("b.rs"), "fn b() {}\n").unwrap();
+        std::fs::write(folder.join("A.md"), "# a\n").unwrap();
+        std::fs::write(folder.join("debug.log"), "x").unwrap();
+        std::fs::write(folder.join("dist-windows/app.exe"), "x").unwrap();
+        let dir = folder.to_string_lossy().to_string();
+
+        let root = block_on(files_list(dir.clone(), String::new())).unwrap();
+        let names: Vec<&str> = root["entries"].as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap()).collect();
+        // 資料夾在前（dist-windows、src、Zeta，不分大小寫），再來檔案；.git 不列出
+        assert_eq!(names, vec!["dist-windows", "src", "Zeta", ".gitignore", "A.md", "b.rs", "debug.log"]);
+        let ignored: Vec<&str> = root["entries"].as_array().unwrap().iter().filter(|e| e["isIgnored"] == true).map(|e| e["name"].as_str().unwrap()).collect();
+        assert_eq!(ignored, vec!["dist-windows", "debug.log"]);
+
+        // 被忽略的資料夾裡面的東西也是被忽略的
+        let inner = block_on(files_list(dir.clone(), "dist-windows".into())).unwrap();
+        assert_eq!(inner["entries"][0]["isIgnored"], true);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn reads_text_with_highlight_markdown_images_and_binary() {
+        let folder = temp_folder("read");
+        std::fs::write(folder.join("main.rs"), "fn main() {}\n").unwrap();
+        std::fs::write(folder.join("README.md"), "# 標題\n\n<script>x</script>\n").unwrap();
+        std::fs::write(folder.join("pic.png"), [0x89, b'P', b'N', b'G']).unwrap();
+        std::fs::write(folder.join("data.bin"), [1u8, 0, 2, 0, 3]).unwrap();
+        let dir = folder.to_string_lossy().to_string();
+
+        let code = block_on(files_read(dir.clone(), "main.rs".into(), false, None)).unwrap();
+        assert_eq!((code["kind"].clone(), code["language"].clone(), code["lineCount"].clone()), ("text".into(), "Rust".into(), 1.into()));
+        assert!(code["html"].is_null());
+        // 檔案沒動：帶上次的簽章就只回 unchanged
+        let signature = code["signature"].as_str().unwrap().to_string();
+        assert_eq!(block_on(files_read(dir.clone(), "main.rs".into(), false, Some(signature))).unwrap(), json!({ "unchanged": true }));
+
+        let markdown = block_on(files_read(dir.clone(), "README.md".into(), false, None)).unwrap();
+        let html = markdown["html"].as_str().unwrap();
+        assert!(html.contains("<h1>標題</h1>") && !html.contains("<script"));
+
+        let image = block_on(files_read(dir.clone(), "pic.png".into(), false, None)).unwrap();
+        assert_eq!((image["kind"].clone(), image["mime"].clone()), ("image".into(), "image/png".into()));
+        assert_eq!(image["data"], "iVBORw==");
+
+        let binary = block_on(files_read(dir.clone(), "data.bin".into(), false, None)).unwrap();
+        assert_eq!((binary["kind"].clone(), binary["extension"].clone()), ("binary".into(), "bin".into()));
+        assert!(block_on(files_read(dir, "".into(), false, None)).is_err());
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn large_text_is_truncated() {
+        let folder = temp_folder("large");
+        std::fs::write(folder.join("big.txt"), "x".repeat(MAX_TEXT_BYTES + 500)).unwrap();
+        let dir = folder.to_string_lossy().to_string();
+        let result = block_on(files_read(dir, "big.txt".into(), false, None)).unwrap();
+        assert_eq!(result["truncated"], true);
+        assert_eq!(result["size"], (MAX_TEXT_BYTES + 500) as u64);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn search_skips_ignored_files_in_a_git_repo() {
+        let folder = temp_folder("search");
+        git(&folder, &["init", "-q"]);
+        std::fs::create_dir_all(folder.join("src")).unwrap();
+        std::fs::create_dir_all(folder.join("node_modules")).unwrap();
+        std::fs::write(folder.join(".gitignore"), "node_modules/\n").unwrap();
+        std::fs::write(folder.join("src/app.ts"), "x").unwrap();
+        std::fs::write(folder.join("node_modules/app.js"), "x").unwrap();
+        let dir = folder.to_string_lossy().to_string();
+        let found = block_on(files_search(dir, "app".into())).unwrap();
+        assert_eq!(found, vec!["src/app.ts"]);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+}

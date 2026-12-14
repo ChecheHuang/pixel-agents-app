@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-html-template-applied"
+description = "Enables the html_template_applied command without any pre-configured scope."
+commands.allow = ["html_template_applied"]
+
+[[permission]]
+identifier = "deny-html-template-applied"
+description = "Denies the html_template_applied command without any pre-configured scope."
+commands.deny = ["html_template_applied"]

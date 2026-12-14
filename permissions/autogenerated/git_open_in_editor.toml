@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-git-open-in-editor"
+description = "Enables the git_open_in_editor command without any pre-configured scope."
+commands.allow = ["git_open_in_editor"]
+
+[[permission]]
+identifier = "deny-git-open-in-editor"
+description = "Denies the git_open_in_editor command without any pre-configured scope."
+commands.deny = ["git_open_in_editor"]

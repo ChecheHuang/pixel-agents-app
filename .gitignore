@@ -1,0 +1,10 @@
+/target
+/gen
+/dist-windows
+
+# BMAD（使用者自己安裝的工具檔，不進版控）
+_bmad/
+_bmad-output/
+.claude/skills/bmad*/
+.claude/skills/bmod-*/
+skills-lock.json

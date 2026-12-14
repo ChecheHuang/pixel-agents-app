@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8" />
+    <title>瀏覽器</title>
+    <!-- 彈出成獨立視窗的內建瀏覽器的工具列（browser.rs 的 browser_popout），網頁本身是中間的原生 webview。同一個檔案開兩份：
+         part=top 放最上面：分頁列＋網址列（高度＝POP_BAR_HEIGHT，30 + 34）；part=chat 放最下面：對話列（POP_CHAT_HEIGHT 44）。
+         「💬」展開／收起對話列連同 ✂ 截圖標註（browser_pop_chat，預設收起，看起來像一般瀏覽器視窗）。
+         ✂ 截圖標註：browser_pop_annotate 把 annotator.js 注入對話列並呼叫 __paPopAnnotate：先截圖，再請 browser.rs 把對話列撐滿網頁區域（browser_pop_annotating），
+         在原位框選、標註（跟主畫面同一份 annotator.js），完成後問中心點元素（browser_describe_point），變成一個選取。
+         沒有原生截圖的平台退回網頁裡的框選：browser.rs 把結果交給對話列的 __paPopReceive。送出時截圖存檔，再交給主畫面組訊息貼給 Claude（browser_pop_send）。
+         錄影：跟主畫面網址列的 ⏺ 一樣先倒數 3、2、1；狀態由 recording.rs 送 __paRecordingChanged，F9 送 __paRecordHotkey(瀏覽器 id) -->
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #1e1e2e; color: #ffffffe6; font: 13px system-ui, "Microsoft JhengHei", sans-serif; }
+      .tabs { height: 30px; box-sizing: border-box; display: flex; align-items: stretch; gap: 2px; padding: 4px 6px 0; background: #181828; overflow: hidden; }
+      .tab { flex: 0 1 200px; min-width: 60px; display: flex; align-items: center; gap: 4px; padding: 0 4px 0 10px; cursor: pointer; background: #2a2a3e; border: 1px solid #4a4a6a; border-bottom: 0; opacity: .75; }
+      .tab[aria-selected="true"] { opacity: 1; background: #1e1e2e; border-color: #8b7bff; }
+      .tab span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .tab button, .new { width: 20px; min-width: 0; height: 20px; padding: 0; border: 0; background: transparent; font-size: 13px; }
+      .new { align-self: center; flex: none; }
+      .nav { height: 34px; box-sizing: border-box; display: flex; align-items: center; gap: 4px; padding: 3px 6px; }
+      .nav { border-bottom: 2px solid #4a4a6a; }
+      .composer { height: 44px; box-sizing: border-box; display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-top: 2px solid #4a4a6a; }
+      body[data-part="top"] .composer, body[data-part="chat"] .tabs, body[data-part="chat"] .nav { display: none; }
+      /* 標註時對話列會被撐高：對話列本身維持貼在最下面 */
+      body[data-part="chat"] { display: flex; flex-direction: column; justify-content: flex-end; }
+      body:not([data-chat-open="true"]) [data-mode] { display: none; }
+      button { height: 26px; min-width: 28px; padding: 0 6px; cursor: pointer; font-size: 14px; line-height: 1; background: #2a2a3e; color: inherit; border: 1px solid #4a4a6a; }
+      button:hover { background: #3a3a52; }
+      button[aria-pressed="true"] { background: #5b4bd5; border-color: #8b7bff; }
+      .record { color: #ff5a4f; }
+      .record[data-state="recording"], .record[data-state="saving"] { font-size: 13px; color: #fff; background: #c62828; border-color: #ff5a4f; font-variant-numeric: tabular-nums; }
+      .record[data-state="countdown"] { font-size: 13px; color: #fff; background: #b26a00; border-color: #ffb74d; }
+      input { flex: 1; min-width: 0; height: 26px; box-sizing: border-box; padding: 0 8px; font: inherit; background: #181828; color: inherit; border: 1px solid #4a4a6a; outline: none; }
+      input:focus { border-color: #8b7bff; }
+      .composer input { height: 30px; }
+      .composer .send { height: 30px; padding: 0 14px; border: 0; color: #fff; font-weight: 600; background: #5b4bd5; }
+      .chips { display: flex; gap: 4px; max-width: 45%; overflow-x: auto; scrollbar-width: none; }
+      .chip { flex: none; display: flex; align-items: center; gap: 4px; padding: 2px 4px; border: 1px solid #4a4a6a; background: #2a2a3e; }
+      .chip img { height: 28px; max-width: 64px; object-fit: cover; background: #fff; }
+      .chip button { height: auto; min-width: 0; padding: 0 3px; background: transparent; border: 0; opacity: .6; }
+      .shared { flex: none; color: #c9b8ff; font-size: 12px; padding: 0 4px; white-space: nowrap; }
+      select { height: 30px; max-width: 170px; font: inherit; background: #181828; color: inherit; border: 1px solid #4a4a6a; }
+      .notice { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #c9b8ff; }
+    </style>
+  </head>
+  <body>
+    <div class="tabs"></div>
+    <div class="nav">
+      <button type="button" data-history="back" title="上一頁">←</button>
+      <button type="button" data-history="forward" title="下一頁">→</button>
+      <button type="button" data-history="reload" title="重新整理">⟳</button>
+      <button type="button" class="home" title="回首頁（Google）">🏠</button>
+      <input class="address" placeholder="輸入網址或要搜尋的字，按 Enter" spellcheck="false" />
+      <button type="button" data-mode="region" title="截圖標註：框出一塊畫面，可以畫箭頭、矩形、文字、編號、馬賽克，再送給 Claude">✂</button>
+      <button type="button" class="record" data-state="idle" title="錄影（F9；只錄網頁內容，存成 MP4 到「下載」）">⏺</button>
+      <button type="button" class="chat-toggle" aria-pressed="false" title="展開／收起對話列（框選、元素、送給 Claude）">💬</button>
+      <span class="notice top-notice"></span>
+      <span class="shared">🌐</span>
+      <button type="button" class="popin" title="放回小黑工作室的工作區（關掉這個視窗也一樣）">↙ 放回</button>
+    </div>
+    <div class="composer">
+      <div class="chips"></div>
+      <input class="message" placeholder="對 Claude 說…（Enter 送出；可以先用上面的 ✂ 截圖標註要問的地方）" spellcheck="false" />
+      <span class="notice chat-notice"></span>
+      <span>送給</span>
+      <select class="target" title="要送給哪一個 Claude session"></select>
+      <button type="button" class="send" title="送給這個瀏覽器的 session，沒有就送給最近看過的 Claude">送出</button>
+    </div>
+    <script>
+      (() => {
+        const invoke = window.__TAURI_INTERNALS__.invoke;
+        const params = new URLSearchParams(location.search);
+        const id = Number(params.get('id'));
+        const isTop = params.get('part') !== 'chat';
+        document.body.dataset.part = isTop ? 'top' : 'chat';
+        // 跟 browser.rs 的 HOME_URL 一樣
+        const HOME_URL = 'https://www.google.com/';
+        const POLL_MS = 500;
+        const SECOND_MS = 1000;
+        const COUNTDOWN_FROM = 3;
+        // 倒數數字拿掉後等一下再開始錄，影片第一張才不會拍到數字
+        const COUNTDOWN_CLEAR_MS = 150;
+        const NOTICE_MS = 6000;
+        const MAX_ATTACHMENTS = 5;
+        const KIND_LABEL = { region: '✂ 截圖', element: '▢ 元素' };
+        const CHAT_HEIGHT = 44;
+        const STRETCH_WAIT_MS = 1500;
+        const tabsRow = document.querySelector('.tabs');
+        const address = document.querySelector('.address');
+        const message = document.querySelector('.message');
+        const chips = document.querySelector('.chips');
+        const notice = document.querySelector(isTop ? '.top-notice' : '.chat-notice');
+        const recordButton = document.querySelector('.record');
+        const targetSelect = document.querySelector('.target');
+        const state = { key: '', mode: null, attachments: [], recording: null, noticeTimer: null, isSending: false, isAnnotating: false };
+
+        const showNotice = (text) => {
+          notice.textContent = text;
+          notice.title = text;
+          clearTimeout(state.noticeTimer);
+          state.noticeTimer = setTimeout(() => (notice.textContent = ''), NOTICE_MS);
+        };
+
+        // ---- 分頁列、網址列 ----
+        const labelOf = (tab) => tab.title || (() => { try { return new URL(tab.url).hostname; } catch { return ''; } })() || '新分頁';
+        const tabElement = (tab) => {
+          const el = document.createElement('div');
+          el.className = 'tab';
+          el.setAttribute('aria-selected', String(tab.active));
+          el.title = tab.url;
+          const close = Object.assign(document.createElement('button'), { type: 'button', textContent: '✕', title: '關閉這個分頁' });
+          close.addEventListener('click', (event) => {
+            event.stopPropagation();
+            invoke('browser_tab_close', { id, tab: tab.tab }).then(render);
+          });
+          el.append(Object.assign(document.createElement('span'), { textContent: labelOf(tab) }), close);
+          el.addEventListener('click', () => !tab.active && invoke('browser_tab_switch', { id, tab: tab.tab }).then(render));
+          return el;
+        };
+        const render = async () => {
+          const tabs = await invoke('browser_tabs', { id }).catch(() => null);
+          if (!tabs) return;
+          const key = JSON.stringify(tabs.map((tab) => [tab.tab, tab.title, tab.url, tab.active]));
+          if (key === state.key) return;
+          state.key = key;
+          const newButton = Object.assign(document.createElement('button'), { type: 'button', className: 'new', textContent: '＋', title: '開新分頁' });
+          newButton.addEventListener('click', () => invoke('browser_tab_new', { id }).then(() => address.focus()));
+          tabsRow.replaceChildren(...tabs.map(tabElement), newButton);
+          const active = tabs.find((tab) => tab.active);
+          if (active && document.activeElement !== address) address.value = active.url;
+        };
+        address.addEventListener('focus', () => address.select());
+        address.addEventListener('keydown', async (event) => {
+          if (event.key !== 'Enter' || !address.value.trim()) return;
+          address.value = await invoke('browser_navigate', { id, url: address.value });
+          address.blur();
+        });
+        document.querySelectorAll('[data-history]').forEach((button) =>
+          button.addEventListener('click', () => invoke('browser_history', { id, action: button.dataset.history })),
+        );
+        document.querySelector('.home').addEventListener('click', () => invoke('browser_navigate', { id, url: HOME_URL }));
+        document.querySelector('.popin').addEventListener('click', () => invoke('browser_popin', { id }));
+
+        // ---- 框選／元素（跟主畫面的 browser-select.js 同一套） ----
+        const refreshModeButtons = () =>
+          document.querySelectorAll('[data-mode]').forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.mode === state.mode)));
+        const setMode = async (mode) => {
+          state.mode = state.mode === mode ? null : mode;
+          refreshModeButtons();
+          await invoke('browser_pick', { id, mode: state.mode ?? 'off' }).catch((error) => {
+            state.mode = null;
+            refreshModeButtons();
+            showNotice(`無法開始選取：${error}`);
+          });
+        };
+        // ✂：請對話列做截圖標註（對話列那邊才有選取清單）
+        document.querySelectorAll('[data-mode]').forEach((button) =>
+          button.addEventListener('click', () => invoke('browser_pop_annotate', { id }).catch((error) => showNotice(`無法開始截圖：${error}`))),
+        );
+        // 對話列被撐高後才開始標註：等視窗大小真的變了
+        const waitForStretch = () =>
+          new Promise((resolve) => {
+            const deadline = Date.now() + STRETCH_WAIT_MS;
+            const check = () => (window.innerHeight > CHAT_HEIGHT * 3 || Date.now() > deadline ? resolve() : requestAnimationFrame(check));
+            check();
+          });
+        window.__paPopAnnotate = async () => {
+          if (isTop || state.isAnnotating) return;
+          if (state.attachments.length >= MAX_ATTACHMENTS) return showNotice(`最多附 ${MAX_ATTACHMENTS} 個選取`);
+          state.isAnnotating = true;
+          try {
+            const png = await invoke('browser_capture', { id }).then((bytes) => new Uint8Array(bytes)).catch(() => null);
+            // 沒有原生截圖（Mac）：退回在網頁裡框選，結果由 __paPopReceive 收
+            if (!png) return void (await setMode('region'));
+            await invoke('browser_pop_annotating', { id, on: true });
+            await waitForStretch();
+            const area = { left: 0, top: 0, width: window.innerWidth, height: Math.max(1, window.innerHeight - CHAT_HEIGHT) };
+            const result = await window.__paAnnotator.open({ image: new Blob([png], { type: 'image/png' }), area });
+            await invoke('browser_pop_annotating', { id, on: false });
+            if (!result) return;
+            const described = await invoke('browser_describe_point', { id, fx: result.fx, fy: result.fy }).then((json) => JSON.parse(json)).catch(() => null);
+            state.attachments.push({ kind: 'region', dom: described?.dom ?? null, url: String(described?.url ?? ''), title: String(described?.title ?? ''), image: new Uint8Array(await result.png.arrayBuffer()), note: '' });
+            renderChips();
+            message.focus();
+          } catch (error) {
+            showNotice(`截圖標註失敗：${error.message ?? error}`);
+          } finally {
+            state.isAnnotating = false;
+            invoke('browser_pop_annotating', { id, on: false }).catch(() => {});
+          }
+        };
+        // 網頁裡選完（browser.rs 通知）：按鈕恢復
+        window.__paPopModeReset = () => {
+          state.mode = null;
+          refreshModeButtons();
+        };
+        // 💬：展開／收起對話列連同框選、元素按鈕（browser.rs 排版，兩條工具列都會收到 __paPopChatOpen）
+        const chatToggle = document.querySelector('.chat-toggle');
+        chatToggle.addEventListener('click', () => invoke('browser_pop_chat', { id, open: document.body.dataset.chatOpen !== 'true' }));
+        window.__paPopChatOpen = (isOpen) => {
+          document.body.dataset.chatOpen = String(isOpen);
+          chatToggle.setAttribute('aria-pressed', String(isOpen));
+          if (!isOpen && state.mode) setMode(state.mode);
+          if (isOpen && !isTop) message.focus();
+        };
+
+        const thumbOf = (attachment) => (attachment.thumb ??= URL.createObjectURL(new Blob([attachment.image], { type: 'image/png' })));
+        const renderChips = () =>
+          chips.replaceChildren(
+            ...state.attachments.map((attachment) => {
+              const chip = Object.assign(document.createElement('div'), { className: 'chip', title: attachment.dom?.selector ?? '' });
+              if (attachment.image) chip.append(Object.assign(document.createElement('img'), { src: thumbOf(attachment) }));
+              const label = attachment.kind === 'element' ? `▢ ${attachment.dom?.tag ?? ''}` : KIND_LABEL.region;
+              const remove = Object.assign(document.createElement('button'), { type: 'button', textContent: '✕', title: '拿掉' });
+              remove.addEventListener('click', () => {
+                if (attachment.thumb) URL.revokeObjectURL(attachment.thumb);
+                state.attachments = state.attachments.filter((other) => other !== attachment);
+                renderChips();
+              });
+              chip.append(Object.assign(document.createElement('span'), { textContent: label }), remove);
+              return chip;
+            }),
+          );
+        window.__paPopReceive = async (payloadJson) => {
+          state.mode = null;
+          refreshModeButtons();
+          const payload = (() => { try { return JSON.parse(payloadJson); } catch { return null; } })();
+          if (!payload || (payload.kind !== 'region' && payload.kind !== 'element')) return;
+          if (state.attachments.length >= MAX_ATTACHMENTS) return showNotice(`最多附 ${MAX_ATTACHMENTS} 個選取`);
+          const attachment = { kind: payload.kind, dom: payload.dom ?? null, url: String(payload.url ?? ''), title: String(payload.title ?? ''), image: null, note: '' };
+          try {
+            const { x, y, width, height } = payload.rect;
+            attachment.image = new Uint8Array(await invoke('browser_capture_region', { id, x, y, width, height, viewportWidth: payload.viewport.width }));
+          } catch (error) {
+            attachment.note = `沒有截圖（${error}）`;
+          }
+          state.attachments.push(attachment);
+          renderChips();
+          message.focus();
+        };
+        const send = async () => {
+          const text = message.value.trim();
+          if (state.isSending) return;
+          if (!text && state.attachments.length === 0) return showNotice('先用 ✂ 截一塊畫面，或打字說點什麼');
+          state.isSending = true;
+          try {
+            const imagePaths = await Promise.all(state.attachments.map((attachment) => (attachment.image ? invoke('save_clipboard_image', attachment.image) : '')));
+            const attachments = state.attachments.map(({ kind, dom, url, title, note }) => ({ kind, dom, url, title, note }));
+            const agentId = targetSelect.value ? Number(targetSelect.value) : null;
+            await invoke('browser_pop_send', { id, payload: { attachments, imagePaths, text, agentId } });
+            state.attachments.forEach((attachment) => attachment.thumb && URL.revokeObjectURL(attachment.thumb));
+            state.attachments = [];
+            message.value = '';
+            renderChips();
+            showNotice(`已送給 ${targetSelect.selectedOptions[0]?.textContent ?? 'Claude'}（在小黑工作室主視窗）`);
+          } catch (error) {
+            showNotice(`送出失敗：${error}`);
+          } finally {
+            state.isSending = false;
+          }
+        };
+        message.addEventListener('keydown', (event) => event.key === 'Enter' && !event.isComposing && send());
+        document.querySelector('.send').addEventListener('click', send);
+
+        // ---- 錄影 ----
+        const formatElapsed = (ms) => {
+          const seconds = Math.floor(ms / SECOND_MS);
+          return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+        };
+        const viewOf = (recording) => {
+          if (!recording) return { state: 'idle', text: '⏺' };
+          if (recording.state === 'saving') return { state: 'saving', text: '⏳ 存檔中' };
+          if (recording.state === 'countdown') return { state: 'countdown', text: recording.count > 0 ? `⏱ ${recording.count}` : '⏺ 開始' };
+          return { state: 'recording', text: `⏹ ${formatElapsed(Date.now() - recording.startedAt)}` };
+        };
+        const renderRecord = () => {
+          const view = viewOf(state.recording);
+          if (recordButton.dataset.state !== view.state) recordButton.dataset.state = view.state;
+          if (recordButton.textContent !== view.text) recordButton.textContent = view.text;
+        };
+        const tick = (count) => {
+          invoke('browser_countdown', { id, count }).catch(() => {});
+          if (count === 0) {
+            state.recording = { state: 'countdown', count: 0, timer: setTimeout(() => invoke('browser_record_start', { id }).catch((error) => {
+              state.recording = null;
+              showNotice(`錄影失敗：${error}`);
+            }), COUNTDOWN_CLEAR_MS) };
+            return renderRecord();
+          }
+          state.recording = { state: 'countdown', count, timer: setTimeout(() => tick(count - 1), SECOND_MS) };
+          renderRecord();
+        };
+        const toggleRecording = () => {
+          const current = state.recording?.state;
+          if (current === 'saving') return;
+          if (current === 'countdown') {
+            clearTimeout(state.recording.timer);
+            state.recording = null;
+            invoke('browser_countdown', { id, count: 0 }).catch(() => {});
+            return renderRecord();
+          }
+          if (current === 'recording') return invoke('browser_record_stop', { id }).catch(() => {});
+          tick(COUNTDOWN_FROM);
+        };
+        recordButton.addEventListener('click', toggleRecording);
+        // 錄影只由上面的工具列管（對話列那份不處理，免得按一次觸發兩次）
+        window.__paRecordHotkey = (from = null) => isTop && from === id && toggleRecording();
+        window.addEventListener('keydown', (event) => {
+          if (!isTop || event.key !== 'F9' || event.repeat) return;
+          event.preventDefault();
+          toggleRecording();
+        });
+        window.__paRecordingChanged = ({ id: from, state: next, elapsedMs }) => {
+          if (!isTop || from !== id) return;
+          state.recording = next === 'idle' ? null : { state: next, startedAt: Date.now() - elapsedMs };
+          renderRecord();
+        };
+        // 錄影存好、下載完成（recording.rs、downloads.rs 也會送給這裡）：顯示在對話列右邊，點了在資料夾中顯示
+        window.__paDownloadNotice = ({ path, success, kind, error }) => {
+          if (!isTop) return;
+          const name = String(path ?? '').split(/[\\/]/).pop();
+          showNotice(kind === 'recording' ? (success ? `🎬 已存錄影：${name}` : `⚠ 錄影失敗：${error ?? ''}`) : success ? `⬇ 已下載：${name}` : `⚠ 下載失敗：${name}`);
+          notice.onclick = success && path ? () => invoke('download_reveal', { path }).catch(() => {}) : null;
+        };
+        if (isTop) invoke('browser_record_status', { id })
+          .then((elapsedMs) => {
+            if (elapsedMs != null) state.recording = { state: 'recording', startedAt: Date.now() - elapsedMs };
+          })
+          .catch(() => {});
+
+        // 主畫面告訴我們這個瀏覽器屬於哪個 session（browser.rs 的 browser_pop_owner），視窗標題也會寫
+        // targets：「送給」選單的選項與預設（這個瀏覽器屬於的 session，沒有就是最近看過的 Claude）；使用者自己選過就不換掉
+        const picked = { value: null };
+        targetSelect.addEventListener('change', () => (picked.value = targetSelect.value));
+        window.__paPopOwner = (owner, targets) => {
+          const shared = document.querySelector('.shared');
+          shared.textContent = `🌐 ${owner}`;
+          // owner 是 browser.js 的 popOwnerOf 組的：「名字｜屬於 X」或「名字｜所有 session 共用」
+          shared.title = owner.includes('｜屬於 ') ? `${owner}。彈出不改歸屬，只有這個 session 的 Claude 會用它` : `${owner}。自己沒有瀏覽器的 session，Claude 沒指定時都用這個`;
+          const list = targets?.list ?? [];
+          targetSelect.replaceChildren(
+            ...(list.length ? list.map(({ id: agentId, name }) => Object.assign(document.createElement('option'), { value: String(agentId), textContent: name })) : [Object.assign(document.createElement('option'), { value: '', textContent: '（沒有 Claude）' })]),
+          );
+          const keep = list.some(({ id: agentId }) => String(agentId) === picked.value);
+          targetSelect.value = keep ? picked.value : String(targets?.preferred ?? list[0]?.id ?? '');
+        };
+        // 分頁列與錄影計時只有上面的工具列需要
+        if (isTop) {
+          render();
+          setInterval(() => {
+            render();
+            renderRecord();
+          }, POLL_MS);
+        }
+      })();
+    </script>
+  </body>
+</html>

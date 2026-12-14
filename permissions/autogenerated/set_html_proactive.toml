@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-html-proactive"
+description = "Enables the set_html_proactive command without any pre-configured scope."
+commands.allow = ["set_html_proactive"]
+
+[[permission]]
+identifier = "deny-set-html-proactive"
+description = "Denies the set_html_proactive command without any pre-configured scope."
+commands.deny = ["set_html_proactive"]

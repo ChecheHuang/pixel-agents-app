@@ -1,0 +1,742 @@
+//! MCP 工具：定義（tools/list）與執行（tools/call）。
+//! 工具失敗回 isError 的結果（讓模型看得到原因），不是 JSON-RPC 錯誤。
+
+use std::{collections::BTreeSet, path::PathBuf, sync::Mutex};
+
+use serde_json::{json, Value};
+
+use crate::{
+    browser, caller, handoff, line, mcp_bridge,
+    office::{self, Agent, Office, Status},
+    rpc, terminal, transcript,
+};
+
+const DEFAULT_OUTPUT_LINES: u64 = 80;
+const MAX_OUTPUT_LINES: u64 = 400;
+const MAX_BATCH: usize = 8;
+// Claude Desktop 等工具回應有上限，預設不到一分鐘就先回來報告，需要再叫一次
+const DEFAULT_WAIT_SECS: u64 = 50;
+const MAX_WAIT_SECS: u64 = 600;
+const WAIT_POLL: std::time::Duration = std::time::Duration::from_millis(1500);
+// 剛交代完時 agent 可能還沒開始動，這段時間內的「閒置」不算做完
+const WAIT_START_GRACE: std::time::Duration = std::time::Duration::from_secs(8);
+const WAIT_TAIL_LINES: usize = 30;
+const BATCH_PREVIEW_CHARS: usize = 300;
+const DEFAULT_CONFIRM_SECS: u64 = 40;
+const DENIED: &str = "使用者拒絕了（或沒有在時間內回應），沒有執行。請不要重試，先問使用者要不要做。";
+
+pub fn definitions() -> Value {
+    let base = json!([
+        {
+            "name": "list_agents",
+            "title": "列出 agent",
+            "description": "列出 Pixel Agents 小程式裡的 Claude Code agent：id、名字（使用者在小程式取的）、對話標題、所在資料夾、狀態（工作中／閒置／在等你回答／在等權限），以及是不是小程式開的（openedByApp，只有這種才能讀終端機、送字）。",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "annotations": { "readOnlyHint": true, "openWorldHint": false }
+        },
+        {
+            "name": "read_agent_output",
+            "title": "讀 agent 的終端機",
+            "description": "讀某個 agent 終端機目前的畫面與捲動紀錄（純文字、已去掉顏色與控制碼），回傳最後幾行。只支援小程式開的 agent。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "agentId": { "type": "integer", "minimum": 0, "description": "list_agents 回傳的 id" },
+                    "maxLines": { "type": "integer", "minimum": 1, "maximum": MAX_OUTPUT_LINES, "default": DEFAULT_OUTPUT_LINES, "description": "最多回傳幾行（從最後面算）" }
+                },
+                "required": ["agentId"],
+                "additionalProperties": false
+            },
+            "annotations": { "readOnlyHint": true, "openWorldHint": false }
+        },
+        {
+            "name": "send_to_agent",
+            "title": "對 agent 送出文字",
+            "description": "【寫入操作，有風險】在某個 agent 的終端機打入一段文字並按 Enter，等同使用者親手輸入：該 agent（Claude Code）會照這段話去改檔案、執行指令。每次都會在小黑工作室跳出確認視窗，使用者按「允許」才會送出（拒絕或逾時會回報失敗，請不要重試，先問使用者）。限制：只能送給小程式開的 agent；agent 正在等權限或等你回答（有選項畫面）時會拒絕，請使用者在小程式裡自己處理；文字會去掉控制字元，上限 4000 字，多行文字會當成一次貼上。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "agentId": { "type": "integer", "minimum": 0, "description": "list_agents 回傳的 id" },
+                    "text": { "type": "string", "minLength": 1, "maxLength": terminal::MAX_INPUT_CHARS, "description": "要送出的文字（會自動按 Enter）" }
+                },
+                "required": ["agentId", "text"],
+                "additionalProperties": false
+            },
+            "annotations": { "readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": false }
+        },
+        {
+            "name": "launch_agent",
+            "title": "開新的 agent",
+            "description": "【寫入操作】在指定資料夾開一個新的 Claude Code agent（等同在小程式按「+」），回傳新 agent 的 id。每次都會在小黑工作室跳出確認視窗，使用者按「允許」才會開（拒絕或逾時請不要重試，先問使用者）。新 agent 會沿用小程式的設定（包含「略過權限確認」若有開啟）。可以順便指定：role（BMAD 角色代號，例如 analyst、pm、architect、dev、qa，該專案要已安裝 BMAD，list_projects 看得到）會用角色名稱命名並自動啟動角色；message 是開好後要交代的第一句話。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "directoryPath": { "type": "string", "minLength": 1, "description": "專案資料夾的絕對路徑，必須已存在" },
+                    "role": { "type": "string", "description": "BMAD 角色代號（list_projects 列出該專案裝了哪些）；不填就是一般的 Claude" },
+                    "message": { "type": "string", "maxLength": terminal::MAX_INPUT_CHARS, "description": "開好之後要交代的第一句話（可不填）" }
+                },
+                "required": ["directoryPath"],
+                "additionalProperties": false
+            },
+            "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false }
+        }
+    ]);
+    let mut all = base.as_array().cloned().unwrap_or_default();
+    all.push(json!({
+        "name": "list_projects",
+        "title": "列出專案資料夾",
+        "description": "列出小黑工作室「+」選單裡的專案資料夾（名稱、路徑），以及每個專案裝了哪些 BMAD 角色（bmadRoles，可以給 launch_agent 的 role 用）。開新 agent 前先看這個。",
+        "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+        "annotations": { "readOnlyHint": true, "openWorldHint": false }
+    }));
+    all.push(json!({
+        "name": "read_agent_reply",
+        "title": "讀 agent 最後一則回覆",
+        "description": "讀某個 agent 對話紀錄裡最後一則回覆（Claude 寫給使用者的那段文字），沒有選單、狀態列等畫面雜訊，也不會被捲動範圍截斷。要拿另一個 agent 的成果時優先用這個；讀不到紀錄（還沒回覆過、或沒有對話紀錄）時改用終端機最後幾行（跟 read_agent_output 一樣，只支援小程式開的 agent）。",
+        "inputSchema": {
+            "type": "object",
+            "properties": { "agentId": { "type": "integer", "minimum": 0, "description": "list_agents 回傳的 id" } },
+            "required": ["agentId"],
+            "additionalProperties": false
+        },
+        "annotations": { "readOnlyHint": true, "openWorldHint": false }
+    }));
+    all.push(json!({
+        "name": "send_to_agents",
+        "title": "一次交代好幾個 agent",
+        "description": "【寫入操作，有風險】跟 send_to_agent 一樣，但一次送給好幾個 agent（最多 8 個、每個 agent 一段話），使用者只要確認一次。確認後會逐一再檢查每個 agent 不在權限或提問選單，有問題的那個會跳過並在結果裡說明，其他照送。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array", "minItems": 1, "maxItems": MAX_BATCH,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "agentId": { "type": "integer", "minimum": 0 },
+                            "text": { "type": "string", "minLength": 1, "maxLength": terminal::MAX_INPUT_CHARS }
+                        },
+                        "required": ["agentId", "text"],
+                        "additionalProperties": false
+                    }
+                }
+            },
+            "required": ["items"],
+            "additionalProperties": false
+        },
+        "annotations": { "readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": false }
+    }));
+    all.push(json!({
+        "name": "wait_for_agent",
+        "title": "等 agent 做完",
+        "description": "等某個 agent 告一段落再回來：它回到閒置（做完這一輪）或開始等人回答（權限、提問選單）就回傳狀態與最後幾行輸出。交代完工作後用這個，不要一直呼叫 read_agent_output。超過 timeoutSeconds 還在工作就回報「還在工作中」，可以再呼叫一次繼續等。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "agentId": { "type": "integer", "minimum": 0, "description": "list_agents 回傳的 id" },
+                "timeoutSeconds": { "type": "integer", "minimum": 1, "maximum": MAX_WAIT_SECS, "default": DEFAULT_WAIT_SECS, "description": "最多等幾秒" }
+            },
+            "required": ["agentId"],
+            "additionalProperties": false
+        },
+        "annotations": { "readOnlyHint": true, "openWorldHint": false }
+    }));
+    all.push(json!({
+        "name": "handoff_agent",
+        "title": "把成果交給另一個 agent",
+        "description": "【寫入操作】把 fromAgentId 終端機最後的輸出整理成一段交接說明，送給 toAgentId 接手（跟小黑工作室卡片右鍵「交接給…」是同一個做法）。note 是要交代接手者做什麼。會跳確認，使用者允許才送。兩個都要是小程式開的 agent，接手的那個不能在權限或提問選單。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "fromAgentId": { "type": "integer", "minimum": 0, "description": "交出成果的 agent" },
+                "toAgentId": { "type": "integer", "minimum": 0, "description": "接手的 agent" },
+                "note": { "type": "string", "maxLength": 500, "description": "要交代接手者做什麼（可不填）" }
+            },
+            "required": ["fromAgentId", "toAgentId"],
+            "additionalProperties": false
+        },
+        "annotations": { "readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": false }
+    }));
+    all.extend(browser::definitions());
+    all.extend(line::definitions());
+    Value::Array(all)
+}
+
+fn text_result(text: String) -> Value {
+    json!({ "content": [{ "type": "text", "text": text }], "isError": false })
+}
+
+fn error_result(message: String) -> Value {
+    json!({ "content": [{ "type": "text", "text": message }], "isError": true })
+}
+
+fn agent_id_arg(arguments: &Value) -> Result<u64, String> {
+    arguments
+        .get("agentId")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| "agentId 必須是 list_agents 回傳的整數 id".to_owned())
+}
+
+fn snapshot() -> Result<Office, String> {
+    Ok(office::open_session()?.finish())
+}
+
+fn find_agent(office: &Office, agent_id: u64) -> Result<&Agent, String> {
+    office
+        .agents
+        .get(&agent_id)
+        .ok_or_else(|| format!("找不到 id 為 {agent_id} 的 agent，請先用 list_agents 確認"))
+}
+
+fn require_terminal(agent: &Agent) -> Result<(), String> {
+    if agent.has_terminal {
+        return Ok(());
+    }
+    Err(format!(
+        "agent {} 不是小程式開的（例如在 VS Code 或其他終端機開的），小程式沒有它的終端機可以讀寫",
+        agent.id
+    ))
+}
+
+fn describe_agent(agent: &Agent, names: &std::collections::BTreeMap<u64, String>) -> Value {
+    let status = agent.status();
+    json!({
+        "id": agent.id,
+        "name": names.get(&agent.id),
+        "title": agent.title,
+        "folder": agent.directory_name,
+        "folderPath": agent.directory_path,
+        "status": status.label(),
+        "statusCode": status.code(),
+        "openedByApp": agent.has_terminal,
+        "external": agent.is_external,
+    })
+}
+
+fn list_agents() -> Result<String, String> {
+    let office = snapshot()?;
+    let names = mcp_bridge::read_names();
+    let agents: Vec<Value> = office.agents.values().map(|agent| describe_agent(agent, &names)).collect();
+    if agents.is_empty() {
+        return Ok("目前沒有 agent。".into());
+    }
+    serde_json::to_string_pretty(&agents).map_err(|e| e.to_string())
+}
+
+fn read_agent_output(arguments: &Value) -> Result<String, String> {
+    let agent_id = agent_id_arg(arguments)?;
+    let max_lines = arguments
+        .get("maxLines")
+        .and_then(Value::as_u64)
+        .unwrap_or(DEFAULT_OUTPUT_LINES)
+        .clamp(1, MAX_OUTPUT_LINES);
+    let office = snapshot()?;
+    require_terminal(find_agent(&office, agent_id)?)?;
+    terminal::read_output(agent_id, max_lines as usize)
+}
+
+fn read_agent_reply(arguments: &Value) -> Result<String, String> {
+    let agent_id = agent_id_arg(arguments)?;
+    let office = snapshot()?;
+    let agent = find_agent(&office, agent_id)?;
+    if transcript::session_of(agent, &office).is_none() {
+        require_terminal(agent)?;
+    }
+    transcript::latest_result(agent, &office, DEFAULT_OUTPUT_LINES as usize)
+}
+
+/// 權限確認、AskUserQuestion 是選單畫面，打字＋Enter 會變成選了某個選項（例如直接核准權限）
+fn require_free_prompt(agent: &Agent) -> Result<(), String> {
+    match agent.status() {
+        Status::Permission | Status::Question => Err(format!(
+            "agent {} 現在{}，畫面上是選項而不是輸入框，送字可能會直接選到某個選項。請使用者在小程式裡自己處理",
+            agent.id,
+            agent.status().label()
+        )),
+        Status::Working | Status::Idle => Ok(()),
+    }
+}
+
+/// 會動手的操作先請使用者確認；拒絕、逾時、小程式沒回應都不執行。
+/// 設定成「在 Claude Desktop 裡確認」而且 client 支援時，先在對話裡跳表單；不支援或沒回應就退回小黑工作室
+fn ask_user_permission(title: &str, detail: &str) -> Result<(), String> {
+    ask_user_permission_with_grant(title, detail, None, DEFAULT_CONFIRM_SECS).map(|_| ())
+}
+
+/// 使用者怎麼答應的：只這一次，還是「這個 session 內同一個網域都允許」
+#[derive(PartialEq, Debug)]
+enum Allowed {
+    Once,
+    ForSession,
+}
+
+/// 同 ask_user_permission，另外：grant_label 有值時確認視窗多一顆「記住」按鈕（只有小黑工作室的視窗有，Claude Desktop 的對話表單沒有）；
+/// timeout_secs 是視窗等使用者多久（長腳本要讓人讀完）
+fn ask_user_permission_with_grant(title: &str, detail: &str, grant_label: Option<&str>, timeout_secs: u64) -> Result<Allowed, String> {
+    if mcp_bridge::read_desktop_confirm().in_desktop && rpc::client_elicits() {
+        match rpc::elicit(&format!("{title}\n\n{detail}")) {
+            Ok(answer) => {
+                let is_allowed = answer == rpc::Answer::Allow;
+                // 在 Desktop 裡核准的也記進小黑工作室的遙控紀錄，使用者事後看得到
+                let _ = browser::request(
+                    "desktop_log",
+                    json!({ "title": title, "detail": detail, "answer": if is_allowed { "allow" } else { "deny" }, "place": "desktop" }),
+                );
+                return if is_allowed { Ok(Allowed::Once) } else { Err(DENIED.into()) };
+            }
+            Err(reason) => eprintln!("[pixel-agents-mcp] 改在小黑工作室確認：{reason}"),
+        }
+    }
+    match browser::request("confirm", json!({ "title": title, "detail": detail, "grantLabel": grant_label, "timeoutSecs": timeout_secs })) {
+        Ok(answer) if answer == "allow" => Ok(Allowed::Once),
+        Ok(answer) if answer == "allow_session" && grant_label.is_some() => Ok(Allowed::ForSession),
+        Ok(_) => Err(DENIED.into()),
+        Err(error) => Err(format!("沒辦法請使用者確認（{error}），為了安全沒有執行")),
+    }
+}
+
+fn preview(text: &str) -> String {
+    preview_within(text, 400)
+}
+
+fn preview_within(text: &str, max_chars: usize) -> String {
+    let shown: String = text.chars().take(max_chars).collect();
+    if text.chars().count() > max_chars { format!("{shown}…（還有 {} 字）", text.chars().count() - max_chars) } else { shown }
+}
+
+fn display_name(agent: &Agent, names: &std::collections::BTreeMap<u64, String>) -> String {
+    names.get(&agent.id).cloned().unwrap_or_else(|| agent.title.clone().unwrap_or_else(|| format!("agent {}", agent.id)))
+}
+
+/// 呼叫這個 MCP 的 agent（小程式裡的）
+struct CallerAgent {
+    id: u64,
+    name: String,
+}
+
+/// 用呼叫者的 session 對到小程式裡的 agent；對不到（Claude Desktop 等）就是 None
+fn caller_agent(office: &Office, names: &std::collections::BTreeMap<u64, String>) -> Option<CallerAgent> {
+    let session = caller::current()?.session;
+    let agent = office.agents.values().find(|agent| transcript::session_of(agent, office).as_deref() == Some(session.as_str()))?;
+    Some(CallerAgent { id: agent.id, name: display_name(agent, names) })
+}
+
+fn sender_of(caller: &Option<CallerAgent>) -> handoff::Sender<'_> {
+    match caller {
+        Some(agent) => handoff::Sender::Agent { name: &agent.name, id: agent.id },
+        None => handoff::Sender::Desktop,
+    }
+}
+
+/// agent 對自己送字，對方（自己）會把這段話當成新指令，變成自己觸發自己
+fn reject_self_target(caller: &Option<CallerAgent>, target_id: u64) -> Result<(), String> {
+    match caller {
+        Some(agent) if agent.id == target_id => Err("不能對自己送字（會自己觸發自己）".into()),
+        _ => Ok(()),
+    }
+}
+
+/// 送成功後告訴小程式「誰送給了誰」，卡片會顯示來源與去向。小程式沒回應也不影響已經送出的訊息
+fn record_link(from: Option<u64>, to: u64) {
+    let _ = browser::request("link_agents", json!({ "from": from, "to": to }));
+}
+
+/// 確認視窗可能等了好幾十秒，這段時間 agent 可能跳出權限或提問選單：打字前用最新狀態再檢查一次，
+/// 不然使用者同意的「一段話」會變成替他回答選單（例如同意一個沒看過的工具權限）
+fn send_if_free(agent_id: u64, text: &str) -> Result<(), String> {
+    require_free_prompt(find_agent(&snapshot()?, agent_id)?)?;
+    require_no_menu_on_screen(agent_id)?;
+    terminal::send_text(agent_id, text)
+}
+
+/// 狀態是閒置但畫面上其實是選單時，打字＋Enter 會選到選項（例如「信任資料夾」選到「No, exit」直接把 agent 關掉）
+fn require_no_menu_on_screen(agent_id: u64) -> Result<(), String> {
+    if terminal::shows_menu(agent_id) {
+        return Err(format!("agent {agent_id} 畫面上是一個選單（例如「要不要信任這個資料夾」），送字會直接選到選項。請使用者在小黑工作室自己處理"));
+    }
+    Ok(())
+}
+
+struct BatchItem {
+    agent_id: u64,
+    target: String,
+    text: String,
+}
+
+fn batch_items(arguments: &Value, caller: &Option<CallerAgent>, office: &Office) -> Result<Vec<BatchItem>, String> {
+    let items = arguments.get("items").and_then(Value::as_array).ok_or("items 必須是陣列")?;
+    if items.is_empty() || items.len() > MAX_BATCH {
+        return Err(format!("items 要有 1 到 {MAX_BATCH} 個"));
+    }
+    let names = mcp_bridge::read_names();
+    let parsed = items
+        .iter()
+        .map(|item| {
+            let agent_id = agent_id_arg(item)?;
+            reject_self_target(caller, agent_id)?;
+            let text = terminal::sanitize_input(item.get("text").and_then(Value::as_str).ok_or("每一項都要有 text")?)?;
+            let agent = find_agent(office, agent_id)?;
+            require_terminal(agent)?;
+            require_free_prompt(agent)?;
+            require_no_menu_on_screen(agent_id)?;
+            Ok(BatchItem { agent_id, target: display_name(agent, &names), text })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let ids: std::collections::BTreeSet<u64> = parsed.iter().map(|item| item.agent_id).collect();
+    if ids.len() != parsed.len() {
+        return Err("同一個 agent 只能出現一次（要送多句請合成一段）".into());
+    }
+    Ok(parsed)
+}
+
+fn send_to_agents(arguments: &Value) -> Result<String, String> {
+    let office = snapshot()?;
+    let caller = caller_agent(&office, &mcp_bridge::read_names());
+    let items = batch_items(arguments, &caller, &office)?;
+    let sender = sender_of(&caller);
+    let detail = items
+        .iter()
+        .map(|item| format!("→ {}（agent {}）\n{}", item.target, item.agent_id, preview_within(&item.text, BATCH_PREVIEW_CHARS)))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    ask_user_permission(&format!("{} 想一次交代 {} 個 agent", sender.label(), items.len()), &detail)?;
+    let results: Vec<(u64, Result<(), String>)> = items
+        .iter()
+        .map(|item| (item.agent_id, send_if_free(item.agent_id, &handoff::envelope(handoff::Message { sender, body: &item.text }))))
+        .collect();
+    results.iter().filter(|(_, result)| result.is_ok()).for_each(|(agent_id, _)| record_link(caller.as_ref().map(|agent| agent.id), *agent_id));
+    let report = results
+        .iter()
+        .map(|(agent_id, result)| match result {
+            Ok(()) => format!("agent {agent_id}：已送出"),
+            Err(error) => format!("agent {agent_id}：沒有送出（{error}）"),
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    if results.iter().all(|(_, result)| result.is_err()) {
+        return Err(report);
+    }
+    Ok(format!("{report}\n可以用 wait_for_agent 等它們做完。"))
+}
+
+fn wait_for_agent(arguments: &Value) -> Result<String, String> {
+    let agent_id = agent_id_arg(arguments)?;
+    let timeout_secs = arguments.get("timeoutSeconds").and_then(Value::as_u64).unwrap_or(DEFAULT_WAIT_SECS).clamp(1, MAX_WAIT_SECS);
+    let started = std::time::Instant::now();
+    let deadline = started + std::time::Duration::from_secs(timeout_secs);
+    let mut has_worked = false;
+    loop {
+        let office = snapshot()?;
+        let agent = office.agents.get(&agent_id).ok_or_else(|| format!("agent {agent_id} 已經不在了（被關掉或結束）"))?;
+        let status = agent.status();
+        let waited = started.elapsed().as_secs();
+        let is_done = status == Status::Idle && (has_worked || started.elapsed() >= WAIT_START_GRACE);
+        let is_waiting_for_human = matches!(status, Status::Permission | Status::Question) || (is_done && agent.has_terminal && terminal::shows_menu(agent_id));
+        if is_waiting_for_human || is_done {
+            let tail = if agent.has_terminal {
+                terminal::read_output(agent_id, WAIT_TAIL_LINES).unwrap_or_else(|error| format!("（讀不到畫面：{error}）"))
+            } else {
+                "（不是小程式開的 agent，讀不到畫面）".into()
+            };
+            let next = if is_waiting_for_human { "它在等人回答，請使用者到小黑工作室處理（不能用 send_to_agent 代答）。" } else { "這一輪做完了。" };
+            let label = if is_waiting_for_human && status == Status::Idle { "停在一個選單上" } else { status.label() };
+            return Ok(format!("agent {agent_id} 現在{label}（等了 {waited} 秒）。{next}\n最後的輸出：\n{tail}"));
+        }
+        has_worked |= status == Status::Working;
+        if std::time::Instant::now() + WAIT_POLL > deadline {
+            return Ok(format!("agent {agent_id} 還在工作中（已等 {waited} 秒）。要繼續等就再呼叫一次 wait_for_agent。"));
+        }
+        std::thread::sleep(WAIT_POLL);
+    }
+}
+
+fn handoff_agent(arguments: &Value) -> Result<String, String> {
+    let from_id = arguments.get("fromAgentId").and_then(Value::as_u64).ok_or("fromAgentId 必須是整數 id")?;
+    let to_id = arguments.get("toAgentId").and_then(Value::as_u64).ok_or("toAgentId 必須是整數 id")?;
+    if from_id == to_id {
+        return Err("交出與接手的 agent 不能是同一個".into());
+    }
+    let note = arguments.get("note").and_then(Value::as_str).unwrap_or_default();
+    let office = snapshot()?;
+    let names = mcp_bridge::read_names();
+    let from = find_agent(&office, from_id)?;
+    let to = find_agent(&office, to_id)?;
+    require_terminal(from)?;
+    require_terminal(to)?;
+    require_free_prompt(to)?;
+    require_no_menu_on_screen(to_id)?;
+    let output = transcript::latest_result(from, &office, handoff::HANDOFF_LINES)?;
+    let (from_name, to_name) = (display_name(from, &names), display_name(to, &names));
+    let text = terminal::sanitize_input(&handoff::compose(handoff::Handoff { from_name: &from_name, from_id, output: &output, note }))?;
+    let task = if note.trim().is_empty() { "（沒有另外交代，請它接手繼續做）" } else { note.trim() };
+    let caller = caller_agent(&office, &names);
+    ask_user_permission(
+        &format!("{} 想把「{from_name}」的成果交給「{to_name}」接手", sender_of(&caller).label()),
+        &format!("交代：{}\n\n會附上「{from_name}」最後的回覆（讀不到對話紀錄時用終端機最後 {} 行）。", preview(task), handoff::HANDOFF_LINES),
+    )?;
+    send_if_free(to_id, &text)?;
+    record_link(Some(from_id), to_id);
+    Ok(format!("已把 agent {from_id} 的成果交給 agent {to_id}。可以用 wait_for_agent 等它做完。"))
+}
+
+// 腳本確認視窗等使用者多久：要讓人把整份腳本讀完
+const EVAL_CONFIRM_SECS: u64 = 150;
+
+/// 這個 session 內已經允許過的「session｜網域」。MCP 是每個 Claude session 各一個程序，記在記憶體裡，session 結束就沒了；
+/// 不寫檔、不跨 session，所以每個新 session 的第一次一定要確認
+static EVAL_GRANTS: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+/// 只比對完全相同的網域（不含子網域），大小寫不分
+fn grant_key(session: Option<&str>, host: &str) -> String {
+    format!("{}|{}", session.unwrap_or_default(), host.to_ascii_lowercase())
+}
+
+fn is_granted(key: &str) -> bool {
+    EVAL_GRANTS.lock().is_ok_and(|grants| grants.contains(key))
+}
+
+fn remember_grant(key: String) {
+    if let Ok(mut grants) = EVAL_GRANTS.lock() {
+        grants.insert(key);
+    }
+}
+
+/// 在內建瀏覽器的頁面執行 JS：能用使用者的登入狀態做任何事，所以第一次一定先請使用者確認，視窗裡寫出網址與完整腳本。
+/// 使用者可以選「本 session 內對這個網域不再問」；之後同一個 session 對同一個網域直接執行（仍記進遙控紀錄），換網域、換 session 都會再問
+fn browser_eval(arguments: &Value) -> Result<String, String> {
+    let script = arguments.get("script").and_then(Value::as_str).ok_or("缺少 script")?;
+    if script.trim().is_empty() {
+        return Err("script 是空的".into());
+    }
+    let target: Value = serde_json::from_str(&browser::request("eval_target", arguments.clone())?).map_err(|e| format!("小程式回應看不懂：{e}"))?;
+    let label = target["label"].as_str().unwrap_or_default();
+    let host = target["host"].as_str();
+    let session = caller::current().map(|caller| caller.session);
+    let key = host.map(|host| grant_key(session.as_deref(), host));
+    let title = {
+        let office = snapshot()?;
+        let names = mcp_bridge::read_names();
+        format!("{} 想在內建瀏覽器的頁面執行 JavaScript", sender_of(&caller_agent(&office, &names)).label())
+    };
+    let detail = format!("{label}\n（腳本共 {} 字）\n\n{script}", script.chars().count());
+    if key.as_deref().is_some_and(is_granted) {
+        // 已授權的也留紀錄，使用者事後看得到跑了什麼
+        let _ = browser::request("desktop_log", json!({ "title": format!("{title}（本 session 已允許此網域）"), "detail": detail, "answer": "allow", "place": "session" }));
+    } else {
+        let grant_label = host.map(|host| format!("允許，本 session 對 {host} 不再問"));
+        let allowed = ask_user_permission_with_grant(&title, &detail, grant_label.as_deref(), EVAL_CONFIRM_SECS)?;
+        if let (Allowed::ForSession, Some(key)) = (allowed, key) {
+            remember_grant(key);
+        }
+    }
+    browser::request("eval", arguments.clone())
+}
+
+fn send_to_agent(arguments: &Value) -> Result<String, String> {
+    let agent_id = agent_id_arg(arguments)?;
+    let text = arguments.get("text").and_then(Value::as_str).ok_or("缺少 text")?;
+    let text = terminal::sanitize_input(text)?;
+    let office = snapshot()?;
+    let names = mcp_bridge::read_names();
+    let caller = caller_agent(&office, &names);
+    reject_self_target(&caller, agent_id)?;
+    let agent = find_agent(&office, agent_id)?;
+    require_terminal(agent)?;
+    require_free_prompt(agent)?;
+    require_no_menu_on_screen(agent_id)?;
+    let was_working = agent.status() == Status::Working;
+    let target = display_name(agent, &names);
+    let sender = sender_of(&caller);
+    ask_user_permission(&format!("{} 想對「{target}」送出這段話", sender.label()), &preview(&text))?;
+    send_if_free(agent_id, &handoff::envelope(handoff::Message { sender, body: &text }))?;
+    record_link(caller.as_ref().map(|agent| agent.id), agent_id);
+    let note = if was_working { "（它正在工作中，Claude Code 會排到目前這輪之後處理）" } else { "" };
+    Ok(format!("已送出給 agent {agent_id}{note}。可以稍後用 read_agent_output 看它的回應。"))
+}
+
+/// canonicalize 在 Windows 會變成 \\?\ 開頭，Claude Code 與 pixel-agents 都用一般路徑
+fn without_verbatim_prefix(path: &std::path::Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{rest}"));
+    }
+    PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(&text))
+}
+
+const SETTLE_POLL: std::time::Duration = std::time::Duration::from_millis(600);
+const SETTLE_QUIET_POLLS: u32 = 3;
+const SETTLE_MAX_POLLS: u32 = 60;
+
+/// 等 agent 的畫面連續幾次都沒變（啟動畫面跑完、出現輸入框）
+fn wait_until_screen_settles(agent_id: u64) -> Result<(), String> {
+    let mut last = String::new();
+    let mut quiet = 0;
+    for _ in 0..SETTLE_MAX_POLLS {
+        std::thread::sleep(SETTLE_POLL);
+        let screen = terminal::read_output(agent_id, MAX_OUTPUT_LINES as usize).unwrap_or_default();
+        if !screen.trim().is_empty() && screen == last {
+            quiet += 1;
+            if quiet >= SETTLE_QUIET_POLLS {
+                return Ok(());
+            }
+        } else {
+            quiet = 0;
+            last = screen;
+        }
+    }
+    Ok(())
+}
+
+const BMAD_AGENT_PREFIX: &str = "bmad-agent-";
+
+/// 該專案真的有裝這個 BMAD 角色才回啟動指令（用檔案判斷，不靠猜）
+fn bmad_command(directory: &std::path::Path, role: &str) -> Result<String, String> {
+    let valid = !role.is_empty() && role.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    let skill = directory.join(".claude/skills").join(format!("{BMAD_AGENT_PREFIX}{role}")).join("SKILL.md");
+    // 角色技能與 _bmad 設定資料夾要同時有才算裝好
+    if valid && skill.is_file() && directory.join("_bmad").is_dir() {
+        Ok(format!("/{BMAD_AGENT_PREFIX}{role}"))
+    } else {
+        Err(format!("{} 還不能用 BMAD 角色「{role}」：需要已安裝（.claude/skills/bmad-agent-{role}）並完成設定（_bmad 資料夾，在該專案的 Claude 裡說 bmad setup 建立），用 list_projects 看有哪些角色", directory.display()))
+    }
+}
+
+fn bmad_label(role: &str) -> &str {
+    match role {
+        "analyst" => "分析師",
+        "pm" => "產品經理",
+        "po" => "產品負責人 PO",
+        "architect" => "架構師",
+        "dev" => "開發",
+        "qa" => "測試 QA",
+        "sm" => "Scrum Master",
+        "ux-designer" => "UX 設計師",
+        "tech-writer" => "技術文件",
+        other => other,
+    }
+}
+
+fn bmad_roles_of(directory: &std::path::Path) -> Vec<String> {
+    if !directory.join("_bmad").is_dir() {
+        return Vec::new();
+    }
+    let mut roles: Vec<String> = std::fs::read_dir(directory.join(".claude/skills"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| entry.path().join("SKILL.md").is_file())
+        .filter_map(|entry| entry.file_name().to_str()?.strip_prefix(BMAD_AGENT_PREFIX).map(str::to_string))
+        .collect();
+    roles.sort();
+    roles
+}
+
+fn list_projects() -> Result<String, String> {
+    let raw = browser::request("projects", json!({}))?;
+    let projects: Vec<Value> = serde_json::from_str(&raw).map_err(|e| format!("專案清單格式不對：{e}"))?;
+    let described: Vec<Value> = projects
+        .into_iter()
+        .map(|project| {
+            let path = project.get("path").and_then(Value::as_str).unwrap_or_default();
+            let roles = bmad_roles_of(std::path::Path::new(path));
+            json!({ "name": project["name"], "path": path, "bmadRoles": roles })
+        })
+        .collect();
+    serde_json::to_string_pretty(&described).map_err(|e| e.to_string())
+}
+
+fn launch_agent(arguments: &Value) -> Result<String, String> {
+    let raw = arguments.get("directoryPath").and_then(Value::as_str).ok_or("缺少 directoryPath")?;
+    let path = PathBuf::from(raw.trim());
+    if !path.is_absolute() {
+        return Err("directoryPath 必須是絕對路徑".into());
+    }
+    let directory = path
+        .canonicalize()
+        .map_err(|e| format!("找不到資料夾 {}：{e}", path.display()))?;
+    if !directory.is_dir() {
+        return Err(format!("{} 不是資料夾", directory.display()));
+    }
+    let directory = without_verbatim_prefix(&directory);
+    let role = arguments.get("role").and_then(Value::as_str).map(str::trim).filter(|role| !role.is_empty());
+    let message = arguments.get("message").and_then(Value::as_str).map(str::trim).filter(|message| !message.is_empty());
+    let role_command = role.map(|role| bmad_command(&directory, role)).transpose()?;
+    let message = message.map(terminal::sanitize_input).transpose()?;
+    let detail = [
+        Some(format!("資料夾：{}", directory.display())),
+        role_command.as_ref().map(|command| format!("啟動角色：{command}")),
+        message.as_ref().map(|text| format!("第一句話：{}", preview(text))),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join("\n");
+    ask_user_permission("Claude Desktop 想開一個新的 Claude agent", &detail)?;
+    let agent_id = office::open_session()?.launch(&directory)?;
+    // 角色與第一句話要等新 agent 的畫面準備好才送，太早送會被啟動畫面吃掉
+    if role_command.is_some() || message.is_some() {
+        wait_until_screen_settles(agent_id)?;
+    }
+    if let Some(role) = role {
+        // 名字是頁面端的設定；取不到也不影響 agent 已經開好
+        let _ = browser::request("name_agent", json!({ "agentId": agent_id, "name": bmad_label(role) }));
+    }
+    if let Some(command) = &role_command {
+        terminal::send_text(agent_id, command)?;
+        if message.is_some() {
+            wait_until_screen_settles(agent_id)?;
+        }
+    }
+    if let Some(text) = &message {
+        terminal::send_text(agent_id, text)?;
+    }
+    Ok(format!("已在 {} 開了新的 agent，id 是 {agent_id}。", directory.display()))
+}
+
+pub fn call(params: &Value) -> Value {
+    let name = params.get("name").and_then(Value::as_str).unwrap_or_default();
+    let arguments = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+    let result = match browser::call(name, &arguments).or_else(|| line::call(name, &arguments)) {
+        Some(result) => result,
+        None => match name {
+            "list_agents" => list_agents(),
+            "read_agent_output" => read_agent_output(&arguments),
+            "read_agent_reply" => read_agent_reply(&arguments),
+            "browser_eval" => browser_eval(&arguments),
+            "send_to_agent" => send_to_agent(&arguments),
+            "send_to_agents" => send_to_agents(&arguments),
+            "wait_for_agent" => wait_for_agent(&arguments),
+            "handoff_agent" => handoff_agent(&arguments),
+            "launch_agent" => launch_agent(&arguments),
+            "list_projects" => list_projects(),
+            _ => Err(format!("沒有這個工具：{name}")),
+        },
+    };
+    match result {
+        Ok(text) => text_result(text),
+        Err(message) => {
+            eprintln!("[pixel-agents-mcp] {name} 失敗：{message}");
+            error_result(message)
+        }
+    }
+}
+
+#[cfg(test)]
+mod eval_grant_tests {
+    use super::*;
+
+    #[test]
+    fn grant_is_per_session_and_per_exact_host() {
+        assert_eq!(grant_key(Some("s1"), "Example.com"), grant_key(Some("s1"), "example.com"));
+        assert_ne!(grant_key(Some("s1"), "example.com"), grant_key(Some("s2"), "example.com"));
+        assert_ne!(grant_key(Some("s1"), "example.com"), grant_key(Some("s1"), "mail.example.com"));
+    }
+
+    #[test]
+    fn nothing_is_granted_until_remembered() {
+        let key = grant_key(Some("unit-test-session"), "never-seen.test");
+        assert!(!is_granted(&key));
+        remember_grant(key.clone());
+        assert!(is_granted(&key));
+    }
+}

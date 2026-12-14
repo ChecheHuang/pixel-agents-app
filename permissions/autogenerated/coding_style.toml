@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-coding-style"
+description = "Enables the coding_style command without any pre-configured scope."
+commands.allow = ["coding_style"]
+
+[[permission]]
+identifier = "deny-coding-style"
+description = "Denies the coding_style command without any pre-configured scope."
+commands.deny = ["coding_style"]

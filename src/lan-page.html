@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#1e1e2e">
+<title>小黑工作室</title>
+<style>
+  :root { color-scheme: dark; --bg: #1e1e2e; --card: #2a2a3e; --border: #4a4a6a; --text: #ffffffe6; --muted: #ffffff99; --accent: #5b4bd5; --warn: #a8701a; --work: #3a6a9a; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 12px 12px calc(24px + env(safe-area-inset-bottom)); background: var(--bg); color: var(--text); font: 16px/1.5 -apple-system, "Segoe UI", "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", sans-serif; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+  h1 { margin: 0; font-size: 20px; }
+  #updated { font-size: 13px; color: var(--muted); }
+  #error { display: none; margin-bottom: 10px; padding: 10px 12px; background: #5a2a2a; border-left: 3px solid #ff6b6b; }
+  .card { margin-bottom: 10px; padding: 12px; background: var(--card); border: 1px solid var(--border); border-radius: 10px; }
+  .card[data-waiting="true"] { border-color: #ffb020; }
+  .top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  .name { font-weight: 700; overflow-wrap: anywhere; }
+  .badge { flex: none; padding: 1px 8px; font-size: 13px; color: #fff; background: #4a4a6a; border-radius: 999px; }
+  .badge[data-status="working"] { background: var(--work); }
+  .badge[data-status="question"], .badge[data-status="permission"] { background: var(--warn); }
+  .sub { font-size: 13px; color: var(--muted); }
+  pre { margin: 8px 0; padding: 8px; max-height: 40vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.45 ui-monospace, Consolas, monospace; background: #00000050; border-radius: 6px; }
+  .keys { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+  button { min-width: 48px; min-height: 44px; padding: 0 14px; font: inherit; color: var(--text); background: #3a3a52; border: 1px solid var(--border); border-radius: 8px; }
+  button.primary { background: var(--accent); border-color: #8b7bff; color: #fff; }
+  button:disabled { opacity: .5; }
+  form { display: flex; gap: 8px; margin-top: 8px; }
+  textarea { flex: 1; min-height: 44px; max-height: 30vh; padding: 8px; font: inherit; color: var(--text); background: #00000040; border: 1px solid var(--border); border-radius: 8px; resize: vertical; }
+  .empty { padding: 24px 0; text-align: center; color: var(--muted); }
+  .attach { flex: none; min-width: 44px; padding: 0; font-size: 20px; }
+  .files { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .files:empty { display: none; }
+  .file { display: flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 4px 2px 10px; font-size: 13px; background: #00000040; border: 1px solid var(--border); border-radius: 999px; }
+  .file span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .file button { min-width: 32px; min-height: 32px; padding: 0; border: 0; background: transparent; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+  .actions button { min-height: 36px; font-size: 14px; }
+  .chat { display: flex; flex-direction: column; gap: 6px; max-height: 60vh; overflow: auto; margin-top: 8px; padding: 8px; background: #00000040; border-radius: 8px; }
+  .msg { max-width: 88%; padding: 6px 10px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.5; border-radius: 10px; }
+  .msg.user { align-self: flex-end; background: var(--accent); color: #fff; }
+  .msg.assistant { align-self: flex-start; background: #3a3a52; }
+  .msg.tool { align-self: flex-start; padding: 0 4px; font-size: 12px; color: var(--muted); background: none; }
+  .screen { max-height: 55vh; font-size: 11.5px; line-height: 1.35; }
+  .ctl { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 6px; }
+  .ctl button { min-width: 0; padding: 0 4px; font-size: 14px; }
+  .ctl .danger { background: #5a2a2a; border-color: #a04040; }
+  #new { margin-bottom: 10px; }
+  #new[hidden] { display: none; }
+  #new select, #new input { width: 100%; min-height: 44px; margin-top: 6px; padding: 0 8px; font: inherit; color: var(--text); background: #00000040; border: 1px solid var(--border); border-radius: 8px; }
+  .head-buttons { display: flex; gap: 8px; align-items: center; }
+  #progress { display: none; position: sticky; top: 0; z-index: 1; margin-bottom: 10px; padding: 10px 12px; background: #2a3a5a; border-left: 3px solid #8b7bff; }
+</style>
+</head>
+<body>
+<header><h1>小黑工作室</h1><div class="head-buttons"><span id="updated"></span><button type="button" id="new-toggle" class="primary">＋ 開新</button></div></header>
+<section id="new" class="card" hidden>
+  <div class="name">在電腦上開一個新的 Claude</div>
+  <select id="new-folder" aria-label="資料夾"></select>
+  <input id="new-name" placeholder="名字（可以不填，預設用資料夾名稱）" aria-label="名字">
+  <div class="actions"><button type="button" id="new-launch" class="primary">開</button><button type="button" id="new-cancel">取消</button></div>
+</section>
+<div id="error" role="alert"></div>
+<div id="progress" role="status"></div>
+<main id="list"><div class="empty">讀取中…</div></main>
+<script>
+(() => {
+  // 連線碼在網址的 t=，留在網址上：重新整理時伺服器要靠它才給頁面。
+  // 網址被別人看到也沒關係，API 還要綁定時發給這支手機的裝置碼
+  const token = new URLSearchParams(location.search).get('t') ?? '';
+  // 裝置碼：第一次用這組連線碼時跟電腦綁定（POST /api/pair）拿到，記在這支手機上；重新整理頁面也還在
+  const DEVICE_KEY = `pa-device:${token}`;
+  const device = { code: localStorage.getItem(DEVICE_KEY) ?? '' };
+  const SCREEN_REFRESH_MS = 2000;
+  // 終端機畫面打開的 agent（每 2 秒更新那幾個）
+  const openScreens = new Set();
+  // 對話打開的 agent：agentId → { length（上次拿到的紀錄檔長度）, messages }
+  const openChats = new Map();
+  const NEAR_BOTTOM_PX = 40;
+  // 上一次看到「在等你」的 agent：新增的才提醒
+  const seenWaiting = { ids: new Set(), isFirst: true };
+
+  const REFRESH_MS = 3000;
+  // 跟電腦那邊（lan.rs 的 MAX_UPLOAD_BYTES）一致，超過的在手機上就先擋掉，不用傳到一半才失敗
+  const MAX_UPLOAD_BYTES = 200 * 1024 * 1024;
+  const MEDIA_NOTE = { image: '[手機圖片]', video: '[手機影片]' };
+  const STATUS_TEXT = { question: '在問你問題', permission: '在等你核准', working: '工作中', idle: '閒置' };
+  const list = document.getElementById('list');
+  const errorBox = document.getElementById('error');
+  const updated = document.getElementById('updated');
+  // 正在打字的輸入框不要被重畫蓋掉：依 agent 記住草稿與焦點
+  const drafts = new Map();
+  // 選好還沒送出的圖片、影片：agentId → File[]（重畫時要留著）
+  const attachments = new Map();
+  const state = { drawn: '', isBusy: false, isUploading: false };
+  const progressBox = document.getElementById('progress');
+  const showProgress = (message) => {
+    progressBox.textContent = message;
+    progressBox.style.display = message ? 'block' : 'none';
+  };
+  const sizeText = (bytes) => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
+
+  // 上傳一個檔案；用 XMLHttpRequest 是為了拿到上傳進度（fetch 拿不到），影片大時才看得出有在動
+  const upload = ({ file, onProgress }) =>
+    new Promise((resolve, reject) => {
+      const request = new XMLHttpRequest();
+      request.open('POST', '/api/upload');
+      request.setRequestHeader('X-PA-Token', token);
+      request.setRequestHeader('X-PA-Device', device.code);
+      request.upload.addEventListener('progress', (event) => event.lengthComputable && onProgress(event.loaded / event.total));
+      request.addEventListener('load', () => {
+        const data = (() => {
+          try { return JSON.parse(request.responseText); } catch { return { error: `上傳失敗（${request.status}）` }; }
+        })();
+        if (request.status >= 400 || data.error) reject(new Error(data.error ?? `上傳失敗（${request.status}）`));
+        else resolve(data);
+      });
+      request.addEventListener('error', () => reject(new Error('上傳失敗：連不到電腦（Wi‑Fi 斷了？）')));
+      request.send(file);
+    });
+
+  const api = async ({ path, body = null }) => {
+    const response = await fetch(path, {
+      method: body ? 'POST' : 'GET',
+      headers: { 'X-PA-Token': token, 'X-PA-Device': device.code, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : null,
+    });
+    const data = await response.json().catch(() => ({ error: `連線失敗（${response.status}）` }));
+    if (!response.ok || data.error) throw new Error(data.error ?? `連線失敗（${response.status}）`);
+    return data;
+  };
+
+  const showError = (message) => {
+    errorBox.textContent = message;
+    errorBox.style.display = message ? 'block' : 'none';
+  };
+
+  const make = (tag, props = {}) => Object.assign(document.createElement(tag), props);
+
+  // 📎 選照片、影片（手機上也能直接開相機拍）。整頁共用一個，不放在卡片裡：
+  // 選檔畫面開著時卡片可能被重畫，放卡片裡的話選完的檔案會跟著舊節點一起丟掉
+  const picker = make('input', { type: 'file', accept: 'image/*,video/*', multiple: true, hidden: true });
+  document.body.append(picker);
+  picker.addEventListener('change', () => {
+    const picked = [...picker.files];
+    picker.value = '';
+    const tooBig = picked.filter((file) => file.size > MAX_UPLOAD_BYTES);
+    showError(tooBig.length ? `太大了，沒有加進去（上限 200 MB）：${tooBig.map((file) => file.name).join('、')}` : '');
+    attachments.set(picker.agentId, [...(attachments.get(picker.agentId) ?? []), ...picked.filter((file) => file.size <= MAX_UPLOAD_BYTES)]);
+    document.getElementById(`files-${picker.agentId}`)?.redraw();
+  });
+
+  // 終端機摘錄前面可能夾著之前的對話：只留最後一條分隔線（────）之後的選單
+  const menuOnly = (menu) => (menu ?? '').split(/\n[─━]{8,}\n/).pop().trim();
+
+  // 選單裡看得到的選項編號（「❯ 1. Yes」「  2. No」）；看不出來就給 1～3
+  const optionsOf = (menu) => {
+    const found = [...new Set([...(menu ?? '').matchAll(/^\s*(?:[❯>›]\s*)?([1-9])[.)]\s/gm)].map((match) => match[1]))];
+    return found.length ? found : ['1', '2', '3'];
+  };
+
+  const act = async (request) => {
+    if (state.isBusy) return;
+    state.isBusy = true;
+    try {
+      await api(request);
+      showError('');
+      await refresh({ isForced: true });
+    } catch (error) {
+      showError(error.message);
+    } finally {
+      state.isBusy = false;
+    }
+  };
+
+  const screens = new Map();
+  // 直接按鍵（看著終端機畫面操作）：Ctrl+C 會中斷 agent，先確認
+  const CONTROL_KEYS = [
+    { key: 'up', text: '↑' }, { key: 'down', text: '↓' }, { key: 'enter', text: 'Enter' }, { key: 'esc', text: 'Esc' },
+    { key: 'left', text: '←' }, { key: 'right', text: '→' }, { key: 'tab', text: 'Tab' }, { key: 'shift-tab', text: '⇧Tab' },
+    { key: '1', text: '1' }, { key: '2', text: '2' }, { key: '3', text: '3' }, { key: 'ctrl-c', text: 'Ctrl+C 中斷', isDanger: true },
+  ];
+  const controlsOf = (agent) => {
+    const grid = make('div', { className: 'ctl' });
+    CONTROL_KEYS.forEach(({ key, text, isDanger }) => {
+      const button = make('button', { type: 'button', textContent: text, className: isDanger ? 'danger' : '' });
+      button.addEventListener('click', async () => {
+        if (isDanger && !confirm(`對「${agent.name}」按 Ctrl+C？會中斷它正在做的事。`)) return;
+        await act({ path: `/api/agents/${agent.agentId}/control`, body: { key } });
+        refreshScreens();
+      });
+      grid.append(button);
+    });
+    return grid;
+  };
+
+  const drawChat = ({ chat, messages }) =>
+    chat.replaceChildren(...(messages.length ? messages.map(({ role, text }) => make('div', { className: `msg ${role}`, textContent: text })) : [make('div', { className: 'msg tool', textContent: '讀取中…' })]));
+
+  // 打開的對話：帶上次的長度去問，紀錄檔沒變就不重畫；原本就捲在最下面才跟著捲到最新
+  const refreshChats = async () => {
+    await Promise.all(
+      [...openChats].map(async ([agentId, chatState]) => {
+        const query = chatState.length == null ? '' : `?since=${chatState.length}`;
+        const data = await api({ path: `/api/agents/${agentId}/conversation${query}` }).catch((error) => ({ messages: [{ role: 'tool', text: `（讀不到：${error.message}）` }] }));
+        if (data.isUnchanged) return;
+        openChats.set(agentId, { length: data.length ?? null, messages: data.messages ?? [] });
+        const chat = document.getElementById(`chat-${agentId}`);
+        if (!chat) return;
+        const isAtBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < NEAR_BOTTOM_PX;
+        drawChat({ chat, messages: data.messages ?? [] });
+        if (isAtBottom || chatState.length == null) chat.scrollTop = chat.scrollHeight;
+      }),
+    );
+  };
+
+  const refreshScreens = async () => {
+    await Promise.all(
+      [...openScreens].map(async (agentId) => {
+        const screen = await api({ path: `/api/agents/${agentId}/screen` }).then((data) => data.screen).catch((error) => `（讀不到：${error.message}）`);
+        screens.set(agentId, screen);
+        const pre = document.getElementById(`screen-${agentId}`);
+        if (!pre || pre.textContent === screen) return;
+        pre.textContent = screen;
+        pre.scrollTop = pre.scrollHeight;
+      }),
+    );
+  };
+
+  // 有 agent 開始等你：震動（Android）、嗶一聲、分頁標題顯示數量。聲音要使用者碰過畫面後才放得出來
+  const audio = { context: null };
+  document.addEventListener('pointerdown', () => {
+    audio.context ??= new (window.AudioContext || window.webkitAudioContext)();
+    audio.context.resume?.();
+  });
+  const beep = () => {
+    const context = audio.context;
+    if (!context) return;
+    const oscillator = context.createOscillator();
+    const gain = context.createGain();
+    oscillator.frequency.value = 880;
+    gain.gain.setValueAtTime(0.2, context.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, context.currentTime + 0.35);
+    oscillator.connect(gain).connect(context.destination);
+    oscillator.start();
+    oscillator.stop(context.currentTime + 0.35);
+  };
+  const notifyWaiting = (agents) => {
+    const waiting = agents.filter((agent) => agent.status === 'question' || agent.status === 'permission');
+    document.title = waiting.length ? `(${waiting.length}) 小黑工作室` : '小黑工作室';
+    const isNew = waiting.some((agent) => !seenWaiting.ids.has(agent.agentId));
+    seenWaiting.ids = new Set(waiting.map((agent) => agent.agentId));
+    // 剛打開頁面時已經在等的不算「新的」
+    if (seenWaiting.isFirst) return void (seenWaiting.isFirst = false);
+    if (!isNew) return;
+    navigator.vibrate?.([200, 100, 200]);
+    beep();
+  };
+
+  const cardOf = (agent) => {
+    const card = make('section', { className: 'card' });
+    const isWaiting = agent.status === 'question' || agent.status === 'permission';
+    card.dataset.waiting = String(isWaiting);
+    const top = make('div', { className: 'top' });
+    const badge = make('span', { className: 'badge', textContent: STATUS_TEXT[agent.status] ?? agent.status });
+    badge.dataset.status = agent.status;
+    top.append(make('span', { className: 'name', textContent: agent.name }), badge);
+    card.append(top, make('div', { className: 'sub', textContent: [agent.folder, agent.context != null ? `context ${agent.context}%` : '', agent.isExternal ? '外部（只能看）' : ''].filter(Boolean).join('　·　') }));
+
+    if (isWaiting && agent.hasTerminal) {
+      if (agent.menu) card.append(make('pre', { textContent: menuOnly(agent.menu) }));
+      const keys = make('div', { className: 'keys' });
+      optionsOf(agent.menu).forEach((digit) => {
+        const button = make('button', { type: 'button', className: 'primary', textContent: digit });
+        button.addEventListener('click', () => act({ path: `/api/agents/${agent.agentId}/key`, body: { key: digit } }));
+        keys.append(button);
+      });
+      const esc = make('button', { type: 'button', textContent: '取消（Esc）' });
+      esc.addEventListener('click', () => act({ path: `/api/agents/${agent.agentId}/key`, body: { key: 'esc' } }));
+      keys.append(esc);
+      card.append(keys);
+    }
+
+    if (agent.hasTerminal) {
+      const actions = make('div', { className: 'actions' });
+      const isOpen = openScreens.has(agent.agentId);
+      const toggle = make('button', { type: 'button', textContent: isOpen ? '收起終端機' : '🖥 終端機＋按鍵' });
+      toggle.addEventListener('click', () => {
+        if (openScreens.has(agent.agentId)) openScreens.delete(agent.agentId);
+        else openScreens.add(agent.agentId);
+        refresh({ isForced: true });
+      });
+      const closeButton = make('button', { type: 'button', textContent: '關掉這個 agent' });
+      closeButton.addEventListener('click', () => {
+        if (!confirm(`關掉「${agent.name}」？它正在做的事會中斷。`)) return;
+        openScreens.delete(agent.agentId);
+        act({ path: `/api/agents/${agent.agentId}/close`, body: {} });
+      });
+      actions.append(toggle, closeButton);
+      card.append(actions);
+      if (isOpen) card.append(make('pre', { className: 'screen', id: `screen-${agent.agentId}`, textContent: screens.get(agent.agentId) ?? '讀取中…' }), controlsOf(agent));
+    }
+
+    if (agent.sessionId) {
+      const chatOpen = openChats.has(agent.agentId);
+      const chatToggle = make('button', { type: 'button', textContent: chatOpen ? '收起對話' : '💬 對話' });
+      chatToggle.addEventListener('click', () => {
+        if (openChats.has(agent.agentId)) openChats.delete(agent.agentId);
+        else openChats.set(agent.agentId, { length: null, messages: [] });
+        refresh({ isForced: true });
+      });
+      const chatActions = make('div', { className: 'actions' });
+      chatActions.append(chatToggle);
+      card.append(chatActions);
+      if (chatOpen) {
+        const chat = make('div', { className: 'chat', id: `chat-${agent.agentId}` });
+        drawChat({ chat, messages: openChats.get(agent.agentId).messages });
+        card.append(chat);
+        chat.scrollTop = chat.scrollHeight;
+      }
+    }
+
+    if (!isWaiting && agent.hasTerminal) {
+      const form = make('form');
+      const input = make('textarea', { rows: 1, placeholder: '傳一句話給它…', value: drafts.get(agent.agentId) ?? '' });
+      input.dataset.agentId = String(agent.agentId);
+      input.addEventListener('input', () => drafts.set(agent.agentId, input.value));
+      const attach = make('button', { type: 'button', className: 'attach', textContent: '📎', title: '附上圖片或影片' });
+      attach.setAttribute('aria-label', '附上圖片或影片');
+      attach.addEventListener('click', () => {
+        picker.agentId = agent.agentId;
+        picker.click();
+      });
+      const files = make('div', { className: 'files', id: `files-${agent.agentId}` });
+      files.redraw = () =>
+        files.replaceChildren(
+          ...(attachments.get(agent.agentId) ?? []).map((file, index) => {
+            const chip = make('span', { className: 'file' });
+            const remove = make('button', { type: 'button', textContent: '✕', title: '拿掉' });
+            remove.setAttribute('aria-label', `拿掉 ${file.name}`);
+            remove.addEventListener('click', () => {
+              attachments.set(agent.agentId, (attachments.get(agent.agentId) ?? []).filter((_, at) => at !== index));
+              files.redraw();
+            });
+            chip.append(make('span', { textContent: `${file.type.startsWith('video/') ? '🎬' : '🖼'} ${file.name}（${sizeText(file.size)}）` }), remove);
+            return chip;
+          }),
+        );
+      files.redraw();
+      const send = make('button', { type: 'submit', className: 'primary', textContent: '送出' });
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const text = input.value.trim();
+        const picked = attachments.get(agent.agentId) ?? [];
+        if ((!text && !picked.length) || state.isBusy) return;
+        // 先把檔案一個一個傳到電腦，拿到路徑後接在訊息後面，Claude 會自己去讀
+        state.isUploading = true;
+        const uploaded = await picked
+          .reduce(async (done, file, index) => {
+            const list = await done;
+            const result = await upload({ file, onProgress: (ratio) => showProgress(`上傳中 ${index + 1}/${picked.length}：${file.name}　${Math.round(ratio * 100)}%`) });
+            return [...list, result];
+          }, Promise.resolve([]))
+          .catch((error) => {
+            showError(error.message);
+            return null;
+          })
+          .finally(() => {
+            state.isUploading = false;
+            showProgress('');
+          });
+        if (!uploaded) return;
+        const message = [text, ...uploaded.map(({ kind, path }) => `${MEDIA_NOTE[kind]} ${path}`)].filter(Boolean).join('\n');
+        drafts.delete(agent.agentId);
+        attachments.delete(agent.agentId);
+        await act({ path: `/api/agents/${agent.agentId}/text`, body: { text: message } });
+      });
+      form.append(attach, input, send);
+      card.append(form, files);
+    }
+    return card;
+  };
+
+  const render = (agents) => {
+    const focused = document.activeElement?.dataset?.agentId;
+    // 在等你的排最前面，其次是能操作的（小黑工作室開的），外部的（只能看）放最後
+    const rank = (agent) => (agent.status === 'question' || agent.status === 'permission' ? 0 : agent.hasTerminal ? 1 : 2);
+    const ordered = [...agents].sort((a, b) => rank(a) - rank(b));
+    list.replaceChildren(...(ordered.length ? ordered.map(cardOf) : [make('div', { className: 'empty', textContent: '辦公室裡還沒有 agent。' })]));
+    if (focused) list.querySelector(`textarea[data-agent-id="${focused}"]`)?.focus();
+  };
+
+  const refresh = async ({ isForced = false } = {}) => {
+    try {
+      const { agents } = await api({ path: '/api/agents' });
+      showError('');
+      notifyWaiting(agents);
+      updated.textContent = `更新於 ${new Date().toLocaleTimeString('zh-TW', { hour12: false })}`;
+      // 內容沒變、或正在輸入就不重畫（重畫會打斷輸入法）
+      const signature = JSON.stringify(agents);
+      const isTyping = document.activeElement?.tagName === 'TEXTAREA';
+      // 上傳中也不重畫：送出的流程還在用畫面上的輸入框
+      if (!isForced && (signature === state.drawn || isTyping || state.isUploading)) return;
+      state.drawn = signature;
+      render(agents);
+      refreshScreens();
+      refreshChats();
+    } catch (error) {
+      showError(error.message);
+    }
+  };
+
+  // ＋ 開新：資料夾只能從電腦上「+」的清單選
+  const newBox = document.getElementById('new');
+  const newFolder = document.getElementById('new-folder');
+  const newName = document.getElementById('new-name');
+  document.getElementById('new-toggle').addEventListener('click', async () => {
+    if (!newBox.hidden) return void (newBox.hidden = true);
+    try {
+      const folders = await api({ path: '/api/folders' });
+      if (!folders.length) return showError('電腦上「+」的資料夾清單是空的，先在電腦上加一個資料夾');
+      newFolder.replaceChildren(...folders.map(({ name, path }) => make('option', { value: path, textContent: name })));
+      newName.value = '';
+      newBox.hidden = false;
+    } catch (error) {
+      showError(error.message);
+    }
+  });
+  document.getElementById('new-cancel').addEventListener('click', () => (newBox.hidden = true));
+  document.getElementById('new-launch').addEventListener('click', async () => {
+    newBox.hidden = true;
+    await act({ path: '/api/launch', body: { path: newFolder.value, name: newName.value } });
+  });
+
+  // 先跟電腦綁定（這支手機第一次用這組連線碼時），才開始更新
+  const pair = async () => {
+    const response = await fetch('/api/pair', { method: 'POST', headers: { 'X-PA-Token': token, 'X-PA-Device': device.code } });
+    const data = await response.json().catch(() => ({ error: `連線失敗（${response.status}）` }));
+    if (!response.ok || data.error) throw new Error(data.error ?? `連線失敗（${response.status}）`);
+    device.code = data.device;
+    localStorage.setItem(DEVICE_KEY, data.device);
+  };
+
+  // 畫面看不到（手機鎖屏、切到別的 app）就不問
+  const tick = () => document.visibilityState === 'visible' && refresh();
+  const tickScreens = () => {
+    if (document.visibilityState !== 'visible') return;
+    if (openScreens.size) refreshScreens();
+    if (openChats.size) refreshChats();
+  };
+  pair()
+    .then(() => {
+      document.addEventListener('visibilitychange', tick);
+      setInterval(tick, REFRESH_MS);
+      setInterval(tickScreens, SCREEN_REFRESH_MS);
+      return refresh({ isForced: true });
+    })
+    .catch((error) => {
+      list.replaceChildren();
+      showError(error.message);
+    });
+})();
+</script>
+</body>
+</html>

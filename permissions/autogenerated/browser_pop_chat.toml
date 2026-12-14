@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-browser-pop-chat"
+description = "Enables the browser_pop_chat command without any pre-configured scope."
+commands.allow = ["browser_pop_chat"]
+
+[[permission]]
+identifier = "deny-browser-pop-chat"
+description = "Denies the browser_pop_chat command without any pre-configured scope."
+commands.deny = ["browser_pop_chat"]
