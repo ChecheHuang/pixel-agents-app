@@ -329,11 +329,25 @@
     #${PANEL_ID} .pa-files-markdown table { border-collapse: collapse; }
     #${PANEL_ID} .pa-files-markdown th, #${PANEL_ID} .pa-files-markdown td { padding: 4px 10px; border: 1px solid var(--pa-git-line); }
     #${PANEL_ID} .pa-files-markdown a { color: var(--color-accent-bright, #8b7bff); text-decoration: underline; cursor: default; }
+    #${PANEL_ID} .pa-files-docx { max-width: none; }
+    #${PANEL_ID} .pa-files-docx img { max-width: 100%; height: auto; }
+    #${PANEL_ID} .pa-files-docx p, #${PANEL_ID} .pa-files-docx li, #${PANEL_ID} .pa-files-docx td, #${PANEL_ID} .pa-files-docx th { white-space: pre-wrap; }
+    #${PANEL_ID} .pa-files-docx p { margin: 0 0 0.6em; }
+    #${PANEL_ID} .pa-files-docx td, #${PANEL_ID} .pa-files-docx th { vertical-align: top; }
+    #${PANEL_ID} .pa-files-docx .pa-docx-missing { color: var(--color-text-muted, #ffffff80); }
+    #${PANEL_ID} .pa-files-sheets { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 12px; border-bottom: 1px solid var(--pa-git-line); }
+    #${PANEL_ID} .pa-files-sheet { overflow: auto; padding: 0 0 24px; font-family: ${UI_FONT}; font-size: 13px; }
+    #${PANEL_ID} .pa-files-sheet table { border-collapse: collapse; }
+    #${PANEL_ID} .pa-files-sheet td, #${PANEL_ID} .pa-files-sheet th { padding: 2px 8px; border: 1px solid var(--pa-git-line); white-space: pre; vertical-align: top; }
+    #${PANEL_ID} .pa-files-sheet th { position: sticky; top: 0; font-weight: 600; color: var(--color-text-muted, #ffffff99); background: var(--pa-git-pill); }
+    #${PANEL_ID} .pa-files-sheet tbody th { position: static; text-align: right; }
+    #${PANEL_ID} .pa-files-sheet td.pa-num { text-align: right; }
     #${PANEL_ID} .pa-files-markdown hr { border: 0; border-top: 1px solid var(--pa-git-line); }
 
     /* ---- 停靠區：終端機上方的面板（git-dock.js）---- */
     #${PANEL_ID} { border-bottom: 0; }
-    #pa-dock-splitter { position: fixed; z-index: 51; background: var(--pa-git-line); cursor: row-resize; touch-action: none; }
+    /* 49：在跳出視窗的遮罩（z-index 50）底下，設定等視窗打開時這條線不會壓在上面 */
+    #pa-dock-splitter { position: fixed; z-index: 49; background: var(--pa-git-line); cursor: row-resize; touch-action: none; }
     #pa-dock-splitter::before { content: ''; position: absolute; inset: -3px 0; }
     #pa-dock-splitter:hover, #pa-dock-splitter[data-dragging="true"] { background: var(--color-accent-bright, #8b7bff); }
   `;

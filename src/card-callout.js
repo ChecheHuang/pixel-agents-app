@@ -116,6 +116,56 @@
   };
   const callInvoke = (command, args) => window.__TAURI_INTERNALS__?.invoke(command, args) ?? Promise.reject(new Error('沒有 Tauri'));
   const keyOf = ({ agentId, kind }) => `${agentId}:${kind}`;
+  // 提醒氣泡：畫在這個視窗的右下角，不另開視窗（獨立的置頂視窗會蓋到別的軟體）。已經有就換成新的內容；幾秒後自己收起來
+  const BUBBLE_STYLE_ID = 'pa-attention-bubble-style';
+  const BUBBLE_ID = 'pa-attention-bubble';
+  const BUBBLE_SHOW_MS = 8000;
+  // 比跳出視窗的遮罩（2000，ui-kit.js）低：有對話框時不蓋在上面
+  const BUBBLE_Z_INDEX = 1500;
+  const bubbleTimer = { id: null };
+  const closeBubble = () => {
+    clearTimeout(bubbleTimer.id);
+    document.getElementById(BUBBLE_ID)?.remove();
+  };
+  const installBubbleStyle = () => {
+    if (document.getElementById(BUBBLE_STYLE_ID)) return;
+    const style = Object.assign(document.createElement('style'), { id: BUBBLE_STYLE_ID });
+    style.textContent = `
+      #${BUBBLE_ID} {
+        position: fixed; right: 16px; bottom: 16px; z-index: ${BUBBLE_Z_INDEX}; box-sizing: border-box; display: flex; align-items: center; gap: 10px;
+        width: 340px; max-width: calc(100vw - 32px); padding: 8px 10px 8px 14px; cursor: pointer; user-select: none; color: #fff; background: #1a1a3a;
+        border: 3px double #e8c04a; font: 15px "Segoe UI Variable Text", "Segoe UI", "Microsoft JhengHei UI", sans-serif;
+      }
+      #${BUBBLE_ID}:hover { background: #24244a; }
+      #${BUBBLE_ID} .pa-bubble-text { flex: 1; min-width: 0; }
+      #${BUBBLE_ID} .pa-bubble-name { font-size: 12px; color: #e8c04a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      #${BUBBLE_ID} .pa-bubble-message { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      #${BUBBLE_ID} .pa-bubble-close { flex: none; width: 26px; height: 26px; padding: 0; cursor: pointer; color: #ffffffb0; background: transparent; border: 0; font: inherit; }
+      #${BUBBLE_ID} .pa-bubble-close:hover { color: #fff; }
+    `;
+    document.head.append(style);
+  };
+  const showBubble = ({ agentId, name, message }) => {
+    installBubbleStyle();
+    closeBubble();
+    const make = (className, text) => Object.assign(document.createElement('div'), { className, textContent: text });
+    const text = Object.assign(document.createElement('div'), { className: 'pa-bubble-text' });
+    // 名字、內容一律當文字放進去，不經過 HTML
+    text.append(make('pa-bubble-name', String(name ?? '')), make('pa-bubble-message', String(message ?? '')));
+    const close = Object.assign(document.createElement('button'), { type: 'button', className: 'pa-bubble-close', textContent: '✕', title: '關掉' });
+    close.addEventListener('click', (event) => {
+      event.stopPropagation();
+      closeBubble();
+    });
+    const bubble = Object.assign(document.createElement('div'), { id: BUBBLE_ID, title: '點一下切過去' });
+    bubble.addEventListener('click', () => {
+      closeBubble();
+      window.__paAttentionOpen?.(agentId);
+    });
+    bubble.append(text, close);
+    document.body.append(bubble);
+    bubbleTimer.id = setTimeout(closeBubble, BUBBLE_SHOW_MS);
+  };
   const syncAttention = (callouts) => {
     const kinds = new Set(callouts.map(({ kind }) => kind));
     const badge = settings.badge ? BADGE_ORDER.find((kind) => kinds.has(kind)) ?? null : null;
@@ -130,7 +180,7 @@
     if (document.hasFocus()) return;
     fresh.forEach(({ agentId, kind }) => {
       const name = app().agentNameOf?.(agentId) ?? `Agent ${agentId}`;
-      if (settings.bubble) callInvoke('attention_bubble', { agentId, name, message: BUBBLE_TEXT[kind] }).catch((error) => console.warn('提醒泡泡失敗', error));
+      if (settings.bubble) showBubble({ agentId, name, message: BUBBLE_TEXT[kind] });
       if (kind === 'done') callInvoke('notify_agent', { agentId, title: `${name}做完了`, body: '回到小黑工作室看看' }).catch((error) => console.warn('系統通知失敗', error));
     });
   };
@@ -148,7 +198,7 @@
   };
   // 卡片、小人被點到的外部 agent 也一樣叫出它所在的視窗（agent-status.js、agent-control.js 用）
   app().openExternalAgent = focusExternal;
-  // 工作列的泡泡被點（attention.rs）：跟點卡片旁的對話框一樣，外部 agent 叫出它所在的視窗，其他的帶出主視窗並切過去
+  // 提醒氣泡被點（上面的 showBubble）：跟點卡片旁的對話框一樣，外部 agent 叫出它所在的視窗，其他的帶出主視窗並切過去
   window.__paAttentionOpen = (agentId) => {
     if (app().isExternalAgent?.(agentId)) return void focusExternal(agentId);
     callInvoke('attention_show_main', { agentId }).catch((error) => console.warn('帶出主視窗失敗', error));

@@ -6,7 +6,7 @@
 use pulldown_cmark::{html::push_html, CowStr, Event, Options, Parser, Tag, TagEnd};
 
 /// 連結網址能不能保留
-fn is_safe_url(url: &str) -> bool {
+pub(super) fn is_safe_url(url: &str) -> bool {
     let lowered = url.trim().to_ascii_lowercase();
     lowered.starts_with("http://") || lowered.starts_with("https://") || lowered.starts_with("mailto:") || lowered.starts_with('#')
 }

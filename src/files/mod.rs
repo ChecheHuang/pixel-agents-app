@@ -1,12 +1,15 @@
 //! 「檔案」分頁的後端：唯讀地瀏覽資料夾（像 VS Code 的檔案總管）。
 //! - 列出一層資料夾（懶載入）、哪些項目被 .gitignore 忽略（不隱藏，由前端用灰色顯示）
-//! - 讀檔案：文字（附語法上色）、圖片、Markdown（附安全的 HTML）、二進位檔（只回大小與類型）
+//! - 讀檔案：文字（附語法上色）、圖片、Markdown（附安全的 HTML）、Word（.docx，轉成安全的 HTML）、二進位檔（只回大小與類型）
 //! - 依檔名搜尋
 //!
 //! 安全：所有路徑都限制在使用者開啟的資料夾內（含符號連結指到外面也擋掉）；完全不寫入。
 
+mod docx;
 mod highlight;
 mod markdown;
+mod watch;
+mod xlsx;
 
 use crate::git::{git_command, is_safe_relative_path, run_git};
 use base64::Engine;
@@ -24,6 +27,10 @@ const MAX_TEXT_BYTES: usize = 1_000_000;
 const MAX_MARKDOWN_BYTES: usize = 500_000;
 /// 圖片最大多少（轉成 base64 傳進頁面）
 const MAX_IMAGE_BYTES: u64 = 8_000_000;
+/// 最多同時監看幾個資料夾（使用者展開很多層時的上限）
+const MAX_WATCHED_FOLDERS: usize = 200;
+/// Word、Excel 檔最大多少（都是 zip，太大的不解壓）
+const MAX_OFFICE_BYTES: u64 = 30_000_000;
 /// 判斷是不是二進位時看前多少位元組有沒有 NUL
 const BINARY_SNIFF_BYTES: usize = 8000;
 /// 搜尋結果最多回幾筆、最多掃幾個檔案（不是 git 專案時用走訪的）
@@ -183,6 +190,47 @@ pub async fn files_list_many(dir: String, paths: Vec<String>, known: std::collec
     Ok(json!({ "listings": listings }))
 }
 
+/// 開始（或更新）監看專案資料夾裡 paths（相對路徑，空字串＝最上層）這些資料夾：有新增、刪除、改名就向前端發出 `files-changed`（內容是呼叫時給的 dir）。
+/// 不需要是 git 專案。路徑不存在或在資料夾外的略過；失敗（系統不給監看）時前端改用慢輪詢
+#[tauri::command]
+pub async fn files_watch(app: tauri::AppHandle, dir: String, paths: Vec<String>) -> Result<(), String> {
+    use tauri::Emitter;
+    tauri::async_runtime::spawn_blocking(move || {
+        let folders: HashSet<PathBuf> = paths.iter().take(MAX_WATCHED_FOLDERS).filter_map(|path| resolve(&dir, path).ok()).map(|(_, target)| target).filter(|target| target.is_dir()).collect();
+        let event_dir = dir.clone();
+        watch::sync(watch::Watch { dir, folders, on_change: Box::new(move || drop(app.emit("files-changed", &event_dir))) })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// 要刪除的項目的實際路徑：一定在資料夾裡面、不是資料夾本身、不是 .git。
+/// 只解開「上層資料夾」的符號連結，項目本身不解開：刪的是連結本身，不會順著連結刪掉別處的檔案
+fn deletable_path(dir: &str, relative: &str) -> Result<PathBuf, String> {
+    if !is_safe_relative_path(relative) {
+        return Err(format!("路徑不合法：{relative}"));
+    }
+    let (parent_relative, name) = relative.rsplit_once('/').unwrap_or(("", relative));
+    if name == ".git" {
+        return Err("不能刪除 .git".to_string());
+    }
+    let (_, parent) = resolve(dir, parent_relative)?;
+    let candidate = parent.join(name);
+    std::fs::symlink_metadata(&candidate).map_err(|e| format!("找不到 {relative}：{e}"))?;
+    Ok(candidate)
+}
+
+/// 把檔案或資料夾（連同裡面所有內容）移到資源回收筒，可以從那裡還原。不會改成永久刪除：回收筒不能用時回錯誤
+#[tauri::command]
+pub async fn files_delete(dir: String, path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let target = deletable_path(&dir, &path)?;
+        trash::delete(&target).map_err(|e| format!("移到資源回收筒失敗：{e}"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 fn extension_of(name: &str) -> String {
     Path::new(name).extension().and_then(|ext| ext.to_str()).unwrap_or_default().to_ascii_lowercase()
 }
@@ -212,10 +260,88 @@ fn text_of(bytes: &[u8]) -> String {
     }
 }
 
+struct OfficeFile {
+    name: String,
+    size: u64,
+    signature: String,
+}
+
+/// Word 檔轉成 HTML。解壓縮與轉換是 CPU 工作，放到 blocking 執行緒，不卡住其他指令；讀不了就回 binary 並說明原因
+async fn read_docx(target: &Path, OfficeFile { name, size, signature }: OfficeFile) -> Result<Value, String> {
+    let unreadable = |note: &str| json!({ "kind": "binary", "name": name, "size": size, "extension": "docx", "note": note, "signature": signature });
+    if size > MAX_OFFICE_BYTES {
+        return Ok(unreadable("文件太大，不預覽"));
+    }
+    let path = target.to_path_buf();
+    let converted = tauri::async_runtime::spawn_blocking(move || {
+        let bytes = std::fs::read(&path).map_err(|e| format!("無法讀取：{e}"))?;
+        docx::to_safe_html(&bytes)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(match converted {
+        Ok(html) => json!({ "kind": "docx", "name": name, "size": size, "html": html, "signature": signature }),
+        Err(reason) => unreadable(&reason),
+    })
+}
+
+/// 一張工作表的畫面資料
+fn sheet_json(view: xlsx::SheetView) -> Value {
+    json!({ "html": view.html, "rowCount": view.row_count, "columnCount": view.column_count, "isTruncated": view.is_truncated, "maxRows": xlsx::MAX_ROWS, "maxColumns": xlsx::MAX_COLUMNS })
+}
+
+/// Excel 檔：回工作表名稱與第一張的表格（其他張切換時再用 files_sheet 讀）；讀不了就回 binary 並說明原因
+async fn read_xlsx(target: &Path, OfficeFile { name, size, signature }: OfficeFile) -> Result<Value, String> {
+    let unreadable = |note: &str| json!({ "kind": "binary", "name": name, "size": size, "extension": "xlsx", "note": note, "signature": signature });
+    if size > MAX_OFFICE_BYTES {
+        return Ok(unreadable("檔案太大，不預覽"));
+    }
+    let path = target.to_path_buf();
+    let converted = tauri::async_runtime::spawn_blocking(move || {
+        let bytes = std::fs::read(&path).map_err(|e| format!("無法讀取：{e}"))?;
+        Ok::<_, String>((xlsx::sheet_names(&bytes)?, xlsx::sheet_view(&bytes, 0)?))
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(match converted {
+        Ok((sheets, first)) => {
+            let mut answer = sheet_json(first);
+            answer["kind"] = json!("xlsx");
+            answer["name"] = json!(name);
+            answer["size"] = json!(size);
+            answer["signature"] = json!(signature);
+            answer["sheets"] = json!(sheets);
+            answer["sheetIndex"] = json!(0);
+            answer
+        }
+        Err(reason) => unreadable(&reason),
+    })
+}
+
+/// Excel 檔的第 index 張工作表（照 files_read 回的 sheets 順序）：回 { html, rowCount, columnCount, isTruncated, … }
+#[tauri::command]
+pub async fn files_sheet(dir: String, path: String, index: usize) -> Result<Value, String> {
+    let (_, target) = resolve(&dir, &path)?;
+    if extension_of(&path) != "xlsx" {
+        return Err("不是 Excel 檔".to_string());
+    }
+    let size = std::fs::metadata(&target).map_err(|e| e.to_string())?.len();
+    if size > MAX_OFFICE_BYTES {
+        return Err("檔案太大，不預覽".to_string());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = std::fs::read(&target).map_err(|e| format!("無法讀取：{e}"))?;
+        Ok(sheet_json(xlsx::sheet_view(&bytes, index)?))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// 讀一個檔案給畫面顯示，回傳 { kind, name, size, … }：
 /// - `kind: "text"`：lines（每行是 [文字, 顏色或 null, 樣式位元] 的片段）、language、lineCount、truncated；
 ///   Markdown 檔另外附 html（已清理過，可安全放進頁面）
-/// - `kind: "image"`：mime、data（base64）；`kind: "binary"`：size、extension
+/// - `kind: "image"`：mime、data（base64）；`kind: "docx"`：html（已清理過，可安全放進頁面）；
+///   `kind: "binary"`：size、extension（讀不了的 Word 檔也是它，note 說明原因）
 /// is_light：用淺色或深色的程式碼配色；known：上次拿到的簽章，檔案沒動就只回 { unchanged: true }
 #[tauri::command]
 pub async fn files_read(dir: String, path: String, is_light: bool, known: Option<String>) -> Result<Value, String> {
@@ -239,6 +365,12 @@ pub async fn files_read(dir: String, path: String, is_light: bool, known: Option
         let bytes = std::fs::read(&target).map_err(|e| format!("無法讀取：{e}"))?;
         let data = base64::engine::general_purpose::STANDARD.encode(bytes);
         return Ok(json!({ "kind": "image", "name": name, "size": size, "mime": mime, "data": data, "signature": signature }));
+    }
+    if extension_of(&name) == "xlsx" {
+        return read_xlsx(&target, OfficeFile { name, size, signature }).await;
+    }
+    if extension_of(&name) == "docx" {
+        return read_docx(&target, OfficeFile { name, size, signature }).await;
     }
     let mut bytes = Vec::new();
     std::fs::File::open(&target)
@@ -502,6 +634,47 @@ mod tests {
         let binary = block_on(files_read(dir.clone(), "data.bin".into(), false, None)).unwrap();
         assert_eq!((binary["kind"].clone(), binary["extension"].clone()), ("binary".into(), "bin".into()));
         assert!(block_on(files_read(dir, "".into(), false, None)).is_err());
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn reads_word_files_as_html_and_explains_unreadable_ones() {
+        let folder = temp_folder("docx");
+        std::fs::write(folder.join("broken.docx"), "not a zip").unwrap();
+        let dir = folder.to_string_lossy().to_string();
+        let broken = block_on(files_read(dir.clone(), "broken.docx".into(), false, None)).unwrap();
+        assert_eq!((broken["kind"].clone(), broken["extension"].clone()), ("binary".into(), "docx".into()));
+        assert!(broken["note"].as_str().unwrap().contains("不是有效的 .docx"));
+
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        writer.start_file("word/document.xml", zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored)).unwrap();
+        writer
+            .write_all("<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body><w:p><w:r><w:t>你好</w:t></w:r></w:p></w:body></w:document>".as_bytes())
+            .unwrap();
+        std::fs::write(folder.join("ok.docx"), writer.finish().unwrap().into_inner()).unwrap();
+        std::fs::write(folder.join("broken.xlsx"), "not a zip").unwrap();
+        let broken_sheet = block_on(files_read(dir.clone(), "broken.xlsx".into(), false, None)).unwrap();
+        assert_eq!((broken_sheet["kind"].clone(), broken_sheet["extension"].clone()), ("binary".into(), "xlsx".into()));
+        assert!(block_on(files_sheet(dir.clone(), "ok.docx".into(), 0)).is_err());
+        let ok = block_on(files_read(dir, "ok.docx".into(), false, None)).unwrap();
+        assert_eq!((ok["kind"].clone(), ok["html"].clone()), ("docx".into(), "<p>你好</p>".into()));
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn only_entries_inside_the_folder_can_be_deleted() {
+        let folder = temp_folder("delete");
+        std::fs::create_dir_all(folder.join("sub")).unwrap();
+        std::fs::create_dir_all(folder.join(".git")).unwrap();
+        std::fs::write(folder.join("sub/a.txt"), "x").unwrap();
+        let dir = folder.to_string_lossy().to_string();
+        let canonical = std::fs::canonicalize(&folder).unwrap();
+        assert_eq!(deletable_path(&dir, "sub/a.txt").unwrap(), canonical.join("sub").join("a.txt"));
+        assert_eq!(deletable_path(&dir, "sub").unwrap(), canonical.join("sub"));
+        // 不能刪專案資料夾本身、.git、資料夾外的、不存在的
+        for bad in ["", "..", "../x", "/etc/passwd", "sub/../..", ".git", "sub/missing.txt"] {
+            assert!(deletable_path(&dir, bad).is_err(), "{bad} 不該能刪");
+        }
         let _ = std::fs::remove_dir_all(&folder);
     }
 

@@ -1,15 +1,18 @@
 //! Claude 用 answer-me-with-html skill 產生的 HTML 頁面：列出與讀取，給「頁面」檢視顯示。
-//! 頁面寫在 `<app 資料夾>/answer-me-with-html/pages`（claude-settings.json 的 env 把 AM_HOME 指到這裡，見 main.rs），
-//! 所以只認這個資料夾裡的 .html，其他路徑一律拒絕。
+//! 新頁面寫在各專案自己的 `<專案資料夾>/.answers`（claude-settings.json 的 env 設 AM_PAGES_DIR=.answers，見 main.rs；
+//! 專案資料夾寫不進去時 am 退回下面那個）；以前的頁面在 `<app 資料夾>/answer-me-with-html/pages`（AM_HOME 指到這裡）。
+//! 只認這些資料夾裡的 .html，其他路徑一律拒絕。專案的 .answers 只認「小程式看過的專案資料夾」（開過 agent 的），
+//! 記在 `<app 資料夾>/answer-me-with-html/project-folders.json`，agent 關掉後那個專案的頁面還找得到。
 
 //! 頁面是在哪個專案資料夾產生的：記在 `pages/.projects/<頁面檔名>.txt`（不寫進 HTML，分享、下載時不會帶出本機路徑）。
 //! 新頁面由 skill（am.mjs 的 recordProject）產生時寫；以前的頁面由 pages_find_projects 到 Claude Code 的對話紀錄裡找。
 
 use serde_json::{json, Value};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
+    sync::Mutex,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -25,6 +28,12 @@ const TITLE_SCAN_BYTES: usize = 8192;
 const PROJECTS_DIR: &str = ".projects";
 /// 對話紀錄裡找不到的頁面，產生超過這麼久才記成「不知道」：剛產生的頁面，Claude 可能還沒把那一段寫進紀錄
 const UNKNOWN_AFTER: Duration = Duration::from_secs(10 * 60);
+
+/// 專案資料夾裡放頁面的資料夾名稱（跟 main.rs 給 am 的 AM_PAGES_DIR 一致）
+pub const PROJECT_PAGES_DIR: &str = ".answers";
+const PROJECT_FOLDERS_FILE: &str = "project-folders.json";
+/// 最多記幾個專案資料夾（最近看到的在前面）
+const MAX_PROJECT_FOLDERS: usize = 50;
 
 pub fn am_home(app_dir: &Path) -> PathBuf {
     app_dir.join(AM_HOME_DIR)
@@ -60,9 +69,73 @@ fn resolve_page(root: &Path, path: &str) -> Result<PathBuf, String> {
     Ok(page)
 }
 
+/// 專案資料夾的頁面資料夾（<專案>/.answers）；還不存在就是 None
+fn answers_dir_of(folder: &str) -> Option<PathBuf> {
+    Some(Path::new(folder).join(PROJECT_PAGES_DIR)).filter(|dir| dir.is_dir())
+}
+
+/// 新看到的專案資料夾併進已記住的：新的在前、去掉重複、不超過上限。純計算
+fn merge_folders(known: &[String], seen: &[String]) -> Vec<String> {
+    let mut unique = HashSet::new();
+    seen.iter().chain(known).filter(|folder| !folder.trim().is_empty() && unique.insert(folder.as_str())).take(MAX_PROJECT_FOLDERS).cloned().collect()
+}
+
+fn project_folders_file() -> Option<PathBuf> {
+    crate::platform::app_dir().map(|dir| am_home(&dir).join(PROJECT_FOLDERS_FILE))
+}
+
+/// 記住的專案資料夾；None＝還沒從檔案載入
+static PROJECT_FOLDERS: Mutex<Option<Vec<String>>> = Mutex::new(None);
+
+fn project_folders() -> Vec<String> {
+    let Ok(mut cached) = PROJECT_FOLDERS.lock() else { return Vec::new() };
+    cached
+        .get_or_insert_with(|| {
+            // 檔案不存在（第一次）或壞了：當作還沒記過
+            let stored = project_folders_file().and_then(|file| std::fs::read_to_string(file).ok());
+            stored.and_then(|text| serde_json::from_str::<Vec<String>>(&text).ok()).unwrap_or_default()
+        })
+        .clone()
+}
+
+/// 把這次看到的專案資料夾（有 .answers 的才算）記起來；有新增回 true
+fn remember_project_folders(seen: &[String]) -> bool {
+    let with_pages: Vec<String> = seen.iter().filter(|folder| answers_dir_of(folder).is_some()).cloned().collect();
+    let known = project_folders();
+    let merged = merge_folders(&known, &with_pages);
+    if merged == known {
+        return false;
+    }
+    if let Some(file) = project_folders_file() {
+        // 存不下去只是下次開小程式要等 agent 開著才找得到這個專案的頁面
+        if let Ok(text) = serde_json::to_string(&merged) {
+            let _ = std::fs::write(file, text);
+        }
+    }
+    if let Ok(mut cached) = PROJECT_FOLDERS.lock() {
+        *cached = Some(merged);
+    }
+    true
+}
+
+/// 認得的頁面資料夾：舊的 AppData 那個，加上各專案的 .answers
+fn page_roots() -> Result<Vec<PathBuf>, String> {
+    let mut roots = vec![pages_root()?];
+    roots.extend(project_folders().iter().filter_map(|folder| answers_dir_of(folder)));
+    Ok(roots)
+}
+
+/// path 在哪個頁面資料夾裡：回傳（那個資料夾，正規化後的頁面路徑）
+fn resolve_in(roots: &[PathBuf], path: &str) -> Result<(PathBuf, PathBuf), String> {
+    roots
+        .iter()
+        .find_map(|root| resolve_page(root, path).ok().map(|page| (root.clone(), page)))
+        .ok_or_else(|| "找不到這個頁面，或它不在小程式認得的頁面資料夾裡".to_string())
+}
+
 /// 給分享頁面（tunnels.rs）用：確認 path 是小程式產生的頁面，回傳正規化後的路徑
 pub fn resolve(path: &str) -> Result<PathBuf, String> {
-    resolve_page(&pages_root()?, path)
+    resolve_in(&page_roots()?, path).map(|(_, page)| page)
 }
 
 fn modified_ms(path: &Path) -> u64 {
@@ -240,9 +313,13 @@ pub fn start_watch(app: tauri::AppHandle) {
     if watcher.watch(&root, RecursiveMode::NonRecursive).is_err() {
         return;
     }
+    let mut watched = HashSet::from([root.clone()]);
+    watch_new_roots(&mut watcher, &mut watched, &page_roots().unwrap_or_default());
+    // 專案的 .answers 之後才記起來（pages_list），要能再加監看：watcher 放進全域，不搬進通知的執行緒
+    if let Ok(mut slot) = PAGE_WATCHER.lock() {
+        *slot = Some(PageWatcher { watcher, watched });
+    }
     std::thread::spawn(move || {
-        // watcher 要活著才會繼續監看，所以搬進這條執行緒
-        let _watcher = watcher;
         while receiver.recv().is_ok() {
             while receiver.recv_timeout(QUIET_PERIOD).is_ok() {}
             if let Some(main) = app.get_webview(crate::MAIN_WINDOW) {
@@ -252,16 +329,53 @@ pub fn start_watch(app: tauri::AppHandle) {
     });
 }
 
-/// 最近產生的頁面（最新的在前面）；資料夾還不存在就回空清單。async：讀檔不佔主執行緒（同步的 command 會在主執行緒跑，畫面會卡一下）
+/// 正在監看的頁面資料夾：watcher 放掉就停止監看，所以收在這裡
+struct PageWatcher {
+    watcher: notify::RecommendedWatcher,
+    watched: HashSet<PathBuf>,
+}
+
+static PAGE_WATCHER: Mutex<Option<PageWatcher>> = Mutex::new(None);
+
+/// 還沒監看的資料夾加進監看；加不進去（資料夾剛被刪）就下次再試
+fn watch_new_roots(watcher: &mut notify::RecommendedWatcher, watched: &mut HashSet<PathBuf>, roots: &[PathBuf]) {
+    use notify::{RecursiveMode, Watcher};
+    let missing: Vec<&PathBuf> = roots.iter().filter(|root| !watched.contains(*root)).collect();
+    for root in missing {
+        if watcher.watch(root, RecursiveMode::NonRecursive).is_ok() {
+            watched.insert(root.clone());
+        }
+    }
+}
+
+/// 各個頁面資料夾的頁面合在一起，最新的在前面，最多 MAX_LISTED 個
+fn list_all(roots: &[PathBuf]) -> Vec<Value> {
+    let mut pages: Vec<Value> = roots.iter().flat_map(|root| list_pages(root)).collect();
+    pages.sort_by_key(|page| std::cmp::Reverse(page["modified"].as_u64().unwrap_or(0)));
+    pages.truncate(MAX_LISTED);
+    pages
+}
+
+/// 最近產生的頁面（最新的在前面），含各專案的 .answers；資料夾還不存在就回空清單。
+/// folders 是小程式裡開著的 agent 的專案資料夾（前端給）：有 .answers 的會被記起來，之後 agent 關掉也找得到。
+/// async：讀檔不佔主執行緒（同步的 command 會在主執行緒跑，畫面會卡一下）
 #[tauri::command]
-pub async fn pages_list() -> Result<Vec<Value>, String> {
-    Ok(list_pages(&pages_root()?))
+pub async fn pages_list(folders: Vec<String>) -> Result<Vec<Value>, String> {
+    remember_project_folders(&folders);
+    let roots = page_roots()?;
+    // 還沒監看的（新記起來的、或 am 剛建好的 .answers）補上監看，之後頁面一出現就會通知，不必等慢輪詢
+    if let Ok(mut slot) = PAGE_WATCHER.lock() {
+        if let Some(PageWatcher { watcher, watched }) = slot.as_mut() {
+            watch_new_roots(watcher, watched, &roots);
+        }
+    }
+    Ok(list_all(&roots))
 }
 
 /// 讀一個頁面。known 是上次拿到的簽章：檔案沒變就只回 unchanged，前端每隔幾秒問一次也不花什麼
 #[tauri::command]
 pub async fn page_read(path: String, known: Option<String>) -> Result<Value, String> {
-    let page = resolve_page(&pages_root()?, &path)?;
+    let (_, page) = resolve_in(&page_roots()?, &path)?;
     let size = std::fs::metadata(&page).map_err(|e| e.to_string())?.len();
     if size > MAX_PAGE_BYTES {
         return Err(format!("頁面太大（{} MB），不顯示", size / 1024 / 1024));
@@ -341,8 +455,7 @@ pub async fn save_page_download(name: String, data: String) -> Result<Option<Str
 /// 右鍵「刪除」：移到資源回收筒（刪錯了還拿得回來）；只動頁面資料夾裡的 .html
 #[tauri::command]
 pub fn page_delete(path: String) -> Result<(), String> {
-    let root = pages_root()?;
-    let page = resolve_page(&root, &path)?;
+    let (root, page) = resolve_in(&page_roots()?, &path)?;
     trash::delete(&page).map_err(|e| format!("移到資源回收筒失敗：{e}"))?;
     // 專案資料夾的記錄跟著刪（只是小檔案，不必進回收筒；刪不掉也不影響）
     if let Some(name) = page.file_name() {
@@ -354,7 +467,7 @@ pub fn page_delete(path: String) -> Result<(), String> {
 /// 右鍵「在資料夾中顯示」：開檔案總管（Mac 是 Finder）並選到這個檔案
 #[tauri::command]
 pub fn page_reveal(path: String) -> Result<(), String> {
-    reveal_in_folder(&resolve_page(&pages_root()?, &path)?)
+    reveal_in_folder(&resolve_in(&page_roots()?, &path)?.1)
 }
 
 /// 開檔案總管（Mac 是 Finder）並選到這個檔案
@@ -385,7 +498,7 @@ pub(crate) fn reveal_in_folder(page: &Path) -> Result<(), String> {
 /// 用預設瀏覽器開這個頁面（頁面在沙箱裡不能列印成 PDF，請瀏覽器代勞）；只開頁面資料夾裡的 .html
 #[tauri::command]
 pub fn page_open_external(path: String) -> Result<(), String> {
-    resolve_page(&pages_root()?, &path)?;
+    resolve_in(&page_roots()?, &path)?;
     // 用呼叫端給的原路徑（canonicalize 後的 Windows 路徑帶 \? 前綴，系統開啟指令不一定認得）
     crate::git::open_url(&path)
 }
@@ -439,6 +552,49 @@ mod tests {
         let dotdot = root.join("..").join(outside_root.file_name().unwrap()).join("b.html");
         assert!(resolve_page(&root, dotdot.to_str().unwrap()).is_err(), "用 .. 繞出去");
         assert!(resolve_page(&root, root.join("missing.html").to_str().unwrap()).is_err());
+    }
+
+    #[test]
+    fn project_pages_are_allowed_only_inside_known_roots() {
+        let legacy = temp_root("roots-legacy");
+        let project = temp_root("roots-project").join(PROJECT_PAGES_DIR);
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(legacy.join("old.html"), "<title>舊</title>").unwrap();
+        std::fs::write(project.join("new.html"), "<title>新</title>").unwrap();
+        let stranger = temp_root("roots-stranger");
+        std::fs::write(stranger.join("x.html"), "x").unwrap();
+        let roots = vec![legacy.clone(), project.clone()];
+
+        let (root, page) = resolve_in(&roots, project.join("new.html").to_str().unwrap()).unwrap();
+        assert_eq!(root, project);
+        assert!(page.ends_with("new.html"));
+        assert!(resolve_in(&roots, legacy.join("old.html").to_str().unwrap()).is_ok());
+        assert!(resolve_in(&roots, stranger.join("x.html").to_str().unwrap()).is_err(), "不認得的資料夾");
+        // 專案根目錄裡其他地方的 .html 不算（只認 .answers）
+        let project_root = project.parent().unwrap();
+        std::fs::write(project_root.join("README.html"), "x").unwrap();
+        assert!(resolve_in(&roots, project_root.join("README.html").to_str().unwrap()).is_err());
+    }
+
+    #[test]
+    fn lists_pages_of_every_root_newest_first() {
+        let legacy = temp_root("all-legacy");
+        let project = temp_root("all-project");
+        std::fs::write(legacy.join("old.html"), "<title>舊</title>").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        std::fs::write(project.join("new.html"), "<title>新</title>").unwrap();
+        let titles: Vec<String> = list_all(&[legacy, project]).iter().map(|page| page["title"].as_str().unwrap().to_string()).collect();
+        assert_eq!(titles, vec!["新", "舊"]);
+    }
+
+    #[test]
+    fn remembers_folders_newest_first_without_duplicates() {
+        let known = vec!["C:\\a".to_string(), "C:\\b".to_string()];
+        assert_eq!(merge_folders(&known, &["C:\\c".to_string(), "C:\\a".to_string()]), vec!["C:\\c", "C:\\a", "C:\\b"]);
+        assert_eq!(merge_folders(&known, &[]), known);
+        let many: Vec<String> = (0..MAX_PROJECT_FOLDERS + 5).map(|n| format!("C:\\p{n}")).collect();
+        assert_eq!(merge_folders(&[], &many).len(), MAX_PROJECT_FOLDERS);
+        assert!(merge_folders(&[], &["  ".to_string()]).is_empty());
     }
 
     #[test]

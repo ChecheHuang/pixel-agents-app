@@ -331,8 +331,16 @@
       projectSearch.isRunning = false;
     }
   };
+  // 開著的 agent 的專案資料夾：Rust 靠這個找各專案的 .answers（新頁面寫在那裡）
+  const openFolders = () => {
+    const folders = app()
+      .terminalState()
+      .agentIds.map((agentId) => app().launchedDirectoryOf?.(agentId) ?? app().directoryOf?.(agentId))
+      .filter(Boolean);
+    return [...new Set(folders)];
+  };
   const pollNewPages = async () => {
-    const pages = await invoke('pages_list').catch(() => null);
+    const pages = await invoke('pages_list', { folders: openFolders() }).catch(() => null);
     if (!pages) return;
     pages.forEach((page) => pageCache.set(page.path, { ...(pageCache.get(page.path) ?? { signature: null, html: '', error: null }), title: page.title }));
     const isListChanged = JSON.stringify(pages.map((page) => [page.path, page.modified, page.title])) !== JSON.stringify(knownPages.list.map((page) => [page.path, page.modified, page.title]));

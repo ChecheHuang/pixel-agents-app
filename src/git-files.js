@@ -198,6 +198,36 @@
       select({ path, isDir: false });
     };
 
+    // ---- 刪除 ----
+
+    // 移到資源回收筒（Rust 端不會永久刪除）；先跳確認。刪完把底下的展開、選取狀態清掉，再重讀
+    const deleteEntry = async ({ path, isDir }) => {
+      const { agentId, dir } = state;
+      const { name } = splitPath(path);
+      const isConfirmed = await window.__paUi.confirm({
+        title: `把${isDir ? '資料夾' : '檔案'}「${name}」移到資源回收筒？`,
+        lines: [path],
+        warning: isDir ? '會連同資料夾裡面所有內容一起移走。' : '',
+        okText: '移到資源回收筒',
+      });
+      if (!isConfirmed || state.agentId !== agentId) return;
+      try {
+        await invoke('files_delete', { dir, path });
+      } catch (error) {
+        showToast(`刪除失敗：${String(error)}`);
+        return;
+      }
+      if (state.agentId !== agentId) return;
+      const isInside = (candidate) => candidate === path || candidate.startsWith(`${path}/`);
+      [...state.listings.keys()].filter(isInside).forEach((key) => state.listings.delete(key));
+      [...state.expanded].filter(isInside).forEach((key) => state.expanded.delete(key));
+      if (state.selectedPath && isInside(state.selectedPath)) Object.assign(state, { selectedPath: null, file: null, fileSignature: null, fileError: null });
+      showToast(`已移到資源回收筒：${name}`);
+      touch();
+      ctx.requestRender();
+      refresh();
+    };
+
     // ---- 搜尋 ----
 
     const runSearch = async (query) => {
@@ -305,7 +335,10 @@
           event,
           path: row.path,
           isMissing: false,
-          extra: row.isDir ? [{ label: row.isOpen ? '收合' : '展開', onClick: () => toggleDir(row.path) }] : [],
+          extra: [
+            ...(row.isDir ? [{ label: row.isOpen ? '收合' : '展開', onClick: () => toggleDir(row.path) }, 'separator'] : ['separator']),
+            { label: '刪除…', onClick: () => deleteEntry({ path: row.path, isDir: row.isDir }) },
+          ],
         });
       });
       return el;
@@ -335,8 +368,9 @@
       return code;
     };
 
+    // Markdown 與 Word（.docx）共用：兩者的 html 都是 Rust 端轉好的
     const renderMarkdown = (file) => {
-      const article = element({ tag: 'article', className: 'pa-files-markdown' });
+      const article = element({ tag: 'article', className: file.kind === 'docx' ? 'pa-files-markdown pa-files-docx' : 'pa-files-markdown' });
       // html 是 Rust 端清理過的（原始 HTML 已跳脫、危險連結已去掉），所以可以放進頁面；連結一律不跳轉
       article.innerHTML = file.html;
       article.addEventListener('click', (event) => {
@@ -364,7 +398,40 @@
       return frame;
     };
 
-    const notice = (text) => element({ tag: 'div', className: 'pa-files-notice', text });
+    // Excel：上方是工作表分頁（只有一張就不顯示），下面是 Rust 轉好的表格（html 已清理過）。其他張工作表切換時才向 Rust 要
+    const selectSheet = async (index) => {
+      const { agentId, dir, file } = state;
+      if (!file || file.sheetIndex === index) return;
+      try {
+        const sheet = await invoke('files_sheet', { dir, path: file.path, index });
+        if (state.agentId !== agentId || state.file?.path !== file.path) return;
+        state.file = { ...state.file, ...sheet, sheetIndex: index };
+      } catch (error) {
+        showToast(`讀取工作表失敗：${String(error)}`);
+        return;
+      }
+      touch();
+      ctx.requestRender();
+    };
+    const renderSheet = (file) => {
+      const parts = [];
+      if (file.sheets.length > 1) {
+        const tabs = element({ tag: 'div', className: 'pa-files-sheets' });
+        file.sheets.forEach((sheetName, index) => {
+          const button = element({ tag: 'button', className: 'pa-git-link', text: sheetName, attributes: { type: 'button', 'aria-pressed': String(index === file.sheetIndex) } });
+          button.addEventListener('click', () => selectSheet(index));
+          tabs.append(button);
+        });
+        parts.push(tabs);
+      }
+      if (file.isTruncated) parts.push(notice(`這張工作表有 ${file.rowCount} 列 × ${file.columnCount} 欄，只顯示前 ${file.maxRows} 列、${file.maxColumns} 欄。完整內容請用 Excel 開啟。`));
+      if (!file.html) return [...parts, notice('這張工作表是空的')];
+      const sheet = element({ tag: 'div', className: 'pa-files-sheet' });
+      sheet.innerHTML = file.html;
+      return [...parts, sheet];
+    };
+
+    const notice = (text) = element({ tag: 'div', className: 'pa-files-notice', text });
 
     const renderViewer = (viewer) => {
       const head = viewer.querySelector('.pa-files-head');
@@ -387,7 +454,7 @@
       }
       head.hidden = false;
       const { name, dir } = splitPath(file.path);
-      const meta = [file.kind === 'text' ? `${file.language} · ${file.lineCount} 行` : file.kind === 'image' ? '圖片' : '二進位檔', formatSize(file.size)].join(' · ');
+      const meta = [file.kind === 'text' ? `${file.language} · ${file.lineCount} 行` : file.kind === 'image' ? '圖片' : file.kind === 'docx' ? 'Word 文件' : file.kind === 'xlsx' ? `Excel · ${file.sheets.length} 張工作表` : '二進位檔', formatSize(file.size)].join(' · ');
       const hasPreview = file.kind === 'text' && (file.html || isHtmlFile(file));
       const toggle = element({ tag: 'span', className: 'pa-files-toggle' });
       if (hasPreview) {
@@ -416,6 +483,8 @@
         box.append(image);
         return body.replaceChildren(box);
       }
+      if (file.kind === 'docx') return body.replaceChildren(renderMarkdown(file));
+      if (file.kind === 'xlsx') return body.replaceChildren(...renderSheet(file));
       if (file.kind === 'binary') {
         return body.replaceChildren(notice(`${file.note ?? '二進位檔，無法顯示內容'}（${file.extension ? `.${file.extension} ` : ''}${formatSize(file.size)}）。可以用上方的「在 VS Code 開啟」。`));
       }
@@ -523,6 +592,48 @@
       if (event.key === 'Enter' && state.results?.length) openFromSearch(state.results[0]);
     });
 
+    // ---- 監看資料夾變動 ----
+    // Rust 端監看根目錄與已展開的資料夾（不用是 git 專案），外部新增、刪除、改名就發 files-changed，收到就重讀。
+    // 監看登記失敗才退回慢輪詢（看得到這個分頁時才跑）
+    const FILES_CHANGED_EVENT = 'files-changed';
+    const FALLBACK_POLL_MS = 5000;
+    const watch = { key: null, isBusy: false, isFailed: false, listening: null };
+
+    const watchRequest = () => {
+      if (!state.dir) return null;
+      const paths = ['', ...state.expanded].sort();
+      return { dir: state.dir, paths, key: `${state.dir}\n${paths.join('\n')}` };
+    };
+
+    // 同時只送一個登記；送的時候展開的資料夾又變了，就再送一次，確保 Rust 端最後是最新的
+    const syncWatch = async () => {
+      if (watch.isBusy || watch.isFailed) return;
+      watch.isBusy = true;
+      try {
+        watch.listening ??= invoke('plugin:event|listen', {
+          event: FILES_CHANGED_EVENT,
+          target: { kind: 'Any' },
+          handler: window.__TAURI_INTERNALS__.transformCallback((event) => {
+            if (event.payload === state.dir) refresh();
+          }),
+        });
+        await watch.listening;
+        for (let wanted = watchRequest(); wanted && wanted.key !== watch.key; wanted = watchRequest()) {
+          watch.key = wanted.key;
+          await invoke('files_watch', { dir: wanted.dir, paths: wanted.paths });
+        }
+      } catch (error) {
+        watch.isFailed = true;
+        console.warn('檔案樹監看無法使用，改用慢輪詢：', error);
+      } finally {
+        watch.isBusy = false;
+      }
+    };
+    // 保底：監看失敗時才會動；分頁看不到（沒有版面）時不跑。重讀有簽章，沒變不傳資料
+    window.__paEvery(() => {
+      if (watch.isFailed && state.dir && body.offsetParent !== null) refresh();
+    }, FALLBACK_POLL_MS);
+
     // ---- 重畫 ----
 
     const update = () => {
@@ -532,6 +643,7 @@
       state.lightMark = lightMark;
       if (!state.isDirty) return;
       state.isDirty = false;
+      syncWatch();
       const statuses = statusMaps();
       const scroll = { tree: tree.scrollTop, code: viewer.querySelector('.pa-files-body').scrollTop, left: viewer.querySelector('.pa-files-body').scrollLeft };
       const rows = visibleRows();

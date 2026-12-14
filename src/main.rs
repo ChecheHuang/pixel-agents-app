@@ -161,6 +161,8 @@ fn claude_settings_json(theme: &str) -> String {
     if let Some(dir) = platform::app_dir() {
         settings["env"] = serde_json::json!({
             "AM_HOME": pages::am_home(&dir).to_string_lossy(),
+            // 頁面寫到 agent 的工作資料夾底下的 .answers（相對路徑，am 以執行當下的資料夾為準）；寫不進去 am 退回 AM_HOME 的 pages
+            "AM_PAGES_DIR": pages::PROJECT_PAGES_DIR,
             "AM_NO_OPEN": "1",
             "AM_NO_UPDATE_CHECK": "1",
         });
@@ -1078,7 +1080,7 @@ fn main() {
             browser::browser_history,
             browser::browser_current_url,
             browser::browser_report, browser::browser_close, browser::browser_created,
-            browser::browser_pick, browser::browser_selection, browser::browser_capture, browser::browser_capture_region, browser::browser_prefer, browser::browser_sessions, downloads::download_reveal, browser::browser_tabs, browser::browser_tab_new, browser::browser_tab_switch, browser::browser_tab_close, browser::browser_popout, browser::browser_popin, browser::browser_popped, browser::browser_pop_send, browser::browser_pop_owner, browser::browser_pop_chat, browser::browser_pop_annotate, browser::browser_pop_annotating, browser::browser_describe_point, browser::browser_record_start, browser::browser_record_stop, recording::browser_record_status, browser::browser_countdown, claude_sessions::claude_live_sessions, claude_sessions::external_focus, claude_sessions::external_hosts, attention::attention_badge, attention::attention_bubble, attention::attention_open, attention::attention_close, attention::attention_show_main,
+            browser::browser_pick, browser::browser_selection, browser::browser_capture, browser::browser_capture_region, browser::browser_prefer, browser::browser_sessions, downloads::download_reveal, browser::browser_tabs, browser::browser_tab_new, browser::browser_tab_switch, browser::browser_tab_close, browser::browser_popout, browser::browser_popin, browser::browser_popped, browser::browser_pop_send, browser::browser_pop_owner, browser::browser_pop_chat, browser::browser_pop_annotate, browser::browser_pop_annotating, browser::browser_describe_point, browser::browser_record_start, browser::browser_record_stop, recording::browser_record_status, browser::browser_countdown, claude_sessions::claude_live_sessions, claude_sessions::external_focus, claude_sessions::external_hosts, attention::attention_badge, attention::attention_show_main,
             conversations::delete_conversation,
             git::git_status,
             git::git_diff,
@@ -1092,6 +1094,9 @@ fn main() {
             files::files_list_many,
             files::files_read,
             files::files_search,
+            files::files_watch,
+            files::files_delete,
+            files::files_sheet,
             git::git_stage,
             git::git_unstage,
             git::git_commit,

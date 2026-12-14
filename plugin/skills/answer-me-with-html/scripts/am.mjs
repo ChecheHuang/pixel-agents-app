@@ -12559,7 +12559,11 @@ function pagesDir(env = process.env, config = {}) {
   const values = config && typeof config === "object" && config.values ? config.values : config;
   const raw = typeof values === "string" ? values : values?.pages_dir ?? "";
   const text2 = String(raw).trim();
-  if (!text2) return join4(amHome(env), "pages");
+  if (!text2) {
+    // 小黑工作室：AM_PAGES_DIR（小黑設成 .answers）＝頁面放在「執行當下的工作資料夾」底下；相對路徑以 cwd 為準。設定檔的 pages_dir 優先
+    const fromEnv = String(env.AM_PAGES_DIR ?? "").trim();
+    return fromEnv ? resolve3(fromEnv) : join4(amHome(env), "pages");
+  }
   const expanded = text2.replace(/^~(?=$|[\\/])/, () => homedir3());
   return isAbsolute4(expanded) ? resolve3(expanded) : resolve3(amHome(env), expanded);
 }
@@ -16082,6 +16086,16 @@ function recordProject(page) {
   } catch {
   }
 }
+// 小黑工作室：專案資料夾裡的頁面資料夾（.answers）放一個 .gitignore（內容 *），自己忽略自己：頁面不會被 git 追蹤、誤 commit，也不動專案自己的 .gitignore。
+// 寫失敗不影響頁面本身
+function ensureSelfIgnore(pages, home) {
+  try {
+    if (inside(home, pages)) return;
+    const file = join14(pages, ".gitignore");
+    if (!existsSync8(file)) writeFileSync8(file, "*\n");
+  } catch {
+  }
+}
 function writePage(file, html, env, pages =join14(amHome(env), "pages"), modeFrom = null) {
   const home = resolve8(amHome(env));
   const path = resolve8(file);
@@ -16089,6 +16103,7 @@ function writePage(file, html, env, pages =join14(amHome(env), "pages"), modeFro
   mkdirSync6(dirname5(file), { recursive: true });
   if (!inside(pages, path)) return writeFileSync8(file, html);
   recordProject(path);
+  ensureSelfIgnore(pages, home);
   const tmp =join14(dirname5(file), `.${basename6(file)}.${process.pid}.${randomBytes2(6).toString("hex")}.tmp`);
   const mode = (modeFrom && modeOf(modeFrom)) ?? statSync7(file, { throwIfNoEntry: false })?.mode;
   let fd = null;
@@ -16128,6 +16143,16 @@ function savePage(html, file, { fallback, inPlace, pages, modeFrom }, { fail, en
     return { file };
   } catch (e) {
     if (!isDenied(e)) throw e;
+    // 小黑工作室：專案資料夾裡的頁面資料夾（.answers）寫不進去（唯讀、沒權限）：退回資料目錄的 pages，小黑的「全部頁面」還看得到
+    const shared = join14(home, "pages", basename6(file));
+    if (!inPlace && inside(pageRoot, file) && !inside(home, pageRoot)) {
+      try {
+        writePage(shared, html, env, join14(home, "pages"), modeFrom);
+        return { file: shared, notice: `  ! ${pageRoot} is not writable (${e.code}): saved in ${join14(home, "pages")} instead` };
+      } catch (t) {
+        if (!isDenied(t)) throw t;
+      }
+    }
     if (!(fallback && inHome)) return refuse(file, e), null;
     const spare = join14(tempHome(), fallback, basename6(file));
     try {

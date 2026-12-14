@@ -49,6 +49,10 @@ keyring = { version = "3", features = ["windows-native", "apple-native"] }
 getrandom = "0.3"
 # 手機連線（同一個 Wi‑Fi）：設定裡顯示 QR Code 讓手機掃。只要產生 SVG，不需要圖片庫
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+# 「檔案」分頁預覽 Word（.docx 是 zip 裡放 XML）：只讀不寫，所以只開解壓縮（不要 deflate 的 zopfli 壓縮器）
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2"] }
+roxmltree = "0.21.3"
+calamine = { version = "0.40.0", default-features = false, features = ["dates"] }
 
 [target.'cfg(windows)'.dependencies]
 # 拖放：從 WebView2 的網頁訊息取出檔案物件的真實路徑；版本跟 tauri-runtime-wry 用的一致
