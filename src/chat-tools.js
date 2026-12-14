@@ -248,6 +248,39 @@
     pill.style.display = '';
   };
 
+  // ---- 把最近聊過的對話登記成資料夾：這樣左側的「最近」清單也看得到 ----
+  // 左側清單是 pixel-agents 的 server 讀「登記過的資料夾」，💬 新對話每段都是獨立資料夾，不登記就不會出現。
+  // 只登記最近 MAX_LISTED_CHATS 段，更舊的從登記移除（紀錄還在，右鍵 💬 的清單找得到），清單才不會越積越長。
+
+  const MAX_LISTED_CHATS = 20;
+  const SYNC_MS = 180000;
+  const normalizeDir = (path) => (path ?? '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  const lastSegment = (path) => normalizeDir(path).split('/').pop();
+  const sync = { isRunning: false };
+
+  const syncChatFolders = async () => {
+    // pixel-agents 還沒準備好（沒有清單、沒有登記功能）就等下一次
+    if (sync.isRunning || !app()?.launchDirectories || !window.__paEnsureDirectoryListed) return;
+    sync.isRunning = true;
+    try {
+      const wanted = (await invoke('chat_list').catch(() => [])).slice(0, MAX_LISTED_CHATS);
+      const wantedKeys = new Set(wanted.map((chat) => normalizeDir(chat.directory)));
+      const listed = app().launchDirectories();
+      listed.filter((folder) => chatsRootOf(folder.path) && !wantedKeys.has(normalizeDir(folder.path))).forEach((folder) => app().sendToServer({ type: 'removeDirectory', path: folder.path }));
+      const listedKeys = new Set(listed.map((folder) => normalizeDir(folder.path)));
+      const usedNames = new Set(listed.map((folder) => folder.name));
+      // 一個一個登記：server 名稱重複會拒絕，等上一個回覆再送下一個
+      for (const chat of wanted.filter((chat) => !listedKeys.has(normalizeDir(chat.directory)))) {
+        const base = `💬 ${chat.title || lastSegment(chat.directory)}`;
+        const name = usedNames.has(base) ? `${base}（${lastSegment(chat.directory)}）` : base;
+        usedNames.add(name);
+        await window.__paEnsureDirectoryListed({ path: chat.directory, name });
+      }
+    } finally {
+      sync.isRunning = false;
+    }
+  };
+
   const start = () => {
     // 給 browser.js：瀏覽器最後一個分頁關掉時關掉那個瀏覽器角色
     app().closeAgent = closeAgent;
@@ -268,6 +301,9 @@
     }, true);
     document.addEventListener('keydown', (event) => event.key === 'Escape' && closeMenu());
     window.__paEvery(placeMovePill, CHECK_MS);
+    // 視窗看不到時不跑；查的是磁碟上的對話紀錄，不必太頻繁
+    window.__paEvery(() => syncChatFolders().catch((error) => console.warn('登記最近對話失敗', error)), SYNC_MS);
+    setTimeout(() => syncChatFolders().catch((error) => console.warn('登記最近對話失敗', error)), 8000);
   };
   if (document.head) start();
   else document.addEventListener('DOMContentLoaded', start, { once: true });

@@ -1986,9 +1986,8 @@ fn open(app: &AppHandle, args: &Value) -> Result<String, String> {
     } else {
         navigate(app, id, url)?
     };
-    // 綁在 session 的瀏覽器：那個 session 右邊的工作區切到「瀏覽器」打開（不會切換使用者正在看的 agent）
-    eval_ui(app, id, format!("window.__paWorkspace?.present?.({id})"));
-    // 預設背景：不切換使用者的畫面。foreground 為 true（或之後 browser_show）才切到這個瀏覽器讓使用者看
+    // 預設背景：不切換使用者的畫面，也不替使用者打開工作區（工作區開關與大小只由使用者操作）。
+    // foreground 為 true（或之後 browser_show）才切到這個瀏覽器讓使用者看
     if args.get("foreground").and_then(Value::as_bool).unwrap_or(false) {
         reveal(app, id);
     }
