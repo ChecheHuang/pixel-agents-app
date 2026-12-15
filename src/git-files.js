@@ -431,7 +431,7 @@
       return [...parts, sheet];
     };
 
-    const notice = (text) = element({ tag: 'div', className: 'pa-files-notice', text });
+    const notice = (text) => element({ tag: 'div', className: 'pa-files-notice', text });
 
     const renderViewer = (viewer) => {
       const head = viewer.querySelector('.pa-files-head');
