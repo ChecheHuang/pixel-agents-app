@@ -765,6 +765,45 @@ fn capture_png(webview: &Webview<Wry>) -> Result<Vec<u8>, String> {
     receiver.recv_timeout(Duration::from_secs(10)).map_err(|_| "截圖逾時".to_string())?
 }
 
+// 整頁截圖：最高截到這個高度（網頁座標），超過的部分不截，免得無限捲動的頁面產生巨大圖片
+#[cfg_attr(not(windows), allow(dead_code))]
+const FULL_PAGE_MAX_HEIGHT: f64 = 16_000.0;
+#[cfg_attr(not(windows), allow(dead_code))]
+const PAGE_SIZE_BODY: &str = "const d = document.documentElement; return { width: d.clientWidth, height: Math.max(d.scrollHeight, document.body?.scrollHeight ?? 0) };";
+
+/// 整頁截圖：用 DevTools 的 Page.captureScreenshot（captureBeyondViewport），回 PNG bytes
+#[cfg(windows)]
+fn capture_full_page_png(webview: &Webview<Wry>, width: f64, height: f64) -> Result<Vec<u8>, String> {
+    use base64::Engine;
+    use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
+
+    let params = json!({ "format": "png", "captureBeyondViewport": true, "clip": { "x": 0, "y": 0, "width": width, "height": height, "scale": 1 } }).to_string();
+    let (sender, receiver) = mpsc::channel::<Result<Vec<u8>, String>>();
+    webview
+        .with_webview(move |platform| unsafe {
+            let started = (|| -> Result<(), String> {
+                let core = platform.controller().CoreWebView2().map_err(|e| e.to_string())?;
+                let done = sender.clone();
+                let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, json| {
+                    let outcome = result
+                        .map_err(|e| e.to_string())
+                        .and_then(|()| serde_json::from_str::<Value>(&json).map_err(|e| e.to_string()))
+                        .and_then(|value| value["data"].as_str().map(str::to_string).ok_or_else(|| "整頁截圖沒有回傳圖片".to_string()))
+                        .and_then(|data| base64::engine::general_purpose::STANDARD.decode(data).map_err(|e| e.to_string()));
+                    let _ = done.send(outcome);
+                    Ok(())
+                }));
+                core.CallDevToolsProtocolMethod(&windows_core::HSTRING::from("Page.captureScreenshot"), &windows_core::HSTRING::from(params), &handler)
+                    .map_err(|e| e.to_string())
+            })();
+            if let Err(e) = started {
+                let _ = sender.send(Err(e));
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    receiver.recv_timeout(Duration::from_secs(20)).map_err(|_| "整頁截圖逾時".to_string())?
+}
+
 /// 網址列打的字：像網址就開，不像就拿去搜尋
 pub fn to_url(input: &str) -> String {
     let text = input.trim();
@@ -1128,6 +1167,49 @@ pub async fn browser_tab_close(app: AppHandle, id: u64, tab: u64) -> Result<(), 
     Ok(())
 }
 
+/// 關掉一批分頁後的結果：留下的分頁（維持原順序）與新的目前分頁
+#[derive(Debug, PartialEq)]
+struct ClosePlan {
+    remaining: Vec<u64>,
+    active: u64,
+}
+
+/// 算出關掉 requested 這些分頁後的樣子。有不存在的分頁、或會把最後一個分頁也關掉就回錯誤（不動任何東西）；
+/// 目前分頁被關掉時，改成它原本位置之後第一個留下的，沒有就用最後一個留下的
+fn plan_close(order: &[u64], active: u64, requested: &[u64]) -> Result<ClosePlan, String> {
+    if let Some(missing) = requested.iter().find(|tab| !order.contains(tab)) {
+        return Err(format!("沒有分頁 {missing}（用 browser_tabs 看現有的分頁）"));
+    }
+    let remaining: Vec<u64> = order.iter().copied().filter(|tab| !requested.contains(tab)).collect();
+    if remaining.is_empty() {
+        return Err("不能關掉最後一個分頁（至少要留一個）".to_string());
+    }
+    let active_position = order.iter().position(|&tab| tab == active).unwrap_or(0);
+    let active = if remaining.contains(&active) {
+        active
+    } else {
+        order.iter().skip(active_position).find(|tab| remaining.contains(tab)).copied().unwrap_or(remaining[remaining.len() - 1])
+    };
+    Ok(ClosePlan { remaining, active })
+}
+
+/// browser_close_tab：一次關掉好幾個分頁，回報關了哪些、留下哪些
+fn close_tabs(app: &AppHandle, id: u64, requested: &[u64]) -> Result<String, String> {
+    let plan = with_tabs(|tabs| {
+        let entry = tabs.get_mut(&id).ok_or_else(|| format!("瀏覽器 {id} 還沒有分頁"))?;
+        let plan = plan_close(&entry.order, entry.active, requested)?;
+        entry.order = plan.remaining.clone();
+        entry.active = plan.active;
+        Ok::<_, String>(plan)
+    })
+    .ok_or("讀不到分頁資料")??;
+    requested.iter().filter_map(|&tab| app.get_webview(&label_of(id, tab))).for_each(|webview| {
+        let _ = webview.close();
+    });
+    notify_tabs(app, id);
+    Ok(format!("瀏覽器 {id} 已關掉分頁 {requested:?}；剩下 {:?}，目前分頁 {}。", plan.remaining, plan.active))
+}
+
 /// 頁面開好新的瀏覽器角色後回報它的 agentId（對應 create_browser 的 request）
 #[tauri::command]
 pub fn browser_created(request: u64, agent_id: u64) {
@@ -1426,6 +1508,56 @@ fn mark_click(app: &AppHandle, id: u64, reference: u64) {
     }
 }
 
+// browser_click 用 selector 或 text 找元素（編號清單漏掉的非標準可點元素，例如 div 加 onclick）。
+// text：可見元素裡文字（或 aria-label、value）最貼近的；先找文字完全相同的，再找包含的，都挑最內層，點它最近的可點祖先（或 cursor:pointer 的元素）
+const CLICK_BY_BODY: &str = r#"
+const SEL = __SELECTOR__, TEXT = __TEXT__;
+const textOf = (e) => (e.getAttribute('aria-label') || e.innerText || e.value || '').replace(/\s+/g, ' ').trim();
+let el = null, matched = 1;
+if (SEL) {
+  const all = document.querySelectorAll(SEL);
+  if (all.length === 0) throw new Error('找不到符合 ' + SEL + ' 的元素（先用 browser_read 或 browser_find 確認）');
+  el = [...all].find(isVisible) ?? all[0]; matched = all.length;
+} else {
+  const want = TEXT.replace(/\s+/g, ' ').trim();
+  const hits = [...document.body.querySelectorAll('*')].filter((e) => isVisible(e) && textOf(e).includes(want));
+  const innermost = hits.filter((e) => !hits.some((other) => other !== e && e.contains(other)));
+  const pool = innermost.filter((e) => textOf(e) === want);
+  const picked = (pool.length ? pool : innermost)[0];
+  if (!picked) throw new Error('頁面上找不到文字含「' + want + '」的可見元素（先用 browser_find 確認）');
+  matched = (pool.length ? pool : innermost).length;
+  el = picked.closest(SELECTOR) ?? (() => { for (let e = picked; e && e !== document.body; e = e.parentElement) if (getComputedStyle(e).cursor === 'pointer') return e; return picked; })();
+}
+el.scrollIntoView({ block: 'center' });
+el.focus?.(); el.click();
+return { what: el.tagName.toLowerCase() + ' ' + clean(textOf(el)), matched };
+"#;
+
+/// 用 selector 或 text 點元素；符合好幾個時點第一個並說明
+fn click_by(app: &AppHandle, id: u64, selector: Option<&str>, text: Option<&str>) -> Result<String, String> {
+    let body = CLICK_BY_BODY
+        .replace("__SELECTOR__", &json!(selector.unwrap_or("")).to_string())
+        .replace("__TEXT__", &json!(text.unwrap_or("")).to_string());
+    let raw = run_script(app, id, &script_with_refs(&body))?;
+    let hit: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    let matched = hit["matched"].as_u64().unwrap_or(1);
+    let note = if matched > 1 { format!("（符合 {matched} 個，點了第一個；要點別個請用更精準的 selector 或 browser_read 的編號）") } else { String::new() };
+    after_action(app, id, &format!("已點擊 {}{note}。", hit["what"].as_str().unwrap_or("")))
+}
+
+/// browser_click：有 ref 用編號；沒有就用 selector，再沒有用 text
+fn click_args(app: &AppHandle, id: u64, args: &Value) -> Result<String, String> {
+    if let Some(reference) = args.get("ref").and_then(Value::as_u64) {
+        return click(app, id, reference);
+    }
+    let non_empty = |key: &str| args.get(key).and_then(Value::as_str).filter(|value| !value.trim().is_empty());
+    let (selector, text) = (non_empty("selector"), non_empty("text"));
+    if selector.is_none() && text.is_none() {
+        return Err("browser_click 要給 ref（編號）、selector 或 text 其中一個".to_string());
+    }
+    click_by(app, id, selector, text)
+}
+
 fn click(app: &AppHandle, id: u64, reference: u64) -> Result<String, String> {
     mark_click(app, id, reference);
     run_script(app, id, &element_script(reference, "el.focus?.(); el.click(); return '已點擊';"))?;
@@ -1491,6 +1623,43 @@ fn read(app: &AppHandle, id: u64, args: &Value) -> Result<String, String> {
     ))
 }
 
+// browser_scroll：to＝top｜bottom；沒給 to 就依 direction（down 預設｜up）捲 pixels（預設可視高度的 80%）；
+// 有 selector 又沒給 to／direction／pixels 就把那個元素捲到畫面中間；有 selector 又給了捲動參數就捲那個元素本身（頁面內的捲動區塊）
+const SCROLL_BODY: &str = r#"
+const O = __OPTIONS__;
+const target = O.selector ? document.querySelector(O.selector) : null;
+if (O.selector && !target) throw new Error('找不到符合 ' + O.selector + ' 的元素');
+const hasMove = O.to || O.direction || O.pixels != null;
+if (target && !hasMove) target.scrollIntoView({ block: 'center' });
+else {
+  const box = target ?? document.scrollingElement;
+  const view = target ? target.clientHeight : window.innerHeight;
+  const max = Math.max(0, box.scrollHeight - view);
+  const step = Math.round(O.pixels ?? view * 0.8) * (O.direction === 'up' ? -1 : 1);
+  const next = O.to === 'top' ? 0 : O.to === 'bottom' ? max : box.scrollTop + step;
+  box.scrollTo({ top: Math.max(0, Math.min(max, next)), behavior: 'instant' });
+}
+await new Promise((resolve) => setTimeout(resolve, 200));
+const box = (target && hasMove) ? target : document.scrollingElement;
+const view = (target && hasMove) ? target.clientHeight : window.innerHeight;
+return { y: Math.round(box.scrollTop), height: box.scrollHeight, view, atTop: box.scrollTop <= 0, atBottom: box.scrollTop + view >= box.scrollHeight - 1 };
+"#;
+
+fn scroll(app: &AppHandle, id: u64, args: &Value) -> Result<String, String> {
+    let text = |key: &str| args.get(key).and_then(Value::as_str);
+    if let Some(to) = text("to").filter(|to| !matches!(*to, "top" | "bottom")) {
+        return Err(format!("不認得的 to：{to}（top｜bottom）"));
+    }
+    if let Some(direction) = text("direction").filter(|direction| !matches!(*direction, "up" | "down")) {
+        return Err(format!("不認得的 direction：{direction}（up｜down）"));
+    }
+    let options = json!({ "to": text("to"), "direction": text("direction"), "pixels": args.get("pixels").and_then(Value::as_u64), "selector": text("selector").filter(|s| !s.trim().is_empty()) });
+    let raw = run_script(app, id, &script_with_refs(&SCROLL_BODY.replace("__OPTIONS__", &options.to_string())))?;
+    let pos: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    let edge = if pos["atBottom"].as_bool().unwrap_or(false) { "（已到底）" } else if pos["atTop"].as_bool().unwrap_or(false) { "（在最上面）" } else { "" };
+    Ok(format!("已捲動。位置 {} / 內容高 {}（可視高 {}）{edge}。元素編號不變；截圖用 browser_screenshot。", pos["y"], pos["height"], pos["view"]))
+}
+
 /// browser_find：用文字找元素與頁面文字片段，只回符合的
 // browser_screenshot：量指定元素的位置（先捲到畫面中間，等一下讓版面穩定）。找不到元素回 { error: "none" }
 const ELEMENT_RECT_BODY: &str = r#"
@@ -1531,7 +1700,17 @@ fn screenshot(app: &AppHandle, id: u64, args: &Value) -> Result<String, String> 
             Ok((CropArea { x: number("x"), y: number("y"), width: number("width"), height: number("height") }, number("viewportWidth")))
         })
         .transpose()?;
-    let full = capture_png(&webview)?;
+    let is_full_page = args.get("full_page").and_then(Value::as_bool).unwrap_or(false);
+    if is_full_page && selector.is_some() {
+        return Err("full_page 和 selector 不能同時用（要整頁就不要給 selector）".to_string());
+    }
+    let (full, truncated) = if is_full_page {
+        let size: Value = serde_json::from_str(&run_script(app, id, PAGE_SIZE_BODY)?).map_err(|e| e.to_string())?;
+        let (width, height) = (size["width"].as_f64().unwrap_or(0.0).max(1.0), size["height"].as_f64().unwrap_or(0.0).max(1.0));
+        (capture_full_page_png(&webview, width, height.min(FULL_PAGE_MAX_HEIGHT))?, height > FULL_PAGE_MAX_HEIGHT)
+    } else {
+        (capture_png(&webview)?, false)
+    };
     let png = match area {
         Some((area, viewport_width)) => crop_png(&full, area, viewport_width)?,
         None => full,
@@ -1542,8 +1721,10 @@ fn screenshot(app: &AppHandle, id: u64, args: &Value) -> Result<String, String> 
     let millis = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
     let path = dir.join(screenshot_name(millis));
     std::fs::write(&path, &png).map_err(|e| format!("存不了截圖：{e}"))?;
-    let what = selector.map_or("目前分頁的可視範圍".to_string(), |s| format!("元素 {s}"));
-    Ok(format!("已截圖（{what}，瀏覽器 {id}）：{}\n用 Read 工具讀這個檔案就能看到畫面。", path.to_string_lossy()))
+    let whole = if is_full_page { "目前分頁的整頁" } else { "目前分頁的可視範圍" };
+    let what = selector.map_or(whole.to_string(), |s| format!("元素 {s}"));
+    let cut = if truncated { format!("\n頁面太長，只截了最上面 {FULL_PAGE_MAX_HEIGHT} 像素；後面的用 browser_scroll 捲過去再截。") } else { String::new() };
+    Ok(format!("已截圖（{what}，瀏覽器 {id}）：{}\n用 Read 工具讀這個檔案就能看到畫面。{cut}", path.to_string_lossy()))
 }
 
 #[cfg(not(windows))]
@@ -1877,6 +2058,9 @@ enum Target {
     NewTab(u64),
 }
 
+// 瀏覽器只存在小程式的記憶體裡：小黑工作室重啟後，agent 手上舊的瀏覽器編號與分頁都不在了
+const RESTART_HINT: &str = "（小黑工作室重新啟動後，原本的瀏覽器與分頁不會保留，頁面要重新用 browser_open 開、元素編號也要重讀）";
+
 /// 不認得的 session（畫面還沒對到它是哪個 agent）：請畫面用它的工作資料夾去對，等一下再查
 fn wait_for_session(app: &AppHandle, session: &str, cwd: Option<&str>) -> Option<SessionInfo> {
     if let Some(info) = session_info(session) {
@@ -1904,7 +2088,7 @@ fn session_target(app: &AppHandle, args: &Value, allow_new: bool, global: Option
         (Some(id), true, true) => Ok(Target::NewTab(id)),
         (Some(id), _, _) => Ok(Target::Existing(id)),
         (None, _, true) => Ok(Target::NewFor(info.agent)),
-        (None, _, false) => Err("這個 session 還沒有瀏覽器，先用 browser_open 開網頁".to_string()),
+        (None, _, false) => Err(format!("這個 session 還沒有瀏覽器，先用 browser_open 開網頁。{RESTART_HINT}")),
     })
 }
 
@@ -1914,7 +2098,7 @@ fn target_of(app: &AppHandle, args: &Value, allow_new: bool) -> Result<Target, S
         return if browser_exists(id) {
             Ok(Target::Existing(id))
         } else {
-            Err(format!("沒有瀏覽器 {id}。{}", list(app)?))
+            Err(format!("沒有瀏覽器 {id}。{RESTART_HINT}\n{}", list(app)?))
         };
     }
     // 沒綁的彈出瀏覽器是全局的：session 自己的瀏覽器優先，沒有才用它（要開新的瀏覽器仍可填 "new"）
@@ -1939,7 +2123,7 @@ fn target_of(app: &AppHandle, args: &Value, allow_new: bool) -> Result<Target, S
     match (last, all.len()) {
         (Some(id), _) if !allow_new => Ok(Target::Existing(id)),
         (_, 0) if allow_new => Ok(Target::New),
-        (_, 0) => Err("目前沒有瀏覽器，先用 browser_open 開網頁".to_string()),
+        (_, 0) => Err(format!("目前沒有瀏覽器，先用 browser_open 開網頁。{RESTART_HINT}")),
         (_, 1) if !allow_new => Ok(Target::Existing(all[0].0)),
         // 開網頁時已經有瀏覽器：一定要指定，讓 agent 先問使用者要用哪一個
         _ => Err(format!(
@@ -2059,6 +2243,16 @@ fn dispatch(app: &AppHandle, op: &str, args: &Value) -> Result<String, String> {
             }
             Ok(format!("瀏覽器 {id} 已開新分頁 {tab} 並切過去。用 browser_read 讀內容。"))
         }
+        "close_tab" => {
+            let id = existing(app, args)?;
+            let mut requested: Vec<u64> = args.get("tabs").and_then(Value::as_array).map(|tabs| tabs.iter().filter_map(Value::as_u64).collect()).unwrap_or_default();
+            requested.sort_unstable();
+            requested.dedup();
+            if requested.is_empty() {
+                return Err("缺少 tabs（要關的分頁編號，用 browser_tabs 看）".to_string());
+            }
+            close_tabs(app, id, &requested)
+        }
         "open" => open(app, args),
         "read" => read(app, existing(app, args)?, args),
         "find" => find(app, existing(app, args)?, args),
@@ -2072,7 +2266,8 @@ fn dispatch(app: &AppHandle, op: &str, args: &Value) -> Result<String, String> {
             reveal(app, id);
             Ok(format!("已切到瀏覽器 {id} 讓使用者看。需要使用者操作（登入、驗證碼、確認）時用。"))
         }
-        "click" => click(app, existing(app, args)?, arg_u64(args, "ref")?),
+        "click" => click_args(app, existing(app, args)?, args),
+        "scroll" => scroll(app, existing(app, args)?, args),
         "type" => type_text(
             app,
             existing(app, args)?,
@@ -2175,6 +2370,25 @@ pub fn start_control_server(app: AppHandle, app_dir: &Path) -> Result<(), String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn close_plan_keeps_active_when_it_survives() {
+        let plan = plan_close(&[1, 2, 3, 4], 4, &[1, 2]).unwrap();
+        assert_eq!(plan, ClosePlan { remaining: vec![3, 4], active: 4 });
+    }
+
+    #[test]
+    fn close_plan_moves_active_to_next_remaining_or_last() {
+        assert_eq!(plan_close(&[1, 2, 3, 4], 2, &[2, 3]).unwrap().active, 4);
+        assert_eq!(plan_close(&[1, 2, 3, 4], 4, &[3, 4]).unwrap().active, 2);
+    }
+
+    #[test]
+    fn close_plan_refuses_missing_tab_and_closing_everything() {
+        assert!(plan_close(&[1, 2], 1, &[9]).is_err());
+        assert!(plan_close(&[1, 2], 1, &[1, 2]).is_err());
+        assert!(plan_close(&[1], 1, &[1]).is_err());
+    }
 
     #[test]
     fn report_is_only_taken_from_the_webview_it_was_sent_to() {

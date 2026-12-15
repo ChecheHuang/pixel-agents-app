@@ -113,11 +113,15 @@ pub fn definitions() -> Vec<Value> {
         json!({
             "name": "browser_click",
             "title": "點內建瀏覽器的元素",
-            "description": "點 browser_read／browser_find 列出的某個元素（用編號）。回傳新的網址與標題，以及元素的「變化」（新增、消失的元素）；沒變的元素編號不變，不用重新 browser_read。",
+            "description": "點頁面上的元素。優先用 browser_read／browser_find 列出的編號（ref）；清單裡沒有的元素（例如 div 加 onclick 做的按鈕）改用 selector（CSS 選擇器）或 text（可見文字，會點最貼近的元素與它的可點祖先），三個給一個就好；符合好幾個時點第一個並會說明。回傳新的網址與標題，以及元素的「變化」（新增、消失的元素）；沒變的元素編號不變，不用重新 browser_read。",
             "inputSchema": {
                 "type": "object",
-                "properties": { "ref": { "type": "integer", "description": "browser_read 給的編號" }, "browser": browser_arg(PICK) },
-                "required": ["ref"],
+                "properties": {
+                    "ref": { "type": "integer", "description": "browser_read 給的編號" },
+                    "selector": { "type": "string", "description": "CSS 選擇器（沒有 ref 時用）" },
+                    "text": { "type": "string", "description": "元素上看得到的文字（沒有 ref、selector 時用）" },
+                    "browser": browser_arg(PICK)
+                },
                 "additionalProperties": false
             },
             "annotations": { "readOnlyHint": false, "openWorldHint": true }
@@ -152,6 +156,38 @@ pub fn definitions() -> Vec<Value> {
             "description": "在瀏覽器開一個新分頁並切過去（像 Chrome 的 Ctrl+T）；給 url 就開那個網址（也可以給搜尋字），沒給開首頁。想保留目前頁面又要開別的網址時用它，不要覆蓋掉使用者正在看的分頁。",
             "inputSchema": { "type": "object", "properties": { "url": { "type": "string", "description": "網址或搜尋字，可不填" }, "foreground": { "type": "boolean", "description": "true＝切到這個瀏覽器讓使用者看（預設 false）" }, "browser": browser_arg(PICK) }, "additionalProperties": false },
             "annotations": { "readOnlyHint": false, "openWorldHint": true }
+        }),
+        json!({
+            "name": "browser_scroll",
+            "title": "捲動內建瀏覽器的頁面",
+            "description": "捲動目前分頁：to 填 top／bottom 直接到頂／底；不填 to 就依 direction（down 預設、up）捲 pixels 像素（預設一個可視高度的 80%）；給 selector 但沒給其他捲動參數，就把那個元素捲到畫面中間；selector 加捲動參數則捲那個元素本身（頁面內可捲動的區塊）。回傳目前位置與是否到底。懶載入的頁面要一直捲到底才會載入完整內容。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "to": { "type": "string", "enum": ["top", "bottom"] },
+                    "direction": { "type": "string", "enum": ["up", "down"] },
+                    "pixels": { "type": "integer", "minimum": 1 },
+                    "selector": { "type": "string", "description": "CSS 選擇器" },
+                    "browser": browser_arg(PICK)
+                },
+                "additionalProperties": false
+            },
+            "annotations": { "readOnlyHint": false, "openWorldHint": false }
+        }),
+        json!({
+            "name": "browser_close_tab",
+            "title": "關閉內建瀏覽器的分頁",
+            "description": "關掉瀏覽器的一個或多個分頁（像 Chrome 的 Ctrl+W）；tabs 填 browser_tabs 列出的分頁編號，可一次關好幾個。不能把分頁全部關掉（至少留一個），編號不存在也會回錯誤、且不會關任何一個。關掉目前分頁時會自動切到旁邊留下的分頁。browser_eval 的 window.close() 關不掉分頁，要關用這個。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "tabs": { "type": "array", "minItems": 1, "items": { "type": "integer" }, "description": "要關的分頁編號（browser_tabs 給的）" },
+                    "browser": browser_arg(PICK)
+                },
+                "required": ["tabs"],
+                "additionalProperties": false
+            },
+            "annotations": { "readOnlyHint": false, "destructiveHint": true, "openWorldHint": false }
         }),
         json!({
             "name": "browser_do",
@@ -239,11 +275,12 @@ pub fn definitions() -> Vec<Value> {
         json!({
             "name": "browser_screenshot",
             "title": "內建瀏覽器截圖",
-            "description": "截這個瀏覽器目前分頁的畫面，存成 PNG 檔並回傳完整路徑，用 Read 工具讀那個檔案就能看到圖。要確認顏色、形狀、版面這類讀文字看不出來的視覺結果時用。預設截可視範圍；給 selector 就捲到那個元素並只截它。背景操作的瀏覽器也截得到，不會搶使用者的畫面。只有 Windows 版支援；截圖存在小程式資料夾，24 小時後自動清掉。",
+            "description": "截這個瀏覽器目前分頁的畫面，存成 PNG 檔並回傳完整路徑，用 Read 工具讀那個檔案就能看到圖。要確認顏色、形狀、版面這類讀文字看不出來的視覺結果時用。預設截可視範圍；給 selector 就捲到那個元素並只截它；full_page 為 true 就截整頁（最高 16000 像素，不能和 selector 同用）。背景操作的瀏覽器也截得到，不會搶使用者的畫面。只有 Windows 版支援；截圖存在小程式資料夾，24 小時後自動清掉。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "selector": { "type": "string", "description": "CSS 選擇器：只截第一個符合的元素。不填就截整個可視範圍" },
+                    "full_page": { "type": "boolean", "description": "true＝截整頁（不只可視範圍），預設 false" },
                     "browser": browser_arg(PICK)
                 },
                 "additionalProperties": false
@@ -277,6 +314,6 @@ pub fn definitions() -> Vec<Value> {
 /// 是瀏覽器工具就執行並回傳結果；不是回 None
 pub fn call(name: &str, arguments: &Value) -> Option<Result<String, String>> {
     let op = name.strip_prefix("browser_")?;
-    matches!(op, "list" | "open" | "read" | "click" | "type" | "back" | "tabs" | "new_tab" | "do" | "find" | "extract" | "wait" | "show" | "downloads" | "screenshot" | "record_start" | "record_stop")
+    matches!(op, "list" | "open" | "read" | "click" | "type" | "back" | "scroll" | "tabs" | "new_tab" | "close_tab" | "do" | "find" | "extract" | "wait" | "show" | "downloads" | "screenshot" | "record_start" | "record_stop")
         .then(|| request(op, arguments.clone()))
 }
