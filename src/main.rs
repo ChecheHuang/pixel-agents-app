@@ -1199,6 +1199,7 @@ fn main() {
             desktop_ops::set_desktop_confirm_settings,
             desktop_ops::agent_handoff_preview,
             desktop_ops::agent_handoff_send,
+            desktop_ops::agent_relay,
             line::line_status,
             line::line_save_secrets,
             line::line_clear_secrets,
@@ -1321,6 +1322,7 @@ fn main() {
                     .initialization_script(include_str!("inbox.js"))
                     .initialization_script(include_str!("line.js"))
                     .initialization_script(include_str!("agent-handoff.js"))
+                    .initialization_script(include_str!("agent-link.js"))
                     .initialization_script(include_str!("page-zoom.js"))
                     .initialization_script(include_str!("worktree.js"))
                     .initialization_script(include_str!("lan.js"))

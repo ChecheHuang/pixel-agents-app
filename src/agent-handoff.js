@@ -131,20 +131,25 @@
     }
   };
 
-  const openTargets = ({ from, x, y }) => {
+  // 選另一個 agent 的選單：交接與連結對話（agent-link.js）共用，選好呼叫 onPick(對象 agent id)
+  const pickTarget = ({ from, x, y, title, onPick, hintFor }) => {
     const targets = app().terminalState().agentIds.filter((agentId) => agentId !== from);
     const items = targets.length
       ? targets.map((to) =>
           menuItem({
             text: nameOf(to),
-            title: isWaiting(to) ? '它正在等你回答，先處理完它的選單才能交接' : `交給「${nameOf(to)}」接手`,
+            title: isWaiting(to) ? '它正在等你回答，先處理完它的選單再選' : hintFor(to),
             isDisabled: isWaiting(to),
-            onClick: () => handoff({ from, to }),
+            onClick: () => onPick(to),
           }),
         )
-      : [menuItem({ text: '沒有其他小程式開的 agent 可以接手', isDisabled: true, onClick: () => {} })];
-    showMenu({ x, y, title: `「${nameOf(from)}」交接給…`, items });
+      : [menuItem({ text: '沒有其他小程式開的 agent 可以選', isDisabled: true, onClick: () => {} })];
+    showMenu({ x, y, title, items });
   };
+  window.__paAgentPick = ({ from, x, y, title, onPick }) => pickTarget({ from, x, y, title, onPick, hintFor: (to) => `跟「${nameOf(to)}」連結` });
+
+  const openTargets = ({ from, x, y }) =>
+    pickTarget({ from, x, y, title: `「${nameOf(from)}」交接給…`, onPick: (to) => handoff({ from, to }), hintFor: (to) => `交給「${nameOf(to)}」接手` });
 
   // 「做完了」對話框上的「交給…」直接開選接手者的選單（card-callout.js 用）
   window.__paHandoffPick = ({ from, x, y }) => openTargets({ from, x, y });
@@ -164,6 +169,7 @@
           onClick: () => openTargets({ from: agentId, x, y }),
         }),
         // 開在獨立分支（worktree）的 agent 多了「合併回原分支」「丟棄」（worktree.js）
+        ...(canHandOff ? (window.__paChatLink?.menuItemsFor(agentId, { x, y }) ?? []) : []).map(menuItem),
         ...(window.__paWorktree?.menuItemsFor(agentId) ?? []).map(menuItem),
       ],
     });

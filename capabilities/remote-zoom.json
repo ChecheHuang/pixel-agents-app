@@ -46,6 +46,7 @@
     "allow-set-desktop-confirm-settings",
     "allow-agent-handoff-preview",
     "allow-agent-handoff-send",
+    "allow-agent-relay",
     "allow-line-status",
     "allow-line-save-secrets",
     "allow-line-clear-secrets",

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-agent-relay"
+description = "Enables the agent_relay command without any pre-configured scope."
+commands.allow = ["agent_relay"]
+
+[[permission]]
+identifier = "deny-agent-relay"
+description = "Denies the agent_relay command without any pre-configured scope."
+commands.deny = ["agent_relay"]

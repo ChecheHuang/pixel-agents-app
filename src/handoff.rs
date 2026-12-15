@@ -64,9 +64,40 @@ pub fn compose(Handoff { from_name, from_id, output, note }: Handoff) -> String 
     )
 }
 
+// 連結對話：每一輪把對方的回覆原樣轉過去，開頭說明這是連結對話，接收的 Claude 才知道不必再用 send_to_agent 回
+#[allow(dead_code)] // 這個檔也編進 pixel-agents-mcp，連結對話只有小程式本身用
+const RELAY_HINT: &str = "（連結對話：下面是對方這一輪的回覆。你這一輪的回覆也會自動轉給對方，不用再用 send_to_agent 回；沒有要再討論的就直說「結束」。）";
+
+// 回覆只剩這句就是談完了，不再轉（RELAY_HINT 教接收的 Claude 這樣說）
+const RELAY_END_WORD: &str = "結束";
+
+/// 連結對話要轉出去的內容。回覆是空的、或只有「結束」（談完了）回 None。
+/// 不拿「跟上次一樣」當重複：兩邊真的可能連著回同一句；重複通知由前端「先看到開始跑才算一輪」擋掉
+#[allow(dead_code)] // 同上
+pub fn relay_body(reply: &str) -> Option<String> {
+    let reply = reply.trim();
+    let is_end = reply.trim_matches(|c: char| c.is_whitespace() || c.is_ascii_punctuation() || "。！，、".contains(c)) == RELAY_END_WORD;
+    if reply.is_empty() || is_end {
+        return None;
+    }
+    Some(format!("{RELAY_HINT}\n\n{}", tail_chars(reply, MAX_OUTPUT_CHARS)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn relay_skips_empty_and_end_replies_but_not_repeated_ones() {
+        assert_eq!(relay_body("  "), None);
+        assert_eq!(relay_body(" 結束。\n"), None);
+        let body = relay_body("好了").unwrap();
+        assert!(body.starts_with(RELAY_HINT));
+        assert!(body.ends_with("\n\n好了"));
+        assert_eq!(relay_body("好了"), Some(body));
+        // 只是提到「結束」不算談完
+        assert!(relay_body("我們不會結束這件事").is_some());
+    }
 
     #[test]
     fn compose_keeps_the_latest_output_and_default_task() {

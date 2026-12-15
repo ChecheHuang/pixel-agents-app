@@ -74,14 +74,18 @@
     ];
   };
 
-  const badgesFor = ({ agentId, summary, isBrowserBusy, isExternal, host, links }) => {
+  // 連結對話中（agent-link.js）：「⇄ 對象」，連結著就一直顯示
+  const peerBadges = ({ peer }) =>
+    peer === null ? [] : [{ text: `⇄${linkLabel(peer)}`, title: `跟 ${linkName(peer)} 連結對話中：每一輪的回覆自動轉給對方（卡片右鍵可取消）`, className: 'pa-badge-link' }];
+
+  const badgesFor = ({ agentId, summary, isBrowserBusy, isExternal, host, links, peer }) => {
     // 外部 agent：在小程式外面開的，這裡進不去它的終端機；寫出是用什麼開的（還沒查到先寫「外部」）
     const external = isExternal
       ? [{ text: `🔒 ${host?.short ?? '外部'}`, title: host?.full ?? '這個 agent 是在小程式外面開的（例如 VS Code、其他終端機），這裡進不去它的終端機', className: 'pa-badge-external' }]
       : [];
     const pages = summary && summary.pages > 0 && !(summary.isOpen && summary.mode === 'pages') ? [{ text: `📄${summary.pages}`, title: `有 ${summary.pages} 個頁面（點這個 session 看）` }] : [];
     const browser = isBrowserBusy ? [{ text: '🌐', title: '瀏覽器使用中', className: 'pa-badge-busy' }] : [];
-    return [...external, ...pages, ...browser, ...linkBadges({ links })];
+    return [...external, ...pages, ...browser, ...peerBadges({ peer }), ...linkBadges({ links })];
   };
 
   const render = () => {
@@ -101,7 +105,8 @@
       const isExternal = Boolean(app().isExternalAgent?.(agentId));
       if (card.dataset.paExternal !== String(isExternal)) card.dataset.paExternal = String(isExternal);
       const links = window.__paLinks?.of(agentId) ?? { incoming: [], outgoing: [] };
-      const badges = badgesFor({ agentId, summary, isBrowserBusy, isExternal, host: hosts.byAgent.get(agentId), links });
+      const peer = window.__paChatLink?.peerOf(agentId) ?? null;
+      const badges = badgesFor({ agentId, summary, isBrowserBusy, isExternal, host: hosts.byAgent.get(agentId), links, peer });
       const key = JSON.stringify(badges);
       let holder = card.querySelector(`:scope > .${BADGES_CLASS}`);
       if (badges.length === 0) return holder?.remove();

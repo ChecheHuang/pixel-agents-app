@@ -140,19 +140,40 @@ pub async fn agent_handoff_preview(from: u64, from_name: String, note: String) -
 /// 第二步：使用者看過、按了「交接」才送。送之前確認接手者不在權限或提問選單（打字會變成選選項）
 #[tauri::command]
 pub async fn agent_handoff_send(to: u64, text: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || send_to_free_agent(to, &text)).await.map_err(|e| e.to_string())?
+}
+
+/// 打字給 agent 之前確認它不在權限或提問選單（打字會變成選選項）
+fn send_to_free_agent(to: u64, text: &str) -> Result<(), String> {
+    let text = terminal::sanitize_input(text)?;
+    let (status, has_terminal) = agent_status(to)?;
+    if !has_terminal {
+        return Err("接手的 agent 不是小程式開的，沒辦法送字給它".to_string());
+    }
+    if matches!(status, Status::Permission | Status::Question) {
+        return Err(format!("接手的 agent 現在{}，先處理完它的選單再交接", status.label()));
+    }
+    if terminal::shows_menu(to) {
+        return Err("接手的 agent 畫面上是一個選單（例如「要不要信任這個資料夾」），先處理完再交接".to_string());
+    }
+    terminal::send_text(to, &text)
+}
+
+/// 連結對話：from 做完一輪，把它最後的回覆轉給 to。回傳有沒有送（回覆是空的、或只說「結束」就不送）。送不出去（對方在選單等）回錯誤
+#[tauri::command]
+pub async fn agent_relay(from: u64, from_name: String, to: u64) -> Result<bool, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let text = terminal::sanitize_input(&text)?;
-        let (status, has_terminal) = agent_status(to)?;
+        let (_, has_terminal) = agent_status(from)?;
         if !has_terminal {
-            return Err("接手的 agent 不是小程式開的，沒辦法送字給它".to_string());
+            return Err("連結的 agent 不是小程式開的，讀不到它的回覆".to_string());
         }
-        if matches!(status, Status::Permission | Status::Question) {
-            return Err(format!("接手的 agent 現在{}，先處理完它的選單再交接", status.label()));
-        }
-        if terminal::shows_menu(to) {
-            return Err("接手的 agent 畫面上是一個選單（例如「要不要信任這個資料夾」），先處理完再交接".to_string());
-        }
-        terminal::send_text(to, &text)
+        let reply = latest_result_of(from)?;
+        let Some(body) = handoff::relay_body(&reply) else {
+            return Ok(false);
+        };
+        let sender = handoff::Sender::Agent { name: &from_name, id: from };
+        send_to_free_agent(to, &handoff::envelope(handoff::Message { sender, body: &body }))?;
+        Ok(true)
     })
     .await
     .map_err(|e| e.to_string())?
