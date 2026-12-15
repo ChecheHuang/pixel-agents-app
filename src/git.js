@@ -56,8 +56,6 @@
   const TOGGLE_GAP = 8;
   // 三顆切換鈕完整文字的寬度；名字按鈕到用量條的空隙比這小就改成只顯示圖示
   const PILLS_FULL_WIDTH = 330;
-  // 切換鈕與用量條之間至少留的空隙
-  const USAGE_GAP = 12;
   const TOGGLE_EDGE_GAP = 8;
   // 圖譜
   const ROW_HEIGHT = 30;
@@ -157,6 +155,8 @@
   const openDocks = new Map();
   // 把終端機藏起來、檢視拉滿的 agent（Ctrl+` 切換，像 VS Code）
   const hiddenTerminals = new Set();
+  // 把檢視（檔案內容、diff）收起來、終端機往上拉滿的 agent；跟 hiddenTerminals 互斥（兩個都藏就沒東西可看）
+  const collapsedViews = new Set();
   const tabOf = new Map();
   // 各 agent 打到一半的提交訊息（切換 agent 時不會混在一起）
   const drafts = new Map();
@@ -950,6 +950,8 @@
       };
       const terminalButton = element({ tag: 'button', className: 'pa-git-btn', text: '⌨ 終端機', attributes: { type: 'button', title: '顯示／隱藏終端機（Ctrl+`）' } });
       terminalButton.addEventListener('click', toggleTerminal);
+      const viewButton = element({ tag: 'button', className: 'pa-git-btn pa-git-viewtoggle', text: '▭ 檢視', attributes: { type: 'button', title: '收合／展開檢視（檔案內容、diff），收起來終端機會往上拉滿' } });
+      viewButton.addEventListener('click', toggleView);
       const refresh = element({ tag: 'button', className: 'pa-git-btn', text: '⟳', attributes: { type: 'button', title: '重新整理' } });
       refresh.addEventListener('click', () => {
         view.lastFetch = 0;
@@ -977,6 +979,7 @@
         headButton,
         pullButton,
         pushButton,
+        viewButton,
         terminalButton,
         refresh,
       );
@@ -1141,6 +1144,7 @@
         loadingBlock,
         snapshot: () => ({ dir: view.dir, status: view.status }),
         attachDrag: (row, getEntry) => drag.attach(row, getEntry),
+        revealView,
         requestRender: () => {
           touch();
           render();
@@ -1283,6 +1287,7 @@
   const selectChange = ({ kind, path }) => {
     // 點到的是資料夾（還沒追蹤的整個資料夾）：沒有內容可顯示，先不處理
     if (calc.isFolderPath(path)) return;
+    revealView();
     view.selected = { kind, path };
     Object.assign(view, { diffView: null, diffKey: null, diffSignature: null });
     touch();
@@ -1334,6 +1339,7 @@
   const selectCommitFile = async (path) => {
     const { graph, agentId, dir } = view;
     const { selectedHash: hash } = graph;
+    revealView();
     Object.assign(graph, { selectedFile: path, diffView: null });
     touch();
     render();
@@ -1350,6 +1356,7 @@
 
   const selectCommit = async (hash) => {
     const { graph, agentId, dir } = view;
+    revealView();
     Object.assign(graph, { selectedHash: hash, files: null, selectedFile: null, diffView: null, message: null });
     touch();
     render();
@@ -1610,15 +1617,32 @@
       visibleXterm()?.querySelector('textarea')?.focus();
     } else {
       hiddenTerminals.add(agentId);
+      collapsedViews.delete(agentId);
       document.activeElement?.blur?.();
       sync();
     }
+  };
+
+  // 收合／展開檢視：收起來時終端機往上拉到標題列正下方（跟隱藏終端機相反）
+  const toggleView = () => {
+    const agentId = app().terminalState().shownAgentId;
+    if (agentId == null || !openDocks.has(agentId)) return;
+    if (!collapsedViews.delete(agentId)) {
+      collapsedViews.add(agentId);
+      hiddenTerminals.delete(agentId);
+    }
+    sync();
+  };
+  // 選了檔案、變更、commit 就是想看內容：檢視收著時自動展開
+  const revealView = () => {
+    if (collapsedViews.delete(app().terminalState().shownAgentId)) sync();
   };
 
   // 收起：終端機恢復原本大小
   const closeDock = (agentId) => {
     openDocks.delete(agentId);
     hiddenTerminals.delete(agentId);
+    collapsedViews.delete(agentId);
     dock.release(visibleXterm());
     const panel = document.getElementById(PANEL_ID);
     if (panel) panel.style.display = 'none';
@@ -1739,10 +1763,9 @@
     const arrowRect = document.querySelector('.pa-topbar-toggle')?.getBoundingClientRect();
     const baseRect = (xterm.parentElement ?? xterm).getBoundingClientRect();
     // 頂端列收起、或名字按鈕到用量條之間放不下完整文字時，只顯示圖示
-    // 用量條自己是置中的；量它「沒被我們推開時」的位置（扣掉上一次推的距離），才不會越推越遠
+    // 用量條固定置中、不跟著切換鈕移動（以前會推開它，開終端機時左右跳動）；放不下就只靠這裡把切換鈕縮成圖示
     const usage = isTopbarCollapsed ? null : document.querySelector('.pa-usage');
-    const previousShift = Number(usage?.dataset.paShift) || 0;
-    const usageLeft = usage ? usage.getBoundingClientRect().left - previousShift : null;
+    const usageLeft = usage ? usage.getBoundingClientRect().left : null;
     const isCompact = isTopbarCollapsed || (nameRect != null && usageLeft != null && usageLeft - nameRect.right < PILLS_FULL_WIDTH);
     pills.container.dataset.compact = String(isCompact);
     const left = nameRect ? nameRect.right + TOGGLE_GAP : arrowRect ? arrowRect.right + TOGGLE_GAP / 2 : baseRect.left + TOGGLE_EDGE_GAP;
@@ -1752,18 +1775,6 @@
         ? arrowRect.top + (arrowRect.height - pills.container.offsetHeight) / 2
         : baseRect.top + TOGGLE_EDGE_GAP;
     Object.assign(pills.container.style, { left: `${left}px`, top: `${top}px` });
-    // 視窗窄、按鈕變多時會蓋到用量條：把用量條往右推開（右邊還有空間才推，推不開就算了）
-    if (usage) {
-      const usageRect = usage.getBoundingClientRect();
-      const appearanceLeft = document.querySelector('.pa-term-bg-button:not(.pa-office-appearance)')?.getBoundingClientRect().left ?? window.innerWidth;
-      const room = Math.max(0, appearanceLeft - USAGE_GAP - (usageRect.right - previousShift));
-      const needed = Math.max(0, left + pills.container.offsetWidth + USAGE_GAP - usageLeft);
-      const shift = Math.round(Math.min(needed, room));
-      if (shift !== previousShift) {
-        usage.style.transform = shift > 0 ? `translateX(${shift}px)` : '';
-        usage.dataset.paShift = String(shift);
-      }
-    }
     pills.pure.setAttribute('aria-pressed', String(!dockView));
     pills.files.setAttribute('aria-pressed', String(dockView === 'files'));
     pills.git.setAttribute('aria-pressed', String(dockView === 'git'));
@@ -1801,8 +1812,13 @@
     filesRef.tab?.applyWidth();
     // 終端機面板（shell-panel.js）：終端機上方一排分頁，第一個是 Claude，其他是自己開的 shell；終端機被收起來時不顯示
     const isTerminalHidden = hiddenTerminals.has(shownAgentId);
+    // 檢視收合的 CSS 屬性要跟排版同一個地方寫：render() 只有 isDirty 才跑，這裡每次 sync 都會走到，兩邊才不會錯開（錯開會疊在一起）
+    const isViewCollapsed = collapsedViews.has(shownAgentId);
+    if (shownPanel.dataset.viewCollapsed !== String(isViewCollapsed)) shownPanel.dataset.viewCollapsed = String(isViewCollapsed);
+    const viewToggle = shownPanel.querySelector('.pa-git-viewtoggle');
+    if (viewToggle.getAttribute('aria-pressed') !== String(isViewCollapsed)) viewToggle.setAttribute('aria-pressed', String(isViewCollapsed));
     const shellPanel = window.__paShellPanel;
-    const placed = dock.layout({ xterm, panel: shownPanel, sideWidth: sideWidthOf(), isTerminalHidden, stripHeight: shellPanel?.STRIP_HEIGHT ?? 0 });
+    const placed = dock.layout({ xterm, panel: shownPanel, sideWidth: sideWidthOf(), isTerminalHidden, isViewCollapsed, stripHeight: shellPanel?.STRIP_HEIGHT ?? 0 });
     shellPanel?.place(placed && !isTerminalHidden ? { agentId: shownAgentId, xterm, dir: view.dir ?? shellDirOf(shownAgentId), strip: placed.strip } : null);
     if (Date.now() - view.lastFetch >= pollInterval({ dir: view.dir, polling: REFRESH_MS, watched: WATCHED_POLL_MS })) refreshNow();
     const { graph } = view;
@@ -1852,13 +1868,23 @@
     window.__paEvery(sync, SYNC_MS);
   };
 
+  // 同一個鍵 Ctrl+` 也是「切工作區」（page-view.js）：檔案、Git 開著時，滑鼠最後點在檔案／Git 面板、終端機、切換鈕上就切終端機；
+  // 點在其他地方（工作區、辦公室…）才讓給工作區。從沒點過（__paLastClickIn 還沒載入或沒點過）當成在終端機這邊，維持以前的行為
+  const TERMINAL_CLICK_AREA = `#${PANEL_ID}, .xterm, #${PILLS_ID} > :not(#pa-pages-toggle)`;
+  const isBackquoteForTerminal = () => {
+    const agentId = app().terminalState().shownAgentId;
+    if (!openDocks.has(agentId)) return false;
+    return window.__paLastClickIn?.(TERMINAL_CLICK_AREA) ?? true;
+  };
+  window.__paBackquoteForTerminal = isBackquoteForTerminal;
+
   // Ctrl+`（Ctrl+~）：檔案、Git 模式下顯示／隱藏終端機。pixel-agents 自己也把這個鍵當成「切換終端機面板」，
   // 所以要在頁面載入的最前面就掛在 window 的 capture 階段（比它早），並用 stopImmediatePropagation 不讓它收到
   window.addEventListener(
     'keydown',
     (event) => {
       const isToggleKey = event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey && event.code === 'Backquote';
-      if (!isToggleKey || openDocks.size === 0 || !openDocks.has(app().terminalState().shownAgentId)) return;
+      if (!isToggleKey || !isBackquoteForTerminal()) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       toggleTerminal();

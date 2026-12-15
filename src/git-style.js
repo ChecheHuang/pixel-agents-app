@@ -69,6 +69,9 @@
     :root[data-pa-dock-bg="on"] #${PANEL_ID} .pa-git-body > *:not(.pa-git-splitter) { background: color-mix(in srgb, var(--color-bg, #1e1e2e) 66%, transparent); }
     /* 側欄收合：左邊的清單與中間的分隔線都藏起來，只剩右邊的檢視 */
     #${PANEL_ID}[data-side-collapsed="true"] .pa-git-body > :not(:last-child) { display: none !important; }
+    /* 檢視收合：右邊的檢視與它前面的分隔線都藏起來（高度由停靠區縮成標題列），只剩左邊的清單，終端機往上拉 */
+    #${PANEL_ID}[data-view-collapsed="true"] .pa-git-body > :not(:first-child) { display: none !important; }
+    #${PANEL_ID} .pa-git-viewtoggle[aria-pressed="true"] { border-color: var(--color-accent-bright, #8b7bff); }
     #${PANEL_ID} .pa-git-sidetoggle { padding: 0 8px; opacity: .8; }
     #${PANEL_ID} .pa-git-sidetoggle[aria-pressed="true"] { opacity: 1; border-color: var(--color-accent-bright, #8b7bff); }
     #${PANEL_ID} .pa-git-body > :last-child { align-self: flex-start; height: var(--pa-view-h, 50%); }

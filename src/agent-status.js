@@ -105,6 +105,14 @@
       line-height: ${CARD_NAME_HEIGHT}px; text-align: center; font-size: 11px; white-space: nowrap; overflow: hidden;
       text-overflow: ellipsis; pointer-events: none; color: var(--color-text, #ffffffe6);
     }
+    /* 目前所在的 session：原生只有一圈細邊框，不好認。原生用 border-accent 標記它（terminal.js 也靠這個），這裡加強：亮色邊框＋內發光＋底色加亮，名字變亮色粗體。
+       用內陰影：頭像欄是 overflow 捲動的，外發光會被裁掉 */
+    .pa-card.border-accent {
+      border-color: var(--color-accent-bright, #b9b8f2);
+      background: color-mix(in srgb, var(--color-accent, #8b7bff) 35%, var(--color-active-bg, #2a2a3e));
+      box-shadow: inset 0 0 0 2px var(--color-accent-bright, #b9b8f2), inset 0 0 14px var(--color-accent, #8b7bff);
+    }
+    .pa-card.border-accent .${CARD_NAME_CLASS} { color: var(--color-accent-bright, #b9b8f2); font-weight: 700; }
     .pa-agent-name {
       position: absolute; top: 8px; left: 36px; z-index: 20; height: 26px; max-width: 45%; padding: 0 8px;
       display: flex; align-items: center; gap: 6px; cursor: pointer; font: inherit; font-size: 14px;

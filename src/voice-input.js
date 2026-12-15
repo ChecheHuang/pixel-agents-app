@@ -2,7 +2,7 @@
 // 貼進目前正在顯示的終端機的輸入框，但不按 Enter —— 語音辨識常有錯字（尤其是英文詞），讓使用者看過、改過再自己送出。
 // 用瀏覽器內建的語音辨識（SpeechRecognition）：要連網、第一次可能會問麥克風權限；環境不支援時整顆按鈕不出現。
 // 快捷鍵可以自訂（左下「設定」面板的「語音快捷鍵」，記在 localStorage，預設 Ctrl+Shift+M，也可以清掉不設）。
-// 麥克風旁還有一顆「🌐」：請這個 Claude 用內建的 answer-me-with-html skill 直接做一頁 HTML（見 askForHtml）。
+// 麥克風旁還有一顆「📄」：請這個 Claude 用內建的 answer-me-with-html skill 直接做一頁 HTML（見 askForHtml）。
 // 「❓」：請這個 Claude 用內建的 ask-me skill，把不確定的地方拿出來問你（見 askForQuestions）。
 // 說話中的暫時結果顯示在畫面下方的小字幕，辨識完成的句子才貼進終端機。換到別的 agent 就自動停止，免得貼錯地方。
 (() => {
@@ -52,12 +52,12 @@
 
   // ---- 工具列按鈕要不要出現（左下「設定」面板的「工具列按鈕」，記在 localStorage，預設全部出現）----
 
-  // 在畫面上由右往左的順序（Claude 專用的按鈕在不是 Claude 的畫面不佔位）
+  // 預設在畫面上由右往左的順序（Claude 專用的按鈕在不是 Claude 的畫面不佔位）；使用者可以在設定裡自訂，見 orderedToolbarButtons
   const TOOLBAR_BUTTONS = [
     { name: 'bmad', label: '🎭 BMAD 角色', isClaudeOnly: true },
     { name: 'voice', label: '🎤 語音輸入', isClaudeOnly: false },
     { name: 'send', label: '⏎ 送出', isClaudeOnly: false },
-    { name: 'html', label: '🌐 HTML 頁面', isClaudeOnly: true },
+    { name: 'html', label: '📄 HTML 頁面', isClaudeOnly: true },
     { name: 'ask', label: '❓ 問我', isClaudeOnly: true },
     { name: 'browser', label: '🔍 內建瀏覽器', isClaudeOnly: true },
   ];
@@ -80,7 +80,46 @@
       // 存不進去就只在這次開著的時候有效
     }
   };
-  window.__paToolbar = { buttons: TOOLBAR_BUTTONS, isOn: isToolbarButtonOn, set: setToolbarButton };
+  // 順序：記下來的是「畫面上由左到右」的按鈕名字（設定清單由上到下就是這個順序）。預設是 TOOLBAR_BUTTONS 反過來；
+  // 記的清單裡沒有的名字（之後新增的按鈕、或存壞了）接在後面，不認得的名字丟掉
+  const ORDER_KEY = 'pixel-agents-app:toolbar-order';
+  const DEFAULT_ORDER = [...TOOLBAR_BUTTONS].reverse().map(({ name }) => name);
+  const normalizeOrder = (saved) => {
+    const known = (Array.isArray(saved) ? saved : []).filter((name, index, all) => DEFAULT_ORDER.includes(name) && all.indexOf(name) === index);
+    return [...known, ...DEFAULT_ORDER.filter((name) => !known.includes(name))];
+  };
+  // 把 name 往前（delta -1，畫面更左）或往後（delta 1，更右）挪一格；已經在邊界就原樣回傳
+  const movedOrder = ({ order, name, delta }) => {
+    const from = order.indexOf(name);
+    const to = from + delta;
+    if (from === -1 || to < 0 || to >= order.length) return order;
+    return order.map((current, index) => (index === from ? order[to] : index === to ? order[from] : current));
+  };
+  const readOrder = () => {
+    try {
+      return normalizeOrder(JSON.parse(localStorage.getItem(ORDER_KEY) ?? '[]'));
+    } catch {
+      return DEFAULT_ORDER;
+    }
+  };
+  const toolbarOrder = { names: readOrder() };
+  const orderedToolbarButtons = () => toolbarOrder.names.map((name) => TOOLBAR_BUTTONS.find((button) => button.name === name));
+  const moveToolbarButton = ({ name, delta }) => {
+    toolbarOrder.names = movedOrder({ order: toolbarOrder.names, name, delta });
+    try {
+      localStorage.setItem(ORDER_KEY, JSON.stringify(toolbarOrder.names));
+    } catch {
+      // 存不進去就只在這次開著的時候有效
+    }
+  };
+  window.__paToolbar = {
+    get buttons() {
+      return orderedToolbarButtons();
+    },
+    isOn: isToolbarButtonOn,
+    set: setToolbarButton,
+    move: moveToolbarButton,
+  };
 
   // ---- 快捷鍵（可自訂）----
 
@@ -375,7 +414,7 @@
     }
     let htmlButton = document.getElementById(HTML_ID);
     if (!htmlButton) {
-      htmlButton = Object.assign(document.createElement('button'), { id: HTML_ID, type: 'button', textContent: '🌐', title: '請 Claude 用內建的 HTML 頁面 skill 直接做（可以先寫要做什麼）' });
+      htmlButton = Object.assign(document.createElement('button'), { id: HTML_ID, type: 'button', textContent: '📄', title: '請 Claude 用內建的 HTML 頁面 skill 直接做（可以先寫要做什麼）' });
       htmlButton.addEventListener('mousedown', (event) => event.preventDefault());
       htmlButton.addEventListener('click', () => openHtmlPopover(htmlButton));
       document.body.append(htmlButton);
@@ -414,14 +453,14 @@
     }
     const rect = (xterm.parentElement ?? xterm).getBoundingClientRect();
     const top = `${rect.bottom - SIZE_PX - BOTTOM_EDGE_PX}px`;
-    // 由右往左排；設定裡關掉的、以及不是 Claude 時的 Claude 專用按鈕都不佔位，後面的自動補上
+    // 依設定的順序由左到右排，靠右邊貼齊（slot 0 是最右邊）；設定裡關掉的、以及不是 Claude 時的 Claude 專用按鈕都不佔位，其他的自動補上
     const isClaude = isClaudeAgent(shownAgentId());
     const leftOfSlot = (slot) => `${rect.right - SIZE_PX * (slot + 1) - EDGE_PX - GAP_PX * slot}px`;
     const isShown = ({ name, isClaudeOnly }) => isToolbarButtonOn(name) && (isClaude || !isClaudeOnly);
-    const shownNames = TOOLBAR_BUTTONS.filter(isShown).map(({ name }) => name);
+    const shownNames = orderedToolbarButtons().filter(isShown).map(({ name }) => name);
     TOOLBAR_BUTTONS.forEach(({ name }) => {
-      const slot = shownNames.indexOf(name);
-      if (slot === -1) {
+      const slot = shownNames.length - 1 - shownNames.indexOf(name);
+      if (shownNames.indexOf(name) === -1) {
         buttonOf[name].style.display = 'none';
         return;
       }

@@ -159,6 +159,8 @@
 
     // 選一個項目；檔案就載入內容。fromKeyboard：連續按方向鍵時稍等一下再讀，免得每經過一個檔案都讀一次
     const select = ({ path, isDir, fromKeyboard = false }) => {
+      // 點檔案、從搜尋或 Ctrl+P 開檔都是想看內容：檢視收著就展開（方向鍵逐一經過時不展開）
+      if (!isDir && !fromKeyboard) ctx.revealView?.();
       state.selectedPath = path;
       touch();
       ctx.requestRender();

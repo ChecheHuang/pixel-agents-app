@@ -11,9 +11,11 @@
   const MAX_FIBER_HOPS = 10;
   const PERCENT_MAX = 100;
   const PERIODS = [
-    { key: 'fiveHour', label: '目前工作階段' },
-    { key: 'sevenDay', label: '本週（所有模型）' },
+    { key: 'fiveHour', label: '目前工作階段', shortLabel: '工作階段' },
+    { key: 'sevenDay', label: '本週（所有模型）', shortLabel: '本週' },
   ];
+  // 視窗比這窄，置中的用量條會被右上角的按鈕蓋到「已用 %」：改成精簡版（短標題、短條、不顯示重置時間）
+  const COMPACT_MAX_WIDTH_PX = 860;
 
   const css = `
     ${USAGE_ROOT} > :not(.${PANEL_CLASS}) { display: none !important; }
@@ -31,6 +33,13 @@
     .${PANEL_CLASS} .pa-usage-fill { height: 100%; background: var(--color-accent-bright, #b9b8f2); }
     .${PANEL_CLASS} .pa-usage-used { font-weight: 600; }
     .${PANEL_CLASS} .pa-usage-reset { grid-column: 1 / -1; font-size: 11px; color: var(--color-text-muted, #ffffffb3); }
+    .${PANEL_CLASS} .pa-usage-short { display: none; }
+    @media (max-width: ${COMPACT_MAX_WIDTH_PX}px) {
+      .${PANEL_CLASS} { gap: 12px; }
+      .${PANEL_CLASS} .pa-usage-item { grid-template-columns: 64px auto; }
+      .${PANEL_CLASS} .pa-usage-full, .${PANEL_CLASS} .pa-usage-reset { display: none; }
+      .${PANEL_CLASS} .pa-usage-short { display: inline; }
+    }
   `;
 
   const isSameDay = ({ a, b }) => a.toDateString() === b.toDateString();
@@ -66,10 +75,12 @@
   const createPanel = (root) => {
     const panel = document.createElement('div');
     panel.className = PANEL_CLASS;
-    PERIODS.forEach(({ key, label }) => {
+    PERIODS.forEach(({ key, label, shortLabel }) => {
       const item = createElement({ className: 'pa-usage-item', parent: panel });
       item.dataset.period = key;
-      createElement({ tag: 'span', className: 'pa-usage-title', parent: item }).textContent = label;
+      const title = createElement({ tag: 'span', className: 'pa-usage-title', parent: item });
+      createElement({ tag: 'span', className: 'pa-usage-full', parent: title }).textContent = label;
+      createElement({ tag: 'span', className: 'pa-usage-short', parent: title }).textContent = shortLabel;
       const track = createElement({ className: 'pa-usage-track', parent: item });
       createElement({ className: 'pa-usage-fill', parent: track });
       createElement({ tag: 'span', className: 'pa-usage-used', parent: item });

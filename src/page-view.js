@@ -967,7 +967,7 @@
   const ensureToggle = () => {
     const pills = document.getElementById('pa-dock-pills');
     if (!pills || document.getElementById(TOGGLE_ID)) return;
-    const button = element({ tag: 'button', attributes: { id: TOGGLE_ID, type: 'button', title: '工作區（在終端機右邊）：Claude 產生的 HTML 頁面、綁定的內建瀏覽器' } });
+    const button = element({ tag: 'button', attributes: { id: TOGGLE_ID, type: 'button', title: '工作區（在終端機右邊）：Claude 產生的 HTML 頁面、綁定的內建瀏覽器（Ctrl+`）' } });
     const text = element({ tag: 'span', className: 'pa-pill-text' });
     text.append(element({ tag: 'span', text: '🗂' }), element({ tag: 'span', className: 'pa-pill-label', text: ' 工作區' }));
     button.append(text, element({ tag: 'span', className: 'pa-pg-badge', attributes: { hidden: '' } }));
@@ -975,14 +975,24 @@
     pills.append(button);
   };
 
-  // Ctrl+Tab：顯示／隱藏目前 session 的工作區。單獨的 Tab 留給終端機的自動補全與選單切換，所以要加 Ctrl
+  // 滑鼠最後點的地方（捕獲階段記 mousedown 的目標與它所有上層）：Ctrl+` 同時是「切工作區」與「檔案／Git 模式切終端機」，靠它判斷這次是哪一個。
+  // 點完面板常會整批重畫（被點的列已經不在畫面上），所以當下就存整條祖先鏈，之後不靠 isConnected。
+  // 內建瀏覽器、頁面是另外的 webview，點在那裡這邊收不到，會維持上一次點的位置
+  const lastClick = { path: null };
+  window.addEventListener('mousedown', (event) => void (lastClick.path = event.composedPath().filter((node) => node instanceof Element)), true);
+  // 還沒點過回 null（呼叫端決定預設），否則回「最後點的地方（或它的上層）有沒有符合 selector」
+  window.__paLastClickIn = (selector) => (lastClick.path === null ? null : lastClick.path.some((node) => node.matches(selector)));
+
+  // Ctrl+`：顯示／隱藏目前 session 的工作區（以前是 Ctrl+Tab）。檔案、Git 模式下，滑鼠最後點在檔案／Git 面板或終端機時，
+  // 這個鍵留給 git.js 切終端機（window.__paBackquoteForTerminal）；點在其他地方（工作區、辦公室…）才切工作區。
+  // 要在 pixel-agents 自己的 Ctrl+`（切終端機面板）之前攔下，所以用 stopImmediatePropagation
   window.addEventListener(
     'keydown',
     (event) => {
-      const isToggleKey = event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey && event.key === 'Tab';
-      if (!isToggleKey || event.repeat || shownAgentId() == null) return;
+      const isToggleKey = event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey && event.code === 'Backquote';
+      if (!isToggleKey || event.repeat || shownAgentId() == null || window.__paBackquoteForTerminal?.()) return;
       event.preventDefault();
-      event.stopPropagation();
+      event.stopImmediatePropagation();
       toggleShownWorkspace();
     },
     true,

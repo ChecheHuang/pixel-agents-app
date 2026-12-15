@@ -239,18 +239,57 @@
       write: (enabled) => window.__paAttention?.setBubble(enabled),
     });
 
-  // 終端機右下角的工具列按鈕（voice-input.js 的 __paToolbar）：每顆一個勾選，不勾就不出現，剩下的自動靠右補位
+  // 終端機右下角的工具列按鈕（voice-input.js 的 __paToolbar）：每顆一個勾選，不勾就不出現，剩下的自動靠右補位；
+  // 右邊的 ▲▼ 調順序：清單由上到下＝畫面由左到右
+  const TOOLBAR_ROW_ATTRIBUTE = 'data-pa-toolbar-row';
+  const TOOLBAR_MOVES = [
+    { text: '▲', delta: -1, title: '往上移（畫面上排得更左邊）' },
+    { text: '▼', delta: 1, title: '往下移（畫面上排得更右邊）' },
+  ];
+  // 把這幾列依目前的順序排好（排在原本第一列的位置），並讓頭尾列不能再往外移
+  const arrangeToolbarRows = (panel) => {
+    const rows = [...panel.querySelectorAll(`:scope > [${TOOLBAR_ROW_ATTRIBUTE}]`)];
+    const anchor = rows[0]?.previousElementSibling;
+    if (!anchor) return;
+    const ordered = window.__paToolbar.buttons.map(({ name }) => rows.find((row) => row.getAttribute(TOOLBAR_ROW_ATTRIBUTE) === name)).filter(Boolean);
+    ordered.reduce((cursor, row) => (cursor.after(row), row), anchor);
+    ordered.forEach((row, index) => {
+      const isEdge = { '-1': index === 0, 1: index === ordered.length - 1 };
+      row.querySelectorAll('[data-pa-toolbar-move]').forEach((arrow) => arrow.setAttribute('aria-disabled', String(isEdge[arrow.getAttribute('data-pa-toolbar-move')])));
+    });
+  };
   const createToolbarRows = (template) =>
-    window.__paToolbar.buttons.map(({ name, label }) =>
-      createCheckRow({
+    window.__paToolbar.buttons.map(({ name, label }) => {
+      const row = createCheckRow({
         template,
         attribute: `data-pa-toolbar-${name}`,
         label: `工具列按鈕：${label}`,
-        title: '勾：終端機右下角顯示這顆按鈕。不勾：隱藏，其他按鈕自動靠右補位',
+        title: '勾：終端機右下角顯示這顆按鈕。不勾：隱藏，其他按鈕自動靠右補位。清單由上到下＝畫面由左到右，用右邊的 ▲▼ 調順序',
         read: () => window.__paToolbar.isOn(name),
         write: (isOn) => window.__paToolbar.set({ name, isOn }),
-      }),
-    );
+      });
+      row.setAttribute(TOOLBAR_ROW_ATTRIBUTE, name);
+      const controls = document.createElement('span');
+      controls.setAttribute('data-pa-toolbar-controls', 'true');
+      const arrows = TOOLBAR_MOVES.map(({ text, delta, title }) => {
+        const arrow = Object.assign(document.createElement('span'), { textContent: text, title });
+        arrow.setAttribute('role', 'button');
+        arrow.setAttribute('aria-label', title);
+        arrow.setAttribute('data-pa-toolbar-move', String(delta));
+        // 整列點一下是勾選，箭頭只調順序
+        arrow.addEventListener('click', (event) => {
+          event.stopPropagation();
+          if (arrow.getAttribute('aria-disabled') === 'true') return;
+          window.__paToolbar.move({ name, delta });
+          arrangeToolbarRows(row.parentElement);
+        });
+        return arrow;
+      });
+      // 勾選方塊（createCheckRow 放在最後一個）移進右邊這組，跟箭頭排在一起
+      controls.append(...arrows, row.lastElementChild);
+      row.append(controls);
+      return row;
+    });
 
   // 錄影的聲音（內建瀏覽器的 ⏺，Windows）：系統音效與麥克風各一個勾選，預設都錄
   const saveRecordingAudio = async (change) => {
@@ -354,6 +393,7 @@
     if (!template || template.parentElement?.querySelector(`[${ROW_ATTRIBUTE}]`)) return;
     // 放在面板所有列的最後面
     template.parentElement.append(createNewWindowRow(template), createRow(template), ...(window.__paLine ? [window.__paLine.settingsRow(template)] : []), ...(window.__paLan ? [window.__paLan.settingsRow(template)] : []), createHtmlRow(template), createAdvisorRow(template), createCodingStyleRow(template), createTemplateRow(template), createClearTemplateRow(template), createVoiceKeyRow(template), ...(window.__paToolbar ? createToolbarRows(template) : []), createPowerRow(template), createSmoothRow(template), createDockBackgroundRow(template), createDesktopNotifyRow(template), createDesktopElicitRow(template), ...(IS_WINDOWS ? [createAttentionBadgeRow(template)] : []), createAttentionBubbleRow(template), ...(IS_WINDOWS ? [createRecordSystemRow(template), createRecordMicRow(template)] : []));
+    if (window.__paToolbar) arrangeToolbarRows(template.parentElement);
   };
 
   // 原生勾選方塊打勾時寫的是「x」（pixel-agents 畫的，改不到它的程式）：把字藏起來，改用 ::after 畫勾勾；自己加的勾選列用同一組 class，一起套
@@ -361,6 +401,10 @@
     .w-14.h-14.border-2.bg-accent { font-size: 0 !important; padding: 0 !important; }
     .w-14.h-14.border-2.bg-accent::after { content: '✓'; font-size: 11px; line-height: 1; font-weight: 700; color: #fff; }
     [data-pa-filtered-out] { display: none !important; }
+    [data-pa-toolbar-controls] { display: flex; align-items: center; gap: 4px; }
+    [data-pa-toolbar-move] { padding: 0 5px; cursor: pointer; font-size: 12px; line-height: 1; opacity: .75; }
+    [data-pa-toolbar-move]:hover { opacity: 1; }
+    [data-pa-toolbar-move][aria-disabled="true"] { opacity: .25; cursor: default; }
     [data-pa-settings-search] { position: sticky; z-index: 9; padding: 4px 10px 8px; background: var(--color-bg, #1e1e2e); }
     [data-pa-settings-search] input {
       width: 100%; box-sizing: border-box; min-height: 28px; padding: 4px 8px; font-family: var(--pa-font) !important; font-size: var(--pa-font-size-small) !important;

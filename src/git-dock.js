@@ -74,8 +74,9 @@
 
     // 把面板放好並讓終端機縮到右下；只有數值變了才寫 margin（寫了就會觸發 pixel-agents 重新計算欄列）
     // isTerminalHidden：檢視拉滿整個高度蓋住終端機（終端機大小不變、PTY 不受影響，再顯示出來就是原樣）
+    // isViewCollapsed：檢視收起來，只剩標題列，終端機往上拉到標題列正下方（跟 isTerminalHidden 是相反的；呼叫端不會同時給兩個）
     // stripHeight：終端機上方再留一條給終端機面板的分頁列（shell-panel.js）；回傳的 strip 是那一條的位置
-    const layout = ({ xterm, panel, sideWidth, isTerminalHidden, stripHeight = 0 }) => {
+    const layout = ({ xterm, panel, sideWidth, isTerminalHidden, isViewCollapsed = false, stripHeight = 0 }) => {
       const container = containerOf(xterm);
       if (!container) return null;
       const style = getComputedStyle(container);
@@ -88,7 +89,9 @@
       const baseLeft = rect.left - marginLeft;
       state.baseTop = rect.top - marginTop;
       state.maxHeight = Math.max(MIN_VIEW_HEIGHT, fullHeight - MIN_TERMINAL_HEIGHT - SPLITTER_SIZE - stripHeight);
-      const height = clamp({ value: state.height ?? fullHeight * DEFAULT_RATIO, min: MIN_VIEW_HEIGHT, max: state.maxHeight });
+      const headerHeight = panel.querySelector('.pa-git-header')?.offsetHeight ?? 0;
+      // 收合時高度就是標題列（檢視 0）；不動 state.height，展開後回到原本拖的高度
+      const height = isViewCollapsed ? headerHeight : clamp({ value: state.height ?? fullHeight * DEFAULT_RATIO, min: MIN_VIEW_HEIGHT, max: state.maxHeight });
       const wantedTop = `${Math.round(height + SPLITTER_SIZE + stripHeight)}px`;
       const wantedLeft = `${Math.round(sideWidth + SPLITTER_SIZE)}px`;
       if (container.style.marginTop !== wantedTop) container.style.marginTop = wantedTop;
@@ -96,11 +99,10 @@
       // 終端機收起來（檢視拉滿蓋住它）時連它本身一起藏起來：面板是半透明的，不藏會從檢視後面透出來
       const wantedVisibility = isTerminalHidden ? 'hidden' : '';
       if (container.style.visibility !== wantedVisibility) container.style.visibility = wantedVisibility;
-      const headerHeight = panel.querySelector('.pa-git-header')?.offsetHeight ?? 0;
       panel.style.setProperty('--pa-view-h', `${Math.round((isTerminalHidden ? fullHeight : height) - headerHeight)}px`);
       Object.assign(panel.style, { display: 'flex', left: `${baseLeft}px`, top: `${state.baseTop}px`, width: `${fullWidth}px`, height: `${fullHeight}px` });
       Object.assign(splitterOf().style, {
-        display: isTerminalHidden ? 'none' : 'block',
+        display: isTerminalHidden || isViewCollapsed ? 'none' : 'block',
         left: `${baseLeft + sideWidth + SPLITTER_SIZE}px`,
         top: `${state.baseTop + height}px`,
         width: `${Math.max(0, fullWidth - sideWidth - SPLITTER_SIZE)}px`,

@@ -1,15 +1,24 @@
 // 終端機打開時改成全寬：pixel-agents 桌面版的終端機只是右側 520px 的面板、不好讀。
 // 版面由左到右是「對話側欄｜辦公室｜agent 頭像列｜終端機面板」。終端機開著時收起側欄與辦公室，
 // 只留頭像列（切換 agent、隱藏終端機的按鈕都在那）；關掉終端機就恢復，格局編輯與音樂維持桌面版。
+// 頭像列平常在辦公室右邊，這裡一律排到辦公室左邊（LEFT_CLASS），跟終端機畫面的位置一致。
 // 找不到面板（官方改版）時什麼都不做，只會回到原本的右側面板。
 (() => {
   if (location.hostname !== '127.0.0.1') return;
 
   const FULL_CLASS = 'pa-terminal-full';
+  // 頭像列固定放在辦公室左邊：終端機畫面它本來就在最左邊，辦公室畫面卻在右邊，進出終端機時會從右邊跳到左邊
+  const LEFT_CLASS = 'pa-avatars-left';
+  const ROOT_CLASSES = [FULL_CLASS, LEFT_CLASS];
   // 拖曳把手的 title 會被 zh-tw.js 翻成中文，兩種都要認
   const RESIZE_HANDLE = '[title="Drag to resize"], [title="拖曳調整大小"]';
 
   const css = `
+    /* 用 order 把第 3 欄（頭像列）排到辦公室前面、側欄後面；終端機面板維持最後。
+       頭像列平常用負 margin（-72px）疊在辦公室右緣，改放左邊就要歸零，讓它自己佔位、不蓋到辦公室左上角的按鈕 */
+    .${LEFT_CLASS} > :nth-child(2) { order: 2; }
+    .${LEFT_CLASS} > :nth-child(3) { order: 1; margin-left: 0 !important; }
+    .${LEFT_CLASS} > :nth-child(4) { order: 3; }
     .${FULL_CLASS} > :nth-child(1),
     .${FULL_CLASS} > :nth-child(2) {
       flex: 0 0 0 !important;
@@ -52,10 +61,12 @@
 
   const sync = () => {
     const root = findLayoutRoot();
-    document.querySelectorAll(`.${FULL_CLASS}`).forEach((el) => {
-      if (el !== root) el.classList.remove(FULL_CLASS);
+    document.querySelectorAll(ROOT_CLASSES.map((name) => `.${name}`).join(', ')).forEach((el) => {
+      if (el !== root) el.classList.remove(...ROOT_CLASSES);
     });
     if (!root) return;
+    // 用 toggle＋force：狀態沒變就不會動 class 屬性（MutationObserver 在看它，動了會一直重跑）
+    root.classList.toggle(LEFT_CLASS, true);
     root.classList.toggle(FULL_CLASS, isTerminalOpen());
   };
 
