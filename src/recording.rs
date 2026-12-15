@@ -508,6 +508,7 @@ struct Saved<'a> {
     audio: &'a [PathBuf],
 }
 
+#[cfg(windows)]
 fn save(app: &AppHandle, Saved { dir, frames, length, audio }: Saved) -> Result<PathBuf, String> {
     if frames.is_empty() {
         return Err("沒有錄到畫面（瀏覽器可能藏起來了）".to_string());
