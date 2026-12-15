@@ -11,6 +11,9 @@
 //! - 頁面網址帶 token（QR Code 裡）；API 一律要 X-PA-Token 標頭，別的網站的網頁不能代替手機送請求（跨站送不了自訂標頭）
 //! - agent 清單問主畫面（lan.js 的 snapshot，名字、狀態跟畫面上一致）；選單與回覆讀終端機與對話紀錄
 //! - 區網走 http 不加密：同一個 Wi‑Fi 上的人看得到傳輸內容，設定裡會提醒只在信任的網路開
+//! - 即時取景（相機）：瀏覽器只在 https 開相機，所以同一個埠也收 https（每次現做自簽憑證，見 lan_tls.rs）；
+//!   手機按「開啟取景」後用 WebRTC 把畫面直接傳給主視窗右下角的小窗即時顯示（這裡只轉送連線資訊，見 lan_camera.rs、phone-camera.js）；
+//!   Claude 用 MCP 工具 phone_camera_snapshot 向小黑工作室要畫面，由主視窗從正在播的影片擷取一張
 //! 一條連線一條執行緒、一次一個請求（Connection: close），跟 tunnels.rs 的小伺服器同一種寫法。
 
 use serde_json::{json, Value};
@@ -27,6 +30,8 @@ use std::{
 use tauri::AppHandle;
 
 use crate::browser::run_in_main;
+use crate::lan_camera::{self, Waited, MAILBOX};
+use crate::lan_tls;
 use crate::line::logic::screen_excerpt;
 use crate::terminal;
 
@@ -38,6 +43,8 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_HEAD_BYTES: usize = 8 * 1024;
 const MAX_BODY_BYTES: usize = 16 * 1024;
+// 取景連線資訊（SDP）放在 JSON 裡，上限比 SDP 本身多留一點給引號與跳脫字元
+const MAX_CAMERA_BODY_BYTES: usize = 2 * lan_camera::MAX_SDP_BYTES;
 // 手機錄 1～2 分鐘的影片放得下；邊收邊寫進檔案，不整個放在記憶體
 const MAX_UPLOAD_BYTES: usize = 200 << 20;
 // 判斷檔案類型要看的開頭長度（ftyp 的品牌在第 8～12 byte）
@@ -111,11 +118,16 @@ pub(crate) enum Route {
     Folders,
     Launch,
     Pair,
+    // 相機：手機送 WebRTC 的 offer、長輪詢等電腦的 answer、連線後長輪詢看電腦有沒有停止、自己停止（數字是第幾次連線）
+    CameraOffer,
+    CameraAnswer(u64),
+    CameraAlive(u64),
+    CameraOff,
     NotFound,
 }
 
-pub(crate) fn route_of(method: &str, path: &str) -> Route {
-    let path = path.split('?').next().unwrap_or_default();
+pub(crate) fn route_of(method: &str, path_and_query: &str) -> Route {
+    let path = path_and_query.split('?').next().unwrap_or_default();
     let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
     match (method, parts.as_slice()) {
         ("GET", [""]) => Route::Page,
@@ -130,8 +142,17 @@ pub(crate) fn route_of(method: &str, path: &str) -> Route {
         ("GET", ["api", "folders"]) => Route::Folders,
         ("POST", ["api", "launch"]) => Route::Launch,
         ("POST", ["api", "pair"]) => Route::Pair,
+        ("POST", ["api", "camera", "offer"]) => Route::CameraOffer,
+        ("GET", ["api", "camera", "answer"]) => query_number(path_and_query, "session").map_or(Route::NotFound, Route::CameraAnswer),
+        ("GET", ["api", "camera", "alive"]) => query_number(path_and_query, "session").map_or(Route::NotFound, Route::CameraAlive),
+        ("POST", ["api", "camera", "off"]) => Route::CameraOff,
         _ => Route::NotFound,
     }
+}
+
+/// 網址查詢字串裡的數字參數（例如 seen=3）；沒有或不是數字回 None
+pub(crate) fn query_number(path: &str, key: &str) -> Option<u64> {
+    path.split_once('?')?.1.split('&').find_map(|pair| pair.strip_prefix(key)?.strip_prefix('='))?.parse().ok()
 }
 
 /// 網址查詢字串裡的 t=（頁面網址帶 token）
@@ -341,7 +362,11 @@ fn error_response(status: &'static str, message: &str) -> Response {
     Response { status, content_type: "application/json; charset=utf-8", body: json!({ "error": message }).to_string() }
 }
 
-fn write_response(stream: &mut TcpStream, response: Response) {
+/// http 與 https 的連線都用這個收發（https 是 TLS 包著 TcpStream）
+trait Wire: Read + Write {}
+impl<T: Read + Write> Wire for T {}
+
+fn write_response(stream: &mut dyn Wire, response: Response) {
     // no-referrer：頁面網址帶 token，不要經由 Referer 外流；no-store：不要留在手機快取
     let head = format!(
         "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nConnection: close\r\n\r\n",
@@ -353,7 +378,7 @@ fn write_response(stream: &mut TcpStream, response: Response) {
 }
 
 /// 讀到標頭結束為止；回傳標頭，以及跟著標頭一起讀進來的那一段內容
-fn read_head(stream: &mut TcpStream) -> Result<(Head, Vec<u8>), String> {
+fn read_head(stream: &mut dyn Wire) -> Result<(Head, Vec<u8>), String> {
     let mut buffer = Vec::new();
     let mut chunk = [0u8; 2048];
     let head_end = loop {
@@ -374,8 +399,13 @@ fn read_head(stream: &mut TcpStream) -> Result<(Head, Vec<u8>), String> {
 }
 
 /// 一般 API 的內容（很短）：整個讀進來
-fn read_small_body(Pending { stream, head, received }: Pending) -> Result<Vec<u8>, String> {
-    if head.content_length > MAX_BODY_BYTES {
+fn read_small_body(pending: Pending) -> Result<Vec<u8>, String> {
+    read_body(pending, MAX_BODY_BYTES)
+}
+
+/// 整個內容讀進記憶體，超過 max_bytes 就拒絕（不讀）
+fn read_body(Pending { stream, head, received }: Pending, max_bytes: usize) -> Result<Vec<u8>, String> {
+    if head.content_length > max_bytes {
         return Err("內容太長".into());
     }
     let mut body = received;
@@ -392,7 +422,7 @@ fn read_small_body(Pending { stream, head, received }: Pending) -> Result<Vec<u8
 }
 
 struct Pending<'a> {
-    stream: &'a mut TcpStream,
+    stream: &'a mut dyn Wire,
     head: &'a Head,
     received: Vec<u8>,
 }
@@ -424,7 +454,7 @@ fn receive_upload(Pending { stream, head, received }: Pending) -> Result<Value, 
     let remaining = (total - first.len()) as u64;
     let written = file
         .write_all(&first)
-        .and_then(|_| std::io::copy(&mut std::io::Read::by_ref(stream).take(remaining), &mut file))
+        .and_then(|_| std::io::copy(&mut std::io::Read::take(&mut *stream, remaining), &mut file))
         .map_err(|e| e.to_string());
     let path_text = path.to_string_lossy().into_owned();
     match written {
@@ -559,28 +589,26 @@ fn is_paired_device(device: &Mutex<Option<String>>, given: Option<&str>) -> bool
     matches!((slot.as_deref(), given), (Some(bound), Some(given)) if is_same_token(bound, given))
 }
 
-fn handle(app: &AppHandle, mut stream: TcpStream, Auth { token, device }: Auth) {
-    let _ = stream.set_read_timeout(Some(REQUEST_TIMEOUT));
-    let _ = stream.set_write_timeout(Some(REQUEST_TIMEOUT));
-    let Ok((head, received)) = read_head(&mut stream) else { return };
+fn handle(app: &AppHandle, stream: &mut dyn Wire, Auth { token, device }: Auth) {
+    let Ok((head, received)) = read_head(stream) else { return };
     let route = route_of(&head.method, &head.path);
     let given = if route == Route::Page { query_token(&head.path).map(str::to_string) } else { head.token.clone() };
     // 先驗連線碼，才讀內容（上傳的檔案也是驗過才開始收）
     if !given.is_some_and(|given| is_same_token(token, &given)) {
-        return write_response(&mut stream, error_response("403 Forbidden", "連線碼不對或已經過期。請在電腦的小黑工作室重新掃 QR Code"));
+        return write_response(stream, error_response("403 Forbidden", "連線碼不對或已經過期。請在電腦的小黑工作室重新掃 QR Code"));
     }
     // 頁面本身不含資料，誰拿到連線碼都能打開；API 要再對裝置碼（綁定的那支手機才有）
     if route == Route::Pair {
         let response = pair(device, head.device.as_deref()).map_or_else(|error| error_response("403 Forbidden", &error), json_response);
-        return write_response(&mut stream, response);
+        return write_response(stream, response);
     }
     if route != Route::Page && !is_paired_device(device, head.device.as_deref()) {
-        return write_response(&mut stream, error_response("403 Forbidden", "這支手機沒有綁定。請在電腦的小黑工作室重新打開手機連線，掃新的 QR Code"));
+        return write_response(stream, error_response("403 Forbidden", "這支手機沒有綁定。請在電腦的小黑工作室重新打開手機連線，掃新的 QR Code"));
     }
-    let pending = Pending { stream: &mut stream, head: &head, received };
+    let pending = Pending { stream: &mut *stream, head: &head, received };
     let result = match route {
-        Route::Page => return write_response(&mut stream, Response { status: "200 OK", content_type: "text/html; charset=utf-8", body: PAGE.to_string() }),
-        Route::NotFound => return write_response(&mut stream, error_response("404 Not Found", "沒有這個路徑")),
+        Route::Page => return write_response(pending.stream, Response { status: "200 OK", content_type: "text/html; charset=utf-8", body: PAGE.to_string() }),
+        Route::NotFound => return write_response(pending.stream, error_response("404 Not Found", "沒有這個路徑")),
         Route::Upload => receive_upload(pending),
         Route::Agents => agents_view(app),
         Route::Key(agent_id) => read_small_body(pending).and_then(|body| press_key(app, agent_id, &body)),
@@ -591,10 +619,79 @@ fn handle(app: &AppHandle, mut stream: TcpStream, Auth { token, device }: Auth) 
         Route::Close(agent_id) => close_agent(app, agent_id),
         Route::Folders => ask_main(app, "folders", Value::Null, SNAPSHOT_TIMEOUT),
         Route::Launch => read_small_body(pending).and_then(|body| launch(app, &body)),
+        Route::CameraOffer => read_body(pending, MAX_CAMERA_BODY_BYTES).and_then(|body| start_camera(app, &body)),
+        // 長輪詢：等的是 Condvar，不佔 socket 的讀取逾時；沒事 15 秒回一次「還沒」，手機立刻再問
+        Route::CameraAnswer(session) => Ok(match MAILBOX.wait_answer(session, lan_camera::POLL_WAIT) {
+            Waited::Ready(sdp) => json!({ "sdp": sdp }),
+            Waited::Pending => json!({ "isPending": true }),
+            Waited::Gone => json!({ "isGone": true }),
+        }),
+        Route::CameraAlive(session) => Ok(json!({ "isGone": MAILBOX.wait_gone(session, lan_camera::POLL_WAIT) })),
+        Route::CameraOff => {
+            MAILBOX.close();
+            tell_app_to_stop_camera(app);
+            Ok(json!({ "ok": true }))
+        }
         Route::Pair => unreachable!("上面已經處理"),
     };
     let response = result.map_or_else(|error| error_response("400 Bad Request", &error), json_response);
-    write_response(&mut stream, response);
+    write_response(stream, response);
+}
+
+/// 手機開了取景：存下它的 offer，通知主畫面開小窗接收。主畫面還沒載入也沒關係，它載入時會用 phone_camera_pending 補問
+fn start_camera(app: &AppHandle, body: &[u8]) -> Result<Value, String> {
+    let sdp = body_field(body, "sdp")?;
+    if !lan_camera::is_sdp(&sdp) {
+        return Err("看不懂的取景連線資訊".into());
+    }
+    let session = MAILBOX.offer(sdp.clone());
+    let script = format!("return window.__paPhoneCam?.offer({{ session: {session}, sdp: {} }}) ?? false;", json!(sdp));
+    let is_shown = run_in_main(app, &script, SNAPSHOT_TIMEOUT).is_ok_and(|reply| reply == "true");
+    Ok(json!({ "session": session, "isShown": is_shown }))
+}
+
+/// 通知主畫面收掉取景小窗與連線。通知不到（主畫面已經關了）也沒事：沒有小窗要收，信箱那邊已經結束
+fn tell_app_to_stop_camera(app: &AppHandle) {
+    let _ = run_in_main(app, "window.__paPhoneCam?.stop({ isFromPhone: true }); return true;", SNAPSHOT_TIMEOUT);
+}
+
+/// Claude 要手機相機的一張畫面（MCP 工具 phone_camera_snapshot 經瀏覽器控制埠來這裡）：
+/// 由主畫面從正在播的即時影片擷取一張；手機沒開取景、或使用者在小窗按了停止就沒有畫面可拿，直接回說明。
+/// 存成圖片（跟手機上傳的同一個資料夾，7 天後清），回傳路徑讓 Claude 用 Read 看
+pub(crate) fn camera_snapshot(app: &AppHandle) -> Result<String, String> {
+    let reply = run_in_main(app, "if (!window.__paPhoneCam) throw new Error('小黑工作室的畫面還沒準備好，稍等再試'); return await window.__paPhoneCam.snapshot();", LAUNCH_TIMEOUT)?;
+    let encoded: String = serde_json::from_str(&reply).map_err(|e| format!("看不懂主畫面回的畫面：{e}"))?;
+    let jpeg = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, encoded).map_err(|e| format!("畫面格式不對：{e}"))?;
+    if !matches!(media_type(&jpeg), Some((MediaKind::Image, "jpg"))) {
+        return Err("主畫面回的不是 JPEG".into());
+    }
+    let mut random = [0u8; 8];
+    getrandom::fill(&mut random).map_err(|e| e.to_string())?;
+    let number = u64::from_le_bytes(random) % 1_000_000_000;
+    let (path, mut file) = crate::line::images::create_upload(crate::line::images::Upload { number, extension: "jpg" })?;
+    file.write_all(&jpeg).map_err(|e| format!("存不了畫面：{e}"))?;
+    Ok(format!("已從使用者手機的即時取景擷取一張畫面，存在：{}\n用 Read 工具打開這個檔案就能看到。", path.to_string_lossy()))
+}
+
+/// 主畫面剛載入時補問：有沒有手機送來、還沒回的取景連線
+#[tauri::command]
+pub fn phone_camera_pending() -> Option<Value> {
+    MAILBOX.pending_offer().map(|(session, sdp)| json!({ "session": session, "sdp": sdp }))
+}
+
+/// 主畫面接下取景連線後，把 answer 交給等著的手機
+#[tauri::command]
+pub fn phone_camera_answer(session: u64, sdp: String) -> Result<(), String> {
+    if !lan_camera::is_sdp(&sdp) {
+        return Err("看不懂的連線資訊".into());
+    }
+    MAILBOX.answer(session, sdp)
+}
+
+/// 使用者在主畫面小窗按了停止：結束這次，手機的等待會被放走並收掉相機
+#[tauri::command]
+pub fn phone_camera_ended() {
+    MAILBOX.close();
 }
 
 struct Auth<'a> {
@@ -602,7 +699,7 @@ struct Auth<'a> {
     device: &'a Mutex<Option<String>>,
 }
 
-fn serve(Serving { app, listener, token, device, stop }: Serving) {
+fn serve(Serving { app, listener, token, device, stop, tls }: Serving) {
     let active = Arc::new(AtomicUsize::new(0));
     while !stop.load(Ordering::Relaxed) {
         match listener.accept() {
@@ -611,10 +708,10 @@ fn serve(Serving { app, listener, token, device, stop }: Serving) {
                     continue;
                 }
                 let _ = stream.set_nonblocking(false);
-                let (app, token, device, active) = (app.clone(), token.clone(), device.clone(), active.clone());
+                let (app, token, device, active, tls) = (app.clone(), token.clone(), device.clone(), active.clone(), tls.clone());
                 active.fetch_add(1, Ordering::Relaxed);
                 std::thread::spawn(move || {
-                    handle(&app, stream, Auth { token: &token, device: &device });
+                    serve_connection(&app, stream, &tls, Auth { token: &token, device: &device });
                     active.fetch_sub(1, Ordering::Relaxed);
                 });
             }
@@ -629,6 +726,28 @@ struct Serving {
     token: String,
     device: Arc<Mutex<Option<String>>>,
     stop: Arc<AtomicBool>,
+    tls: Arc<rustls::ServerConfig>,
+}
+
+/// 看第一個位元組分 https 與 http，包好之後交給 handle（同一個埠兩種都收）
+fn serve_connection(app: &AppHandle, stream: TcpStream, tls: &Arc<rustls::ServerConfig>, auth: Auth) {
+    let _ = stream.set_read_timeout(Some(REQUEST_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(REQUEST_TIMEOUT));
+    // peek 不會取走位元組；逾時或對方沒送東西就關掉
+    let mut first = [0u8; 1];
+    if !matches!(stream.peek(&mut first), Ok(1)) {
+        return;
+    }
+    if !lan_tls::is_tls_hello(first[0]) {
+        let mut stream = stream;
+        return handle(app, &mut stream, auth);
+    }
+    let Ok(connection) = rustls::ServerConnection::new(tls.clone()) else { return };
+    let mut secure = rustls::StreamOwned::new(connection, stream);
+    handle(app, &mut secure, auth);
+    // 正常結束 TLS：不然瀏覽器會把「沒收到結束通知」當成連線被截斷
+    secure.conn.send_close_notify();
+    let _ = secure.flush();
 }
 
 // ---- 開關 ----
@@ -666,6 +785,7 @@ fn start(app: AppHandle) -> Result<Value, String> {
         return status_of(slot.as_ref());
     }
     let ip = lan_ip()?;
+    let tls = lan_tls::server_config(ip)?;
     let listener = bind()?;
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
@@ -675,7 +795,9 @@ fn start(app: AppHandle) -> Result<Value, String> {
     let url = format!("http://{}/?t={token}", SocketAddr::new(ip, port));
     let stop = Arc::new(AtomicBool::new(false));
     let device = Arc::new(Mutex::new(None));
-    let serving = Serving { app, listener, token, device: device.clone(), stop: stop.clone() };
+    // 上一輪的取景不能帶到新的連線
+    MAILBOX.close();
+    let serving = Serving { app, listener, token, device: device.clone(), stop: stop.clone(), tls };
     std::thread::spawn(move || serve(serving));
     *slot = Some(Server { stop, url, device });
     status_of(slot.as_ref())
@@ -692,11 +814,13 @@ pub async fn lan_start(app: AppHandle) -> Result<Value, String> {
 }
 
 #[tauri::command]
-pub fn lan_stop() -> Result<(), String> {
+pub async fn lan_stop(app: AppHandle) -> Result<(), String> {
     if let Some(server) = SERVER.lock().map_err(|e| e.to_string())?.take() {
         server.stop.store(true, Ordering::Relaxed);
     }
-    Ok(())
+    // 關掉手機連線就沒有取景了：放走手機的等待，也收掉主畫面的小窗（要等主畫面回覆，所以放到背景執行緒，不卡住指令執行緒）
+    MAILBOX.close();
+    tauri::async_runtime::spawn_blocking(move || tell_app_to_stop_camera(&app)).await.map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -731,6 +855,12 @@ mod tests {
         assert_eq!(route_of("POST", "/api/agents/4/close"), Route::Close(4));
         assert_eq!(route_of("GET", "/api/folders"), Route::Folders);
         assert_eq!(route_of("POST", "/api/launch"), Route::Launch);
+        assert_eq!(route_of("POST", "/api/camera/offer"), Route::CameraOffer);
+        assert_eq!(route_of("GET", "/api/camera/answer?session=3"), Route::CameraAnswer(3));
+        assert_eq!(route_of("GET", "/api/camera/alive?session=3"), Route::CameraAlive(3));
+        assert_eq!(route_of("GET", "/api/camera/answer"), Route::NotFound, "沒說是哪一次連線就不回");
+        assert_eq!(route_of("POST", "/api/camera/off"), Route::CameraOff);
+        assert_eq!(route_of("GET", "/api/camera/offer"), Route::NotFound);
         assert_eq!(route_of("POST", "/api/pair"), Route::Pair);
         assert_eq!(route_of("GET", "/api/agents/4/close"), Route::NotFound);
         assert_eq!(route_of("GET", "/api/upload"), Route::NotFound);

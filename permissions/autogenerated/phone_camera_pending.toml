@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-phone-camera-pending"
+description = "Enables the phone_camera_pending command without any pre-configured scope."
+commands.allow = ["phone_camera_pending"]
+
+[[permission]]
+identifier = "deny-phone-camera-pending"
+description = "Denies the phone_camera_pending command without any pre-configured scope."
+commands.deny = ["phone_camera_pending"]

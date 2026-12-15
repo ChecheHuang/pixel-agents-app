@@ -6,7 +6,7 @@ use std::{collections::BTreeSet, path::PathBuf, sync::Mutex};
 use serde_json::{json, Value};
 
 use crate::{
-    browser, caller, handoff, line, mcp_bridge,
+    browser, caller, handoff, line, mcp_bridge, phone,
     office::{self, Agent, Office, Status},
     rpc, terminal, transcript,
 };
@@ -159,6 +159,7 @@ pub fn definitions() -> Value {
     }));
     all.extend(browser::definitions());
     all.extend(line::definitions());
+    all.extend(phone::definitions());
     Value::Array(all)
 }
 
@@ -696,7 +697,7 @@ fn launch_agent(arguments: &Value) -> Result<String, String> {
 pub fn call(params: &Value) -> Value {
     let name = params.get("name").and_then(Value::as_str).unwrap_or_default();
     let arguments = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
-    let result = match browser::call(name, &arguments).or_else(|| line::call(name, &arguments)) {
+    let result = match browser::call(name, &arguments).or_else(|| line::call(name, &arguments)).or_else(|| phone::call(name, &arguments)) {
         Some(result) => result,
         None => match name {
             "list_agents" => list_agents(),

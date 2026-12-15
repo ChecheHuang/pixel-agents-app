@@ -4,6 +4,7 @@
 //! - desktop_log：在 Claude Desktop 對話裡核准的操作，也記進小黑工作室的遙控紀錄
 //! - projects：目前「+」選單裡的專案資料夾（開新 agent 要選哪一個）
 //! - name_agent：新開的 agent 取名
+//! - phone_camera_snapshot：從主畫面正在顯示的手機即時取景擷取一張，存成圖片（沒有取景就回說明）
 //! - link_agents：agent 之間送了訊息或交接，記一筆讓卡片顯示來源與去向（頁面的名字只存在頁面裡）
 //! 另外是設定面板的「Desktop 確認位置」與卡片右鍵「交接給…」用的 tauri 指令。
 
@@ -79,6 +80,7 @@ pub fn handle(app: &AppHandle, op: &str, args: &Value) -> Result<String, String>
             run_in_main(app, &format!("return window.__paDesktop.log({entry});"), QUERY_TIMEOUT).map(|_| "ok".to_string())
         }
         "projects" => run_in_main(app, "return window.__paDesktop.projects();", QUERY_TIMEOUT),
+        "phone_camera_snapshot" => crate::lan::camera_snapshot(app),
         // 誰把東西送給了誰：卡片徽章顯示「→ 去向」「← 來源」；from 缺或 null＝不是小程式裡的 agent（Claude Desktop）
         "link_agents" => {
             let to = args.get("to").and_then(Value::as_u64).ok_or("缺少 to")?;

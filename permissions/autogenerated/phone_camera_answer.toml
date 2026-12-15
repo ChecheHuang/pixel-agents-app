@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-phone-camera-answer"
+description = "Enables the phone_camera_answer command without any pre-configured scope."
+commands.allow = ["phone_camera_answer"]
+
+[[permission]]
+identifier = "deny-phone-camera-answer"
+description = "Denies the phone_camera_answer command without any pre-configured scope."
+commands.deny = ["phone_camera_answer"]

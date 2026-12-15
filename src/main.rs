@@ -41,6 +41,8 @@ mod devtunnels;
 mod line;
 // 手機連線：同一個 Wi‑Fi 的手機掃 QR Code 看 agent 狀態、回答問題（設定 → 手機連線）
 mod lan;
+mod lan_camera;
+mod lan_tls;
 mod port_proxy;
 mod instances;
 
@@ -1217,7 +1219,10 @@ fn main() {
             git::worktree::worktree_discard,
             lan::lan_status,
             lan::lan_start,
-            lan::lan_stop
+            lan::lan_stop,
+            lan::phone_camera_pending,
+            lan::phone_camera_answer,
+            lan::phone_camera_ended
         ])
         // 檔案拖進終端機：Tauri 攔下作業系統拖放，轉給頁面的 file-drop.js
         .on_webview_event(file_drop::on_webview_event)
@@ -1319,6 +1324,7 @@ fn main() {
                     .initialization_script(include_str!("page-zoom.js"))
                     .initialization_script(include_str!("worktree.js"))
                     .initialization_script(include_str!("lan.js"))
+                    .initialization_script(include_str!("phone-camera.js"))
                     .initialization_script(include_str!("command-palette.js"));
             // Windows：Tauri 的拖放攔截只認一般檔案，VS Code 拖出來的會被擋掉；改讓網頁自己收，
             // 檔案總管拖進來的檔案物件再由 file_drop 換回真實路徑。Mac 維持 Tauri 攔截（Finder 拿得到路徑）

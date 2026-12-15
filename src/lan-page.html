@@ -52,6 +52,13 @@
   #new select, #new input { width: 100%; min-height: 44px; margin-top: 6px; padding: 0 8px; font: inherit; color: var(--text); background: #00000040; border: 1px solid var(--border); border-radius: 8px; }
   .head-buttons { display: flex; gap: 8px; align-items: center; }
   #progress { display: none; position: sticky; top: 0; z-index: 1; margin-bottom: 10px; padding: 10px 12px; background: #2a3a5a; border-left: 3px solid #8b7bff; }
+  #camera-video { width: 100%; max-height: 50vh; margin-top: 8px; background: #000; border-radius: 8px; object-fit: contain; }
+  #camera-live { margin-top: 8px; padding: 8px 10px; font-size: 14px; background: #5a2a2a; border-left: 3px solid #ff6b6b; }
+  #camera-note { margin-top: 6px; font-size: 13px; color: var(--muted); }
+  #camera-shot-box { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
+  #camera-shot-preview { display: block; width: 100%; max-height: 40vh; background: #000; border-radius: 8px; object-fit: contain; }
+  #camera-shot-box textarea, #camera-shot-box select { display: block; width: 100%; margin-top: 8px; padding: 8px; font: inherit; color: var(--text); background: #00000040; border: 1px solid var(--border); border-radius: 8px; }
+  #camera-shot-box select { min-height: 44px; padding: 0 8px; }
 </style>
 </head>
 <body>
@@ -64,6 +71,20 @@
 </section>
 <div id="error" role="alert"></div>
 <div id="progress" role="status"></div>
+<section id="camera" class="card">
+  <div class="top"><div class="name">📷 即時取景</div><span id="camera-state" class="badge">未開</span></div>
+  <div class="sub">畫面會即時顯示在電腦上小黑工作室的右下角；Claude 要看時是向小黑工作室要一張。只有開著「取景中」才看得到，用完請按停止（電腦上的小窗也能停止）。第一次按「開啟取景」會跳出憑證警告（連線是加密的，但憑證是這台電腦自己簽的）：Android 點「進階」→「繼續前往」；iPhone 點「顯示詳細資訊」→「瀏覽此網站」，然後允許相機。</div>
+  <video id="camera-video" playsinline muted hidden></video>
+  <div id="camera-live" hidden>🔴 取景中：Claude 隨時可以看一張。手機畫面要保持亮著，不用時請按「停止取景」。</div>
+  <div id="camera-note" hidden></div>
+  <div class="actions"><button type="button" id="camera-toggle" class="primary" disabled>開啟取景</button><button type="button" id="camera-flip" hidden>🔄 切到前鏡頭</button><button type="button" id="camera-shot" hidden>📸 截圖</button></div>
+  <div id="camera-shot-box" hidden>
+    <img id="camera-shot-preview" alt="截圖預覽">
+    <textarea id="camera-shot-note" rows="2" placeholder="備註（選填）：想讓它看什麼、問什麼"></textarea>
+    <select id="camera-shot-agent" aria-label="送給哪個 agent"></select>
+    <div class="actions"><button type="button" id="camera-shot-send" class="primary">送出</button><button type="button" id="camera-shot-cancel">重拍</button></div>
+  </div>
+</section>
 <main id="list"><div class="empty">讀取中…</div></main>
 <script>
 (() => {
@@ -72,6 +93,11 @@
   const token = new URLSearchParams(location.search).get('t') ?? '';
   // 裝置碼：第一次用這組連線碼時跟電腦綁定（POST /api/pair）拿到，記在這支手機上；重新整理頁面也還在
   const DEVICE_KEY = `pa-device:${token}`;
+  // 從 http 頁面切到 https 來開相機時，裝置碼放在網址 # 後面帶過來（兩個來源的 localStorage 不共用）
+  const handedDevice = new URLSearchParams(location.hash.slice(1)).get('d');
+  if (handedDevice) localStorage.setItem(DEVICE_KEY, handedDevice);
+  const shouldStartCamera = new URLSearchParams(location.search).get('camera') === '1';
+  if (handedDevice || shouldStartCamera) history.replaceState(null, '', `${location.pathname}?t=${encodeURIComponent(token)}`);
   const device = { code: localStorage.getItem(DEVICE_KEY) ?? '' };
   const SCREEN_REFRESH_MS = 2000;
   // 終端機畫面打開的 agent（每 2 秒更新那幾個）
@@ -94,7 +120,7 @@
   const drafts = new Map();
   // 選好還沒送出的圖片、影片：agentId → File[]（重畫時要留著）
   const attachments = new Map();
-  const state = { drawn: '', isBusy: false, isUploading: false };
+  const state = { drawn: '', isBusy: false, isUploading: false, agents: [] };
   const progressBox = document.getElementById('progress');
   const showProgress = (message) => {
     progressBox.textContent = message;
@@ -396,6 +422,8 @@
     try {
       const { agents } = await api({ path: '/api/agents' });
       showError('');
+      state.agents = agents;
+      drawShotAgents();
       notifyWaiting(agents);
       updated.textContent = `更新於 ${new Date().toLocaleTimeString('zh-TW', { hour12: false })}`;
       // 內容沒變、或正在輸入就不重畫（重畫會打斷輸入法）
@@ -434,6 +462,320 @@
     await act({ path: '/api/launch', body: { path: newFolder.value, name: newName.value } });
   });
 
+  // ---- 📷 即時取景 ----
+  // 瀏覽器只在 https 頁面開相機：在 http 頁面按下去，先切到同一個埠的 https（電腦那邊同一個埠兩種都收）；
+  // https 是另一個「來源」，localStorage 不共用，所以裝置碼放在網址 # 後面帶過去（# 後面不會送到伺服器）
+  // 取景中＝用 WebRTC 把相機畫面直接傳給電腦上小黑工作室右下角的小窗（影像不經過伺服器，區網內不需要 STUN）；
+  // 這裡按「停止取景」、或電腦上的小窗按「停止」，都會立刻斷線並關掉相機
+  const CAMERA_MAX_BITRATE = 4_000_000;
+  const CAMERA_MAX_FPS = 15;
+  const ICE_GATHER_MAX_MS = 2000;
+  // 等電腦回 answer：每次長輪詢最多 15 秒，總共等 4 次（約 1 分鐘）
+  const ANSWER_ATTEMPTS = 4;
+  const CAMERA_RETRY_MS = 3000;
+  const camera = { stream: null, pc: null, isLive: false, run: 0, wakeLock: null, facing: 'environment', isFlipping: false };
+  const CAMERA_FACING_LABEL = { environment: '後鏡頭', user: '前鏡頭' };
+  const otherFacing = (facing) => (facing === 'user' ? 'environment' : 'user');
+  // 手機能回報實際開了哪一顆就用它回報的；沒回報就當作有開到要求的那顆
+  const actualFacing = ({ stream, requested }) => stream.getVideoTracks()[0]?.getSettings().facingMode ?? requested;
+  const cameraEl = {
+    video: document.getElementById('camera-video'),
+    live: document.getElementById('camera-live'),
+    note: document.getElementById('camera-note'),
+    state: document.getElementById('camera-state'),
+    toggle: document.getElementById('camera-toggle'),
+    flip: document.getElementById('camera-flip'),
+    shot: document.getElementById('camera-shot'),
+  };
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const showCameraNote = (text) => {
+    cameraEl.note.textContent = text;
+    cameraEl.note.hidden = !text;
+  };
+  const drawCamera = () => {
+    cameraEl.video.hidden = !camera.isLive;
+    cameraEl.live.hidden = !camera.isLive;
+    cameraEl.state.textContent = camera.isLive ? '取景中' : '未開';
+    cameraEl.state.style.background = camera.isLive ? '#c0392b' : '';
+    cameraEl.toggle.textContent = camera.isLive ? '停止取景' : location.protocol === 'https:' ? '開啟取景' : '開啟取景（會切到加密連線）';
+    cameraEl.toggle.className = camera.isLive ? '' : 'primary';
+    cameraEl.flip.hidden = !camera.isLive;
+    cameraEl.shot.hidden = !camera.isLive;
+    cameraEl.flip.disabled = camera.isFlipping;
+    cameraEl.flip.textContent = `🔄 切到${CAMERA_FACING_LABEL[otherFacing(camera.facing)]}`;
+    // 手機上的預覽前鏡頭左右鏡像（像照鏡子）；傳給電腦的是沒鏡像的真實畫面，文字才不會是反的
+    cameraEl.video.style.transform = camera.facing === 'user' ? 'scaleX(-1)' : '';
+  };
+
+  const waitIceComplete = (pc) =>
+    new Promise((resolve) => {
+      if (pc.iceGatheringState === 'complete') return resolve();
+      const finish = () => {
+        clearTimeout(timer);
+        pc.removeEventListener('icegatheringstatechange', onChange);
+        resolve();
+      };
+      const onChange = () => pc.iceGatheringState === 'complete' && finish();
+      const timer = setTimeout(finish, ICE_GATHER_MAX_MS);
+      pc.addEventListener('icegatheringstatechange', onChange);
+    });
+
+  // 盡量保持解析度（小字才看得清楚），限制影格率與位元率省電；瀏覽器不支援某項時不影響取景，只留一筆警告
+  const tuneSender = async (pc) => {
+    const [sender] = pc.getSenders();
+    const params = sender.getParameters();
+    params.encodings = [{ ...(params.encodings?.[0] ?? {}), maxBitrate: CAMERA_MAX_BITRATE, maxFramerate: CAMERA_MAX_FPS, scaleResolutionDownBy: 1 }];
+    await sender.setParameters(params).catch((error) => console.warn('取景畫質設定沒套用：', error));
+    // 「維持解析度」另外設定：有些瀏覽器（Safari）不認得這個欄位，跟上面放在一起會讓位元率設定也一起被拒絕
+    const preference = sender.getParameters();
+    preference.degradationPreference = 'maintain-resolution';
+    await sender.setParameters(preference).catch((error) => console.warn('維持解析度沒套用：', error));
+  };
+
+  // 等電腦的 answer；回傳 sdp，或 null（這次取景已經結束／被取代）
+  const waitAnswer = async ({ session, run }) => {
+    for (let attempt = 0; attempt < ANSWER_ATTEMPTS; attempt += 1) {
+      if (camera.run !== run) return null;
+      const reply = await api({ path: `/api/camera/answer?session=${session}` });
+      if (reply.sdp) return reply.sdp;
+      if (reply.isGone) return null;
+    }
+    throw new Error('電腦沒有回應（小黑工作室有開著嗎？）');
+  };
+
+  // 連線後一直問電腦「還在嗎」：電腦上的小窗按了停止、或手機連線被關掉，這邊就跟著收掉相機。
+  // 網路暫時斷線時問不到，等一下再問；真的斷了，連線狀態會變成 failed 而收掉
+  const watchSession = async ({ session, run }) => {
+    while (camera.isLive && camera.run === run) {
+      try {
+        const { isGone } = await api({ path: `/api/camera/alive?session=${session}` });
+        if (isGone && camera.run === run) return stopCamera({ reason: '電腦那邊停止了取景' });
+      } catch {
+        await sleep(CAMERA_RETRY_MS);
+      }
+    }
+  };
+
+  const onConnectionState = ({ pc, run }) => {
+    if (camera.run !== run) return;
+    if (pc.connectionState === 'connected') showCameraNote('✅ 電腦已收到畫面（小黑工作室右下角有小窗）');
+    if (pc.connectionState === 'disconnected') showCameraNote('⚠️ 連線不穩…');
+    if (pc.connectionState === 'failed') stopCamera({ reason: '連不上電腦：可能被 Windows 防火牆或 Wi‑Fi 隔離擋住了' });
+  };
+
+  const stopCamera = async ({ reason = '' } = {}) => {
+    camera.isLive = false;
+    camera.run += 1;
+    camera.pc?.close();
+    camera.pc = null;
+    camera.stream?.getTracks().forEach((track) => track.stop());
+    camera.stream = null;
+    cameraEl.video.srcObject = null;
+    camera.wakeLock?.release().catch(() => {});
+    camera.wakeLock = null;
+    showCameraNote(reason);
+    drawCamera();
+    await api({ path: '/api/camera/off', body: {} }).catch(() => {});
+  };
+
+  const CAMERA_SIZE = { width: { ideal: 1920 }, height: { ideal: 1080 } };
+  const openCameraStream = (facing) => navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: facing }, ...CAMERA_SIZE }, audio: false });
+  const openCameraDevice = (deviceId) => navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: deviceId }, ...CAMERA_SIZE }, audio: false });
+  const deviceIdOf = (stream) => stream.getVideoTracks()[0]?.getSettings().deviceId;
+  // 要在相機還開著（已經有權限）時查，之後才拿得到每顆鏡頭的 id
+  const listCameraIds = async () => (await navigator.mediaDevices.enumerateDevices()).filter((device) => device.kind === 'videoinput' && device.deviceId).map((device) => device.deviceId);
+  const nextCameraId = ({ cameraIds, currentId }) => {
+    const nextId = cameraIds[(cameraIds.indexOf(currentId) + 1) % cameraIds.length];
+    return nextId && nextId !== currentId ? nextId : null;
+  };
+
+  // 依序試每一個鏡頭方向，回傳第一個開得起來的；全部失敗回 null（一定要依序：很多手機同時間只能開一顆鏡頭）
+  const reopenCamera = async (facings) => {
+    for (const requested of facings) {
+      try {
+        return { stream: await openCameraStream(requested), requested };
+      } catch (error) {
+        console.warn(`開${CAMERA_FACING_LABEL[requested]}失敗：`, error);
+      }
+    }
+    return null;
+  };
+
+  // 前後鏡頭互換：不重新連線，只把送出去的畫面軌換成另一顆鏡頭的，電腦那邊的小窗不會斷。
+  // 先關掉目前的再開另一顆；開不起來就換回原本那顆，兩顆都不行才停止取景
+  const flipCamera = async () => {
+    if (!camera.isLive || camera.isFlipping) return;
+    const { run, facing: previousFacing } = camera;
+    const previousDeviceId = deviceIdOf(camera.stream);
+    camera.isFlipping = true;
+    drawCamera();
+    try {
+      const cameraIds = await listCameraIds().catch(() => []);
+      camera.stream.getTracks().forEach((track) => track.stop());
+      let reopened = await reopenCamera([otherFacing(previousFacing), previousFacing]);
+      // 有些瀏覽器不認 facingMode（或回報不準），開出來還是同一顆：改用鏡頭清單裡的下一顆
+      const otherId = reopened && previousDeviceId && deviceIdOf(reopened.stream) === previousDeviceId ? nextCameraId({ cameraIds, currentId: previousDeviceId }) : null;
+      if (otherId) {
+        reopened.stream.getTracks().forEach((track) => track.stop());
+        const requested = otherFacing(previousFacing);
+        reopened = await openCameraDevice(otherId).then(
+          (stream) => ({ stream, requested }),
+          () => reopenCamera([previousFacing]),
+        );
+      }
+      if (camera.run !== run) return reopened?.stream.getTracks().forEach((track) => track.stop());
+      if (!reopened) return await stopCamera({ reason: '切換鏡頭失敗，相機也沒能重新開啟，請再按「開啟取景」' });
+      const [track] = reopened.stream.getVideoTracks();
+      track.contentHint = 'detail';
+      await camera.pc.getSenders()[0].replaceTrack(track);
+      const isSameCamera = Boolean(previousDeviceId) && deviceIdOf(reopened.stream) === previousDeviceId;
+      camera.stream = reopened.stream;
+      camera.facing = isSameCamera ? previousFacing : actualFacing(reopened);
+      cameraEl.video.srcObject = reopened.stream;
+      await cameraEl.video.play().catch(() => {});
+      if (isSameCamera) showCameraNote('這支手機只有一顆可用的鏡頭，沒有換成');
+    } catch (error) {
+      if (camera.run === run) await stopCamera({ reason: `切換鏡頭失敗：${error.message}` });
+    } finally {
+      camera.isFlipping = false;
+      drawCamera();
+    }
+  };
+
+  const startCamera = async () => {
+    if (location.protocol !== 'https:') {
+      location.href = `https://${location.host}/?t=${encodeURIComponent(token)}&camera=1#d=${encodeURIComponent(device.code)}`;
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) return showError('這個瀏覽器不能開相機');
+    try {
+      camera.stream = await openCameraStream(camera.facing);
+      camera.facing = actualFacing({ stream: camera.stream, requested: camera.facing });
+    } catch (error) {
+      return showError(`開不了相機：${error.message}（要在瀏覽器的網站設定允許相機；iPhone 在「設定 → Safari → 相機」選「詢問」或「允許」）`);
+    }
+    showError('');
+    showCameraNote('連線到電腦…');
+    cameraEl.video.srcObject = camera.stream;
+    await cameraEl.video.play().catch(() => {});
+    camera.wakeLock = (await navigator.wakeLock?.request('screen').catch(() => null)) ?? null;
+    camera.isLive = true;
+    camera.run += 1;
+    const run = camera.run;
+    drawCamera();
+    try {
+      const pc = new RTCPeerConnection({ iceServers: [] });
+      camera.pc = pc;
+      camera.stream.getTracks().forEach((track) => {
+        track.contentHint = 'detail';
+        pc.addTrack(track, camera.stream);
+      });
+      pc.addEventListener('connectionstatechange', () => onConnectionState({ pc, run }));
+      await pc.setLocalDescription(await pc.createOffer());
+      await tuneSender(pc);
+      await waitIceComplete(pc);
+      const { session } = await api({ path: '/api/camera/offer', body: { sdp: pc.localDescription.sdp } });
+      const answer = await waitAnswer({ session, run });
+      if (camera.run !== run) return;
+      if (answer == null) return stopCamera({ reason: '電腦那邊停止了取景' });
+      await pc.setRemoteDescription({ type: 'answer', sdp: answer });
+      watchSession({ session, run });
+    } catch (error) {
+      if (camera.run === run) await stopCamera({ reason: `連不上電腦：${error.message}` });
+    }
+  };
+
+  // ---- 📸 截圖送給 agent：定格一張相機當下的完整解析度畫面（不鏡像），可加備註、選 agent，確認後才上傳送出 ----
+  const SHOT_JPEG_QUALITY = 0.9;
+  const shot = { file: null, url: '', lastAgentId: null };
+  const shotEl = {
+    box: document.getElementById('camera-shot-box'),
+    preview: document.getElementById('camera-shot-preview'),
+    note: document.getElementById('camera-shot-note'),
+    agent: document.getElementById('camera-shot-agent'),
+    send: document.getElementById('camera-shot-send'),
+    cancel: document.getElementById('camera-shot-cancel'),
+  };
+  // 跟卡片上的訊息框同一個條件：有終端機、而且不在等你核准或回答
+  const canReceiveText = (agent) => agent.hasTerminal && agent.status !== 'question' && agent.status !== 'permission';
+
+  // 選單只在清單真的變了才重畫（重畫會把手機上展開的選單收掉）；預設停在上次送過的那個，沒有就第一個
+  const drawShotAgents = () => {
+    const choices = state.agents.filter(canReceiveText);
+    const key = JSON.stringify(choices.map(({ agentId, name }) => [agentId, name]));
+    if (shotEl.agent.dataset.key === key) return;
+    shotEl.agent.dataset.key = key;
+    shotEl.agent.replaceChildren(...(choices.length ? choices.map(({ agentId, name }) => make('option', { value: String(agentId), textContent: name })) : [make('option', { value: '', textContent: '（目前沒有能收訊息的 agent）' })]));
+    const preferred = choices.find(({ agentId }) => agentId === shot.lastAgentId) ?? choices[0];
+    if (preferred) shotEl.agent.value = String(preferred.agentId);
+    shotEl.send.disabled = !choices.length;
+  };
+
+  const discardShot = () => {
+    if (shot.url) URL.revokeObjectURL(shot.url);
+    Object.assign(shot, { file: null, url: '' });
+    shotEl.preview.removeAttribute('src');
+    shotEl.note.value = '';
+    shotEl.box.hidden = true;
+  };
+
+  const takeShot = async () => {
+    const { video } = cameraEl;
+    if (!camera.isLive || !video.videoWidth) return showError('還沒有畫面可以截，等相機亮起來再按');
+    // 直接從影片取原始畫面：前鏡頭預覽的鏡像只是 CSS，這裡截到的是沒鏡像的真實畫面
+    const canvas = make('canvas', { width: video.videoWidth, height: video.videoHeight });
+    canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', SHOT_JPEG_QUALITY));
+    if (!blob) return showError('截圖失敗');
+    showError('');
+    discardShot();
+    shot.file = new File([blob], `camera-${Date.now()}.jpg`, { type: 'image/jpeg' });
+    shot.url = URL.createObjectURL(blob);
+    shotEl.preview.src = shot.url;
+    shotEl.box.hidden = false;
+    drawShotAgents();
+    shotEl.box.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  };
+
+  const sendShot = async () => {
+    const agentId = Number(shotEl.agent.value);
+    if (!shot.file || !agentId || state.isUploading || state.isBusy) return;
+    const agent = state.agents.find((candidate) => candidate.agentId === agentId);
+    state.isUploading = true;
+    shotEl.send.disabled = true;
+    try {
+      const { kind, path } = await upload({ file: shot.file, onProgress: (ratio) => showProgress(`上傳截圖 ${Math.round(ratio * 100)}%`) });
+      const message = [shotEl.note.value.trim(), `${MEDIA_NOTE[kind]} ${path}`].filter(Boolean).join('\n');
+      await api({ path: `/api/agents/${agentId}/text`, body: { text: message } });
+      shot.lastAgentId = agentId;
+      showError('');
+      showCameraNote(`✅ 截圖已送給「${agent?.name ?? agentId}」`);
+      discardShot();
+    } catch (error) {
+      showError(error.message);
+    } finally {
+      state.isUploading = false;
+      showProgress('');
+      shotEl.send.disabled = !shotEl.agent.value;
+      refresh({ isForced: true });
+    }
+  };
+
+  cameraEl.shot.addEventListener('click', takeShot);
+  shotEl.send.addEventListener('click', sendShot);
+  shotEl.cancel.addEventListener('click', discardShot);
+  shotEl.agent.addEventListener('change', () => (shot.lastAgentId = Number(shotEl.agent.value) || shot.lastAgentId));
+
+  cameraEl.toggle.addEventListener('click', () => (camera.isLive ? stopCamera() : startCamera()));
+  cameraEl.flip.addEventListener('click', flipCamera);
+  document.addEventListener('visibilitychange', async () => {
+    if (!camera.isLive || camera.isFlipping || document.visibilityState !== 'visible') return;
+    // 回到頁面：系統可能已經把相機停掉了；螢幕喘息鎖也會在離開頁面時被放掉，重新要
+    if (camera.stream?.getTracks().some((track) => track.readyState === 'ended')) return stopCamera({ reason: '相機被系統關掉了（手機畫面離開過這一頁），請再按「開啟取景」' });
+    camera.wakeLock = (await navigator.wakeLock?.request('screen').catch(() => null)) ?? camera.wakeLock;
+  });
+  drawCamera();
+
   // 先跟電腦綁定（這支手機第一次用這組連線碼時），才開始更新
   const pair = async () => {
     const response = await fetch('/api/pair', { method: 'POST', headers: { 'X-PA-Token': token, 'X-PA-Device': device.code } });
@@ -455,6 +797,10 @@
       document.addEventListener('visibilitychange', tick);
       setInterval(tick, REFRESH_MS);
       setInterval(tickScreens, SCREEN_REFRESH_MS);
+      // 綁定完成（拿到裝置碼）才能按：切到 https 時要把裝置碼帶過去，沒綁定好就切會被電腦拒絕
+      cameraEl.toggle.disabled = false;
+      // 從 http 頁面按「開啟取景」切過來的：直接開（失敗會顯示原因，再按一次按鈕即可）
+      if (shouldStartCamera) startCamera();
       return refresh({ isForced: true });
     })
     .catch((error) => {
