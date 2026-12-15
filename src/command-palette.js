@@ -1,5 +1,6 @@
 // 指令面板（Ctrl+P 或 Ctrl+Shift+P，Mac 是 Cmd+P）：所有功能入口集中在一個可以搜尋的清單，打「錄影」「分享」「交接」就能直接執行。
 // 功能本來散在表情符號按鈕、右鍵選單與快捷鍵裡，新同事找不到；這裡不取代那些按鈕，只是多一個找得到的地方。
+// 也像 VS Code 的 Ctrl+P 能開檔：輸入檔名或路徑（相對、絕對、反斜線都行），列出目前 agent 專案資料夾裡的檔案（Rust 的 files_search），Enter 在檔案面板打開。
 // - 指令大多是「按畫面上那顆既有的按鈕」：按鈕不在畫面上（例如沒開終端機時的 Git 切換）時照樣列出但變灰，
 //   寫出要先做什麼（NEEDS），讓人知道有這個功能、在哪裡用
 // - 另外動態列出：切到每個 agent、在「+」清單的每個資料夾開 agent
@@ -48,6 +49,7 @@
     { id: 'new-window', group: '視窗', title: '開新視窗（同一批 agent）', keywords: 'window 多螢幕', shortcut: `${MOD}+Shift+N`, isAvailable: () => true, run: () => invoke('open_new_window').catch((error) => ui().notice({ title: '開不了新視窗', lines: [String(error)] })) },
     { id: 'home', group: '視窗', title: '工作區首頁', keywords: 'workspace home 頁面 🗂', ...clickOf('#pa-workspace-home-button') },
     { id: 'inbox', group: '視窗', title: '收件匣（等你回答、全部 agent、LINE、Desktop 紀錄）', keywords: 'inbox 等待 總覽 agent 列表', ...clickOf('#pa-inbox') },
+    { id: 'reload', group: '視窗', title: '重新載入視窗（Reload Window）', keywords: 'reload refresh 重新整理 重載 重新載入 畫面卡住', isAvailable: () => true, run: () => location.reload() },
     { id: 'settings', group: '視窗', title: '設定', keywords: 'settings 偏好 ⚙', isAvailable: () => Boolean(nativeButton('設定')), run: () => nativeButton('設定')?.click() },
     { id: 'appearance', group: '視窗', title: '外觀：主題與背景', keywords: 'theme 主題 背景 配色 🎨', ...clickOf('.pa-office-appearance') },
     { id: 'line', group: '視窗', title: 'LINE 遙控設定', keywords: 'line 手機 遙控', isAvailable: () => Boolean(window.__paLine?.open), run: () => window.__paLine.open() },
@@ -70,7 +72,7 @@
     // 開發版專用（window.__PA_DEV_REPO 只有開發版有值）：驗收完換正式版、發版
     { id: 'dev-swap', group: '開發版', title: '換成新版（編譯後替換桌面正式版，session 不中斷）', keywords: 'swap quick 換版 新版 更新 正式版', isAvailable: () => Boolean(window.__PA_DEV_REPO), run: () => invoke('dev_quick_swap').then((log) => ui().notice({ title: '開始編譯新版', lines: ['編好後會自動開新版、關舊版，過程約幾分鐘。', `紀錄：${log}`] })).catch((error) => ui().notice({ title: '換版失敗', lines: [String(error)] })) },
     { id: 'dev-release', group: '開發版', title: '發版（開一個 Claude 跑 /release）', keywords: 'release 發布 發版 打包', isAvailable: () => Boolean(window.__PA_DEV_REPO && app()?.launchChatWith), run: () => app().launchChatWith({ path: window.__PA_DEV_REPO, name: '發版', message: '/release' }).catch((error) => ui().notice({ title: '開不了發版的 Claude', lines: [String(error?.message ?? error)] })) },
-    { id: 'shortcuts', group: '說明', title: '快捷鍵一覽', keywords: 'shortcut 快捷鍵 熱鍵 keyboard help', shortcut: PALETTE_KEY, isAvailable: () => true, run: () => showShortcuts() },
+    { id: 'shortcuts', group: '說明', title: '快捷鍵一覽', keywords: 'shortcut 快捷鍵 熱鍵 keyboard help', shortcut: `${PALETTE_KEY}（${MOD}+Shift+P 只看指令）`, isAvailable: () => true, run: () => showShortcuts() },
   ];
 
   // 不是指令、但值得知道的按鍵（只出現在快捷鍵一覽）
@@ -160,6 +162,33 @@
       .map(({ command }) => command);
   };
 
+  // ---- 檔案：像 VS Code 的 Ctrl+P，輸入檔名或路徑就列出目前 agent 專案資料夾裡的檔案，Enter 在檔案面板打開 ----
+
+  const SEARCH_DELAY_MS = 150;
+  const projectDir = () => {
+    const agentId = app().terminalState?.().shownAgentId;
+    return agentId == null ? null : (app().directoryOf?.(agentId) ?? app().launchedDirectoryOf?.(agentId) ?? null);
+  };
+  // 輸入的可能是相對路徑、Windows 反斜線、整條絕對路徑或帶行號（a.js:12），都整理成 files_search 吃的相對路徑（用 /）
+  const fileQueryOf = ({ text, dir }) => {
+    const slashed = text.trim().replaceAll('\\', '/').replace(/:\d+(:\d+)?$/, '').replace(/^\.\//, '');
+    const root = dir.replaceAll('\\', '/').replace(/\/+$/, '');
+    return slashed.toLowerCase().startsWith(`${root.toLowerCase()}/`) ? slashed.slice(root.length + 1) : slashed;
+  };
+  // 像路徑或檔名（有斜線、或有副檔名）時，檔案排在指令前面，Enter 才會直接開檔案
+  const isPathLike = (text) => /[\\/]/.test(text) || /\.\w+$/.test(text.trim());
+  const fileCommand = ({ dir, path }) => {
+    const slash = path.lastIndexOf('/');
+    return {
+      id: `file-${path}`,
+      kind: 'file',
+      group: slash < 0 ? '專案根目錄' : path.slice(0, slash),
+      title: `📄 ${path.slice(slash + 1)}`,
+      isEnabled: true,
+      run: () => app().openInFiles(`${dir.replace(/[\\/]+$/, '')}/${path}`),
+    };
+  };
+
   const css = `
     #${ROOT_ID} { position: fixed; inset: 0; z-index: 1900; display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh; background: #0005; }
     #${ROOT_ID}, #${ROOT_ID} * { font-family: var(--pa-font) !important; box-sizing: border-box; }
@@ -177,7 +206,7 @@
     #${ROOT_ID} li[aria-selected="true"] { background: var(--color-accent, #5b4bd5); color: #fff; }
     #${ROOT_ID} li[aria-disabled="true"] { opacity: .55; cursor: default; }
     #${ROOT_ID} .pa-pl-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    #${ROOT_ID} .pa-pl-group { font-size: var(--pa-font-size-small) !important; opacity: .6; white-space: nowrap; }
+    #${ROOT_ID} .pa-pl-group { font-size: var(--pa-font-size-small) !important; opacity: .6; white-space: nowrap; max-width: 55%; overflow: hidden; text-overflow: ellipsis; }
     #${ROOT_ID} kbd { font-size: 12px !important; padding: 1px 6px; border: 1px solid currentColor; border-radius: 3px; opacity: .8; white-space: nowrap; }
     #${ROOT_ID} .pa-pl-empty { padding: 10px 14px 14px; opacity: .7; font-size: var(--pa-font-size-small); }
     #${ROOT_ID} table { margin: 0 14px 14px; border-collapse: collapse; font-size: var(--pa-font-size-small); }
@@ -222,21 +251,66 @@
     box.focus();
   };
 
-  const open = () => {
+  // query 預設空白；Ctrl+Shift+P 帶 '>' 進來，跟 VS Code 一樣一開始就是「只看指令」
+  const open = ({ query = '' } = {}) => {
     const commands = allCommands();
     const box = make('div', { className: 'pa-pl-box' });
     box.setAttribute('role', 'dialog');
     box.setAttribute('aria-label', '指令面板');
-    const input = make('input', { type: 'text', placeholder: '想做什麼？例如：錄影、分享、交接、Git、agent 名字…' });
-    input.setAttribute('aria-label', '搜尋指令');
+    const dir = projectDir();
+    const input = make('input', { type: 'text', placeholder: `想做什麼？例如：錄影、分享、交接、Git、agent 名字${dir ? '，或檔名／路徑' : ''}…` });
+    input.setAttribute('aria-label', '搜尋指令或檔案');
     const list = make('ul');
     list.setAttribute('role', 'listbox');
     box.append(input, list);
-    const view = { shown: commands, selected: 0 };
+    // matched：符合的指令；files：符合的檔案，filesFor 是這批檔案對應的搜尋字（跟現在輸入的不同就表示還在搜）
+    const view = { shown: commands, matched: commands, files: [], filesFor: '', fileError: '', selected: 0 };
+    const search = { timer: null, isBusy: false, wanted: '' };
+    // 開頭打 `>` 就是指令模式（跟 VS Code 一樣）：不搜檔案、只比對 `>` 後面的字
+    const isCommandMode = () => input.value.trimStart().startsWith('>');
+    const commandText = () => input.value.trimStart().replace(/^>/, '');
+    const queryNow = () => (dir && !isCommandMode() ? fileQueryOf({ text: input.value, dir }) : '');
+    const showFilesFirst = () => !isCommandMode() && isPathLike(input.value);
+    const refreshShown = () => {
+      view.shown = showFilesFirst() ? [...view.files, ...view.matched] : [...view.matched, ...view.files];
+      view.selected = Math.min(view.selected, Math.max(0, view.shown.length - 1));
+    };
+
+    // 同時只跑一次；跑的時候輸入又變了，做完再搜最新的。面板關掉就停
+    const flushSearch = async () => {
+      if (search.isBusy) return;
+      search.isBusy = true;
+      try {
+        while (search.wanted !== view.filesFor && box.isConnected) {
+          const query = search.wanted;
+          const outcome = await invoke('files_search', { dir, query }).then(
+            (paths) => ({ paths, error: '' }),
+            (error) => ({ paths: [], error: `檔案搜尋失敗：${String(error)}` }),
+          );
+          Object.assign(view, { files: outcome.paths.map((path) => fileCommand({ dir, path })), filesFor: query, fileError: outcome.error });
+          refreshShown();
+          render();
+        }
+      } finally {
+        search.isBusy = false;
+      }
+    };
+    const scheduleSearch = () => {
+      clearTimeout(search.timer);
+      const query = queryNow();
+      search.wanted = query;
+      if (!query) {
+        Object.assign(view, { files: [], filesFor: '', fileError: '' });
+        return;
+      }
+      search.timer = setTimeout(flushSearch, SEARCH_DELAY_MS);
+    };
 
     const runSelected = (index) => {
       const command = view.shown[index];
       if (!command?.isEnabled) return;
+      // 檔案清單還是上一個搜尋字的結果時不開，免得 Enter 開到舊的檔案
+      if (command.kind === 'file' && view.filesFor !== queryNow()) return;
       close();
       Promise.resolve()
         .then(() => command.run())
@@ -259,12 +333,18 @@
         item.addEventListener('click', () => runSelected(index));
         return item;
       });
-      list.replaceChildren(...(items.length ? items : [make('div', { className: 'pa-pl-empty', textContent: '找不到符合的指令。' })]));
+      const notes = [
+        ...(view.fileError ? [make('div', { className: 'pa-pl-empty', textContent: view.fileError })] : []),
+        ...(items.length || view.fileError ? [] : [make('div', { className: 'pa-pl-empty', textContent: dir ? '找不到符合的指令或檔案。' : '找不到符合的指令。' })]),
+      ];
+      list.replaceChildren(...items, ...notes);
       list.children[view.selected]?.scrollIntoView?.({ block: 'nearest' });
     };
     input.addEventListener('input', () => {
-      view.shown = matchCommands({ commands, query: input.value });
+      view.matched = matchCommands({ commands, query: commandText() });
       view.selected = 0;
+      scheduleSearch();
+      refreshShown();
       render();
     });
     input.addEventListener('keydown', (event) => {
@@ -278,6 +358,9 @@
       if (event.key === 'Enter') return void (event.preventDefault(), runSelected(view.selected));
       if (event.key === 'Escape') return void (event.preventDefault(), event.stopPropagation(), close());
     });
+    input.value = query;
+    view.matched = matchCommands({ commands, query: commandText() });
+    refreshShown();
     render();
     openOverlay(box);
     input.focus();
@@ -294,7 +377,7 @@
       event.preventDefault();
       event.stopPropagation();
       if (document.getElementById(ROOT_ID)) return close();
-      open();
+      open({ query: event.shiftKey ? '>' : '' });
     },
     true,
   );

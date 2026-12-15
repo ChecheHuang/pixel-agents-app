@@ -432,13 +432,19 @@ fn rank_of(path: &str, needle: &str) -> Option<(u8, usize)> {
     Some((tier, path.len()))
 }
 
+/// 多個字（空白分開，像 VS Code 的「router m708」）：每個字都要對上這個路徑，分數是各字的分數加總
+fn rank_of_words(path: &str, words: &[String]) -> Option<(u8, usize)> {
+    let tiers = words.iter().map(|word| rank_of(path, word).map(|(tier, _)| tier)).collect::<Option<Vec<u8>>>()?;
+    Some((tiers.iter().sum(), path.len()))
+}
+
 /// 依檔名搜尋：同分時路徑短的在前，最多 limit 筆
 fn rank_paths(paths: &[String], query: &str, limit: usize) -> Vec<String> {
-    let needle = query.trim().to_lowercase();
-    if needle.is_empty() {
+    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    if words.is_empty() {
         return Vec::new();
     }
-    let mut ranked: Vec<((u8, usize), &String)> = paths.iter().filter_map(|path| rank_of(path, &needle).map(|rank| (rank, path))).collect();
+    let mut ranked: Vec<((u8, usize), &String)> = paths.iter().filter_map(|path| rank_of_words(path, &words).map(|rank| (rank, path))).collect();
     ranked.sort();
     ranked.into_iter().take(limit).map(|(_, path)| path.clone()).collect()
 }
@@ -567,6 +573,15 @@ mod tests {
         assert!(rank_paths(&paths, "zzz", 10).is_empty());
         assert!(rank_paths(&paths, "  ", 10).is_empty());
         assert_eq!(rank_paths(&paths, "git", 1).len(), 1);
+    }
+
+    #[test]
+    fn every_space_separated_word_must_match_somewhere_in_the_path() {
+        let paths: Vec<String> = ["apps/M708/src/router.tsx", "apps/M900/src/router.tsx", "packages/m708/useKB.test.ts"].iter().map(|s| s.to_string()).collect();
+        // router 對檔名、m708 對資料夾；M900 那個 m708 對不上，要被排除
+        assert_eq!(rank_paths(&paths, "router m708", 10), ["apps/M708/src/router.tsx"]);
+        assert_eq!(rank_paths(&paths, "  m708   router ", 10), ["apps/M708/src/router.tsx"]);
+        assert!(rank_paths(&paths, "router zzz", 10).is_empty());
     }
 
     #[test]
