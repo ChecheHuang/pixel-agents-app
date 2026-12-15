@@ -5,6 +5,23 @@ use std::{env, path::Path};
 const EMBED_DIR_ENV: &str = "PA_EMBED_DIR";
 const EMBEDDED_FILES: [&str; 2] = ["claude-shim.exe", "pixel-agents-mcp.exe"];
 
+/// scripts/build-runtime.py 打好的 runtime.zip（內附的 Node.js 加 pixel-agents）；設了它主程式就內嵌（見 src/runtime.rs）。
+/// 跟輔助程式分開：Windows 與 Mac 都要內嵌，輔助程式只有 Windows 單檔版要
+const RUNTIME_ZIP_ENV: &str = "PA_RUNTIME_ZIP";
+
+fn configure_runtime_embedding() {
+    println!("cargo:rustc-check-cfg=cfg(pa_runtime)");
+    println!("cargo:rerun-if-env-changed={RUNTIME_ZIP_ENV}");
+    let Some(path) = env::var_os(RUNTIME_ZIP_ENV) else {
+        return;
+    };
+    let path = std::path::absolute(Path::new(&path)).expect("無法取得 runtime.zip 的絕對路徑");
+    assert!(path.is_file(), "{RUNTIME_ZIP_ENV} 指到的檔案不存在：{}", path.display());
+    println!("cargo:rerun-if-changed={}", path.display());
+    println!("cargo:rustc-cfg=pa_runtime");
+    println!("cargo:rustc-env=PA_RUNTIME_ZIP_ABS={}", path.display());
+}
+
 fn configure_embedding() {
     // 讓 rustc 認得這個 cfg，沒內嵌時不會有 unexpected_cfgs 警告
     println!("cargo:rustc-check-cfg=cfg(pa_embedded)");
@@ -29,6 +46,7 @@ fn configure_embedding() {
 
 fn main() {
     configure_embedding();
+    configure_runtime_embedding();
     // pixel-agents 頁面是遠端網址（本機 server），呼叫 app 指令要先宣告，capabilities/remote-zoom.json 才能授權
     tauri_build::try_build(
         tauri_build::Attributes::new()

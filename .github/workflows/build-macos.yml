@@ -27,7 +27,14 @@ jobs:
       - name: Build MCP server
         run: cargo build --release --target aarch64-apple-darwin --bin pixel-agents-mcp
 
+      # 內附 Node.js 與 pixel-agents（使用者不用自己裝 Node）：只能在 arm64 的 macOS 本機打包，
+      # 因為 node-pty 的預編譯檔是 npm 依本機平台挑的。打好的 runtime.zip 由主程式內嵌（build.rs 的 PA_RUNTIME_ZIP）
+      - name: Build bundled runtime (Node.js + pixel-agents)
+        run: python3 scripts/build-runtime.py --platform darwin-arm64 --out target/runtime/runtime.zip
+
       - name: Build app and dmg
+        env:
+          PA_RUNTIME_ZIP: ${{ github.workspace }}/target/runtime/runtime.zip
         run: npx --yes @tauri-apps/cli@2 build --target aarch64-apple-darwin --bundles app,dmg
 
       - uses: actions/upload-artifact@v4

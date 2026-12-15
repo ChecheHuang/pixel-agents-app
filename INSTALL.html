@@ -107,29 +107,16 @@
 <pre><code>uname -m</code></pre>
 <p>要是 <code>arm64</code>。不是的話停下來，告訴使用者這個版本不支援 Intel Mac。</p>
 
-<h3>A1. 檢查 Node.js（需要 20 以上）</h3>
-<pre><code>node -v</code></pre>
-<ul>
-  <li>顯示 <code>v20</code> 以上 → 跳到 A3</li>
-  <li><code>command not found</code> 或低於 20 → A2</li>
-</ul>
+<h3>A1. 檢查 Claude Code</h3>
+<p>小黑工作室<strong>內附 Node.js，不用另外安裝</strong>。只要確認 Claude Code 已經裝好：</p>
+<pre><code>claude --version</code></pre>
+<p><code>command not found</code>：停下來告訴使用者要先安裝 Claude Code，小黑工作室的「+」是在開 Claude Code。</p>
 
-<h3>A2. 安裝 Node.js LTS</h3>
-<p><strong>有 Homebrew</strong>（<code>brew -v</code> 有反應）：</p>
-<pre><code>brew install node@22</code></pre>
-<p>依 brew 輸出的提示把 <code>node@22</code> 加進 PATH（通常是在 <code>~/.zshrc</code> 加一行 <code>export PATH=...</code>），再 <code>source ~/.zshrc</code>。</p>
-<p><strong>沒有 Homebrew</strong>：不要自己安裝 Homebrew。改成打開官方下載頁，讓使用者自己下載安裝、輸入密碼：</p>
-<pre><code>open https://nodejs.org/en/download</code></pre>
-<p>請使用者下載 <strong>macOS Installer (.pkg)</strong> 的 LTS 版並安裝，裝好後告訴你。</p>
-<p>完成後<strong>開新的 shell</strong> 確認：</p>
-<pre><code>node -v      # 要 v20 以上
-which node   # 要有路徑</code></pre>
-
-<h3>A3. 備份 Claude Code 設定</h3>
+<h3>A2. 備份 Claude Code 設定</h3>
 <p>小黑工作室會在 <code>~/.claude/settings.json</code> 加 hooks。先手動備份一份（檔案不存在就跳過）：</p>
 <pre><code>[ -f ~/.claude/settings.json ] &amp;&amp; cp ~/.claude/settings.json ~/.claude/settings.json.before-pixel-agents</code></pre>
 
-<h3>A4. 安裝 App</h3>
+<h3>A3. 安裝 App</h3>
 <p>舊版叫「Pixel Agents」。裝過的話先結束它、移除舊的 App（設定、背景圖、agent 名字都存在別處，不會不見）；沒裝過這兩行不會有反應：</p>
 <pre><code>osascript -e 'quit app "Pixel Agents"' 2&gt;/dev/null; osascript -e 'quit app "小黑工作室"' 2&gt;/dev/null
 rm -rf "/Applications/Pixel Agents.app" "/Applications/小黑工作室.app"</code></pre>
@@ -148,32 +135,23 @@ hdiutil detach "$MOUNT"</code></pre>
 <p>這個 App 沒有 Apple 開發者簽章，要解除下載隔離，否則 macOS 會擋下來：</p>
 <pre><code>xattr -dr com.apple.quarantine "/Applications/小黑工作室.app"</code></pre>
 
-<h3>A5. 第一次開啟</h3>
+<h3>A4. 第一次開啟</h3>
 <pre><code>open -a "小黑工作室"</code></pre>
 <p>接著做下面的「共通：第一次開啟之後」。</p>
 
 <h2 class="part"><span class="os">B</span>Windows</h2>
 
-<h3>B1. 檢查 Claude Code 與 Node.js（需要 20 以上）</h3>
-<p>在 PowerShell 執行：</p>
-<pre><code>node -v
-claude --version</code></pre>
+<h3>B1. 檢查 Claude Code</h3>
+<p>小黑工作室<strong>內附 Node.js，不用另外安裝</strong>。在 PowerShell 確認 Claude Code 已經裝好：</p>
+<pre><code>claude --version</code></pre>
 <ul>
-  <li><code>node</code> 顯示 <code>v20</code> 以上 → 下一項；找不到或低於 20 → B2</li>
-  <li><code>claude</code> 找不到：停下來告訴使用者要先安裝 Claude Code（<code>npm install -g @anthropic-ai/claude-code</code>），小黑工作室的「+」是在開 Claude Code</li>
+  <li><code>claude</code> 找不到：停下來告訴使用者要先安裝 Claude Code（例如 <code>npm install -g @anthropic-ai/claude-code</code>，這一行需要 Node.js；小黑工作室本身不需要），小黑工作室的「+」是在開 Claude Code</li>
 </ul>
 
-<h3>B2. 安裝 Node.js LTS</h3>
-<p>有 winget（Windows 10／11 內建，<code>winget -v</code> 有反應）：</p>
-<pre><code>winget install --id OpenJS.NodeJS.LTS -e</code></pre>
-<p>過程中 Windows 可能跳出「是否允許變更」，請使用者按「是」。沒有 winget 就打開官方下載頁，請使用者自己下載 <strong>Windows Installer (.msi)</strong> 的 LTS 版安裝：</p>
-<pre><code>Start-Process https://nodejs.org/en/download</code></pre>
-<p>裝好後<strong>開新的 PowerShell</strong> 再 <code>node -v</code> 確認。</p>
-
-<h3>B3. 備份 Claude Code 設定</h3>
+<h3>B2. 備份 Claude Code 設定</h3>
 <pre><code>if (Test-Path "$HOME\.claude\settings.json") { Copy-Item "$HOME\.claude\settings.json" "$HOME\.claude\settings.json.before-pixel-agents" }</code></pre>
 
-<h3>B4. 下載安裝檔</h3>
+<h3>B3. 下載安裝檔</h3>
 <p>先問使用者要<strong>安裝版</strong>（<code>setup</code>，會出現在開始功能表，推薦）還是<strong>免安裝版</strong>（<code>portable</code>，單一 exe），沒意見就用安裝版。再從 GitHub 最新的 Release 下載到「下載」資料夾（<code>$kind</code> 換成 <code>setup</code> 或 <code>portable</code>）：</p>
 <pre><code>$kind = "setup"
 $ProgressPreference = "SilentlyContinue"
@@ -189,12 +167,12 @@ Invoke-WebRequest $asset.browser_download_url -OutFile "$HOME\Downloads\小黑�
 <p>這兩個 exe 沒有程式碼簽章，從網路下載的要先解除封鎖，不然 Windows 會擋：</p>
 <pre><code>Get-ChildItem "$HOME\Downloads\小黑工作室_*_x64-*.exe" | Unblock-File</code></pre>
 
-<h3>B5a. 安裝版（setup.exe）</h3>
+<h3>B4a. 安裝版（setup.exe）</h3>
 <pre><code>Start-Process (Get-ChildItem "$HOME\Downloads\小黑工作室_*_x64-setup.exe" | Sort-Object LastWriteTime | Select-Object -Last 1).FullName</code></pre>
 <p>會跳出安裝精靈，請使用者照畫面按「下一步」完成。不需要系統管理員密碼，裝在使用者自己的資料夾。裝好後從開始功能表打開「小黑工作室」。</p>
 <p>如果跳出藍色的「Windows 已保護您的電腦」：請使用者按<strong>「其他資訊」→「仍要執行」</strong>。</p>
 
-<h3>B5b. 免安裝版（portable.exe）</h3>
+<h3>B4b. 免安裝版（portable.exe）</h3>
 <p>建議放到固定的地方再開，之後也從這裡開（例如「文件」底下的資料夾）：</p>
 <pre><code>$dir = "$HOME\Documents\小黑工作室"
 New-Item -ItemType Directory -Force $dir | Out-Null
@@ -207,9 +185,9 @@ Start-Process "$dir\小黑工作室.exe"</code></pre>
 
 <h3>C1. 第一次啟動與 hooks</h3>
 <ul>
-  <li>第一次開啟比較久（會用 npx 從網路下載 pixel-agents），畫面會先顯示「啟動 pixel-agents 中…」</li>
+  <li>第一次開啟會多花約 5～10 秒：先把內附的 Node.js 與 pixel-agents 解壓縮到使用者資料夾（不需要網路），畫面會先顯示「啟動 pixel-agents 中…」</li>
   <li>辦公室出現後，App 會詢問要不要安裝 hooks：請使用者按<strong>「安裝 Hooks」</strong>（原本的設定會保留，並自動另存 <code>settings.json.pixel-agents.backup</code>）</li>
-  <li>如果畫面停在錯誤訊息，把訊息內容回報給使用者；最常見的原因是 Node.js 沒裝好（A1／B1）</li>
+  <li>如果畫面停在錯誤訊息，把訊息內容回報給使用者；可以先關掉小黑工作室，刪掉解壓縮資料夾後重開（Windows：<code>%LOCALAPPDATA%\pixel-agents-app\runtime</code>；Mac：<code>~/Library/Application Support/pixel-agents-app/runtime</code>），會自動重新解壓縮</li>
 </ul>
 
 <h3>C2. 確認可以用</h3>

@@ -10,6 +10,7 @@ mod browser;
 mod conversations;
 #[cfg(windows)]
 mod embedded_helpers;
+mod runtime;
 mod file_drop;
 mod files;
 mod git;
@@ -589,6 +590,15 @@ mod platform {
         Some(dir)
     }
 
+    /// 把這些資料夾放到 command 的 PATH 最前面（排在前面的優先）
+    fn prepend_path(command: &mut Command, dirs: impl IntoIterator<Item = std::path::PathBuf>) {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let joined = std::env::join_paths(dirs.into_iter().chain(std::env::split_paths(&path)));
+        if let Ok(joined) = joined {
+            command.env("PATH", joined);
+        }
+    }
+
     /// tool：npx、npm、node（npm／npx 是 .cmd，要經 cmd 才跑得起來）
     pub fn node_tool_command(tool: &str, args: &[String]) -> Command {
         let mut command = Command::new("cmd");
@@ -596,15 +606,18 @@ mod platform {
             .args(["/c", tool])
             .args(args)
             .creation_flags(CREATE_NO_WINDOW);
-        if let Some(shim_dir) = prepare_claude_shim() {
-            let path = std::env::var_os("PATH").unwrap_or_default();
-            let joined = std::env::join_paths(
-                std::iter::once(shim_dir).chain(std::env::split_paths(&path)),
-            );
-            if let Ok(joined) = joined {
-                command.env("PATH", joined);
-            }
-        }
+        prepend_path(&mut command, prepare_claude_shim());
+        command
+    }
+
+    /// 用內附的 node 直接執行（不經 cmd）。內附 node 所在資料夾也放進 PATH，終端機裡的 hook 與 `node ...` 才找得到
+    pub fn bundled_node_command(runtime: &super::runtime::Runtime, args: &[String]) -> Command {
+        let mut command = Command::new(runtime.node());
+        command.args(args).creation_flags(CREATE_NO_WINDOW);
+        prepend_path(
+            &mut command,
+            prepare_claude_shim().into_iter().chain([runtime.bin_dir().to_path_buf()]),
+        );
         command
     }
 
@@ -699,14 +712,42 @@ exit 127
     /// shim 資料夾要在 login shell 載入設定之後才加到 PATH 最前面，不然 path_helper 會把它排到後面
     /// tool：npx、npm、node。參數一律加引號（小程式資料夾在 Application Support，路徑有空白）
     pub fn node_tool_command(tool: &str, args: &[String]) -> Command {
+        login_shell_command(&LoginShellCommand { program: tool, args, extra_path_dirs: &[] })
+    }
+
+    /// 用內附的 node 執行。內附 node 所在資料夾也放進 PATH，終端機裡的 hook 與 `node ...` 才找得到；
+    /// 仍走 login shell，這樣使用者 shell 設定裡的 PATH（找得到 claude）照樣載入
+    pub fn bundled_node_command(runtime: &super::runtime::Runtime, args: &[String]) -> Command {
+        login_shell_command(&LoginShellCommand {
+            program: &shell_quote(&runtime.node().to_string_lossy()),
+            args,
+            extra_path_dirs: &[runtime.bin_dir().to_path_buf()],
+        })
+    }
+
+    struct LoginShellCommand<'a> {
+        /// 已經是 shell 能直接吃的字串（路徑有空白時呼叫端要先加引號）
+        program: &'a str,
+        args: &'a [String],
+        extra_path_dirs: &'a [std::path::PathBuf],
+    }
+
+    fn login_shell_command(spec: &LoginShellCommand) -> Command {
         let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
-        let prepend_shim = prepare_claude_shim()
-            .map(|dir| format!("export PATH={}:\"$PATH\"; ", shell_quote(&dir.to_string_lossy())))
-            .unwrap_or_default();
-        let quoted: Vec<String> = args.iter().map(|arg| shell_quote(arg)).collect();
+        let path_dirs: Vec<String> = prepare_claude_shim()
+            .iter()
+            .chain(spec.extra_path_dirs)
+            .map(|dir| shell_quote(&dir.to_string_lossy()))
+            .collect();
+        let prepend_path = if path_dirs.is_empty() {
+            String::new()
+        } else {
+            format!("export PATH={}:\"$PATH\"; ", path_dirs.join(":"))
+        };
+        let quoted: Vec<String> = spec.args.iter().map(|arg| shell_quote(arg)).collect();
         let mut command = Command::new(shell);
         command
-            .args(["-lc", &format!("{prepend_shim}exec {tool} {}", quoted.join(" "))])
+            .args(["-lc", &format!("{prepend_path}exec {} {}", spec.program, quoted.join(" "))])
             .process_group(0);
         command
     }
@@ -806,17 +847,56 @@ fn install_server_in_background() {
     });
 }
 
+/// 內附的 runtime（第一次啟動要解壓縮，約幾秒）；沒內附或解壓縮失敗回 None，呼叫端退回系統的 node
+fn bundled_runtime() -> Option<runtime::Runtime> {
+    let app_dir = platform::app_dir()?;
+    runtime::prepare(&app_dir).unwrap_or_else(|e| {
+        eprintln!("[runtime] 內附的執行環境準備失敗，改用系統的 Node.js：{e}");
+        None
+    })
+}
+
+/// pixel-agents 的 server 登記檔（記 PID 與 port）
+fn record_points_at_port(record: &str, port: u16) -> bool {
+    serde_json::from_str::<serde_json::Value>(record)
+        .ok()
+        .and_then(|value| value["port"].as_u64())
+        .is_some_and(|recorded| recorded == u64::from(port))
+}
+
+/// pixel-agents 啟動時讀 ~/.pixel-agents/servers/<pid>-<port>.json（與舊的 server.json）：記的 PID 只要還活著，
+/// 就「沿用」那個 server、自己不監聽。上次被強制結束或當機會留下登記檔，之後 Windows 把同一個 PID 給了不相干的程式，
+/// 新的 server 就永遠不開 port，小黑卡在載入畫面。走到這裡代表 3100 沒人在聽，指向 3100 的登記一定是過期的，先刪掉
+fn clear_stale_server_records() {
+    let root = home_dir().join(".pixel-agents");
+    let registry = std::fs::read_dir(root.join("servers")).into_iter().flatten().flatten().map(|entry| entry.path());
+    std::iter::once(root.join("server.json"))
+        .chain(registry)
+        .filter(|path| path.extension().is_some_and(|extension| extension == "json"))
+        .filter(|path| std::fs::read_to_string(path).is_ok_and(|record| record_points_at_port(&record, PORT)))
+        .for_each(|path| {
+            let _ = std::fs::remove_file(path);
+        });
+}
+
 fn spawn_server() -> Result<OwnedServer, String> {
+    clear_stale_server_records();
     let guard = platform::prepare()?;
     let port = PORT.to_string();
-    // 裝好了就直接用 node 跑（省掉 npx 找套件、查版本，約快 0.6 秒）；還沒裝就這次走 npx，背景裝好給下次用。
+    // 發布版內附 Node.js 與 pixel-agents：一律用內附的，使用者不用裝 Node，也不受他自己的 Node 版本影響。
+    // 開發版沒內附（或解壓縮失敗）就退回系統的 node：裝好了直接用 node 跑（省掉 npx 找套件、查版本，約快 0.6 秒），
+    // 還沒裝就這次走 npx，背景裝好給下次用。
     // npx 這條不加版本號：寫成 pixel-agents@版本 會被 npx 當成另一個套件重新下載（第一次開要多等十幾秒），沿用原本的快取
-    let installed = installed_server_cli();
-    let mut command = match &installed {
-        Some(cli) => platform::node_tool_command("node", &[cli.to_string_lossy().into_owned(), "--port".to_string(), port]),
-        None => platform::node_tool_command("npx", &["--yes".to_string(), "pixel-agents".to_string(), "--port".to_string(), port]),
+    let bundled = bundled_runtime();
+    let installed = if bundled.is_some() { None } else { installed_server_cli() };
+    let mut command = match (&bundled, &installed) {
+        (Some(runtime), _) => {
+            platform::bundled_node_command(runtime, &[runtime.server_cli().to_string_lossy().into_owned(), "--port".to_string(), port])
+        }
+        (None, Some(cli)) => platform::node_tool_command("node", &[cli.to_string_lossy().into_owned(), "--port".to_string(), port]),
+        (None, None) => platform::node_tool_command("npx", &["--yes".to_string(), "pixel-agents".to_string(), "--port".to_string(), port]),
     };
-    if installed.is_none() {
+    if bundled.is_none() && installed.is_none() {
         install_server_in_background();
     }
     INHERITED_TERMINAL_VARS.iter().for_each(|name| {
@@ -854,9 +934,12 @@ fn wait_until_ready() -> Result<(), String> {
             .ok()
             .and_then(|mut owned| owned.as_mut().and_then(|s| s.child.try_wait().ok().flatten()));
         if let Some(status) = exited {
-            return Err(format!(
-                "pixel-agents 啟動失敗（{status}）。請確認已安裝 Node.js 20 以上"
-            ));
+            let hint = if runtime::is_bundled() {
+                "可以關掉小黑工作室、刪掉資料夾裡的 runtime 資料夾後重開"
+            } else {
+                "請確認已安裝 Node.js 20 以上"
+            };
+            return Err(format!("pixel-agents 啟動失敗（{status}）。{hint}"));
         }
         thread::sleep(PROBE_INTERVAL);
     }
@@ -1288,6 +1371,31 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// agent 終端機裡的 hook 與 `node ...am.mjs` 靠 PATH 找 node：內附 node 的資料夾要在最前面，蓋過使用者自己的 Node
+    #[cfg(windows)]
+    #[test]
+    fn bundled_node_dir_comes_first_in_the_path_of_the_server() {
+        let runtime_dir = std::path::PathBuf::from(r"C:\\pa-test\\runtime\\id");
+        let command = platform::bundled_node_command(&runtime::Runtime::at(runtime_dir.clone()), &["x.js".to_string()]);
+        assert_eq!(command.get_program(), runtime_dir.join("node.exe").as_os_str());
+        let path = command
+            .get_envs()
+            .find(|(name, _)| *name == "PATH")
+            .and_then(|(_, value)| value)
+            .expect("PATH 要被設定");
+        let dirs: Vec<_> = std::env::split_paths(path).collect();
+        // claude shim 資料夾（有的話）排在最前面，內附 node 緊接在後
+        assert!(dirs.iter().take(2).any(|dir| dir == &runtime_dir), "內附 node 要在 PATH 最前面：{dirs:?}");
+    }
+
+    #[test]
+    fn server_record_is_stale_only_when_it_points_at_our_port() {
+        assert!(record_points_at_port(r#"{ "port": 3100, "pid": 38932 }"#, 3100));
+        assert!(!record_points_at_port(r#"{ "port": 3200, "pid": 1 }"#, 3100));
+        assert!(!record_points_at_port("not json", 3100));
+        assert!(!record_points_at_port(r#"{ "pid": 1 }"#, 3100));
+    }
 
     #[test]
     fn main_window_only_navigates_to_app_pages() {

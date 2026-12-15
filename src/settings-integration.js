@@ -173,6 +173,17 @@
       write: (enabled) => window.__paPowerSave?.set(enabled),
     });
 
+  // 幀率：預設整頁 30 fps（沒焦點或省電模式 15 fps）；勾了才回到 60 fps。ticker.js 每一格都重新讀，立刻生效
+  const createSmoothRow = (template) =>
+    createCheckRow({
+      template,
+      attribute: 'data-pa-smooth',
+      label: '流暢動畫（60 fps，較耗電）',
+      title: '勾：辦公室與整個畫面用 60 fps 重繪，動作最滑，閒置 CPU 約多 0.1～0.2 核。不勾：30 fps（視窗沒在前面或省電模式時 15 fps），像素風看不出差別',
+      read: () => window.__paSmooth?.isOn() ?? false,
+      write: (enabled) => window.__paSmooth?.set(enabled),
+    });
+
   // Claude Desktop 的確認要出現在哪裡：預設只在小黑工作室；兩個勾選各自加一個地方，任一邊答了就算
   const saveDesktopConfirm = async (change) => {
     const current = await invoke('desktop_confirm_settings');
@@ -342,7 +353,7 @@
     if (template?.parentElement) ensureSearch(template.parentElement);
     if (!template || template.parentElement?.querySelector(`[${ROW_ATTRIBUTE}]`)) return;
     // 放在面板所有列的最後面
-    template.parentElement.append(createNewWindowRow(template), createRow(template), ...(window.__paLine ? [window.__paLine.settingsRow(template)] : []), ...(window.__paLan ? [window.__paLan.settingsRow(template)] : []), createHtmlRow(template), createAdvisorRow(template), createCodingStyleRow(template), createTemplateRow(template), createClearTemplateRow(template), createVoiceKeyRow(template), ...(window.__paToolbar ? createToolbarRows(template) : []), createPowerRow(template), createDockBackgroundRow(template), createDesktopNotifyRow(template), createDesktopElicitRow(template), ...(IS_WINDOWS ? [createAttentionBadgeRow(template)] : []), createAttentionBubbleRow(template), ...(IS_WINDOWS ? [createRecordSystemRow(template), createRecordMicRow(template)] : []));
+    template.parentElement.append(createNewWindowRow(template), createRow(template), ...(window.__paLine ? [window.__paLine.settingsRow(template)] : []), ...(window.__paLan ? [window.__paLan.settingsRow(template)] : []), createHtmlRow(template), createAdvisorRow(template), createCodingStyleRow(template), createTemplateRow(template), createClearTemplateRow(template), createVoiceKeyRow(template), ...(window.__paToolbar ? createToolbarRows(template) : []), createPowerRow(template), createSmoothRow(template), createDockBackgroundRow(template), createDesktopNotifyRow(template), createDesktopElicitRow(template), ...(IS_WINDOWS ? [createAttentionBadgeRow(template)] : []), createAttentionBubbleRow(template), ...(IS_WINDOWS ? [createRecordSystemRow(template), createRecordMicRow(template)] : []));
   };
 
   // 原生勾選方塊打勾時寫的是「x」（pixel-agents 畫的，改不到它的程式）：把字藏起來，改用 ::after 畫勾勾；自己加的勾選列用同一組 class，一起套
