@@ -5,6 +5,7 @@
 use tauri::{AppHandle, Manager};
 
 /// 徽章種類 → 圖示（純計算）
+#[cfg_attr(not(windows), allow(dead_code))]
 fn badge_bytes(kind: &str) -> Option<&'static [u8]> {
     match kind {
         "question" => Some(include_bytes!("../icons/attention-question.png")),
@@ -14,27 +15,42 @@ fn badge_bytes(kind: &str) -> Option<&'static [u8]> {
     }
 }
 
-/// 工作列圖示的徽章；kind 是 None（或不認得）就拿掉。只有 Windows 有這個功能，其他平台不做事
+/// Dock 圖示的徽章文字（純計算）。macOS 的 Dock 只能掛文字，沒辦法像 Windows 掛圖示，所以用 ? ! ✓ 對應三種狀態
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn badge_label(kind: &str) -> Option<&'static str> {
+    match kind {
+        "question" => Some("?"),
+        "permission" => Some("!"),
+        "done" => Some("✓"),
+        _ => None,
+    }
+}
+
+/// 工作列／Dock 圖示的徽章；kind 是 None（或不認得）就拿掉。Windows 掛小圖示，macOS 掛文字，其他平台不做事
 #[tauri::command]
 pub fn attention_badge(app: AppHandle, kind: Option<String>) -> Result<(), String> {
     let Some(window) = app.get_webview_window(crate::MAIN_WINDOW) else {
         return Ok(());
     };
-    let icon = match kind.as_deref().and_then(badge_bytes) {
-        Some(bytes) => {
-            let rgba = image::load_from_memory_with_format(bytes, image::ImageFormat::Png).map_err(|e| e.to_string())?.to_rgba8();
-            let (width, height) = rgba.dimensions();
-            Some(tauri::image::Image::new_owned(rgba.into_raw(), width, height))
-        }
-        None => None,
-    };
     #[cfg(windows)]
     {
+        let icon = match kind.as_deref().and_then(badge_bytes) {
+            Some(bytes) => {
+                let rgba = image::load_from_memory_with_format(bytes, image::ImageFormat::Png).map_err(|e| e.to_string())?.to_rgba8();
+                let (width, height) = rgba.dimensions();
+                Some(tauri::image::Image::new_owned(rgba.into_raw(), width, height))
+            }
+            None => None,
+        };
         window.set_overlay_icon(icon).map_err(|e| e.to_string())
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
     {
-        let _ = (window, icon);
+        window.set_badge_label(kind.as_deref().and_then(badge_label).map(str::to_string)).map_err(|e| e.to_string())
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = (window, kind);
         Ok(())
     }
 }
@@ -55,5 +71,13 @@ mod tests {
         assert!(badge_bytes("permission").is_some());
         assert!(badge_bytes("done").is_some());
         assert!(badge_bytes("feedback").is_none());
+    }
+
+    #[test]
+    fn dock_badge_labels() {
+        assert_eq!(badge_label("question"), Some("?"));
+        assert_eq!(badge_label("permission"), Some("!"));
+        assert_eq!(badge_label("done"), Some("✓"));
+        assert_eq!(badge_label("feedback"), None);
     }
 }
