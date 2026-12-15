@@ -94,10 +94,21 @@ pub fn highlight(text: &str, file_name: &str, palette: Palette) -> (String, Vec<
     let Some(syntax) = syntax_of(file_name, first_line) else {
         return ("純文字".to_string(), LinesWithEndings::from(text).map(plain_line).collect());
     };
+    (syntax.name.clone(), highlight_lines(syntax, text, palette))
+}
+
+/// 程式碼區塊（Markdown 的 ```rust、```js 這種）依語言標記上色，標記不分大小寫、可以是語言名或副檔名。
+/// 認不得的語言回 None，呼叫端當純文字
+pub fn highlight_token(text: &str, token: &str, palette: Palette) -> Option<Vec<Vec<Token>>> {
+    let syntax = SYNTAXES.find_syntax_by_token(token)?;
+    Some(highlight_lines(syntax, text, palette))
+}
+
+fn highlight_lines(syntax: &SyntaxReference, text: &str, palette: Palette) -> Vec<Vec<Token>> {
     let theme = theme_of(palette);
     let default_foreground = theme.settings.foreground;
     let mut highlighter = HighlightLines::new(syntax, theme);
-    let lines = LinesWithEndings::from(text)
+    LinesWithEndings::from(text)
         .enumerate()
         .map(|(index, line)| {
             if index >= MAX_HIGHLIGHT_LINES || line.chars().count() > MAX_HIGHLIGHT_LINE_CHARS {
@@ -118,8 +129,7 @@ pub fn highlight(text: &str, file_name: &str, palette: Palette) -> (String, Vec<
                 .collect();
             merge_tokens(tokens)
         })
-        .collect();
-    (syntax.name.clone(), lines)
+        .collect()
 }
 
 #[cfg(test)]

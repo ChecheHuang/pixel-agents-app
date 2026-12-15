@@ -370,18 +370,87 @@
       return code;
     };
 
-    // Markdown 與 Word（.docx）共用：兩者的 html 都是 Rust 端轉好的
+    // ---- Markdown 預覽 ----
+
+    // 目錄只列到第幾層標題；標題少於幾個就不顯示目錄
+    const TOC_MAX_LEVEL = 3;
+    const MIN_TOC_HEADINGS = 2;
+    const TOC_HEADING_SELECTOR = Array.from({ length: TOC_MAX_LEVEL }, (_, index) => `h${index + 1}[id]`).join(', ');
+    // Rust 端替標題加的 id 前綴（markdown.rs 的 HEADING_ID_PREFIX）
+    const HEADING_ID_PREFIX = /^md-/;
+
+    // 網址編碼壞掉（例如 #%zz）時直接用原字串，不讓點一下連結就丟例外
+    const decodedOrSame = (text) => {
+      try {
+        return decodeURIComponent(text);
+      } catch {
+        return text;
+      }
+    };
+
+    const scrollToAnchor = ({ article, anchor }) => {
+      const wanted = decodedOrSame(anchor).toLowerCase();
+      const target = [...article.querySelectorAll('[id]')].find((el) => el.id.replace(HEADING_ID_PREFIX, '').toLowerCase() === wanted);
+      target?.scrollIntoView({ block: 'start' });
+    };
+
+    // Rust 端已把相對連結改成「相對於專案根目錄的路徑」、危險連結去掉，所以這裡只會遇到三種：頁內錨點、網址、專案內的檔案
+    const openMarkdownLink = ({ article, href }) => {
+      if (href.startsWith('#')) return scrollToAnchor({ article, anchor: href.slice(1) });
+      if (/^https?:\/\//i.test(href)) {
+        const openInBrowser = window.__paShare?.openInBrowser;
+        if (!openInBrowser) return showToast('內建瀏覽器還沒準備好');
+        return openInBrowser(href).catch((error) => showToast(`內建瀏覽器開不了網址：${String(error)}`));
+      }
+      if (/^mailto:/i.test(href)) return showToast(`信件連結不會在這裡開啟：${href}`);
+      return openFromSearch(decodedOrSame(href));
+    };
+
+    // 每個程式碼區塊右上角放複製鈕（語言標籤是 CSS 從 data-lang 畫的；滑鼠移上去時複製鈕取代標籤）
+    const addCopyButtons = (article) => {
+      article.querySelectorAll('.pa-md-code').forEach((block) => {
+        const button = element({ tag: 'button', className: 'pa-md-copy', text: '複製', attributes: { type: 'button', title: '複製這段程式碼' } });
+        button.addEventListener('click', () => copyToClipboard({ text: block.querySelector('pre').textContent, label: '程式碼' }));
+        block.prepend(button);
+      });
+    };
+
+    // 右側目錄：列出標題，點了捲到該處。標題不到 MIN_TOC_HEADINGS 個回 null；視窗太窄時由 CSS 藏起來（不佔內文的寬度）
+    const buildToc = (article) => {
+      const headings = [...article.querySelectorAll(TOC_HEADING_SELECTOR)];
+      if (headings.length < MIN_TOC_HEADINGS) return null;
+      const toc = element({ tag: 'nav', className: 'pa-md-toc', attributes: { 'aria-label': '目錄' } });
+      toc.append(element({ tag: 'div', className: 'pa-md-toc-title', text: '目錄' }));
+      headings.forEach((heading) => {
+        const item = element({ tag: 'button', className: 'pa-md-toc-item', text: heading.textContent, attributes: { type: 'button', title: heading.textContent } });
+        item.style.setProperty('--level', heading.tagName.slice(1));
+        item.addEventListener('click', () => heading.scrollIntoView({ block: 'start' }));
+        toc.append(item);
+      });
+      return toc;
+    };
+
+    // Markdown 與 Word（.docx）共用：兩者的 html 都是 Rust 端轉好的；Word 維持原樣（連結不跳轉、沒有目錄與複製鈕）
     const renderMarkdown = (file) => {
-      const article = element({ tag: 'article', className: file.kind === 'docx' ? 'pa-files-markdown pa-files-docx' : 'pa-files-markdown' });
-      // html 是 Rust 端清理過的（原始 HTML 已跳脫、危險連結已去掉），所以可以放進頁面；連結一律不跳轉
+      const isDocx = file.kind === 'docx';
+      const article = element({ tag: 'article', className: isDocx ? 'pa-files-markdown pa-files-docx' : 'pa-files-markdown' });
+      // html 是 Rust 端清理過的（原始 HTML 已跳脫、危險連結已去掉），所以可以放進頁面
       article.innerHTML = file.html;
       article.addEventListener('click', (event) => {
         const link = event.target instanceof Element ? event.target.closest('a') : null;
         if (!link) return;
         event.preventDefault();
-        showToast(`連結不會在這裡開啟：${link.getAttribute('href') ?? ''}`);
+        const href = link.getAttribute('href') ?? '';
+        if (isDocx) return showToast(`連結不會在這裡開啟：${href}`);
+        openMarkdownLink({ article, href });
       });
-      return article;
+      if (isDocx) return article;
+      addCopyButtons(article);
+      const layout = element({ tag: 'div', className: 'pa-md-layout' });
+      layout.append(article);
+      const toc = buildToc(article);
+      if (toc) layout.append(toc);
+      return layout;
     };
 
     // HTML 檔：直接顯示成網頁的樣子。iframe 只開 allow-same-origin、沒開 allow-scripts，檔案裡的 script 不會執行（唯讀檢視，不跑別人的程式）；

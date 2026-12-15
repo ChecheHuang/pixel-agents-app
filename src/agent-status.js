@@ -34,7 +34,7 @@
   // 提示被用量條擋到、往下移時，跟用量條之間留的距離
   const HINT_GAP = 8;
   // 頭像卡片下方的名字：那一行的高度（卡片會多留這麼多空間）
-  const CARD_NAME_HEIGHT = 16;
+  const CARD_NAME_HEIGHT = 20;
   const CARD_NAME_CLASS = 'pa-card-name';
   // 名字比卡片寬時往兩邊撐開，最寬到這裡（頭像欄大約這麼寬），再長就用 … 截斷
   const CARD_NAME_MAX_WIDTH = 68;
@@ -102,7 +102,7 @@
     .${CARD_NAME_CLASS} {
       position: absolute; left: 50%; transform: translateX(-50%); top: 100%; margin-top: 4px;
       width: max-content; max-width: ${CARD_NAME_MAX_WIDTH}px; height: ${CARD_NAME_HEIGHT}px;
-      line-height: ${CARD_NAME_HEIGHT}px; text-align: center; font-size: 11px; white-space: nowrap; overflow: hidden;
+      line-height: ${CARD_NAME_HEIGHT}px; text-align: center; font-size: 13px; font-family: var(--pa-font); white-space: nowrap; overflow: hidden;
       text-overflow: ellipsis; pointer-events: none; color: var(--color-text, #ffffffe6);
     }
     /* 目前所在的 session：原生只有一圈細邊框，不好認。原生用 border-accent 標記它（terminal.js 也靠這個），這裡加強：亮色邊框＋內發光＋底色加亮，名字變亮色粗體。

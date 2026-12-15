@@ -1,5 +1,6 @@
 // 「💬 新對話」的後續（Rust 端見 chats.rs）：
-// - 在「💬」上按右鍵：列出以前的對話，點一下接著聊；每一段旁邊可以「搬到專案」
+// - 在「💬」上按右鍵、或按旁邊的「▲」：列出以前的對話，點一下接著聊；每一段旁邊可以「搬到專案」
+// - 「+」的資料夾選單不列對話（對話改從 ▲ 找），免得一長串對話把真正的專案擠到下面
 // - 正在看的是一段對話時，上方多一顆「📁 搬到專案」：把這段對話搬到某個專案資料夾，在那裡接著聊
 // 接著聊、搬過去之後重新打開，都用 pixel-agents 自己的「繼續對話」（resumeConversation），它會在新的資料夾找到紀錄。
 (() => {
@@ -281,7 +282,31 @@
     }
   };
 
+  // ---- 「+」的資料夾選單藏起對話 ----
+  // 對話為了出現在左側「最近」而登記成資料夾（上面的 syncChatFolders），pixel-agents 的「+」選單也會把它們列出來。
+  // 選單是 pixel-agents 的元件，這裡只把對話那幾列藏起來（用路徑認：對話資料夾都在 chats 底下）；登記照舊，左側「最近」不受影響
+  const hideChatRows = () => {
+    document.querySelectorAll('[data-testid="directory-row"]').forEach((row) => {
+      const isChat = chatsRootOf(row.querySelector('span[title]')?.getAttribute('title'));
+      if (isChat && row.style.display !== 'none') row.style.display = 'none';
+    });
+  };
+
   const start = () => {
+    // 給 shell-terminal.js 的「▲」按鈕：打開以前的對話清單
+    window.__paChatHistory = showRecent;
+    // 給 shell-terminal.js 頭像欄的「+」：資料夾選單不列對話資料夾
+    window.__paIsChatFolder = chatsRootOf;
+    // 選單打開時（還有開啟動畫期間）DOM 會一直變：回呼用 requestAnimationFrame 合併成一次
+    let isHideScheduled = false;
+    new MutationObserver(() => {
+      if (isHideScheduled) return;
+      isHideScheduled = true;
+      requestAnimationFrame(() => {
+        isHideScheduled = false;
+        hideChatRows();
+      });
+    }).observe(document.documentElement, { childList: true, subtree: true });
     // 給 browser.js：瀏覽器最後一個分頁關掉時關掉那個瀏覽器角色
     app().closeAgent = closeAgent;
     document.head.append(Object.assign(document.createElement('style'), { textContent: `${css}\n    #${MOVE_PILL_ID} { height: 26px; padding: 0 10px; cursor: pointer; font: 13px system-ui, sans-serif; color: var(--color-text, #ffffffe6); opacity: .85; background: var(--color-btn-bg, #2a2a3e); border: 1px solid var(--color-border, #4a4a6a); }\n    #${MOVE_PILL_ID}:hover { opacity: 1; background: var(--color-panel-hover, #3a3a52); }` }));

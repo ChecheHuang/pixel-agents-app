@@ -27,6 +27,9 @@ const MAX_TEXT_BYTES: usize = 1_000_000;
 const MAX_MARKDOWN_BYTES: usize = 500_000;
 /// 圖片最大多少（轉成 base64 傳進頁面）
 const MAX_IMAGE_BYTES: u64 = 8_000_000;
+/// Markdown 預覽內嵌的圖片：單張與整份文件的上限
+const MAX_MARKDOWN_IMAGE_BYTES: u64 = 3_000_000;
+const MAX_MARKDOWN_IMAGES_TOTAL_BYTES: u64 = 12_000_000;
 /// 最多同時監看幾個資料夾（使用者展開很多層時的上限）
 const MAX_WATCHED_FOLDERS: usize = 200;
 /// Word、Excel 檔最大多少（都是 zip，太大的不解壓）
@@ -337,6 +340,22 @@ pub async fn files_sheet(dir: String, path: String, index: usize) -> Result<Valu
     .map_err(|e| e.to_string())?
 }
 
+/// Markdown 預覽用：專案裡相對路徑的圖片 → data URL。讀不到（找不到、跑出專案、不是圖片、太大）回 None，預覽就顯示替代文字。
+/// 一份文件內嵌的圖片總量有上限，免得一份圖很多的文件把畫面資料撐到幾十 MB
+fn markdown_image_loader(dir: &str) -> impl FnMut(&str) -> Option<String> + '_ {
+    let mut remaining_bytes = MAX_MARKDOWN_IMAGES_TOTAL_BYTES;
+    move |relative| {
+        let mime = image_mime(relative)?;
+        let (_, target) = resolve(dir, relative).ok()?;
+        if std::fs::metadata(&target).ok()?.len() > MAX_MARKDOWN_IMAGE_BYTES.min(remaining_bytes) {
+            return None;
+        }
+        let bytes = std::fs::read(&target).ok()?;
+        remaining_bytes = remaining_bytes.saturating_sub(bytes.len() as u64);
+        Some(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
+    }
+}
+
 /// 讀一個檔案給畫面顯示，回傳 { kind, name, size, … }：
 /// - `kind: "text"`：lines（每行是 [文字, 顏色或 null, 樣式位元] 的片段）、language、lineCount、truncated；
 ///   Markdown 檔另外附 html（已清理過，可安全放進頁面）
@@ -389,7 +408,8 @@ pub async fn files_read(dir: String, path: String, is_light: bool, known: Option
         .map(|line| json!(line.iter().map(|token| json!([token.text, token.color, token.bits])).collect::<Vec<_>>()))
         .collect();
     let is_markdown = matches!(extension_of(&name).as_str(), "md" | "markdown" | "mdx");
-    let html = (is_markdown && !is_truncated && text.len() <= MAX_MARKDOWN_BYTES).then(|| markdown::to_safe_html(&text));
+    let html = (is_markdown && !is_truncated && text.len() <= MAX_MARKDOWN_BYTES)
+        .then(|| markdown::to_safe_html(&text, markdown::Rendering { palette, markdown_path: &path, load_image: &mut markdown_image_loader(&dir) }));
     Ok(json!({
         "kind": "text",
         "name": name,
@@ -640,7 +660,7 @@ mod tests {
 
         let markdown = block_on(files_read(dir.clone(), "README.md".into(), false, None)).unwrap();
         let html = markdown["html"].as_str().unwrap();
-        assert!(html.contains("<h1>標題</h1>") && !html.contains("<script"));
+        assert!(html.contains("<h1 id=\"md-標題\">標題</h1>") && !html.contains("<script"));
 
         let image = block_on(files_read(dir.clone(), "pic.png".into(), false, None)).unwrap();
         assert_eq!((image["kind"].clone(), image["mime"].clone()), ("image".into(), "image/png".into()));

@@ -317,21 +317,78 @@
       background: repeating-conic-gradient(var(--pa-git-pill) 0% 25%, transparent 0% 50%) 50% / 20px 20px;
     }
     #${PANEL_ID} .pa-files-image { max-width: 100%; height: auto; align-self: flex-start; }
-    /* Markdown 預覽：用一般文字字型（程式碼才用等寬） */
+    /* Markdown 預覽（參考 HackMD）：置中的舒適欄寬與行距、標題底線、行內程式碼用紅色系、程式碼區塊有框、
+       引用區塊彩色左邊條、表格表頭底色＋斑馬紋、任務清單勾選框。顏色全走主題變數，深色／淺色／自訂主題都跟著變 */
+    #${PANEL_ID} .pa-files-markdown {
+      --pa-md-line: color-mix(in srgb, var(--color-text, #ffffffe6) 22%, transparent);
+      --pa-md-tint: color-mix(in srgb, var(--color-text, #ffffffe6) 6%, transparent);
+      margin: 0 auto; padding: 28px 32px 72px; max-width: 820px; box-sizing: border-box;
+      font-size: 16px; line-height: 1.8; overflow-wrap: anywhere;
+    }
     #${PANEL_ID} .pa-files-markdown, #${PANEL_ID} .pa-files-markdown * { font-family: ${UI_FONT}; }
-    #${PANEL_ID} .pa-files-markdown { padding: 16px 28px 32px; max-width: 900px; font-size: 15px; line-height: 1.7; }
-    #${PANEL_ID} .pa-files-markdown h1, #${PANEL_ID} .pa-files-markdown h2 { padding-bottom: 6px; border-bottom: 1px solid var(--pa-git-line); }
-    #${PANEL_ID} .pa-files-markdown h1 { font-size: 1.7em; }
-    #${PANEL_ID} .pa-files-markdown h2 { font-size: 1.4em; }
-    #${PANEL_ID} .pa-files-markdown h3 { font-size: 1.15em; }
-    #${PANEL_ID} .pa-files-markdown code, #${PANEL_ID} .pa-files-markdown pre { font-family: ${MONO_FONT}; font-size: 0.92em; }
-    #${PANEL_ID} .pa-files-markdown code { padding: 1px 5px; background: var(--pa-git-pill); border-radius: 3px; }
-    #${PANEL_ID} .pa-files-markdown pre { padding: 12px; overflow: auto; background: var(--pa-git-pill); border-radius: 4px; }
-    #${PANEL_ID} .pa-files-markdown pre code { padding: 0; background: none; }
-    #${PANEL_ID} .pa-files-markdown blockquote { margin: 0; padding: 0 14px; border-left: 4px solid var(--pa-git-line); color: var(--color-text-muted, #ffffff99); }
-    #${PANEL_ID} .pa-files-markdown table { border-collapse: collapse; }
-    #${PANEL_ID} .pa-files-markdown th, #${PANEL_ID} .pa-files-markdown td { padding: 4px 10px; border: 1px solid var(--pa-git-line); }
-    #${PANEL_ID} .pa-files-markdown a { color: var(--color-accent-bright, #8b7bff); text-decoration: underline; cursor: default; }
+    #${PANEL_ID} .pa-files-markdown > :first-child { margin-top: 0; }
+    #${PANEL_ID} .pa-files-markdown p, #${PANEL_ID} .pa-files-markdown ul, #${PANEL_ID} .pa-files-markdown ol,
+    #${PANEL_ID} .pa-files-markdown pre, #${PANEL_ID} .pa-files-markdown blockquote, #${PANEL_ID} .pa-files-markdown table { margin: 0 0 1.1em; }
+    #${PANEL_ID} .pa-files-markdown h1, #${PANEL_ID} .pa-files-markdown h2, #${PANEL_ID} .pa-files-markdown h3,
+    #${PANEL_ID} .pa-files-markdown h4, #${PANEL_ID} .pa-files-markdown h5, #${PANEL_ID} .pa-files-markdown h6 { margin: 1.6em 0 0.7em; font-weight: 700; line-height: 1.35; scroll-margin-top: 12px; }
+    #${PANEL_ID} .pa-files-markdown h1, #${PANEL_ID} .pa-files-markdown h2 { padding-bottom: 0.3em; border-bottom: 1px solid var(--pa-md-line); }
+    #${PANEL_ID} .pa-files-markdown h1 { font-size: 2em; }
+    #${PANEL_ID} .pa-files-markdown h2 { font-size: 1.6em; }
+    #${PANEL_ID} .pa-files-markdown h3 { font-size: 1.3em; }
+    #${PANEL_ID} .pa-files-markdown h4 { font-size: 1.1em; }
+    #${PANEL_ID} .pa-files-markdown h5, #${PANEL_ID} .pa-files-markdown h6 { font-size: 1em; color: var(--color-text-muted, #ffffff99); }
+    #${PANEL_ID} .pa-files-markdown ul, #${PANEL_ID} .pa-files-markdown ol { padding-left: 1.7em; }
+    #${PANEL_ID} .pa-files-markdown li { margin: 0.25em 0; }
+    #${PANEL_ID} .pa-files-markdown li > ul, #${PANEL_ID} .pa-files-markdown li > ol { margin: 0.25em 0; }
+    /* 任務清單：pulldown-cmark 輸出 <li><input type=checkbox disabled>；拿掉項目符號，勾選框縮進到符號的位置 */
+    #${PANEL_ID} .pa-files-markdown li:has(> input[type="checkbox"]) { list-style: none; margin-left: -1.4em; }
+    #${PANEL_ID} .pa-files-markdown input[type="checkbox"] { margin: 0 0.55em 0 0; vertical-align: middle; accent-color: var(--color-accent-bright, #8b7bff); }
+    #${PANEL_ID} .pa-files-markdown code, #${PANEL_ID} .pa-files-markdown pre, #${PANEL_ID} .pa-files-markdown kbd { font-family: ${MONO_FONT}; font-size: 0.88em; }
+    #${PANEL_ID} .pa-files-markdown code { padding: 0.15em 0.45em; color: var(--pa-git-del); background: var(--pa-git-pill); border-radius: 4px; }
+    #${PANEL_ID} .pa-files-markdown pre { padding: 14px 16px; overflow: auto; line-height: 1.55; background: var(--pa-md-tint); border: 1px solid var(--pa-md-line); border-radius: 6px; }
+    #${PANEL_ID} .pa-files-markdown pre code { padding: 0; color: inherit; background: none; border-radius: 0; font-size: 1em; }
+    #${PANEL_ID} .pa-files-markdown kbd { padding: 0.1em 0.45em; border: 1px solid var(--pa-md-line); border-bottom-width: 2px; border-radius: 4px; background: var(--pa-md-tint); }
+    #${PANEL_ID} .pa-files-markdown blockquote { padding: 0.5em 1.1em; color: var(--color-text-muted, #ffffffb3); background: color-mix(in srgb, var(--pa-git-info) 9%, transparent); border-left: 4px solid var(--pa-git-info); border-radius: 0 6px 6px 0; }
+    #${PANEL_ID} .pa-files-markdown blockquote > :last-child { margin-bottom: 0; }
+    /* 表格：寬的時候自己橫向捲動，不撐破欄寬 */
+    #${PANEL_ID} .pa-files-markdown table { display: block; width: max-content; max-width: 100%; overflow-x: auto; border-collapse: collapse; }
+    #${PANEL_ID} .pa-files-markdown th, #${PANEL_ID} .pa-files-markdown td { padding: 7px 14px; border: 1px solid var(--pa-md-line); }
+    #${PANEL_ID} .pa-files-markdown th { font-weight: 700; text-align: left; background: var(--pa-git-pill); }
+    #${PANEL_ID} .pa-files-markdown tbody tr:nth-child(even) { background: var(--pa-md-tint); }
+    #${PANEL_ID} .pa-files-markdown a { color: var(--color-accent-bright, #8b7bff); text-decoration: none; }
+    #${PANEL_ID} .pa-files-markdown a:hover { text-decoration: underline; }
+    #${PANEL_ID} .pa-files-markdown img { max-width: 100%; height: auto; border-radius: 4px; }
+    #${PANEL_ID} .pa-files-markdown hr { height: 0; margin: 1.8em 0; border: 0; border-top: 2px solid var(--pa-md-line); }
+    /* 程式碼區塊：外框放語言標籤（從 data-lang 畫）與複製鈕，滑鼠移上去時複製鈕取代標籤 */
+    #${PANEL_ID} .pa-md-code { position: relative; margin: 0 0 1.1em; }
+    #${PANEL_ID} .pa-files-markdown .pa-md-code pre { margin: 0; }
+    #${PANEL_ID} .pa-md-code[data-lang]::before {
+      content: attr(data-lang); position: absolute; top: 6px; right: 10px; padding: 0 6px; pointer-events: none;
+      font: 600 11px/18px ${UI_FONT}; letter-spacing: 0.04em; text-transform: uppercase; border-radius: 3px;
+      color: var(--color-text-muted, #ffffff99); background: var(--color-bg, #1e1e2e);
+    }
+    #${PANEL_ID} .pa-md-copy {
+      position: absolute; top: 5px; right: 8px; z-index: 1; padding: 1px 8px; opacity: 0; cursor: pointer;
+      font: 12px/18px ${UI_FONT}; color: var(--color-text, #ffffffe6); background: var(--color-bg, #1e1e2e);
+      border: 1px solid var(--pa-md-line); border-radius: 4px;
+    }
+    #${PANEL_ID} .pa-md-code:hover .pa-md-copy, #${PANEL_ID} .pa-md-copy:focus-visible { opacity: 1; }
+    #${PANEL_ID} .pa-md-code:hover::before { opacity: 0; }
+    /* 內文置中，右側欄放目錄；容器夠寬（內文＋兩側各 TOC 寬）才顯示，不夠就藏起來、內文維持置中 */
+    #${PANEL_ID} .pa-md-layout { container-type: inline-size; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 820px) minmax(0, 1fr); align-items: start; }
+    #${PANEL_ID} .pa-md-layout > .pa-files-markdown { grid-column: 2; grid-row: 1; width: 100%; margin: 0; }
+    #${PANEL_ID} .pa-md-toc {
+      grid-column: 3; grid-row: 1; position: sticky; top: 24px; align-self: start; justify-self: start; box-sizing: border-box;
+      width: min(260px, 100%); max-height: 75vh; margin-top: 28px; padding: 0 12px; overflow: auto;
+      font: 13px/1.5 ${UI_FONT}; border-left: 2px solid var(--pa-git-line);
+    }
+    #${PANEL_ID} .pa-md-toc-title { margin-bottom: 6px; font-weight: 700; color: var(--color-text-muted, #ffffff99); }
+    #${PANEL_ID} .pa-md-toc-item {
+      display: block; width: 100%; padding: 2px 0 2px calc((var(--level, 1) - 1) * 12px); overflow: hidden; text-align: left;
+      font: inherit; white-space: nowrap; text-overflow: ellipsis; color: var(--color-text-muted, #ffffffb3); background: none; border: 0; cursor: pointer;
+    }
+    #${PANEL_ID} .pa-md-toc-item:hover { color: var(--color-accent-bright, #8b7bff); }
+    @container (max-width: 1279px) { #${PANEL_ID} .pa-md-toc { display: none; } }
     #${PANEL_ID} .pa-files-docx { max-width: none; }
     #${PANEL_ID} .pa-files-docx img { max-width: 100%; height: auto; }
     #${PANEL_ID} .pa-files-docx p, #${PANEL_ID} .pa-files-docx li, #${PANEL_ID} .pa-files-docx td, #${PANEL_ID} .pa-files-docx th { white-space: pre-wrap; }
@@ -345,7 +402,6 @@
     #${PANEL_ID} .pa-files-sheet th { position: sticky; top: 0; font-weight: 600; color: var(--color-text-muted, #ffffff99); background: var(--pa-git-pill); }
     #${PANEL_ID} .pa-files-sheet tbody th { position: static; text-align: right; }
     #${PANEL_ID} .pa-files-sheet td.pa-num { text-align: right; }
-    #${PANEL_ID} .pa-files-markdown hr { border: 0; border-top: 1px solid var(--pa-git-line); }
 
     /* ---- 停靠區：終端機上方的面板（git-dock.js）---- */
     #${PANEL_ID} { border-bottom: 0; }

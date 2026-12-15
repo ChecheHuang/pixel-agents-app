@@ -70,14 +70,34 @@
     menu.querySelector('button:not(:disabled)')?.focus();
   };
 
-  // 最近的交接／送字關係（誰交給誰），卡片徽章（card-badges.js）顯示「→ 去向」「← 來源」，過一陣子自己消失。
+  // 最近的交接／送字關係（誰交給誰），卡片徽章（card-badges.js）顯示「→ 去向」「← 來源」。
+  // 三種情況會消失，任一個就算交接完：接手的 agent 做完了（開始跑之後又回到 waiting）、使用者點了接手那張卡片（看過了）、超過 LINK_TTL_MS。
+  // 交接送出後 activateAgent 會自動切到接手的 agent，那不是點卡片，不算看過
   // 小程式裡的交接在這裡記；Claude Desktop 或其他 agent 經 MCP 送的，由 desktop_ops.rs 的 link_agents 呼叫 add。from 是 null＝不是小程式裡的 agent
   const LINK_TTL_MS = 10 * 60 * 1000;
   const MAX_LINKS = 50;
   const linkState = { links: [] };
   const addLink = ({ from, to }) => {
-    linkState.links = [...linkState.links, { from, to, at: Date.now() }].slice(-MAX_LINKS);
+    linkState.links = [...linkState.links, { from, to, at: Date.now(), isReceiverRunning: false }].slice(-MAX_LINKS);
     return true;
+  };
+  // 接手的 agent 開始跑就記下來；跑完（回到 waiting）才算交接完。送出時它如果本來就在跑，這一條只能等點卡片或逾時
+  const onAgentStatus = (message) => {
+    if (message.type !== 'agentStatus') return;
+    const agentId = Number(message.id);
+    if (message.status === 'active' && linkState.links.some((link) => link.to === agentId && !link.isReceiverRunning)) {
+      linkState.links = linkState.links.map((link) => (link.to === agentId ? { ...link, isReceiverRunning: true } : link));
+    }
+    if (message.status === 'waiting' && linkState.links.some((link) => link.to === agentId && link.isReceiverRunning)) {
+      linkState.links = linkState.links.filter((link) => !(link.to === agentId && link.isReceiverRunning));
+    }
+  };
+  // 點了接手那張頭像卡片（用「裡面有頭像畫布」認卡片，其他帶 agent id 的提示元素不算）
+  const onCardPointerDown = (event) => {
+    const card = event.target instanceof Element ? event.target.closest('[data-pa-agent-id]') : null;
+    if (!card?.querySelector('canvas')) return;
+    const agentId = Number(card.dataset.paAgentId);
+    if (linkState.links.some((link) => link.to === agentId)) linkState.links = linkState.links.filter((link) => link.to !== agentId);
   };
   const linksOf = (agentId) => {
     const live = linkState.links.filter(({ at }) => Date.now() - at < LINK_TTL_MS);
@@ -149,7 +169,11 @@
     });
   };
 
-  const start = () => document.head.append(Object.assign(document.createElement('style'), { textContent: css }));
+  const start = () => {
+    document.head.append(Object.assign(document.createElement('style'), { textContent: css }));
+    document.addEventListener('pointerdown', onCardPointerDown, true);
+    app().onServerMessage(onAgentStatus);
+  };
   if (document.head) start();
   else document.addEventListener('DOMContentLoaded', start, { once: true });
 })();

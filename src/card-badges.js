@@ -65,7 +65,7 @@
   const linkBadges = ({ links }) => {
     const badge = ({ arrow, id, verb }) => ({
       text: `${arrow}${linkLabel(id)}`,
-      title: `${linkName(id)} ${verb}（最近 10 分鐘內）`,
+      title: `${linkName(id)} ${verb}（接手的做完、或你點過它的卡片就消失，最久 10 分鐘）`,
       className: 'pa-badge-link',
     });
     return [

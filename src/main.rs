@@ -1325,6 +1325,7 @@ fn main() {
                     .initialization_script(include_str!("worktree.js"))
                     .initialization_script(include_str!("lan.js"))
                     .initialization_script(include_str!("phone-camera.js"))
+                    .initialization_script(include_str!("window-title.js"))
                     .initialization_script(include_str!("command-palette.js"));
             // Windows：Tauri 的拖放攔截只認一般檔案，VS Code 拖出來的會被擋掉；改讓網頁自己收，
             // 檔案總管拖進來的檔案物件再由 file_drop 換回真實路徑。Mac 維持 Tauri 攔截（Finder 拿得到路徑）

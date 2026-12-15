@@ -11,6 +11,13 @@
   const BUTTON_ID = 'pa-shell-button';
   // 「💬 新對話」：不用選資料夾就開一個 Claude（跟 Claude Desktop 一樣直接聊）
   const CHAT_ID = 'pa-chat-button';
+  // 💬 旁邊的「▲」：展開以前的對話（清單在 chat-tools.js）
+  const HISTORY_ID = 'pa-chat-history';
+  // 頭像欄最後一張卡片下面的「+」：再開一個 agent（資料夾選單跟下方的「+」一樣）
+  const AVATAR_ADD_ID = 'pa-avatar-add';
+  // 頭像欄有「+」時 <html> 上的記號；官方「+」那一組（launchGroup）上的記號（CSS 靠它們收起下方重複的按鈕）
+  const HAS_AVATAR_ADD_ATTRIBUTE = 'data-pa-avatar-add';
+  const LAUNCH_GROUP_ATTRIBUTE = 'data-pa-launch-group';
   const CHAT_NAME = '對話';
   const POPOVER_ID = 'pa-shell-popover';
   // 「+」的 title 會被 zh-tw.js 翻成中文，兩種都要認
@@ -48,26 +55,43 @@
     }
     #${CHAT_ID}:hover { background: var(--color-panel-hover, #3a3a52); }
     #${CHAT_ID}[aria-busy="true"] { opacity: .5; cursor: wait; }
+    #${HISTORY_ID} {
+      width: 28px; height: 52px; display: flex; align-items: center; justify-content: center; cursor: pointer; user-select: none;
+      border: 2px solid var(--color-border, #4a4a6a); border-left: 0; background: var(--color-btn-bg, #2a2a3e); color: var(--color-text, #ffffffe6); font: inherit; font-size: 12px;
+    }
+    #${HISTORY_ID}:hover { background: var(--color-panel-hover, #3a3a52); }
+    /* 頭像欄有「+」時，下方的「+」「💬」「▲」「>_」功能重複就收起來（元素還在，指令面板照樣點得到）；
+       還沒有 agent 時頭像欄不存在，下方的「+」要留著，不然第一個 agent 沒地方開 */
+    html[${HAS_AVATAR_ADD_ATTRIBUTE}] [${LAUNCH_GROUP_ATTRIBUTE}], html[${HAS_AVATAR_ADD_ATTRIBUTE}] #${CHAT_ID}, html[${HAS_AVATAR_ADD_ATTRIBUTE}] #${HISTORY_ID}, html[${HAS_AVATAR_ADD_ATTRIBUTE}] #${BUTTON_ID} { display: none !important; }
+    #${AVATAR_ADD_ID} {
+      flex: none; width: 44px; height: 36px; margin: 4px 0 8px; display: flex; align-items: center; justify-content: center;
+      cursor: pointer; user-select: none; pointer-events: auto; font: inherit; font-size: 22px; line-height: 1;
+      border: 2px dashed var(--color-border, #4a4a6a); background: transparent; color: var(--color-text-muted, #ffffffb3);
+    }
+    #${AVATAR_ADD_ID}:hover, #${AVATAR_ADD_ID}[aria-expanded="true"] { background: var(--color-panel-hover, #3a3a52); color: var(--color-text, #ffffffe6); }
     #${POPOVER_ID} {
-      position: fixed; z-index: 1000; min-width: 220px; max-width: 360px; padding: 6px 0; box-sizing: border-box;
+      position: fixed; z-index: 1000; min-width: 220px; max-width: 360px; max-height: calc(100vh - 16px); overflow-y: auto; padding: 6px 0; box-sizing: border-box;
       background: var(--color-bg, #1e1e2e); color: var(--color-text, #ffffffe6);
       border: 2px solid var(--color-border, #4a4a6a); box-shadow: 4px 4px 0 var(--color-shadow, #0008);
-      font-size: 14px; display: flex; flex-direction: column;
+      font-size: var(--pa-font-size, 16px); display: flex; flex-direction: column;
     }
-    #${POPOVER_ID} .pa-shell-title { color: var(--color-text-muted, #ffffff80); font-size: 12px; padding: 2px 10px 4px; }
+    /* 字型跟指令面板、對話清單一樣用 --pa-font（好讀的系統字型），不用像素字型 */
+    #${POPOVER_ID}, #${POPOVER_ID} * { font-family: var(--pa-font) !important; }
+    #${POPOVER_ID} .pa-shell-title { color: var(--color-text-muted, #ffffff80); font-size: var(--pa-font-size-small, 13px); padding: 2px 10px 6px; }
     #${POPOVER_ID} .pa-shell-item {
-      display: block; width: 100%; padding: 4px 10px; box-sizing: border-box; cursor: pointer;
+      display: block; width: 100%; padding: 7px 12px; box-sizing: border-box; cursor: pointer;
       background: transparent; color: inherit; font: inherit; border: 0; text-align: left;
       overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     }
     #${POPOVER_ID} .pa-shell-item:hover { background: var(--color-panel-hover, #ffffff14); }
+    #${POPOVER_ID} .pa-shell-lead { margin-bottom: 4px; padding-bottom: 6px; border-bottom: 1px solid var(--color-border, #4a4a6a); }
     #${POPOVER_ID} .pa-shell-browse { border-top: 1px solid var(--color-border, #4a4a6a); margin-top: 4px; padding-top: 6px; }
     #${POPOVER_ID} .pa-shell-error { color: var(--color-status-error, #ff6b6b); font-size: 12px; padding: 4px 10px; }
   `;
 
   const closePopover = () => {
     document.getElementById(POPOVER_ID)?.remove();
-    document.getElementById(BUTTON_ID)?.setAttribute('aria-expanded', 'false');
+    [BUTTON_ID, AVATAR_ADD_ID].forEach((id) => document.getElementById(id)?.setAttribute('aria-expanded', 'false'));
   };
 
   // 新開的 agent 出現後取名；等不到（啟動失敗）就算了
@@ -132,23 +156,47 @@
     closePopover();
   };
 
-  const openPopover = (button) => {
+  // 選好資料夾就開一個 Claude agent：選單馬上關起來（不必等新 agent 出現），要再開就再按一次「+」。失敗才跳說明
+  const launchAgent = ({ directory }) => {
+    closePopover();
+    launchClaude({ directory, name: directory.name }).catch((error) => window.__paUi.notice({ title: '開不了 agent', lines: [String(error?.message ?? error)] }));
+  };
+
+  const EDGE_PX = 8;
+  const POPOVER_GAP_PX = 6;
+  // 資料夾選單。anchor：按鈕；placement：'above' 開在按鈕上方（工具列在畫面底部）、'beside' 開在按鈕右邊（頭像欄在畫面左邊）；
+  // launch：選好資料夾後做什麼；isListed：哪些資料夾要列出來；leading：排在資料夾前面的其他項目（{ text, title, onClick }）
+  const openPopover = ({ anchor, heading, placement, launch, isListed, leading = [] }) => {
     const props = toolbarProps();
     if (!props) return;
     const popover = document.createElement('div');
     popover.id = POPOVER_ID;
+    popover.dataset.owner = anchor.id;
     popover.setAttribute('role', 'menu');
     const title = document.createElement('div');
     title.className = 'pa-shell-title';
-    title.textContent = '在哪個資料夾開終端機？';
-    const items = props.directories.map((directory) => {
+    title.textContent = heading;
+    const leadingItems = leading.map(({ text, title: tip, onClick }) => {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'pa-shell-item pa-shell-lead';
+      item.setAttribute('role', 'menuitem');
+      item.textContent = text;
+      item.title = tip;
+      item.addEventListener('click', () => {
+        closePopover();
+        onClick();
+      });
+      return item;
+    });
+    const items = props.directories.filter(isListed).map((directory) => {
       const item = document.createElement('button');
       item.type = 'button';
       item.className = 'pa-shell-item';
       item.setAttribute('role', 'menuitem');
       item.textContent = directory.name;
       item.title = directory.path;
-      item.addEventListener('click', () => launchShell({ directory, popover }));
+      item.addEventListener('click', () => launch({ directory, popover }));
       return item;
     });
     // 不在清單裡的資料夾：叫出系統的選資料夾視窗，選完直接開（不加進「+」的清單）
@@ -159,7 +207,7 @@
     browse.textContent = '📂 瀏覽其他資料夾…';
     browse.addEventListener('click', async () => {
       const path = await app().pickFolder?.();
-      if (path) launchShell({ directory: { name: app().folderNameOf(path), path }, popover });
+      if (path) launch({ directory: { name: app().folderNameOf(path), path }, popover });
     });
     const create = document.createElement('button');
     create.type = 'button';
@@ -171,15 +219,27 @@
         window.__paUi.notice({ title: '建立資料夾失敗', lines: [String(error?.message ?? error)] });
         return null;
       });
-      if (directory) launchShell({ directory, popover });
+      if (directory) launch({ directory, popover });
     });
-    popover.append(title, ...items, create, browse);
+    popover.append(title, ...leadingItems, ...items, create, browse);
     document.body.append(popover);
-    // 工具列在畫面底部，選單往上開
-    const rect = button.getBoundingClientRect();
-    popover.style.left = `${rect.left}px`;
-    popover.style.bottom = `${window.innerHeight - rect.top + 6}px`;
-    button.setAttribute('aria-expanded', 'true');
+    const rect = anchor.getBoundingClientRect();
+    if (placement === 'above') {
+      popover.style.left = `${rect.left}px`;
+      popover.style.bottom = `${window.innerHeight - rect.top + POPOVER_GAP_PX}px`;
+    } else {
+      // 量過高度再定位，選單才不會超出畫面下緣
+      popover.style.left = `${rect.right + POPOVER_GAP_PX}px`;
+      popover.style.top = `${Math.max(EDGE_PX, Math.min(rect.top, window.innerHeight - popover.offsetHeight - EDGE_PX))}px`;
+    }
+    anchor.setAttribute('aria-expanded', 'true');
+  };
+
+  // 再按一次同一顆按鈕就收起來；選單是別顆按鈕開的就換成這顆的
+  const togglePopover = (options) => {
+    const isOwnOpen = document.getElementById(POPOVER_ID)?.dataset.owner === options.anchor.id;
+    closePopover();
+    if (!isOwnOpen) openPopover(options);
   };
 
   const createButton = () => {
@@ -191,10 +251,26 @@
     button.setAttribute('aria-haspopup', 'menu');
     button.setAttribute('aria-expanded', 'false');
     button.textContent = '>_';
-    button.addEventListener('click', () => {
-      if (document.getElementById(POPOVER_ID)) return closePopover();
-      openPopover(button);
-    });
+    button.addEventListener('click', () => togglePopover({ anchor: button, heading: '在哪個資料夾開終端機？', placement: 'above', launch: launchShell, isListed: () => true }));
+    return button;
+  };
+
+  const createAvatarAddButton = () => {
+    const button = Object.assign(document.createElement('button'), { id: AVATAR_ADD_ID, type: 'button', textContent: '+', title: '再開一個 agent：選資料夾（跟左下的「+」一樣；要多開幾個就多按幾次）' });
+    button.setAttribute('aria-label', '開新的 agent');
+    button.setAttribute('aria-haspopup', 'menu');
+    button.setAttribute('aria-expanded', 'false');
+    // 對話資料夾不列（對話從 💬 開、從 ▲ 找，chat-tools.js）
+    // 最上面放「💬 新對話」：不用選資料夾，跟下方的 💬 按鈕同一個動作
+    const newChatItem = { text: '💬 新對話（不用選資料夾）', title: '直接跟 Claude 聊，每段對話有自己的空資料夾', onClick: () => startChat(button) };
+    // 下方的 💬 ▲ >_ 收起來之後，終端機與以前的對話都從這裡找；終端機要再選資料夾，所以接著開第二層選單
+    const shellItem = {
+      text: '⌨ 終端機（不跑 Claude）',
+      title: '開一個普通的終端機，可以打 git、npm',
+      onClick: () => openPopover({ anchor: button, heading: '在哪個資料夾開終端機？', placement: 'beside', launch: launchShell, isListed: () => true }),
+    };
+    const historyItem = { text: '🕘 以前的對話…', title: '接著聊以前的對話、搬到專案', onClick: () => window.__paChatHistory?.(button) };
+    button.addEventListener('click', () => togglePopover({ anchor: button, heading: '在哪個資料夾開 agent？', placement: 'beside', launch: launchAgent, isListed: (directory) => !window.__paIsChatFolder?.(directory.path), leading: [newChatItem, shellItem, historyItem] }));
     return button;
   };
 
@@ -206,11 +282,14 @@
     return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
   };
   // 新對話的資料夾是小程式剛建的空資料夾，Claude Code 還是會問「要不要信任這個資料夾」：
-  // 看到這個問題就替使用者選「Yes, I trust this folder」（往下一格再按 Enter），不用每次新對話都按一次。
+  // 看到這個問題就替使用者選「Yes, I trust this folder」，不用每次新對話都按一次。
   // 只用在新對話，使用者自己選的專案資料夾照舊讓他自己決定
   const TRUST_PROMPT = 'Yes, I trust this folder';
+  const TRUST_DECLINE = 'No, exit';
   const TRUST_WAIT_MS = 20000;
   const TRUST_POLL_MS = 400;
+  // 按完一個鍵後等這麼久才看下一次：Claude 重畫選單要一點時間，太快看會以為沒動而重複按
+  const TRUST_KEY_GAP_MS = 1200;
   const visibleTerminalOf = (agentId) => {
     if (app().terminalState().shownAgentId !== agentId) return null;
     const xterm = [...document.querySelectorAll('.xterm')].find((el) => el.offsetParent !== null && !el.closest('.pa-shell-host'));
@@ -220,16 +299,38 @@
     const buffer = terminal.buffer.active;
     return Array.from({ length: buffer.length }, (_, row) => buffer.getLine(row)?.translateToString(true) ?? '').join('\n');
   };
+  // 游標（❯）現在停在哪個選項：'yes'、'no'，看不出來是 null。選單會重畫、畫面上同一組選項會出現好幾次，所以從最下面往上找，用最後一次
+  const SELECTED_MARKER = /^\s*[❯>]/;
+  const trustChoiceOf = (screen) => {
+    const lines = screen.split('\n');
+    for (let row = lines.length - 1; row >= 0; row -= 1) {
+      const isYes = lines[row].includes(TRUST_PROMPT);
+      const isNo = lines[row].includes(TRUST_DECLINE);
+      if ((isYes || isNo) && SELECTED_MARKER.test(lines[row])) return isYes ? 'yes' : 'no';
+    }
+    return null;
+  };
+  // 看一眼畫面再按一個鍵：游標在 Yes 才按 Enter；在 No, exit 就往下一格，下一次再看。
+  // 不能「往下一格＋Enter」一氣呵成：Claude 剛畫出選單時可能還沒收按鍵，往下被吞掉，Enter 就選到預設的 No, exit，整段對話直接關掉
+  const answerTrustPrompt = ({ terminal, state }) => {
+    if (state.isAnswered || Date.now() - state.lastKeyAt < TRUST_KEY_GAP_MS) return;
+    const choice = trustChoiceOf(screenText(terminal));
+    if (choice === null) return;
+    state.lastKeyAt = Date.now();
+    if (choice === 'yes') {
+      terminal.input('\r');
+      state.isAnswered = true;
+      return;
+    }
+    terminal.input('\x1b[B');
+  };
   const acceptTrustPrompt = (agentId) => {
     const deadline = Date.now() + TRUST_WAIT_MS;
+    const state = { isAnswered: false, lastKeyAt: 0 };
     const poll = () => {
       const terminal = visibleTerminalOf(agentId);
-      if (terminal && screenText(terminal).includes(TRUST_PROMPT)) {
-        terminal.input('\x1b[B');
-        setTimeout(() => terminal.input('\r'), TRUST_POLL_MS);
-        return;
-      }
-      if (Date.now() < deadline) setTimeout(poll, TRUST_POLL_MS);
+      if (terminal) answerTrustPrompt({ terminal, state });
+      if (!state.isAnswered && Date.now() < deadline) setTimeout(poll, TRUST_POLL_MS);
     };
     poll();
   };
@@ -241,17 +342,17 @@
   const waitUntilReady = (agentId) =>
     new Promise((resolve, reject) => {
       const startedAt = Date.now();
-      const seen = { screen: '', changedAt: startedAt, isTrustAnswered: false };
+      const seen = { screen: '', changedAt: startedAt };
+      const trust = { isAnswered: false, lastKeyAt: 0 };
       const poll = () => {
         const now = Date.now();
         const terminal = visibleTerminalOf(agentId);
         const screen = terminal ? screenText(terminal).trim() : '';
         if (screen !== seen.screen) Object.assign(seen, { screen, changedAt: now });
-        if (terminal && !seen.isTrustAnswered && screen.includes(TRUST_PROMPT)) {
-          seen.isTrustAnswered = true;
-          terminal.input('\x1b[B');
-          setTimeout(() => terminal.input('\r'), TRUST_POLL_MS);
-          seen.changedAt = now;
+        if (terminal) {
+          answerTrustPrompt({ terminal, state: trust });
+          // 剛按了鍵，畫面還會變，不算安靜
+          if (trust.lastKeyAt >= now) seen.changedAt = now;
         }
         const isQuiet = screen !== '' && !screen.includes(TRUST_PROMPT) && now - seen.changedAt >= READY_QUIET_MS && now - startedAt >= READY_MIN_MS;
         if (terminal && isQuiet) return resolve(terminal);
@@ -290,27 +391,53 @@
     }
   };
   const createChatButton = () => {
-    const button = Object.assign(document.createElement('button'), { id: CHAT_ID, type: 'button', textContent: '💬', title: '新對話：不用選資料夾，直接跟 Claude 聊（每段對話有自己的空資料夾）\n按右鍵：以前的對話、搬到專案' });
+    const button = Object.assign(document.createElement('button'), { id: CHAT_ID, type: 'button', textContent: '💬', title: '新對話：不用選資料夾，直接跟 Claude 聊（每段對話有自己的空資料夾）\n以前的對話：按右邊的 ▲ 或對這顆按右鍵' });
     button.setAttribute('aria-label', '新對話');
     button.addEventListener('click', () => startChat(button));
     return button;
   };
 
-  // 「+」那一組後面依序放「💬 新對話」與「>_」；React 重畫整列時會被拿掉，再補回去。
-  // 兩顆一起擺好才算數，免得跟其他也想貼在後面的按鈕（🌐、🎭）互相搶位置
+  const createHistoryButton = () => {
+    const button = Object.assign(document.createElement('button'), { id: HISTORY_ID, type: 'button', textContent: '▲', title: '以前的對話：點一下接著聊、搬到專案' });
+    button.setAttribute('aria-label', '以前的對話');
+    button.addEventListener('click', () => window.__paChatHistory?.(button));
+    return button;
+  };
+
+  // 「+」那一組後面依序放「💬 新對話」「▲ 以前的對話」與「>_」；React 重畫整列時會被拿掉，再補回去。
+  // 三顆一起擺好才算數，免得跟其他也想貼在後面的按鈕（🌐、🎭）互相搶位置
   const ensureButton = () => {
     const launchGroup = document.querySelector(LAUNCH_BUTTON)?.closest('.flex.shrink-0');
     if (!launchGroup) return;
+    if (!launchGroup.hasAttribute(LAUNCH_GROUP_ATTRIBUTE)) launchGroup.setAttribute(LAUNCH_GROUP_ATTRIBUTE, '');
     const chat = document.getElementById(CHAT_ID);
-    if (launchGroup.nextElementSibling === chat && chat?.nextElementSibling?.id === BUTTON_ID) return;
+    const history = document.getElementById(HISTORY_ID);
+    if (launchGroup.nextElementSibling === chat && chat?.nextElementSibling === history && history?.nextElementSibling?.id === BUTTON_ID) return;
     const chatButton = chat ?? createChatButton();
+    const historyButton = history ?? createHistoryButton();
     const shellButton = document.getElementById(BUTTON_ID) ?? createButton();
-    launchGroup.after(chatButton, shellButton);
+    launchGroup.after(chatButton, historyButton, shellButton);
+  };
+
+  // 頭像欄（pixel-agents 的元件）最後一張卡片下面放一顆「+」：新 agent 開出來，卡片往下長、這顆跟著往下推。
+  // 還沒有任何 agent 時 pixel-agents 不畫這一欄，那時只有下方的「+」。React 加新卡片會接在我們後面，所以每次都檢查是不是最後一個
+  const ensureAvatarAddButton = () => {
+    const card = [...document.querySelectorAll('[data-pa-agent-id]')].find((el) => el.querySelector('canvas'));
+    const column = card?.closest('.overflow-y-auto');
+    const existing = document.getElementById(AVATAR_ADD_ID);
+    const root = document.documentElement;
+    if (!column) {
+      root.removeAttribute(HAS_AVATAR_ADD_ATTRIBUTE);
+      return existing?.remove();
+    }
+    if (!root.hasAttribute(HAS_AVATAR_ADD_ATTRIBUTE)) root.setAttribute(HAS_AVATAR_ADD_ATTRIBUTE, '');
+    if (existing?.parentElement === column && column.lastElementChild === existing) return;
+    column.append(existing ?? createAvatarAddButton());
   };
 
   const onPointerDown = (event) => {
     if (!(event.target instanceof Element)) return;
-    if (event.target.closest(`#${POPOVER_ID}, #${BUTTON_ID}`)) return;
+    if (event.target.closest(`#${POPOVER_ID}, #${BUTTON_ID}, #${AVATAR_ADD_ID}`)) return;
     closePopover();
   };
   const onKeyDown = (event) => {
@@ -328,11 +455,13 @@
       requestAnimationFrame(() => {
         isScheduled = false;
         ensureButton();
+        ensureAvatarAddButton();
       });
     }).observe(document.body, { subtree: true, childList: true });
     document.addEventListener('pointerdown', onPointerDown, true);
     document.addEventListener('keydown', onKeyDown);
     ensureButton();
+    ensureAvatarAddButton();
   };
 
   if (document.body) start();
