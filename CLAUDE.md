@@ -14,7 +14,7 @@ Tauri 2 桌面程式：Rust 在 `src/*.rs`，畫面是 pixel-agents 的網頁（
   - 先縮小範圍再讀（例如 `pages.rs` 只看「修改時間晚於頁面」的對話紀錄；`~/.claude/projects` 可能有好幾百 MB）。
   - 結果寫成快取或記錄檔，不要每次都重掃；「查不到」也要記，免得一直重試。
 - **能用事件就不要輪詢**：檔案變動用 notify 監看（`pages.rs` 的 `start_watch`），狀態變了由 Rust `eval` 通知前端。
-- **每多一個 webview 都很貴**：實測一個工作區視窗約 +230 MB、+0.3 核。加視窗前先想能不能共用；只載入用得到的腳本（`workspace_window.rs` 的 `BASE_SCRIPTS`）。看不到的瀏覽器分頁要放著讓它暫停（`browser.rs` 的 `suspend_idle_tabs`）。
+- **每多一個 webview 都很貴**：實測多一個視窗（以前的工作區視窗）約 +230 MB、+0.3 核。加視窗前先想能不能共用；新視窗只載入用得到的腳本。看不到的瀏覽器分頁要放著讓它暫停（`browser.rs` 的 `suspend_idle_tabs`）。
 - 純計算抽成不碰系統的函式（輸入給定、回傳值），再寫單元測試；碰系統的部分保持薄。
 
 ### 前端（`src/*.js`）
@@ -23,7 +23,7 @@ Tauri 2 桌面程式：Rust 在 `src/*.rs`，畫面是 pixel-agents 的網頁（
 - **只在值變了才呼叫 Rust 指令**：先跟上次的值或 key 比對（例如 `card-callout.js` 的工作列徽章、`page-view.js` 的 `reportSessions`）。
 - **昂貴的查詢要節流，而且同時只跑一次**：用「上次時間＋進行中旗標」（例如 `card-badges.js` 每 5 秒才查一次 `external_hosts`）。
 - **DOM 只在內容變了才寫**：用 `dataset.key` 之類的方式比對後再 `replaceChildren`，不要每個 tick 重建節點。先讀版面（`getBoundingClientRect`），再寫樣式，而且數值沒變就不寫（例如 `page-view.js` 的 `layout` 只在 margin 真的變了才改，改了會讓 pixel-agents 重算終端機欄列）。
-- `MutationObserver` 的回呼用 `requestAnimationFrame` 合併成一次（參考 `workspace-home.js` 的 `ensureButton`）。
+- `MutationObserver` 的回呼用 `requestAnimationFrame` 合併成一次（參考 `browser.js` 的 `start` 裡的 `MutationObserver`）。
 - 動畫與畫布要尊重省電模式 `window.__paPowerSave`。
 - 監聽 `message`、`resize` 這類事件時，處理函式要輕；重的事情丟給下一次同步。
 
@@ -40,8 +40,8 @@ Tauri 2 桌面程式：Rust 在 `src/*.rs`，畫面是 pixel-agents 的網頁（
    ```powershell
    pwsh -NoProfile -File scripts/measure-perf.ps1 -Seconds 10
    ```
-3. 參考數字（2026-12-13，20 核）：只有主視窗約 0.3～0.4 核、700～800 MB；每多開一個工作區視窗約 +0.3 核、+230 MB。
-4. 發布前的紀錄：`scripts/perf-snapshot.ps1` 自己開開發版量「主視窗」「主視窗＋工作區首頁」，寫進 `scripts/perf-history.md` 跟上一次比（release skill 會跑）。
+3. 參考數字（2026-12-13，20 核）：只有主視窗約 0.3～0.4 核、700～800 MB；每多開一個視窗約 +0.3 核、+230 MB。
+4. 發布前的紀錄：`scripts/perf-snapshot.ps1` 自己開開發版量「主視窗」，寫進 `scripts/perf-history.md` 跟上一次比（release skill 會跑）。
 
 ## 其他 agent 回報的問題
 

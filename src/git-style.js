@@ -72,7 +72,7 @@
     /* 側欄收合：左邊的清單與中間的分隔線都藏起來，只剩右邊的檢視 */
     #${PANEL_ID}[data-side-collapsed="true"] .pa-git-body > :not(:last-child) { display: none !important; }
     /* 檢視收合：只藏右邊的檢視（高度由停靠區縮成標題列），左邊的清單與分隔線留著，終端機往上拉；分隔線全高，收著也能左右拖 */
-    #${PANEL_ID}[data-view-collapsed="true"] .pa-git-body > :nth-child(n+4) { display: none !important; }
+    #${PANEL_ID}[data-view-collapsed="true"] .pa-git-body > .pa-git-editor { display: none !important; }
     #${PANEL_ID} .pa-git-viewtoggle[aria-pressed="true"] { border-color: var(--color-accent-bright, #8b7bff); }
     #${PANEL_ID} .pa-git-body > :last-child { align-self: flex-start; height: var(--pa-view-h, 50%); }
     #${PANEL_ID} .pa-git-left { flex: none; min-width: ${MIN_PANE_WIDTH}px; max-width: calc(100% - ${MIN_PANE_WIDTH}px); display: flex; flex-direction: column; }
@@ -183,7 +183,15 @@
     #${PANEL_ID} .pa-git-edtab:hover .pa-git-edtab-close, #${PANEL_ID} .pa-git-edtab[aria-selected="true"] .pa-git-edtab-close { visibility: visible; }
     #${PANEL_ID} .pa-git-edtab-close:hover { background: var(--color-panel-hover, #ffffff24); }
     #${PANEL_ID} .pa-git-edempty { flex: 1; display: flex; align-items: center; justify-content: center; }
-    #${PANEL_ID} .pa-git-pageslot { flex: 1; min-height: 0; }
+    #${PANEL_ID} .pa-git-pageslot, #${PANEL_ID} .pa-git-webslot { flex: 1; min-height: 0; }
+    /* 「🌐 瀏覽器」側欄：上面標題＋新分頁鈕，下面依 session 分組的分頁 */
+    #${PANEL_ID} .pa-web-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; padding: 10px 12px 8px 16px; background: var(--color-bg, #1e1e2e); }
+    #${PANEL_ID} .pa-web-title { flex: 1; min-width: 0; color: var(--color-text-muted, #ffffff80); }
+    #${PANEL_ID} .pa-web-group { padding: 10px 16px 4px; font-size: 12px; color: var(--color-text-muted, #ffffff80); }
+    #${PANEL_ID} .pa-web-item { padding-right: 6px; }
+    #${PANEL_ID} .pa-web-close { flex: none; width: 24px; height: 24px; padding: 0; cursor: pointer; color: inherit; background: transparent; border: 0; opacity: 0; }
+    #${PANEL_ID} .pa-web-item:hover .pa-web-close, #${PANEL_ID} .pa-web-item:focus-within .pa-web-close { opacity: .7; }
+    #${PANEL_ID} .pa-web-close:hover { opacity: 1; background: var(--color-panel-hover, #3a3a52); }
     #${PANEL_ID} .pa-git-commits-pane { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
     /* 清單變窄時先把作者、時間欄收起來，把空間留給 commit 訊息 */
     #${PANEL_ID} .pa-git-commits-pane { container-type: inline-size; }

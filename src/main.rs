@@ -27,7 +27,6 @@ mod recording_audio;
 mod shells;
 mod attention;
 mod tunnels;
-mod workspace_window;
 mod verified_download;
 // Claude Desktop 的 MCP 讀 agent 狀態與終端機的程式；小程式的「交接給…」也用同一份
 #[path = "bin/pixel-agents-mcp/office.rs"]
@@ -1165,13 +1164,6 @@ fn main() {
             bmad::bmad_setup,
             pages::pages_list,
             pages::pages_find_projects,
-            workspace_window::workspace_popout,
-            workspace_window::workspace_popin,
-            workspace_window::workspace_popped,
-            workspace_window::workspace_binding,
-            workspace_window::workspace_home_popout,
-            workspace_window::workspace_home_popin,
-            workspace_window::workspace_home_browser,
             pages::page_read,
             pages::save_page_download,
             pages::page_open_external,
@@ -1212,7 +1204,7 @@ fn main() {
             browser::browser_navigate,
             browser::browser_history,
             browser::browser_current_url,
-            browser::browser_report, browser::browser_close, browser::browser_created,
+            browser::browser_report, browser::browser_close, browser::browser_groups, browser::browser_tab_new_for, browser::browser_set_owner,
             browser::browser_pick, browser::browser_selection, browser::browser_capture, browser::browser_capture_region, browser::browser_prefer, browser::browser_sessions, downloads::download_reveal, browser::browser_tabs, browser::browser_tab_new, browser::browser_tab_switch, browser::browser_tab_close, browser::browser_popout, browser::browser_popin, browser::browser_popped, browser::browser_pop_send, browser::browser_pop_owner, browser::browser_pop_chat, browser::browser_pop_annotate, browser::browser_pop_annotating, browser::browser_describe_point, browser::browser_record_start, browser::browser_record_stop, recording::browser_record_status, browser::browser_countdown, claude_sessions::claude_live_sessions, claude_sessions::external_focus, claude_sessions::external_hosts, attention::attention_badge, attention::attention_show_main,
             conversations::delete_conversation,
             git::git_status,
@@ -1359,7 +1351,6 @@ fn main() {
                     .initialization_script(include_str!("page-view.js"))
                     .initialization_script(include_str!("card-badges.js"))
                     .initialization_script(include_str!("bmad-launcher.js"))
-                    .initialization_script(include_str!("workspace-home.js"))
                     .initialization_script(include_str!("dock-drag.js"))
                     .initialization_script(include_str!("share-panel.js"))
                     .initialization_script(include_str!("shell-panel.js"))
@@ -1402,13 +1393,6 @@ fn main() {
             let _ = window.remove_menu();
             #[cfg(windows)]
             file_drop::listen_dropped_file_paths(&window);
-            // 主視窗關掉時，彈出的工作區視窗一起關（不然程式會只剩它開著）
-            let for_close = app.handle().clone();
-            window.on_window_event(move |event| {
-                if let tauri::WindowEvent::Destroyed = event {
-                    workspace_window::close_all(&for_close);
-                }
-            });
             thread::spawn(move || start_and_open(window));
             Ok(())
         })

@@ -58,10 +58,8 @@
       ...[...done].filter((id) => !taken.has(id) && id !== shownId).map((agentId) => ({ agentId, kind: 'done' })),
     ];
   };
-  const isFeedbackSeen = (agentId) => {
-    const summary = window.__paWorkspace?.summaryOf(agentId);
-    return agentId === shownAgentId() && summary?.isOpen && summary.mode === 'share';
-  };
+  // 正在看這個 agent、公開網址視窗也開著，就算看過留言
+  const isFeedbackSeen = (agentId) => agentId === shownAgentId() && Boolean(window.__paShare?.isFloatingOpen());
 
   // 頭像卡片：辦公室畫面在右上角、有終端機時在左邊那一欄（用「裡面有頭像畫布」認卡片，同 card-badges.js）
   const cardElementOf = (agentId) =>
@@ -243,7 +241,9 @@
     } catch (error) {
       // 叫不出來：帶出主視窗（可能是從工作列的泡泡點進來的，主視窗不在前面）切到它的卡片，並說明為什麼（不然看起來像點了沒反應）
       await callInvoke('attention_show_main', { agentId }).catch(() => app().activateAgent?.(agentId));
-      // 卡在這裡多半是它已經結束了：直接給「從辦公室拿掉」，不用再去找右鍵選單
+      // 卡在這裡多半是它已經結束了：確定結束（Claude 程序已經不在）就直接拿掉，卡片消失就是結果；
+      // 還在跑（只是找不到視窗）才問，免得把還在跑的拿掉
+      if (await window.__paExternalAgents?.isEnded(agentId)) return window.__paExternalAgents.remove(agentId);
       const isRemoving = await window.__paUi?.confirm({ title: '叫不出它所在的視窗', lines: [String(error?.message ?? error)], okText: '從辦公室拿掉', cancelText: '知道了' });
       if (isRemoving) window.__paExternalAgents?.remove(agentId);
     }
@@ -285,7 +285,8 @@
       if (bubble.dataset.kind !== 'feedback' && app().isExternalAgent?.(agentId)) return void focusExternal(agentId);
       if (bubble.dataset.kind !== 'feedback') return app().activateAgent?.(agentId);
       unseenFeedback.delete(agentId);
-      window.__paWorkspace?.reveal({ agentId, mode: 'share' });
+      app().activateAgent?.(agentId);
+      window.__paShare?.openFloating();
     });
     layer.append(bubble);
     return bubble;

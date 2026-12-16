@@ -1,8 +1,8 @@
 // 左邊頭像卡片右上角的小徽章：
 // - 📄 n：這個 session 有 n 個 HTML 頁面，但工作區現在沒開在「頁面」上（點卡片切過去就看得到）
-// - 🌐：這個 session 綁的瀏覽器（或瀏覽器角色本身）正被 Claude 操作中（最後一次操作後幾秒內會閃）
+// - 🌐：這個 session 的瀏覽器分頁正被 Claude 操作中（最後一次操作後幾秒內會閃）
 // - 🔒 VS Code／終端機／背景…：外部 agent 是用什麼開的（claude_sessions.rs 的 external_hosts 查，幾秒更新一次）
-// 資料都來自別的模組：頁面數量與綁定來自 page-view.js 的 __paWorkspace.summaryOf，瀏覽器使用中由 Rust 呼叫 __paBrowserBusy。
+// 資料都來自別的模組：頁面數量與這個 session 的瀏覽器分頁組來自 page-view.js 的 __paWorkspace.summaryOf，瀏覽器使用中由 Rust 呼叫 __paBrowserBusy。
 (() => {
   if (location.hostname !== '127.0.0.1') return;
 
@@ -98,10 +98,8 @@
       const agentId = Number(card.dataset.paAgentId);
       const summary = workspace?.summaryOf?.(agentId) ?? null;
       const boundBrowser = summary?.boundBrowser ?? null;
-      // 瀏覽器角色自己的卡片，或綁了瀏覽器的 session 卡片
-      const isBrowserBusy = isBusy(agentId) || isBusy(boundBrowser);
-      // session 專屬的瀏覽器只存在那個 session 的工作區裡，不在左邊列出
-      card.style.display = workspace?.isOwnedBrowser?.(agentId) ? 'none' : '';
+      // 這個 session 的瀏覽器分頁組正被 Claude 操作（__paBrowserBusy 給的是組編號）
+      const isBrowserBusy = isBusy(boundBrowser);
       const isExternal = Boolean(app().isExternalAgent?.(agentId));
       if (card.dataset.paExternal !== String(isExternal)) card.dataset.paExternal = String(isExternal);
       const links = window.__paLinks?.of(agentId) ?? { incoming: [], outgoing: [] };

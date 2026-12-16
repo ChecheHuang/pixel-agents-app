@@ -87,8 +87,7 @@
   const activeGroupOf = (session) => session.groups.find((group) => group.id === session.active) ?? null;
   const equalRatios = (count) => Array.from({ length: count }, () => 1 / count);
   // 目前排版的對象（place 給的）；stripKey 用來判斷分頁列要不要重畫
-  // isShareOpen：分頁列最右邊的「🔌 公開網址」分頁開著（share-panel.js 的畫面蓋在終端機位置上）
-  const shown = { agentId: null, xterm: null, dir: null, strip: null, stripKey: '', hidden: null, isShareOpen: false };
+  const shown = { agentId: null, xterm: null, dir: null, strip: null, stripKey: '', hidden: null };
   const dividers = [];
 
   // ---- Rust 來的資料 ----
@@ -256,7 +255,6 @@
 
   const select = ({ session, active }) => {
     session.active = active;
-    shown.isShareOpen = false;
     shown.stripKey = '';
     render();
     const group = activeGroupOf(session);
@@ -266,7 +264,7 @@
 
   const renderStrip = (session) => {
     const shareCount = window.__paShare?.count() ?? 0;
-    const key = JSON.stringify([shown.agentId, session.active, session.error, shown.isShareOpen, shareCount, session.groups.map((group) => [group.id, group.panes.map((pane) => [pane.id, pane.title, pane.isExited])])]);
+    const key = JSON.stringify([shown.agentId, session.active, session.error, shareCount, session.groups.map((group) => [group.id, group.panes.map((pane) => [pane.id, pane.title, pane.isExited])])]);
     if (key === shown.stripKey) return;
     shown.stripKey = key;
     const group = activeGroupOf(session);
@@ -280,11 +278,11 @@
     split.title = !group ? '分割：先切到一個 shell 分頁（Claude 的終端機不能分割）' : group.panes.length >= MAX_PANES ? `一個分頁最多並排 ${MAX_PANES} 個` : '分割：在右邊再開一個終端機，左右並排';
     split.addEventListener('click', () => group && openShell({ group }));
     stripOf().replaceChildren(
-      tabOf({ label: `✦ ${app().agentNameOf?.(shown.agentId) || 'Claude'}`, isSelected: session.active === CLAUDE && !shown.isShareOpen, onSelect: () => select({ session, active: CLAUDE }) }),
+      tabOf({ label: `✦ ${app().agentNameOf?.(shown.agentId) || 'Claude'}`, isSelected: session.active === CLAUDE, onSelect: () => select({ session, active: CLAUDE }) }),
       ...session.groups.map((candidate) =>
         tabOf({
           label: candidate.panes.map((pane) => pane.title).join(' | '),
-          isSelected: session.active === candidate.id && !shown.isShareOpen,
+          isSelected: session.active === candidate.id,
           isExited: candidate.panes.every((pane) => pane.isExited),
           onSelect: () => select({ session, active: candidate.id }),
           onClose: () => {
@@ -296,19 +294,14 @@
       add,
       addClaude,
       split,
-      // 公開網址（Cloudflare 通道）：轉送連接埠、分享的頁面、訪客留言都在這個分頁
+      // 公開網址（Cloudflare 通道）：轉送連接埠、分享的頁面、訪客留言；按了浮出 share-panel.js 的視窗，不佔終端機位置
       ...(window.__paShare
         ? [
             Object.assign(
               tabOf({
                 label: `🔌 公開網址${shareCount > 0 ? ` ${shareCount}` : ''}`,
-                isSelected: shown.isShareOpen,
-                onSelect: () => {
-                  shown.isShareOpen = !shown.isShareOpen;
-                  shown.stripKey = '';
-                  if (shown.isShareOpen) window.__paShare.refresh();
-                  render();
-                },
+                isSelected: false,
+                onSelect: () => window.__paShare.toggleFloating(),
               }),
               { style: 'margin-left: auto; flex: 0 0 auto;' },
             ),
@@ -380,13 +373,6 @@
     const group = activeGroupOf(session);
     hideAllHosts();
     const rect = (xterm.parentElement ?? xterm).getBoundingClientRect();
-    // 公開網址分頁開著：它的畫面蓋在終端機的位置上，Claude 與 shell 都先藏起來
-    if (shown.isShareOpen && window.__paShare) {
-      setClaudeHidden(true);
-      hideDividers();
-      return window.__paShare.show(rect);
-    }
-    window.__paShare?.hide();
     setClaudeHidden(Boolean(group));
     if (!group) return hideDividers();
     const usable = rect.width - DIVIDER_SIZE * (group.panes.length - 1);
@@ -414,7 +400,6 @@
       if (strip) strip.style.display = 'none';
       hideAllHosts();
       hideDividers();
-      window.__paShare?.hide();
       setClaudeHidden(false);
       Object.assign(shown, { agentId: null, xterm: null, dir: null, strip: null, stripKey: '' });
       return;
@@ -425,7 +410,7 @@
   };
 
   // 這個 session 有沒有開 shell（純 Claude 模式下有才顯示分頁列）
-  const hasShells = (agentId) => (sessions.get(agentId)?.groups.length ?? 0) > 0 || shown.isShareOpen;
+  const hasShells = (agentId) => (sessions.get(agentId)?.groups.length ?? 0) > 0;
   // 從外面（上方的「⌨ 終端機」鈕）開一個 shell：先記下對象，分頁列的位置等下一次同步由 place() 給
   const openFor = ({ agentId, xterm, dir }) => {
     if (shown.agentId !== agentId) shown.stripKey = '';

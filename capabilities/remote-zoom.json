@@ -22,13 +22,6 @@
     "allow-ide-status",
     "allow-pages-list",
     "allow-pages-find-projects",
-    "allow-workspace-popout",
-    "allow-workspace-popin",
-    "allow-workspace-popped",
-    "allow-workspace-binding",
-    "allow-workspace-home-popout",
-    "allow-workspace-home-popin",
-    "allow-workspace-home-browser",
     "allow-page-read",
     "allow-save-page-download",
     "allow-page-open-external",
@@ -85,7 +78,9 @@
     "allow-browser-current-url",
     "allow-delete-conversation",
     "allow-browser-close",
-    "allow-browser-created",
+    "allow-browser-groups",
+    "allow-browser-tab-new-for",
+    "allow-browser-set-owner",
     "allow-browser-pick",
     "allow-browser-describe-point",
     "allow-browser-capture",
@@ -182,7 +177,6 @@
     "allow-git-generate-message"
   ],
   "webviews": [
-    "main",
-    "ws-*"
+    "main"
   ]
 }

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-browser-set-owner"
+description = "Enables the browser_set_owner command without any pre-configured scope."
+commands.allow = ["browser_set_owner"]
+
+[[permission]]
+identifier = "deny-browser-set-owner"
+description = "Denies the browser_set_owner command without any pre-configured scope."
+commands.deny = ["browser_set_owner"]

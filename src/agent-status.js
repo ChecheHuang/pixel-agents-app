@@ -38,6 +38,8 @@
   const CARD_NAME_CLASS = 'pa-card-name';
   // 名字比卡片寬時往兩邊撐開，最寬到這裡（頭像欄大約這麼寬），再長就用 … 截斷
   const CARD_NAME_MAX_WIDTH = 68;
+  // 頭像欄裡的卡片（見 STYLE 的說明）
+  const CARD = `[data-pa-agent-id]:has(> .${CARD_NAME_CLASS})`;
 
   // 11×12 的像素泡泡：o 外框、w 底色、g 符號、空格透明
   const BUBBLE_ROWS = {
@@ -97,8 +99,10 @@
       position: absolute; transform: translateX(-50%); padding: 0 4px; white-space: nowrap;
       font-size: 12px; line-height: 16px; color: var(--color-text, #ffffffe6); background: rgba(24, 24, 40, 0.75);
     }
-    /* 頭像卡片下方直接顯示名字：卡片多留一行的空間，名字用絕對定位放在卡片外框底下；太長用 … 截斷，完整名字在 hover 提示裡 */
-    .pa-card { margin-bottom: ${CARD_NAME_HEIGHT + 6}px; }
+    /* 頭像卡片下方直接顯示名字：卡片多留一行的空間，名字用絕對定位放在卡片外框底下；太長用 … 截斷，完整名字在 hover 提示裡。
+       選卡片不用 .pa-card：pixel-agents 換選取、狀態時會整串改寫 className，class 被洗掉到下次補回之前，名字會壓到下面的「+」。
+       data-pa-agent-id 與名字元素是我們加的，React 不會動 */
+    ${CARD} { margin-bottom: ${CARD_NAME_HEIGHT + 6}px; }
     .${CARD_NAME_CLASS} {
       position: absolute; left: 50%; transform: translateX(-50%); top: 100%; margin-top: 4px;
       width: max-content; max-width: ${CARD_NAME_MAX_WIDTH}px; height: ${CARD_NAME_HEIGHT}px;
@@ -107,12 +111,12 @@
     }
     /* 目前所在的 session：原生只有一圈細邊框，不好認。原生用 border-accent 標記它（terminal.js 也靠這個），這裡加強：亮色邊框＋內發光＋底色加亮，名字變亮色粗體。
        用內陰影：頭像欄是 overflow 捲動的，外發光會被裁掉 */
-    .pa-card.border-accent {
+    ${CARD}.border-accent {
       border-color: var(--color-accent-bright, #b9b8f2);
       background: color-mix(in srgb, var(--color-accent, #8b7bff) 35%, var(--color-active-bg, #2a2a3e));
       box-shadow: inset 0 0 0 2px var(--color-accent-bright, #b9b8f2), inset 0 0 14px var(--color-accent, #8b7bff);
     }
-    .pa-card.border-accent .${CARD_NAME_CLASS} { color: var(--color-accent-bright, #b9b8f2); font-weight: 700; }
+    ${CARD}.border-accent .${CARD_NAME_CLASS} { color: var(--color-accent-bright, #b9b8f2); font-weight: 700; }
     .pa-agent-name {
       position: absolute; top: 8px; left: 36px; z-index: 20; height: 26px; max-width: 45%; padding: 0 8px;
       display: flex; align-items: center; gap: 6px; cursor: pointer; font: inherit; font-size: 14px;

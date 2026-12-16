@@ -1,6 +1,6 @@
 # 發布前量一次常駐成本，記進 scripts/perf-history.md，跟上一次比（release skill 會跑）。
 # 用法：pwsh -NoProfile -File scripts/perf-snapshot.ps1   （先 cargo build；開發版不能正在跑）
-# 做法：開開發版（帶除錯埠）→ 等畫面好、穩定 → 量「只有主視窗」→ 打開工作區首頁再量 → 關掉開發版。
+# 做法：開開發版（帶除錯埠）→ 等畫面好、穩定 → 量「只有主視窗」→ 關掉開發版。（以前還量「主視窗＋工作區首頁」，首頁工作區 2026-12-16 拿掉了）
 # 比的是「只算小黑工作室＋WebView2」的數字（見 measure-perf.ps1 -Json），CPU 或記憶體比上一次多超過 15% 就在結果裡提醒。
 # 最後一行印 RESULT {json}：rows（這次各狀態的數字）、warnings（變重的項目）、history（紀錄檔路徑）
 param([int]$Seconds = 10)
@@ -9,11 +9,9 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $exe = Join-Path $root 'target\debug\pixel-agents-app.exe'
 $history = Join-Path $PSScriptRoot 'perf-history.md'
-$cdp = Join-Path $root '.claude\skills\verify-dev-build\scripts\cdp.js'
 $cdpPort = 9333
 $readyTimeoutSec = 90
 $settleSec = 20
-$workspaceSettleSec = 10
 $warnRatio = 1.15
 
 if (-not (Test-Path $exe)) { throw '找不到開發版：先 cargo build' }
@@ -32,9 +30,6 @@ try {
 
   $measure = { pwsh -NoProfile -File (Join-Path $PSScriptRoot 'measure-perf.ps1') -Seconds $Seconds -Json | ConvertFrom-Json }
   $mainOnly = & $measure
-  node $cdp eval "document.getElementById('pa-workspace-home-button')?.click() ?? 'no-button'" | Out-Null
-  Start-Sleep -Seconds $workspaceSettleSec
-  $withWorkspace = & $measure
 } finally {
   Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
 }
@@ -43,8 +38,7 @@ $commit = (git -C $root rev-parse --short HEAD).Trim()
 $version = (Get-Content (Join-Path $root 'tauri.conf.json') -Raw | ConvertFrom-Json).version
 $date = Get-Date -Format 'yyyy-MM-dd'
 $rows = @(
-  [pscustomobject]@{ state = '主視窗'; data = $mainOnly },
-  [pscustomobject]@{ state = '主視窗＋工作區首頁'; data = $withWorkspace }
+  [pscustomobject]@{ state = '主視窗'; data = $mainOnly }
 )
 
 # 上一次同一個狀態的數字（表格最後一筆）

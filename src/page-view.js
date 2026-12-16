@@ -1,29 +1,21 @@
-// 兩塊東西：
-// 1. 「頁面」：Claude 用 answer-me-with-html skill 產生的互動 HTML 頁面，開在「📁 檔案」面板（git.js）的檢視區分頁裡。
-//    開哪些頁面由檢視區的分頁決定（git.js 的 app().dockPages），這裡負責讀檔、iframe、對話列與標註；
-//    iframe 搬動位置會重新載入，所以整塊（#pa-pages-dock）放在 body 底下，蓋在檢視區留的位置上（git.js 每次排版後呼叫 __paPages.place）。
-//    側欄的「📄 頁面」清單也由這裡畫（__paPages.listElement）。
-// 2. 每個 session 右邊的「工作區」：上方分頁「🌐 瀏覽器｜🔌 公開網址」（下面說明裡講到分頁、全部頁面的部分現在都在檔案面板）；
-// 「瀏覽器」分頁可以綁一個全局的內建瀏覽器角色進來（網頁蓋在這一塊，網址列與對話列由 browser.js、browser-select.js 畫），
-// 同一個瀏覽器同一時間只綁給一個 session；開關、目前分頁、綁定都依 session 記住。（寫在 <app 資料夾>/answer-me-with-html/pages，見 pages.rs）。
-// 跟 Claude 搭配使用，所以是「終端機在左、頁面在右」左右並排：終端機容器右邊留出一塊（margin-right），面板放在騰出來的位置，
-// 中間一條可以左右拖曳的線調寬度。「☰ 全部頁面」把整個面板切成清單，列出這個 skill 產生過的所有頁面（最新在前）。每個 agent 各自有自己的一排頁面分頁（一頁一個分頁、可關閉、切換時各頁的狀態都保留）。
-// Claude 在這個 agent 的終端機印出新頁面的路徑時，自動多一個分頁並切過去（不搶終端機的游標）；頁面被 am patch 改過就即時更新。
+// Claude 用 answer-me-with-html skill 產生的互動 HTML 頁面，開在「📁 檔案」面板（git.js）的檢視區分頁裡。
+// 開哪些頁面由檢視區的分頁決定（git.js 的 app().dockPages），這裡負責讀檔、iframe、對話列與標註；
+// iframe 搬動位置會重新載入，所以整塊（#pa-pages-dock）放在 body 底下，蓋在檢視區留的位置上（git.js 每次排版後呼叫 __paPages.place）。
+// 側欄的「📄 頁面」清單也由這裡畫（__paPages.listElement）。（頁面寫在 <app 資料夾>/answer-me-with-html/pages，見 pages.rs）
+// Claude 在這個 agent 的終端機印出新頁面的路徑時，自動開成分頁並切過去（不搶終端機的游標）；頁面被 am patch 改過就即時更新。
 // 頁面是互動的（可選項目、寫評論），iframe 開 allow-scripts 但不開 allow-same-origin：獨立來源，碰不到小程式本身。
-// 跟 Claude 說話：面板底下有對話列。在頁面上框選一塊畫面、點一個元素、反白一段文字，選到的東西會變成對話列上的小標籤，
+// 跟 Claude 說話：頁面底下有對話列。在頁面上框選一塊畫面、點一個元素、反白一段文字，選到的東西會變成對話列上的小標籤，
 // 連同你打字或講的話（也可以語音）、頁面上做的選擇與評論一起送給這個 agent 並按 Enter，不必再走 skill 的「複製回覆」。
 // 下載、複製成圖片、列印也由外層代為處理（橋接腳本見 page-bridge.js）。
+// 另外：對 Rust 回報畫面上的 Claude session（瀏覽器工具靠它認是哪個 session），以及給其他腳本的 window.__paWorkspace 相容層
+// （以前 session 右邊的「工作區」已經拿掉，瀏覽器分頁在檔案面板的「🌐 瀏覽器」，見 browser.js、git.js）。
 (() => {
   if (location.hostname !== '127.0.0.1') return;
   const invoke = window.__TAURI_INTERNALS__?.invoke;
   if (!invoke) return;
 
-  const PANEL_ID = 'pa-pages-panel';
   // 蓋在檔案面板檢視區上的頁面（iframe＋標註＋對話列）
   const PAGES_ID = 'pa-pages-dock';
-  const SPLITTER_ID = 'pa-pages-splitter';
-  const TOGGLE_ID = 'pa-pages-toggle';
-  const TERMINAL_CONTAINER = '.absolute.inset-4';
   const REPLY_PREFIX = '# Re:';
   // 回覆最長多少字：頁面內容不一定可信，不讓它一次塞無限長的東西進終端機
   const MAX_MESSAGE_CHARS = 20000;
@@ -34,22 +26,9 @@
   const PROJECT_SEARCH_MS = 60000;
   const REPLY_SUBMIT_DELAY_MS = 150;
   const TOAST_MS = 2600;
-  const SPLITTER_SIZE = 4;
-  // 工作區最上面那一列（頁面｜瀏覽器）的高度：瀏覽器分頁的網頁放在它下面
-  const MODES_HEIGHT = 34;
-  const MIN_PANEL_WIDTH = 360;
-  const MIN_TERMINAL_WIDTH = 360;
-  // 第一次開時頁面佔終端機區的幾成寬
-  const DEFAULT_RATIO = 0.5;
-  const WIDTH_KEY = 'pixel-agents-app:pages-width';
 
   const app = () => window.__pixelAgentsApp;
-  // 工作區視窗（workspace_window.rs）：這個視窗只顯示某個 session 的工作區，撐滿整個視窗；
-  // seed 是彈出當下主視窗的狀態（開著的頁面分頁、目前分頁、模式、綁的瀏覽器）。主視窗是 null
-  const WS = window.__PA_WS ?? null;
-  const clamp =({ value, min, max }) => Math.max(min, Math.min(max, value));
   const visibleXterm = () => [...document.querySelectorAll('.xterm')].find((el) => el.offsetParent !== null) ?? null;
-  const containerOf = (xterm) => xterm.closest(TERMINAL_CONTAINER) ?? xterm.parentElement?.parentElement ?? null;
 
   // 橋接腳本在 page-bridge.js；截圖用的 html-to-image 原始碼由 Rust 提供，啟動時要一次，放進每個頁面的 iframe 裡
   const library = { source: '' };
@@ -62,99 +41,11 @@
 
   // ---- 狀態 ----
 
-  const readWidth = () => {
-    try {
-      const stored = Number(localStorage.getItem(WIDTH_KEY));
-      return Number.isFinite(stored) && stored > 0 ? stored : null;
-    } catch {
-      return null;
-    }
-  };
-  const saveWidth = (value) => {
-    try {
-      localStorage.setItem(WIDTH_KEY, String(Math.round(value)));
-    } catch {
-      // 存不進去就只在這次開著的時候有效
-    }
-  };
-
-  // agentId → { isOpen, paths（分頁，依開啟順序）, active, seen（掃到過的路徑，關掉的分頁不會被再次掃進來）, isScanned }
+  // agentId → { paths（檢視區開著的頁面分頁，每次同步從 git.js 抄過來、只讀）, active, seen（掃到過的路徑，關掉的分頁不會被再次掃進來）, isScanned, 對話列與標註 }
   const agents = new Map();
-  // 工作區的開關與目前分頁依 session 記住（重開程式也在）；綁定的瀏覽器是執行中的角色，重開就沒了，不記
-  const WORKSPACE_KEY = 'pixel-agents-app:workspace';
-  const readWorkspaceStore = () => {
-    try {
-      return JSON.parse(localStorage.getItem(WORKSPACE_KEY) ?? '{}');
-    } catch {
-      return {};
-    }
-  };
-  const saveWorkspace = (agentId) => {
-    // 工作區視窗跟主視窗共用 localStorage：視窗裡的開關與模式不記，免得蓋掉主視窗的
-    if (WS) return;
-    const state = stateOf(agentId);
-    try {
-      localStorage.setItem(WORKSPACE_KEY, JSON.stringify({ ...readWorkspaceStore(), [app().keyOf(agentId)]: { isOpen: state.isOpen, mode: state.mode } }));
-    } catch {
-      // 存不進去就只在這次開著的時候有效
-    }
-  };
   const stateOf = (agentId) => {
-    if (!agents.has(agentId)) {
-      const saved = readWorkspaceStore()[app().keyOf(agentId)] ?? {};
-      // paths／active：檢視區開著的頁面分頁與目前那一頁，每次同步從 git.js 抄過來（只讀）
-      agents.set(agentId, { isOpen: Boolean(saved.isOpen), mode: saved.mode === 'share' ? 'share' : 'browser', paths: [], active: null, seen: new Set(), isScanned: false, attachments: [], remarks: new Map(), sentRemarks: new Set(), replyCount: '', draft: '' });
-      // 工作區視窗：一直開著、只有瀏覽器（公開網址面板留在主視窗）
-      if (WS && agentId === WS.agent) Object.assign(agents.get(agentId), { isOpen: true, mode: 'browser' });
-    }
+    if (!agents.has(agentId)) agents.set(agentId, { paths: [], active: null, seen: new Set(), isScanned: false, attachments: [], remarks: new Map(), sentRemarks: new Set(), replyCount: '', draft: '' });
     return agents.get(agentId);
-  };
-  // session（agentId）→ 綁在它右邊的全局瀏覽器角色（browserId）；一個瀏覽器只綁給一個 session
-  const bindings = new Map();
-  const browserApi = () => window.__paBrowserApi ?? null;
-  const bindingOf = (agentId) => bindings.get(agentId) ?? null;
-  const ownerOf = (browserId) => [...bindings].find(([, id]) => id === browserId)?.[0] ?? null;
-  // 專屬瀏覽器：browserId → 它專屬的 session。專屬的只存在那個 session 的工作區裡（左邊卡片隱藏）；
-  // 「變成全局」就是把它從這裡拿掉（卡片出現在外面）。綁到別的 session、換成別的瀏覽器、解除綁定，都等於放手變全局
-  const owned = new Map();
-  const isOwnedBrowser = (browserId) => owned.has(browserId);
-  // 工作區視窗：接著用主視窗綁好的瀏覽器（不然切到瀏覽器分頁會再開一個新的）
-  if (WS?.seed?.browser != null) {
-    bindings.set(WS.agent, WS.seed.browser);
-    if (WS.seed.isOwned) owned.set(WS.seed.browser, WS.agent);
-  }
-  const bind = ({ agentId, browserId }) => {
-    const previous = bindings.get(agentId);
-    if (previous != null && previous !== browserId) owned.delete(previous);
-    [...bindings].forEach(([claudeId, id]) => {
-      if (id === browserId && claudeId !== agentId) {
-        bindings.delete(claudeId);
-        owned.delete(browserId);
-      }
-    });
-    if (browserId == null) bindings.delete(agentId);
-    else bindings.set(agentId, browserId);
-    touch();
-    relayBinding(agentId);
-  };
-  // 工作區彈出到獨立視窗的 session（主視窗用；Rust 用 __paWorkspacePopped 通知）
-  const poppedAgents = new Set();
-  const isPoppedOut = (agentId) => !WS && poppedAgents.has(agentId);
-  // 主視窗與工作區視窗各自記著綁定：彈出中的 session 換了綁定就告訴另一邊（workspace_binding），另一邊用 syncBinding 套用、不再轉回來
-  function relayBinding(agentId) {
-    const isShared = WS ? agentId === WS.agent : poppedAgents.has(agentId);
-    if (!isShared) return;
-    const browserId = bindings.get(agentId) ?? null;
-    invoke('workspace_binding', { agent: agentId, browser: browserId, owned: browserId != null && owned.has(browserId) }).catch(() => {});
-  }
-  const syncBinding = ({ agentId, browserId, isOwned }) => {
-    [...bindings].filter(([claudeId, id]) => id === browserId && claudeId !== agentId).forEach(([claudeId]) => bindings.delete(claudeId));
-    const previous = bindings.get(agentId);
-    if (previous != null && previous !== browserId) owned.delete(previous);
-    if (browserId == null) bindings.delete(agentId);
-    else bindings.set(agentId, browserId);
-    if (browserId != null && isOwned) owned.set(browserId, agentId);
-    touch();
   };
   // 路徑 → { title, signature, html, error }
   const pageCache = new Map();
@@ -162,7 +53,7 @@
   const frames = new Map();
   // 資料夾裡已經有的頁面（第一次列出時記下，之後出現的才是「新頁面」）
   const knownPages = { paths: null, list: [] };
-  const ui = { width: readWidth(), isDirty: true, lastPoll: 0, lastScan: 0, lastNewPages: 0, panel: null, splitter: null, baseTop: 0, fullRight: 0, fullWidth: 0 };
+  const ui = { isDirty: true, lastPoll: 0, lastScan: 0, lastNewPages: 0, pagesView: null };
   const touch = () => {
     ui.isDirty = true;
   };
@@ -225,40 +116,6 @@
     if (isOpen) app().dockPages?.open({ agentId, path });
     touch();
   };
-
-  const setOpen = ({ agentId, isOpen }) => {
-    stateOf(agentId).isOpen = isOpen;
-    saveWorkspace(agentId);
-    touch();
-    sync();
-  };
-  const setMode = ({ agentId, mode }) => {
-    stateOf(agentId).mode = mode;
-    saveWorkspace(agentId);
-    touch();
-    sync();
-    // 切到「瀏覽器」時，這個 session 還沒有瀏覽器就直接開一個專屬的（不用再自己選、綁）
-    if (mode === 'browser' && bindingOf(agentId) == null) openDedicatedBrowser(agentId);
-  };
-
-  // 整個工作區彈出成獨立視窗（workspace_window.rs）：把現在的分頁、模式、綁的瀏覽器帶過去
-  const popOut = (agentId) => {
-    const browserId = bindingOf(agentId);
-    // 頁面現在開在檔案面板，獨立視窗只帶瀏覽器
-    const seed = { paths: [], active: null, mode: 'browser', browser: browserId, isOwned: browserId != null && isOwnedBrowser(browserId), name: app().agentNameOf?.(agentId) ?? '' };
-    invoke('workspace_popout', { agent: agentId, seed }).catch((error) => showToast(`彈出視窗失敗：${window.__paUi.friendlyError(error)}`));
-  };
-  window.__paWorkspacePopped = (agentId, isPopped) => {
-    if (isPopped) poppedAgents.add(agentId);
-    else poppedAgents.delete(agentId);
-    touch();
-    sync();
-  };
-  if (!WS) {
-    invoke('workspace_popped')
-      .then(({ agents: ids }) => ids.forEach((agentId) => poppedAgents.add(agentId)))
-      .catch(() => {});
-  }
 
   // 終端機裡的頁面路徑被點到（page-links.js）
   app().openPage = (path) => {
@@ -449,22 +306,7 @@
   };
 
   const ensurePanel = () => {
-    if (ui.panel) return ui.panel;
-    const panel = element({ tag: 'div', attributes: { id: PANEL_ID } });
-    const closeButton = element({ tag: 'button', className: 'pa-pg-btn', text: '✕', attributes: { type: 'button', title: '收起工作區（終端機恢復原本大小）' } });
-    closeButton.addEventListener('click', () => {
-      if (WS) return void invoke('workspace_popin', { agent: WS.agent }).catch((error) => showToast(`放不回去：${error}`));
-      const agentId = shownAgentId();
-      if (agentId != null) setOpen({ agentId, isOpen: false });
-    });
-    if (WS) Object.assign(closeButton, { textContent: '↙ 放回', title: '放回主視窗（關掉這個視窗也一樣）' });
-    // ↗：工作區（瀏覽器）彈出成獨立視窗，可以拖到別的螢幕
-    const popButton = element({ tag: 'button', className: 'pa-pg-btn', text: '↗', attributes: { type: 'button', title: '彈出成獨立視窗（瀏覽器；可以拖到別的螢幕）' } });
-    popButton.addEventListener('click', () => {
-      const agentId = shownAgentId();
-      if (agentId != null) popOut(agentId);
-    });
-    popButton.hidden = Boolean(WS);
+    if (ui.pagesView) return ui.pagesView;
     // 分享目前這一頁（share-panel.js 的公開網址）：還沒分享就建立並複製網址；已經在分享就複製網址
     const shareButton = element({ tag: 'button', className: 'pa-pg-btn pa-pg-share', text: '🔗 分享', attributes: { type: 'button', title: '把這一頁變成公開網址，貼給別人就能看、也能留言給你' } });
     shareButton.addEventListener('click', async () => {
@@ -516,83 +358,8 @@
     pagesView.append(header, host, annos, composer);
     pagesView.style.display = 'none';
     document.body.append(pagesView);
-    // 工作區最上面一列：分頁（瀏覽器｜公開網址）、綁定哪個瀏覽器（瀏覽器分頁才出現）、收起
-    const modes = element({ tag: 'div', className: 'pa-ws-modes' });
-    // 🔌 公開網址：share-panel.js 那一塊（開著的網址、留言、Dev Tunnels 帳號、轉送連接埠）放進來
-    // 公開網址分頁上的標記：開著網址是綠點、有沒看過的訪客留言是數字（share-panel.js 狀態變了會發 pa-share-badges）
-    const shareBadges = element({ tag: 'span', className: 'pa-ws-badges' });
-    const renderShareBadges = ({ openCount, unreadCount }) =>
-      shareBadges.replaceChildren(
-        ...(openCount > 0 ? [element({ tag: 'span', className: 'pa-ws-live', attributes: { title: `${openCount} 個公開網址開著，別人連得到` } })] : []),
-        ...(unreadCount > 0 ? [element({ tag: 'span', className: 'pa-ws-unread', text: String(unreadCount), attributes: { title: `${unreadCount} 則新的訪客留言` } })] : []),
-      );
-    if (window.__paShare) {
-      renderShareBadges(window.__paShare.badges());
-      window.addEventListener('pa-share-badges', (event) => renderShareBadges(event.detail));
-    }
-    const modeButtons = [['browser', '🌐 瀏覽器'], ...(window.__paShare ? [['share', '🔌 公開網址']] : [])].map(([mode, text]) => {
-      const button = element({ tag: 'button', className: 'pa-ws-mode', text, attributes: { type: 'button', 'data-mode': mode } });
-      if (mode === 'share') button.append(shareBadges);
-      button.addEventListener('click', () => {
-        const agentId = shownAgentId();
-        if (agentId != null) setMode({ agentId, mode });
-      });
-      return button;
-    });
-    const bindSelect = element({ tag: 'select', className: 'pa-ws-bind', attributes: { title: '把一個全局的內建瀏覽器綁到這個 session 右邊（同一個瀏覽器同時只會在一個地方顯示）' } });
-    bindSelect.addEventListener('change', () => handleBindChange(bindSelect.value));
-    modes.append(...modeButtons, bindSelect, element({ tag: 'span', className: 'pa-ws-spacer' }), popButton, closeButton);
-    // 瀏覽器分頁沒有綁瀏覽器時的提示；綁了以後網頁（原生子視窗）直接蓋在這一塊上
-    const browserView = element({ tag: 'div', className: 'pa-ws-browser' });
-    const shareView = element({ tag: 'div', className: 'pa-ws-share' });
-    // 主視窗：這個 session 的工作區彈出到獨立視窗時，原位置顯示這一塊
-    const poppedView = element({ tag: 'div', className: 'pa-ws-popped' });
-    const poppedFront = element({ tag: 'button', text: '🪟 叫到前面', attributes: { type: 'button' } });
-    poppedFront.addEventListener('click', () => {
-      const agentId = shownAgentId();
-      if (agentId != null) popOut(agentId);
-    });
-    const poppedBack = element({ tag: 'button', text: '↙ 放回這裡', attributes: { type: 'button' } });
-    poppedBack.addEventListener('click', () => {
-      const agentId = shownAgentId();
-      if (agentId != null) invoke('workspace_popin', { agent: agentId }).catch((error) => showToast(`放不回來：${error}`));
-    });
-    const poppedActions = element({ tag: 'div', className: 'pa-ws-popped-actions' });
-    poppedActions.append(poppedFront, poppedBack);
-    poppedView.append(element({ tag: 'div', text: '這個 session 的工作區（瀏覽器）開在獨立視窗裡。' }), poppedActions);
-    panel.append(modes, browserView, shareView, poppedView);
-    panel.style.display = 'none';
-    document.body.append(panel);
-
-    const splitter = element({ tag: 'div', attributes: { id: SPLITTER_ID, role: 'separator', title: '拖曳調整頁面寬度（雙擊還原）' } });
-    splitter.style.display = 'none';
-    splitter.addEventListener('pointerdown', (event) => {
-      event.preventDefault();
-      splitter.setPointerCapture(event.pointerId);
-      splitter.dataset.dragging = 'true';
-      document.body.style.userSelect = 'none';
-    });
-    splitter.addEventListener('pointermove', (event) => {
-      if (splitter.dataset.dragging !== 'true') return;
-      ui.width = clamp({ value: ui.fullRight - event.clientX - SPLITTER_SIZE, min: MIN_PANEL_WIDTH, max: Math.max(MIN_PANEL_WIDTH, ui.fullWidth - MIN_TERMINAL_WIDTH - SPLITTER_SIZE) });
-      sync();
-    });
-    const stop = () => {
-      if (splitter.dataset.dragging !== 'true') return;
-      delete splitter.dataset.dragging;
-      document.body.style.userSelect = '';
-      if (ui.width) saveWidth(ui.width);
-    };
-    splitter.addEventListener('pointerup', stop);
-    splitter.addEventListener('pointercancel', stop);
-    splitter.addEventListener('dblclick', () => {
-      ui.width = null;
-      saveWidth(0);
-      sync();
-    });
-    document.body.append(splitter);
-    Object.assign(ui, { panel, splitter, host, annos, annoTitle, annoList, annoSendAll, composer, chips, input, micButton, modes, modeButtons, bindSelect, pagesView, browserView, shareView, poppedView, popButton });
-    return panel;
+    Object.assign(ui, { host, annos, annoTitle, annoList, annoSendAll, composer, chips, input, micButton, pagesView });
+    return pagesView;
   };
 
   // C:\a\b c.html → file:///C:/a/b%20c.html（file-drop.js 的 pathOfFileUri 會再換回來）
@@ -686,176 +453,36 @@
   // 給 git.js（檔案面板）：放頁面、分頁標題、側欄的頁面清單
   window.__paPages = { place, titleOf, listElement };
 
-  // ---- 工作區：分頁、綁定瀏覽器 ----
+  // ---- 給其他腳本的相容層（以前的 session 工作區；瀏覽器現在是檔案面板的「🌐 瀏覽器」）----
 
-
-  // 綁定選單：現在有哪些瀏覽器、這個 session 綁的是哪個
-  // 開一個新的瀏覽器並綁給這個 session；同一個 session 同時只開一個（連點、重畫都不會多開）
-  const opening = new Set();
-  async function openDedicatedBrowser(agentId) {
-    if (opening.has(agentId)) return;
-    opening.add(agentId);
-    touch();
-    try {
-      const browserId = await browserApi()?.launch();
-      if (browserId != null) {
-        bind({ agentId, browserId });
-        owned.set(browserId, agentId);
-        relayBinding(agentId);
-      }
-    } catch (error) {
-      showToast(`開不了瀏覽器：${error.message ?? error}`);
-    } finally {
-      opening.delete(agentId);
-      touch();
-    }
-    // 開新瀏覽器角色時小程式會切過去；綁好後切回這個 session
-    app().activateAgent?.(agentId);
-  }
-
-  const handleBindChange = async (value) => {
-    const agentId = shownAgentId();
-    if (agentId == null) return;
-    if (value === 'new') return openDedicatedBrowser(agentId);
-    bind({ agentId, browserId: value === '' ? null : Number(value) });
-    sync();
-  };
-
-  // 還沒有瀏覽器：開啟中顯示說明，失敗了可以再按一次
-  const browserPlaceholder = (agentId) => {
-    const box = element({ tag: 'div', className: 'pa-ws-empty' });
-    if (opening.has(agentId)) {
-      box.textContent = '正在開啟這個 session 專屬的瀏覽器…';
-      return box;
-    }
-    const button = element({ tag: 'button', text: '🌐 開啟這個 session 的瀏覽器', attributes: { type: 'button' } });
-    button.addEventListener('click', () => openDedicatedBrowser(agentId));
-    box.append(element({ tag: 'div', text: '這個 session 還沒有瀏覽器。' }), button);
-    return box;
-  };
-
-  const renderWorkspace = (agentId) => {
-    const state = stateOf(agentId);
-    const api = browserApi();
-    // 綁的瀏覽器角色被關掉了就解除
-    if (bindings.has(agentId) && api && !api.ids().includes(bindings.get(agentId))) bind({ agentId, browserId: null });
-    const isPopped = isPoppedOut(agentId);
-    ui.poppedView.style.display = isPopped ? 'flex' : 'none';
-    ui.modeButtons.forEach((button) => {
-      button.setAttribute('aria-selected', String(button.dataset.mode === state.mode));
-      // 工作區視窗沒有公開網址面板（留在主視窗）；彈出中的主視窗只顯示提示
-      button.hidden = isPopped || (Boolean(WS) && button.dataset.mode === 'share');
-    });
-    ui.popButton.hidden = Boolean(WS) || isPopped;
-    if (isPopped) {
-      [ui.browserView, ui.shareView, ui.bindSelect].forEach((view) => (view.style.display = 'none'));
-      window.__paShare?.unmount(ui.shareView);
-      return;
-    }
-    ui.browserView.style.display = state.mode === 'browser' ? 'flex' : 'none';
-    ui.shareView.style.display = state.mode === 'share' ? 'flex' : 'none';
-    if (state.mode === 'share') window.__paShare?.mount(ui.shareView);
-    else window.__paShare?.unmount(ui.shareView);
-    ui.bindSelect.style.display = state.mode === 'browser' ? 'block' : 'none';
-    if (state.mode !== 'browser') return;
-    const ids = api?.ids() ?? [];
-    const current = bindingOf(agentId);
-    const key = `${opening.has(agentId)}|${isOwnedBrowser(current)}|${ids.join(',')}|${ids.map((id) => api.nameOf(id)).join(',')}|${current}|${ids.map((id) => ownerOf(id)).join(',')}`;
-    if (ui.bindKey !== key) {
-      ui.bindKey = key;
-      const option = (value, text, selected = false) => Object.assign(element({ tag: 'option', text }), { value, selected });
-      ui.bindSelect.replaceChildren(
-        option('', current == null ? '改用別的瀏覽器…' : isOwnedBrowser(current) ? '變成全局瀏覽器（顯示在外面）' : '（解除綁定）', current == null),
-        ...ids.map((id) => option(String(id), `${api.nameOf(id) ?? `瀏覽器 ${id}`}${ownerOf(id) != null && ownerOf(id) !== agentId ? '（綁在別的 session，選了會搬過來）' : ''}`, id === current)),
-        option('new', '＋ 另外新增一個瀏覽器'),
-      );
-    }
-    // 沒綁瀏覽器：顯示說明；綁了以後這塊是空的，網頁直接蓋在上面
-    ui.browserView.replaceChildren(
-      ...(current == null ? [browserPlaceholder(agentId)] : []),
-    );
-  };
-
-  // 給 browser.js：這個 session 的瀏覽器分頁現在顯示在哪裡（沒有顯示就 null）
-  const slotOf = (agentId) => {
-    if (agentId == null || !ui.panel || ui.panel.style.display === 'none' || isPoppedOut(agentId)) return null;
-    const state = stateOf(agentId);
-    const browserId = bindingOf(agentId);
-    if (!state.isOpen || state.mode !== 'browser' || browserId == null) return null;
-    const rect = ui.panel.getBoundingClientRect();
-    const top = rect.top + MODES_HEIGHT;
-    return { id: browserId, claudeId: agentId, rect: { left: rect.left, top, right: rect.right, bottom: rect.bottom, width: rect.width, height: Math.max(0, rect.bottom - top) } };
-  };
-
-  // 這個 session 要看自己的瀏覽器（例如 Claude 剛用瀏覽器工具）：開工作區、切到「瀏覽器」分頁，必要時切到那個 session
+  const browserApi = () => window.__paBrowserApi ?? null;
+  // 這個 session 要看自己的瀏覽器（mode 'browser'）：開它那一組的目前分頁；還沒有就開一個新分頁。必要時切到那個 session
   const reveal = ({ agentId, mode }) => {
-    const state = stateOf(agentId);
-    state.isOpen = true;
-    state.mode = mode;
-    saveWorkspace(agentId);
-    touch();
     if (shownAgentId() !== agentId) app().activateAgent?.(agentId);
-    sync();
+    if (mode !== 'browser') return;
+    const api = browserApi();
+    const id = api?.ownedBy(agentId) ?? null;
+    const group = id == null ? null : api.groupOf(id);
+    if (group?.active != null) return app().dockBrowser?.open({ agentId, id, tab: group.active });
+    api?.newTab({ owner: agentId }).catch((error) => showToast(`開不了瀏覽器：${error?.message ?? error}`));
   };
 
   window.__paWorkspace = {
-    slotOf,
-    ownerOf,
-    isOwnedBrowser,
-    // 全局瀏覽器開了一個 Claude session 接手：這個瀏覽器變成那個 session 專屬的
-    adopt: ({ agentId, browserId }) => {
-      bind({ agentId, browserId });
-      owned.set(browserId, agentId);
-      relayBinding(agentId);
-    },
-    syncBinding,
-    // 頭像卡片徽章要的資料（card-badges.js）
-    summaryOf: (agentId) => {
-      const state = agents.get(agentId);
-      const pages = app().dockPages?.of(agentId).paths.length ?? 0;
-      return state ? { pages, isOpen: state.isOpen, mode: state.mode, boundBrowser: bindings.get(agentId) ?? null } : { pages, isOpen: false, mode: 'browser', boundBrowser: bindings.get(agentId) ?? null };
-    },
+    ownerOf: (browserId) => browserApi()?.ownerOf(browserId) ?? null,
+    // 不屬於任何 session 的那一組交給剛開的 session（browser-select.js 開新 Claude 接手時）：那一組變成它的
+    adopt: ({ agentId, browserId }) => browserApi()?.setOwner({ id: browserId, owner: agentId }),
+    // 頭像卡片徽章要的資料（card-badges.js）：開著幾個頁面、這個 session 的瀏覽器分頁組
+    summaryOf: (agentId) => ({ pages: app().dockPages?.of(agentId).paths.length ?? 0, boundBrowser: browserApi()?.ownedBy(agentId) ?? null }),
     reveal,
-    // 訪客在分享的頁面上留言：要通知哪個 session（工作區開著這一頁的，正在看的優先；都沒有就最近看過的 Claude）
+    // 訪客在分享的頁面上留言：要通知哪個 session（檔案面板開著這一頁的，正在看的優先；都沒有就最近看過的 Claude）
     pageOwner: (path) => {
       const owners = app().terminalState().agentIds.filter((agentId) => app().dockPages?.of(agentId).paths.includes(path));
       return owners.includes(shownAgentId()) ? shownAgentId() : owners[owners.length - 1] ?? tracked.lastClaude;
     },
-    // 打開某個 session 的工作區（首頁「🗂 工作區」開好 session 後用）；給了 path 就開在它的檔案面板（頁面分頁）
-    open: ({ agentId, path = null }) => {
-      if (path) addPage({ agentId, path, isOpen: true });
-      else setOpen({ agentId, isOpen: true });
-      sync();
-    },
-    present: (browserId) => {
-      const agentId = ownerOf(browserId);
-      if (agentId == null) return;
-      const state = stateOf(agentId);
-      if (state.isOpen && state.mode === 'browser') return;
-      state.isOpen = true;
-      state.mode = 'browser';
-      saveWorkspace(agentId);
-      touch();
-      sync();
-    },
-    bind: (args) => bind(args),
-    // 新開瀏覽器時順便綁給最近看過的 Claude（它還沒有綁定的話）
-    autoBind: (browserId) => {
-      const claudeId = tracked.lastClaude;
-      if (claudeId != null && !bindings.has(claudeId) && ownerOf(browserId) == null) bind({ agentId: claudeId, browserId });
-      return claudeId;
-    },
   };
 
-  // 最近看過的 Claude、牠綁的瀏覽器：Claude 用瀏覽器工具（MCP）時預設操作這一個（Rust 端的 browser_prefer）
+  // 最近看過的 Claude 與它的瀏覽器分頁組：Claude 用瀏覽器工具（MCP）時預設操作這一組（Rust 端的 browser_prefer）
   const tracked = { lastClaude: null, preferred: undefined };
-  const closeOrphanedBrowsers = () => {
-    const alive = new Set(app().terminalState().agentIds);
-    [...owned].filter(([, owner]) => !alive.has(owner)).forEach(([browserId]) => {
-      owned.delete(browserId);
-      app().officeView?.()?.props.onCloseAgent?.(browserId);
-    });
-  };
   const sessionsKey = { value: '' };
   // server 只在對話清單告訴我們 agent 的 sessionId，而且只涵蓋登記過的資料夾（💬 新對話、臨時資料夾都不在裡面）；
   // 對不到的由 Claude 的工作資料夾猜（__paResolveSession），記在這裡
@@ -865,7 +492,7 @@
   const reportSessions = () => {
     const entries = app()
       .terminalState()
-      .agentIds.map((agentId) => ({ session: sessionOfAgent(agentId), agent: agentId, browser: bindingOf(agentId) ?? null }))
+      .agentIds.map((agentId) => ({ session: sessionOfAgent(agentId), agent: agentId }))
       .filter(({ session }) => session);
     const key = JSON.stringify(entries);
     if (key === sessionsKey.value) return;
@@ -887,82 +514,17 @@
     reportSessions();
   };
   const trackClaude = () => {
-    closeOrphanedBrowsers();
     reportSessions();
     const shown = shownAgentId();
     if (isClaudeAgent(shown)) tracked.lastClaude = shown;
-    const preferred = tracked.lastClaude == null ? null : bindingOf(tracked.lastClaude);
+    const preferred = tracked.lastClaude == null ? null : browserApi()?.ownedBy(tracked.lastClaude) ?? null;
     if (preferred !== tracked.preferred) {
       tracked.preferred = preferred;
       invoke('browser_prefer', { id: preferred }).catch(() => {});
     }
   };
 
-  // ---- 版面 ----
-
-  const release = (xterm) => {
-    const container = xterm && containerOf(xterm);
-    if (container?.style.marginRight) container.style.marginRight = '';
-    if (ui.panel) ui.panel.style.display = 'none';
-    if (ui.splitter) ui.splitter.style.display = 'none';
-  };
-
-  // 終端機容器右邊留出一塊給頁面，頁面放在騰出來的位置，高度跟終端機區一樣；
-  // 只有數值變了才寫 margin（寫了就會觸發 pixel-agents 重新計算欄列）
-  const layout = (xterm) => {
-    // 工作區視窗：工作區蓋滿整個視窗（終端機留在底下，送給 Claude 時用得到）
-    if (WS) {
-      Object.assign(ui.panel.style, { display: 'flex', left: '0px', top: '0px', width: `${window.innerWidth}px`, height: `${window.innerHeight}px` });
-      ui.splitter.style.display = 'none';
-      return;
-    }
-    const container = containerOf(xterm);
-    if (!container) return;
-    const style = getComputedStyle(container);
-    const marginTop = parseFloat(style.marginTop) || 0;
-    const marginLeft = parseFloat(style.marginLeft) || 0;
-    const marginRight = parseFloat(style.marginRight) || 0;
-    const rect = (xterm.parentElement ?? xterm).getBoundingClientRect();
-    ui.fullRight = rect.right + marginRight;
-    ui.fullWidth = rect.width + marginLeft + marginRight;
-    ui.baseTop = rect.top - marginTop;
-    const height = rect.height + marginTop;
-    const maxWidth = Math.max(MIN_PANEL_WIDTH, ui.fullWidth - MIN_TERMINAL_WIDTH - SPLITTER_SIZE);
-    const width = clamp({ value: ui.width ?? ui.fullWidth * DEFAULT_RATIO, min: MIN_PANEL_WIDTH, max: maxWidth });
-    const wantedMargin = `${Math.round(width + SPLITTER_SIZE)}px`;
-    if (container.style.marginRight !== wantedMargin) container.style.marginRight = wantedMargin;
-    Object.assign(ui.panel.style, { display: 'flex', left: `${ui.fullRight - width}px`, top: `${ui.baseTop}px`, width: `${width}px`, height: `${height}px` });
-    Object.assign(ui.splitter.style, { display: 'block', left: `${ui.fullRight - width - SPLITTER_SIZE}px`, top: `${ui.baseTop}px`, width: `${SPLITTER_SIZE}px`, height: `${height}px` });
-  };
-
-  // ---- 工具列上的「📄 頁面」切換鈕（接在 git.js 建的那排按鈕後面）----
-
-  const updateToggle = () => {
-    const toggle = document.getElementById(TOGGLE_ID);
-    const agentId = shownAgentId();
-    if (!toggle || agentId == null) return;
-    const state = stateOf(agentId);
-    const isPressed = String(state.isOpen);
-    if (toggle.getAttribute('aria-pressed') !== isPressed) toggle.setAttribute('aria-pressed', isPressed);
-  };
-
-  const toggleShownWorkspace = () => {
-    const agentId = shownAgentId();
-    if (agentId != null) setOpen({ agentId, isOpen: !stateOf(agentId).isOpen });
-  };
-
-  const ensureToggle = () => {
-    const pills = document.getElementById('pa-dock-pills');
-    if (!pills || document.getElementById(TOGGLE_ID)) return;
-    const button = element({ tag: 'button', attributes: { id: TOGGLE_ID, type: 'button', title: '工作區（在終端機右邊）：綁定的內建瀏覽器、公開網址（Ctrl+`）。Claude 產生的頁面在「📁 檔案」的「📄 頁面」' } });
-    const text = element({ tag: 'span', className: 'pa-pill-text' });
-    text.append(element({ tag: 'span', text: '🗂' }), element({ tag: 'span', className: 'pa-pill-label', text: ' 工作區' }));
-    button.append(text);
-    button.addEventListener('click', toggleShownWorkspace);
-    pills.append(button);
-  };
-
-  // 滑鼠最後點的地方（捕獲階段記 mousedown 的目標與它所有上層）：Ctrl+` 同時是「切工作區」與「檔案／Git 模式切終端機」，靠它判斷這次是哪一個。
+  // 滑鼠最後點的地方（捕獲階段記 mousedown 的目標與它所有上層）：Ctrl+` 在檔案／Git 模式切終端機（git.js），靠它判斷滑鼠最後點在哪。
   // 點完面板常會整批重畫（被點的列已經不在畫面上），所以當下就存整條祖先鏈，之後不靠 isConnected。
   // 內建瀏覽器、頁面是另外的 webview，點在那裡這邊收不到，會維持上一次點的位置
   const lastClick = { path: null };
@@ -970,34 +532,12 @@
   // 還沒點過回 null（呼叫端決定預設），否則回「最後點的地方（或它的上層）有沒有符合 selector」
   window.__paLastClickIn = (selector) => (lastClick.path === null ? null : lastClick.path.some((node) => node.matches(selector)));
 
-  // Ctrl+`：顯示／隱藏目前 session 的工作區（以前是 Ctrl+Tab）。檔案、Git 模式下，滑鼠最後點在檔案／Git 面板或終端機時，
-  // 這個鍵留給 git.js 切終端機（window.__paBackquoteForTerminal）；點在其他地方（工作區、辦公室…）才切工作區。
-  // 要在 pixel-agents 自己的 Ctrl+`（切終端機面板）之前攔下，所以用 stopImmediatePropagation
-  window.addEventListener(
-    'keydown',
-    (event) => {
-      const isToggleKey = event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey && event.code === 'Backquote';
-      if (!isToggleKey || event.repeat || shownAgentId() == null || window.__paBackquoteForTerminal?.()) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      toggleShownWorkspace();
-    },
-    true,
-  );
-
   // ---- 同步 ----
 
   const sync = () => {
-    ensureToggle();
-    // 工作區視窗只看這一個 session：被切走（例如開瀏覽器角色時）就切回來；工作區一直開著
-    if (WS && shownAgentId() !== WS.agent) {
-      if (app()?.terminalState().agentIds.includes(WS.agent)) app().activateAgent?.(WS.agent);
-      return release(null);
-    }
-    if (WS) stateOf(WS.agent).isOpen = true;
     const agentId = shownAgentId();
     const xterm = agentId != null && !document.hidden ? visibleXterm() : null;
-    if (!xterm) return release(null);
+    if (!xterm) return;
     if (Date.now() - ui.lastNewPages >= POLL_MS) {
       ui.lastNewPages = Date.now();
       pollNewPages();
@@ -1008,7 +548,6 @@
     }
     const state = stateOf(agentId);
     syncPageTabs({ agentId, state });
-    updateToggle();
     if (state.paths.length > 0) {
       ensurePanel();
       if (state.active && Date.now() - ui.lastPoll >= POLL_MS) {
@@ -1017,10 +556,6 @@
       }
       render(agentId);
     }
-    if (!state.isOpen) return release(xterm);
-    ensurePanel();
-    renderWorkspace(agentId);
-    layout(xterm);
   };
 
   // 從檢視區（git.js）抄這個 agent 開著的頁面分頁與目前那一頁；還沒讀過內容的分頁（從側欄清單剛開的）去讀
@@ -1398,49 +933,17 @@
   // ---- 樣式 ----
 
   const css = `
-    #${PANEL_ID} {
-      position: fixed; z-index: 50; display: none; flex-direction: column; box-sizing: border-box;
-      background: var(--color-bg, #1e1e2e); color: var(--color-text, #ffffffe6); font: 14px system-ui, "Microsoft JhengHei", "PingFang TC", sans-serif;
-    }
     /* 蓋在檔案面板檢視區上的頁面：比面板（z-index 50）高一層，右鍵選單（1000）還是在它上面 */
     #${PAGES_ID} {
       position: fixed; z-index: 51; display: none; flex-direction: column; box-sizing: border-box;
       background: var(--color-bg, #1e1e2e); color: var(--color-text, #ffffffe6); font: 14px system-ui, "Microsoft JhengHei", "PingFang TC", sans-serif;
     }
     #${PAGES_ID} .pa-pg-spacer { flex: 1; }
-    #${PANEL_ID} *, #${PAGES_ID} *, #pa-pages-toast { font-family: system-ui, "Microsoft JhengHei", "PingFang TC", sans-serif; }
-    #${SPLITTER_ID} { position: fixed; z-index: 51; background: color-mix(in srgb, var(--color-text, #ffffffe6) 42%, transparent); cursor: col-resize; touch-action: none; }
-    #${SPLITTER_ID}::before { content: ''; position: absolute; inset: 0 -3px; }
-    #${SPLITTER_ID}:hover, #${SPLITTER_ID}[data-dragging="true"] { background: var(--color-accent-bright, #8b7bff); }
-    #${PANEL_ID} .pa-ws-modes { flex: none; display: flex; align-items: stretch; gap: 2px; height: ${MODES_HEIGHT}px; padding: 0 4px; box-sizing: border-box; background: var(--color-bg-dark, #181828); }
-    #${PANEL_ID} .pa-ws-mode { cursor: pointer; padding: 0 14px; font: inherit; color: inherit; background: transparent; border: 0; border-bottom: 2px solid transparent; opacity: .7; }
-    #${PANEL_ID} .pa-ws-mode:hover { opacity: 1; }
-    #${PANEL_ID} .pa-ws-mode[aria-selected="true"] { opacity: 1; border-bottom-color: var(--color-accent-bright, #8b7bff); }
-    #${PANEL_ID} .pa-ws-spacer { flex: 1; }
-    #${PANEL_ID} .pa-ws-badges { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; vertical-align: middle; }
-    #${PANEL_ID} .pa-ws-badges:empty { display: none; }
-    #${PANEL_ID} .pa-ws-live { width: 8px; height: 8px; border-radius: 50%; background: #4caf50; box-shadow: 0 0 0 2px color-mix(in srgb, #4caf50 30%, transparent); }
-    #${PANEL_ID} .pa-ws-unread { min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 9px; background: #e5484d; color: #fff; font-size: 11px; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
-    #${PANEL_ID} .pa-ws-bind { align-self: center; max-width: 240px; height: 24px; margin-left: 10px; font: inherit; font-size: 13px; background: var(--color-bg, #1e1e2e); color: inherit; border: 1px solid var(--color-border, #4a4a6a); }
-    #${PANEL_ID} .pa-ws-browser { flex: 1; min-height: 0; display: none; align-items: center; justify-content: center; }
-    #${PANEL_ID} .pa-ws-share { flex: 1; min-height: 0; display: none; }
-    #${PANEL_ID} .pa-ws-popped { flex: 1; min-height: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; color: var(--color-text-muted, #ffffff80); text-align: center; }
-    #${PANEL_ID} .pa-ws-popped-actions { display: flex; gap: 8px; }
-    #${PANEL_ID} .pa-ws-popped button { cursor: pointer; padding: 6px 14px; font: inherit; color: var(--color-text, #ffffffe6); background: var(--color-btn-bg, #2a2a3e); border: 1px solid var(--color-border, #4a4a6a); }
-    /* 工作區視窗：工作區蓋在辦公室與終端機上面 */
-    body[data-pa-ws] #${PANEL_ID} { z-index: 900; }
-    /* 瀏覽器分頁的網址列、對話列與「在獨立視窗」提示要在工作區上面（browser.js、browser-select.js 畫的） */
-    body[data-pa-ws] #pa-browser-bar, body[data-pa-ws] #pa-browser-composer, body[data-pa-ws] #pa-browser-popped { z-index: 950 !important; }
-    /* 右鍵選單（git-menu.js）：主視窗的樣式由 git.js 套上，工作區視窗沒有 Git 面板，這裡補一份一樣的 */
-    body[data-pa-ws] .pa-git-menu { position: fixed; z-index: 1000; min-width: 200px; padding: 4px 0; font-size: 14px; user-select: none; color: var(--color-text, #ffffffe6); background: var(--color-bg, #1e1e2e); border: 1px solid var(--color-border, #4a4a6a); box-shadow: 0 4px 14px #0007; }
-    body[data-pa-ws] .pa-git-menu button { display: block; width: 100%; padding: 5px 16px; cursor: pointer; text-align: left; font: inherit; color: inherit; background: transparent; border: 0; white-space: nowrap; }
-    body[data-pa-ws] .pa-git-menu button:hover:not(:disabled), body[data-pa-ws] .pa-git-menu button:focus-visible { background: var(--color-panel-hover, #3a3a52); outline: none; }
-    body[data-pa-ws] .pa-git-menu hr { margin: 4px 0; border: 0; border-top: 1px solid var(--color-border, #4a4a6a); }
-    #${PANEL_ID} .pa-ws-empty { max-width: 360px; padding: 24px; line-height: 1.7; color: var(--color-text-muted, #ffffff80); text-align: center; }
+    #${PAGES_ID} *, #pa-pages-toast { font-family: system-ui, "Microsoft JhengHei", "PingFang TC", sans-serif; }
     #${PAGES_ID} .pa-pg-header { flex: none; display: flex; align-items: stretch; height: 30px; border-bottom: 2px solid color-mix(in srgb, var(--color-text, #ffffffe6) 42%, transparent); }
-    #${PANEL_ID} .pa-pg-btn, #${PAGES_ID} .pa-pg-btn { cursor: pointer; background: transparent; color: inherit; border: 0; font: inherit; }
-    #${PANEL_ID} .pa-pg-btn, #${PAGES_ID} .pa-pg-btn { flex: none; padding: 0 12px; opacity: .8; }
-    #${PANEL_ID} .pa-pg-btn:hover, #${PAGES_ID} .pa-pg-btn:hover { opacity: 1; background: var(--color-panel-hover, #ffffff14); }
+    #${PAGES_ID} .pa-pg-btn { cursor: pointer; background: transparent; color: inherit; border: 0; font: inherit; }
+    #${PAGES_ID} .pa-pg-btn { flex: none; padding: 0 12px; opacity: .8; }
+    #${PAGES_ID} .pa-pg-btn:hover { opacity: 1; background: var(--color-panel-hover, #ffffff14); }
     #${PAGES_ID} .pa-pg-host { flex: 1; min-height: 0; position: relative; }
     #${PAGES_ID} .pa-pg-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; }
     #${PAGES_ID} .pa-pg-empty { padding: 24px; color: var(--color-text-muted, #ffffff80); line-height: 1.6; }
@@ -1493,10 +996,9 @@
     const style = document.createElement('style');
     style.textContent = css;
     document.head.append(style);
-    if (WS) document.body.setAttribute('data-pa-ws', '');
     window.__paEvery(sync, SYNC_MS);
-    // 對 Rust 回報 session 與綁定、收掉沒人要的瀏覽器：整個程式只由主視窗做一份
-    if (!WS) window.__paEvery(trackClaude, SYNC_MS);
+    // 對 Rust 回報 session、告訴它最近看的 Claude 用哪一組瀏覽器分頁
+    window.__paEvery(trackClaude, SYNC_MS);
   };
 
   if (document.body) start();

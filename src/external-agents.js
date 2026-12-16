@@ -127,8 +127,8 @@
   };
 
   window.__paExternalAgentMenu = (request) => openMenu(request).catch(() => {});
-  // 給其他腳本（card-callout.js 叫不出外部視窗時）直接拿掉一個外部 agent
-  window.__paExternalAgents = { remove: closeAgent };
+  // 給其他腳本（card-callout.js 叫不出外部視窗時）：查它是不是已經結束、直接拿掉一個外部 agent
+  window.__paExternalAgents = { remove: closeAgent, isEnded: async (agentId) => (await endedExternalAgents()).includes(agentId) };
 
   const start = () => {
     const style = document.createElement('style');

@@ -1,6 +1,7 @@
 // 公開網址（Cloudflare 快速通道，Rust 端見 tunnels.rs）的介面：
-// - 終端機面板分頁列最右邊的「🔌 公開網址」分頁：列出目前開著的公開網址（轉送的連接埠、分享的頁面）、新增連接埠、
+// - 「🔌 公開網址」浮動視窗（像設定那樣浮在畫面中間，openFloating）：列出目前開著的公開網址（轉送的連接埠、分享的頁面）、新增連接埠、
 //   以及訪客在分享頁面上寫的留言；留言可以「送給 Claude」（貼進目前這個 session 並按 Enter 送出）或刪掉。
+//   入口：終端機分頁列最右邊的「🔌 公開網址」、首頁「🗂 工作區」的「🔌 公開網址」、卡片旁的訪客留言提醒。
 // - 給頁面面板（page-view.js）用的 window.__paShare：分享某一頁、複製網址、停止分享。
 // 公開網址等於把東西放到網路上，所以每次開之前都要使用者按確認；cloudflared 第一次用到、使用者同意才下載。
 (() => {
@@ -9,6 +10,7 @@
   if (!invoke) return;
 
   const VIEW_ID = 'pa-share-view';
+  const MODAL_ID = 'pa-share-modal';
   const TOAST_ID = 'pa-share-toast';
   // 建好公開網址後的小視窗：直接看到網址、複製、停止
   const DIALOG_ID = 'pa-share-dialog';
@@ -88,6 +90,16 @@
     #${LOGIN_BAR_ID} .pa-dl-text { overflow: hidden; text-overflow: ellipsis; }
     #${LOGIN_BAR_ID} .pa-dl-code { font: 700 18px Consolas, monospace; letter-spacing: 2px; color: var(--color-accent-bright, #8b7bff); user-select: all; }
     #${LOGIN_BAR_ID} button { padding: 3px 10px; cursor: pointer; font: inherit; color: inherit; background: var(--color-btn-bg, #2a2a3e); border: 1px solid var(--color-border, #4a4a6a); }
+    /* 浮動視窗：半透明遮罩＋置中的框（樣子同 ui-kit 的對話框）。比右鍵選單（1000）高、比確認視窗與提示（2000）低 */
+    #${MODAL_ID} { position: fixed; inset: 0; z-index: 1500; display: flex; align-items: center; justify-content: center; background: #0006; }
+    #${MODAL_ID} .pa-sm-box {
+      width: min(720px, calc(100vw - 32px)); height: min(680px, calc(100vh - 48px)); display: flex; flex-direction: column; box-sizing: border-box;
+      color: var(--color-text, #ffffffe6); background: var(--color-bg, #1e1e2e); border: 2px solid var(--color-border, #4a4a6a); box-shadow: 4px 4px 0 var(--color-shadow, #0008);
+    }
+    #${MODAL_ID} .pa-sm-head { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 10px 8px 14px; border-bottom: 1px solid var(--color-border, #4a4a6a); font-size: 16px; font-weight: 600; }
+    #${MODAL_ID} .pa-sm-close { margin-left: auto; width: 30px; height: 30px; cursor: pointer; font: inherit; font-size: 16px; color: inherit; background: transparent; border: 0; }
+    #${MODAL_ID} .pa-sm-close:hover { background: var(--color-panel-hover, #3a3a52); }
+    #${MODAL_ID} .pa-sm-body { flex: 1; min-height: 0; display: flex; }
     #${TOAST_ID} {
       position: fixed; z-index: 2000; left: 50%; bottom: 96px; transform: translateX(-50%); padding: 6px 14px; pointer-events: none;
       font-size: 14px; color: var(--color-text, #ffffffe6);
@@ -252,30 +264,13 @@
     row.querySelector('.pa-sd-primary')?.focus();
   };
 
-  // 用內建瀏覽器打開網址：正在看某個 session 就開在它工作區的瀏覽器（沒有就開一個專屬的），否則開一個瀏覽器角色
+  // 用內建瀏覽器打開網址：開在正在看的 session 的分頁（檔案面板的「🌐 瀏覽器」）
   const openInBrowser = async (url) => {
     const browserApi = window.__paBrowserApi;
-    const workspace = window.__paWorkspace;
     if (!browserApi) throw new Error('沒有內建瀏覽器');
-    // 首頁 🗂 開著：開在它的瀏覽器分頁
-    if (window.__paWorkspaceHome?.isOpen()) return window.__paWorkspaceHome.openUrl(url);
     const agentId = app().terminalState?.().shownAgentId ?? null;
-    if (agentId != null && browserApi.ids().includes(agentId)) return invoke('browser_tab_new', { id: agentId, url });
-    if (agentId != null && workspace) {
-      const bound = workspace.summaryOf(agentId).boundBrowser;
-      if (bound != null) await invoke('browser_tab_new', { id: bound, url });
-      else {
-        // 新開的瀏覽器還沒有分頁：直接在第一個分頁開登入頁（用 browser_tab_new 會多一個空白首頁分頁）
-        const browserId = await browserApi.launch();
-        workspace.adopt({ agentId, browserId });
-        await invoke('browser_navigate', { id: browserId, url });
-      }
-      return workspace.reveal({ agentId, mode: 'browser' });
-    }
-    // 沒在看 session：開一個瀏覽器角色並切過去
-    const browserId = await browserApi.launch();
-    await invoke('browser_navigate', { id: browserId, url });
-    app().activateAgent?.(browserId);
+    if (agentId == null) throw new Error('先切到一個 session 再開（瀏覽器分頁屬於某個 session）');
+    await browserApi.newTab({ owner: agentId, url });
   };
 
   // 登入提示條（畫面最上方）；code：GitHub 要輸入的代碼
@@ -600,10 +595,7 @@
   const count = () => state.tunnels.length + state.feedback.length;
   // 給工作區分頁（page-view.js）的標記：開著幾條網址、幾則還沒看過的留言。這一塊有顯示出來就算看過了
   const seenFeedback = new Set();
-  const isViewShown = () => {
-    const view = document.getElementById(VIEW_ID);
-    return Boolean(view) && (embedded.host ? isEmbeddedVisible() : view.style.display === 'flex');
-  };
+  const isViewShown = () => isEmbeddedVisible();
   const badges = () => ({ openCount: state.tunnels.length, unreadCount: state.feedback.filter((item) => !seenFeedback.has(item.id)).length });
   const lastBadges = { key: '' };
   function notifyBadges() {
@@ -614,21 +606,10 @@
     lastBadges.key = key;
     window.dispatchEvent(new CustomEvent('pa-share-badges', { detail }));
   }
-  // 首頁「🗂 工作區」（workspace-home.js）把這一塊放進自己的版面：放著的期間終端機面板的 show／hide 不動它
+  // 這一塊放在浮動視窗裡（openFloating）；放著的地方看得到才算「看過留言」
   const embedded = { host: null };
-  // 放著的地方看得到才算數（例如工作區收起來了，就讓終端機面板拿回去）
   const isEmbeddedVisible = () => Boolean(embedded.host?.isConnected && embedded.host.offsetParent !== null);
-  const show = (rect) => {
-    if (isEmbeddedVisible()) return;
-    unmount();
-    Object.assign(viewOf().style, { display: 'flex', left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` });
-    notifyBadges();
-  };
-  const hide = () => {
-    const view = document.getElementById(VIEW_ID);
-    if (view && !isEmbeddedVisible()) view.style.display = 'none';
-  };
-  // 首頁 🗂、session 的工作區、右上徽章的面板都會放這一塊；同一時間只在一個地方。mount 會被一直呼叫，已經在那裡就不動
+  // mount 已經在那裡就不動
   const mount = (host) => {
     if (embedded.host === host && host.contains(viewOf())) return void (viewOf().style.display = 'flex');
     embedded.host = host;
@@ -646,8 +627,48 @@
     Object.assign(view.style, { display: 'none', position: '' });
   };
 
-  document.addEventListener('keydown', (event) => event.key === 'Escape' && closeDialog());
-  window.__paShare = { sharePage, sharedPage, close, copy, refresh, count, badges, show, hide, mount, unmount, openInBrowser, isPublicUrl };
+  // ---- 浮動視窗：所有入口都開這個（同一時間只有一個）；按 ✕、Esc、點遮罩關掉 ----
+  const isFloatingOpen = () => Boolean(document.getElementById(MODAL_ID));
+  const closeFloating = () => {
+    const modal = document.getElementById(MODAL_ID);
+    if (!modal) return;
+    unmount(modal.querySelector('.pa-sm-body'));
+    modal.remove();
+    notifyBadges();
+  };
+  const openFloating = () => {
+    if (isFloatingOpen()) return;
+    // role=dialog：內建瀏覽器的原生網頁看到它會先藏起來（browser.js 的 OVERLAY_SELECTOR），不然會蓋在它上面
+    const modal = Object.assign(document.createElement('div'), { id: MODAL_ID });
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+    modal.setAttribute('aria-label', '公開網址');
+    const box = Object.assign(document.createElement('div'), { className: 'pa-sm-box' });
+    const head = Object.assign(document.createElement('div'), { className: 'pa-sm-head', textContent: '🔌 公開網址' });
+    const closeButton = Object.assign(document.createElement('button'), { type: 'button', className: 'pa-sm-close', textContent: '✕', title: '關閉（Esc）' });
+    closeButton.setAttribute('aria-label', '關閉');
+    closeButton.addEventListener('click', closeFloating);
+    head.append(closeButton);
+    const body = Object.assign(document.createElement('div'), { className: 'pa-sm-body' });
+    box.append(head, body);
+    modal.append(box);
+    // 點遮罩（框外面）關掉；從框裡拖曳選字放開在外面不算
+    modal.addEventListener('pointerdown', (event) => void (modal.dataset.downOnBackdrop = String(event.target === modal)));
+    modal.addEventListener('click', (event) => event.target === modal && modal.dataset.downOnBackdrop === 'true' && closeFloating());
+    document.body.append(modal);
+    mount(body);
+    notifyBadges();
+    closeButton.focus();
+  };
+  const toggleFloating = () => (isFloatingOpen() ? closeFloating() : openFloating());
+
+  // Esc：先關最上面的（建好網址的小視窗），沒有才關浮動視窗
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    if (document.getElementById(DIALOG_ID)) return closeDialog();
+    closeFloating();
+  });
+  window.__paShare = { sharePage, sharedPage, close, copy, refresh, count, badges, mount, unmount, openInBrowser, isPublicUrl, openFloating, closeFloating, toggleFloating, isFloatingOpen };
 
   const start = () => {
     document.head.append(Object.assign(document.createElement('style'), { textContent: css }));

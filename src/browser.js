@@ -1,37 +1,29 @@
 // 內建瀏覽器的頁面端（Rust 端見 browser.rs）：
-// - 「>_」旁邊多一顆「🌐」：開一個新的瀏覽器角色（不跑 Claude 的 PTY），可以同時有好幾個，名字是「瀏覽器」「瀏覽器 2」…
-// - 看某個瀏覽器角色時，在它的終端機位置上方放分頁列與網址列，網頁（原生子 webview）蓋在終端機上；看別的 agent 就藏起來
-// - 每個瀏覽器有一排分頁（像 Chrome）：「＋」開新分頁、每個分頁有自己的「✕」；網頁要求開新視窗（target=_blank）也開成新分頁
-// - agent 用 MCP 開網頁時切到那個瀏覽器角色（__paBrowserReveal）；要開新的就由這裡開角色再回報 id（__paBrowserCreate）
-// - 角色被關掉就把它的網頁收掉
+// - 只有一個瀏覽器、很多分頁；分頁依屬於哪個 Claude session 分組（browser_groups），每個 session 的 Claude 只操作自己那一組。
+//   分頁清單在「📁 檔案」面板的「🌐 瀏覽器」側欄（git.js），網頁開成檢視區的分頁；git.js 用 __paBrowserDock.slot() 告訴這裡該放哪一頁、放在哪
+// - 這裡負責：網址列（←→⟳🏠、網址、框選、↗ 彈出、⏺ 錄影）、把網頁（原生子 webview）放到位置上、浮層蓋住時先換成截圖、下載提示
+// - Rust 在分頁開關、換網址或標題時呼叫 __paBrowserTabsChanged，這裡重抓分組，請 git.js 重畫側欄、拿掉已經關掉的分頁
+// - 「>_」旁邊的「🌐」：在目前 session 開一個新分頁
 // - 網址列旁的「⏺」錄影（Rust 端見 recording.rs，只有 Windows）：先倒數 3、2、1，錄影中變紅並計時，再按一次停止，存好跳提示；
 //   快捷鍵 F9（焦點在網頁裡時由 Rust 攔下轉過來）
-// - 網址列旁的「↗」或把分頁拖出主視窗，把瀏覽器彈出成獨立視窗（browser.rs 的 browser_popout），原位置改顯示「在獨立視窗」與「放回」；
-//   彈出只換顯示位置、不改歸屬：綁在某個 session 工作區的仍只給那個 session，沒綁的才是所有 session 共用
+// - 網址列旁的「↗」或把分頁拖出主視窗，把那一組彈出成獨立視窗（browser.rs 的 browser_popout），原位置改顯示「在獨立視窗」與「放回」
 (() => {
   if (location.hostname !== '127.0.0.1') return;
   const invoke = window.__TAURI_INTERNALS__?.invoke;
   if (!invoke) return;
 
-  const BROWSER_NAME = '瀏覽器';
   const BUTTON_ID = 'pa-browser-button';
   const SHELL_BUTTON_ID = 'pa-shell-button';
   const BAR_ID = 'pa-browser-bar';
   const POPPED_ID = 'pa-browser-popped';
-  const RESIZE_HANDLE = '[title="Drag to resize"], [title="拖曳調整大小"]';
   const ZOOM_KEY = 'pixel-agents-app:page-zoom';
   // 跟 browser.rs 的 HOME_URL 一樣
   const HOME_URL = 'https://www.google.com/';
-  // 網址列那一排與分頁列那一排各自的高度；網頁放在這兩排下面
+  // 網址列的高度；網頁放在它下面（分頁在檔案面板檢視區的分頁列）
   const NAV_HEIGHT = 34;
-  const TABS_HEIGHT = 30;
-  const BAR_HEIGHT = NAV_HEIGHT + TABS_HEIGHT;
   // 分頁的開關、切換、換網址或標題，Rust 都會主動通知（__paBrowserTabsChanged）；輪詢只是保底（例如網頁用 pushState 換網址）
   const TABS_POLL_MS = 5000;
   const SYNC_MS = 150;
-  // 角色剛開時名字還沒取好，切過去要等它出現
-  const REVEAL_WAIT_MS = 15000;
-  const REVEAL_POLL_MS = 300;
   // 錄影只有 Windows 版（WebView2 才有畫面串流）
   const CAN_RECORD = navigator.userAgent.includes('Windows');
   const SECOND_MS = 1000;
@@ -46,24 +38,49 @@
   // 網頁是原生 webview，座標要用視窗的邏輯像素：CSS px × 整頁縮放
   const pageZoom = () => Number(localStorage.getItem(ZOOM_KEY)) || 1;
 
-  // 瀏覽器角色沒有 Claude 對話（沒有 session），名字是「瀏覽器」或「瀏覽器 N」
-  const BROWSER_NAME_PATTERN = new RegExp(`^${BROWSER_NAME}( \\d+)?$`);
-  const isBrowserAgent = (agentId) =>
-    agentId != null && !app().sessionOf(agentId) && BROWSER_NAME_PATTERN.test(app().agentNameOf?.(agentId) ?? '');
-  const browserAgentIds = () => app().terminalState().agentIds.filter(isBrowserAgent);
-  // 下一個沒人用的名字：瀏覽器、瀏覽器 2、瀏覽器 3…
-  const nextBrowserName = () => {
-    const used = new Set(browserAgentIds().map((id) => app().agentNameOf(id)));
-    const number = [1, ...Array.from({ length: used.size }, (_, i) => i + 2)].find(
-      (n) => !used.has(n === 1 ? BROWSER_NAME : `${BROWSER_NAME} ${n}`),
-    );
-    return number === 1 ? BROWSER_NAME : `${BROWSER_NAME} ${number}`;
+  // ---- 分頁分組（Rust 的 browser_groups）----
+  // list：[{ id, owner, active, popped, tabs: [{ tab, url, title }] }]
+  const groups = { list: [], key: '', isLoading: false, isQueued: false, last: 0 };
+  const keyOfTab = ({ id, tab }) => `${id}:${tab}`;
+  const groupOf = (id) => groups.list.find((group) => group.id === id) ?? null;
+  const tabOf = ({ id, tab }) => groupOf(id)?.tabs.find((candidate) => candidate.tab === tab) ?? null;
+  const ownedBy = (agentId) => groups.list.find((group) => group.owner === agentId)?.id ?? null;
+  const tabLabel = (tab) => tab?.title || (() => { try { return new URL(tab?.url ?? '').hostname; } catch { return ''; } })() || '新分頁';
+  // 同時只抓一次；抓的途中又有變動就抓完再抓一次
+  // session 關掉後，它的分頁組跟著收掉。只收「看過它的 session 還在、後來不見了」的：程式剛開、session 還沒列出來時不誤收
+  const seenOwners = new Set();
+  const closeEndedGroups = (list) => {
+    const alive = new Set(app().terminalState?.().agentIds ?? []);
+    alive.forEach((agentId) => seenOwners.add(agentId));
+    list
+      .filter((group) => group.owner != null && seenOwners.has(group.owner) && !alive.has(group.owner))
+      .forEach((group) => invoke('browser_close', { id: group.id }).catch((error) => console.warn('收不掉結束的 session 的分頁', group.id, error)));
   };
-
-  const visibleXterm = () =>
-    [...(document.querySelector(RESIZE_HANDLE)?.nextElementSibling?.querySelectorAll('.xterm') ?? [])].find(
-      (el) => el.offsetParent !== null,
-    ) ?? null;
+  const refreshGroups = async () => {
+    if (groups.isLoading) return void (groups.isQueued = true);
+    groups.isLoading = true;
+    groups.last = Date.now();
+    try {
+      const list = await invoke('browser_groups').catch(() => null);
+      if (!list) return;
+      closeEndedGroups(list);
+      const key = JSON.stringify(list);
+      if (key === groups.key) return;
+      groups.key = key;
+      groups.list = list;
+      // 關掉的分頁：各 session 檢視區裡開著它的分頁也拿掉（Claude 在背景開的新分頁只列在側欄，不自動開，免得版面被撐開）
+      app().dockBrowser?.prune(new Set(list.flatMap((group) => group.tabs.map((tab) => keyOfTab({ id: group.id, tab: tab.tab })))));
+      app().dockBrowser?.refresh();
+      placed.key = '';
+      syncUrl();
+    } finally {
+      groups.isLoading = false;
+      if (groups.isQueued) {
+        groups.isQueued = false;
+        refreshGroups();
+      }
+    }
+  };
 
   const css = `
     #${BUTTON_ID} {
@@ -73,19 +90,13 @@
     }
     #${BUTTON_ID}:hover { background: var(--color-panel-hover, #3a3a52); }
     #${BAR_ID} {
-      position: fixed; z-index: 55; height: ${BAR_HEIGHT}px; box-sizing: border-box; display: none; flex-direction: column;
+      position: fixed; z-index: 55; height: ${NAV_HEIGHT}px; box-sizing: border-box; display: none; flex-direction: column;
       background: var(--color-bg, #1e1e2e); border-bottom: 2px solid var(--color-border, #4a4a6a);
       font-family: system-ui, sans-serif; font-size: 14px;
     }
     /* 全域的像素字型規則會直接套到每個元素上，只寫在外框不夠：網址、分頁標題要用看得清楚的字 */
     #${BAR_ID} * { font-family: system-ui, "Microsoft JhengHei", "PingFang TC", sans-serif; }
     #${BAR_ID} .pa-bt-nav { flex: none; height: ${NAV_HEIGHT}px; box-sizing: border-box; display: flex; align-items: center; gap: 4px; padding: 3px 6px; }
-    #${BAR_ID} .pa-bt-tabs { flex: none; height: ${TABS_HEIGHT}px; box-sizing: border-box; display: flex; align-items: stretch; gap: 2px; padding: 4px 6px 0; background: var(--color-bg-dark, #181828); overflow: hidden; }
-    #${BAR_ID} .pa-bt-tab { flex: 0 1 180px; min-width: 60px; display: flex; align-items: center; gap: 4px; padding: 0 4px 0 10px; cursor: pointer; background: var(--color-btn-bg, #2a2a3e); border: 1px solid var(--color-border, #4a4a6a); border-bottom: 0; opacity: .75; }
-    #${BAR_ID} .pa-bt-tab[aria-selected="true"] { opacity: 1; background: var(--color-bg, #1e1e2e); border-color: var(--color-accent-bright, #8b7bff); }
-    #${BAR_ID} .pa-bt-tab span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    #${BAR_ID} .pa-bt-tab button, #${BAR_ID} .pa-bt-new { width: 20px; height: 20px; padding: 0; border: 0; background: transparent; font-size: 13px; }
-    #${BAR_ID} .pa-bt-new { align-self: center; flex: none; }
     #${BAR_ID} button {
       width: 28px; height: 26px; padding: 0; cursor: pointer; font-size: 15px; line-height: 1;
       background: var(--color-btn-bg, #2a2a3e); color: var(--color-text, #ffffffe6);
@@ -143,21 +154,23 @@
     })();
   // 彈出視窗的標題與工具列寫明屬於哪個 session（綁在某個 session 工作區的寫那個 session，其他是全局）
   const popOwnerSent = new Map();
+  const ownerNameOf = (id) => {
+    const owner = groupOf(id)?.owner ?? null;
+    return owner == null ? null : app().agentNameOf?.(owner) ?? `Agent ${owner}`;
+  };
   const poppedTextOf = (id) => {
-    const owner = window.__paWorkspace?.ownerOf(id);
-    if (owner == null) return '🪟 這個瀏覽器在獨立視窗裡（所有 session 的 Claude 都會用它）';
-    return `🪟 這個瀏覽器在獨立視窗裡（仍只屬於 ${app().agentNameOf?.(owner) ?? `Agent ${owner}`}）`;
+    const ownerName = ownerNameOf(id);
+    if (ownerName == null) return '🪟 這一組分頁在獨立視窗裡（所有 session 的 Claude 都會用它）';
+    return `🪟 這一組分頁在獨立視窗裡（屬於 ${ownerName}）`;
   };
   const popOwnerOf = (id) => {
-    const name = app().agentNameOf?.(id) ?? '瀏覽器';
-    const owner = window.__paWorkspace?.ownerOf(id);
-    const ownerName = owner != null ? app().agentNameOf?.(owner) ?? `Agent ${owner}` : null;
-    return ownerName ? `${name}｜屬於 ${ownerName}` : `${name}｜所有 session 共用`;
+    const ownerName = ownerNameOf(id);
+    return ownerName ? `瀏覽器｜屬於 ${ownerName}` : '瀏覽器｜所有 session 共用';
   };
   // 對話列「送給」的選項：所有 Claude session；預設是這個瀏覽器屬於的 session，沒有就是最近看過的 Claude
   const popTargetsOf = (id) => ({
     list: (window.__paBrowserSelect?.claudeAgents() ?? []).map((agentId) => ({ id: agentId, name: app().agentNameOf?.(agentId) ?? `Agent ${agentId}` })),
-    preferred: window.__paWorkspace?.ownerOf(id) ?? window.__paBrowserSelect?.defaultTarget() ?? null,
+    preferred: groupOf(id)?.owner ?? window.__paBrowserSelect?.defaultTarget() ?? null,
   });
   const syncPopOwners = () =>
     popped.forEach((id) => {
@@ -244,6 +257,8 @@
     if (state === 'countdown') return cancelCountdown(id);
     // 存好或失敗的提示由 Rust 送（__paDownloadNotice），Claude 停止的也一樣
     if (state === 'recording') return invoke('browser_record_stop', { id }).catch(() => {});
+    // 錄的是這一組的目前分頁：先切到正在看的那一頁
+    if (shown.tab != null && groupOf(id)?.active !== shown.tab) invoke('browser_tab_switch', { id, tab: shown.tab }).catch(() => {});
     tick({ id, count: COUNTDOWN_FROM });
   };
   // F9：正在看某個瀏覽器時才有用
@@ -281,16 +296,14 @@
       input.addEventListener('keydown', async (event) => {
         event.stopPropagation();
         if (event.key !== 'Enter' || !input.value.trim() || shown.id == null) return;
-        input.value = await invoke('browser_navigate', { id: shown.id, url: input.value });
+        input.value = await invoke('browser_navigate', { id: shown.id, tab: shown.tab, url: input.value });
         input.blur();
       });
       input.addEventListener('focus', () => input.select());
-      const history = (action) => () => shown.id != null && invoke('browser_history', { id: shown.id, action });
+      const history = (action) => () => shown.id != null && invoke('browser_history', { id: shown.id, tab: shown.tab, action });
       const nav = document.createElement('div');
       nav.className = 'pa-bt-nav';
-      const tabsRow = document.createElement('div');
-      tabsRow.className = 'pa-bt-tabs';
-      bar.append(tabsRow, nav);
+      bar.append(nav);
       nav.append(
         button({ text: '←', title: '上一頁', onClick: history('back') }),
         button({ text: '→', title: '下一頁', onClick: history('forward') }),
@@ -298,7 +311,7 @@
         button({
           text: '🏠',
           title: '回首頁（Google，方便登入）',
-          onClick: () => shown.id != null && invoke('browser_navigate', { id: shown.id, url: HOME_URL }),
+          onClick: () => shown.id != null && invoke('browser_navigate', { id: shown.id, tab: shown.tab, url: HOME_URL }),
         }),
         window.__paVoiceField?.withMic(input) ?? input,
       );
@@ -314,60 +327,15 @@
       return bar;
     })();
 
-  // 分頁列：向 Rust 要這個瀏覽器的分頁，畫出來；點分頁切換、✕ 關閉、＋ 開新分頁
-  const tabsState = { id: null, key: '', last: 0 };
-  const renderTabs = async (id) => {
-    tabsState.last = Date.now();
-    const tabs = await invoke('browser_tabs', { id }).catch(() => null);
-    const row = document.querySelector(`#${BAR_ID} .pa-bt-tabs`);
-    if (!tabs || !row || shown.id !== id) return;
-    const key = JSON.stringify(tabs.map((tab) => [tab.tab, tab.title, tab.url, tab.active]));
-    if (key === tabsState.key && tabsState.id === id) return;
-    tabsState.key = key;
-    tabsState.id = id;
-    const labelOf = (tab) => tab.title || (() => { try { return new URL(tab.url).hostname; } catch { return ''; } })() || '新分頁';
-    const newButton = document.createElement('button');
-    newButton.type = 'button';
-    newButton.className = 'pa-bt-new';
-    newButton.textContent = '＋';
-    newButton.title = '開新分頁';
-    newButton.addEventListener('click', () => invoke('browser_tab_new', { id }).then(() => document.querySelector(`#${BAR_ID} .pa-bt-nav input`)?.focus()));
-    row.replaceChildren(
-      ...tabs.map((tab) => {
-        const el = document.createElement('div');
-        el.className = 'pa-bt-tab';
-        el.setAttribute('aria-selected', String(tab.active));
-        el.title = tab.url;
-        const close = document.createElement('button');
-        close.type = 'button';
-        close.textContent = '✕';
-        close.title = '關閉這個分頁';
-        close.addEventListener('click', (event) => {
-          event.stopPropagation();
-          invoke('browser_tab_close', { id, tab: tab.tab });
-        });
-        el.append(Object.assign(document.createElement('span'), { textContent: labelOf(tab) }), close);
-        el.addEventListener('click', () => !tab.active && invoke('browser_tab_switch', { id, tab: tab.tab }));
-        // 把分頁拖到主視窗外面放開：整個瀏覽器彈出成獨立視窗，開在放開的位置
-        el.draggable = true;
-        el.addEventListener('dragstart', (event) => event.dataTransfer?.setData('text/plain', tab.url));
-        el.addEventListener('dragend', (event) => {
-          const isOutside = event.screenX < window.screenX || event.screenX > window.screenX + window.outerWidth || event.screenY < window.screenY || event.screenY > window.screenY + window.outerHeight;
-          if (isOutside) popOut({ id, x: event.screenX, y: event.screenY });
-        });
-        return el;
-      }),
-      newButton,
-    );
+  // 正在看的那一組與分頁；換了網址列要換成那一頁的網址
+  const shown = { id: null, tab: null };
+  const syncUrl = () => {
+    const input = document.querySelector(`#${BAR_ID} input`);
+    if (!input || shown.id == null || document.activeElement === input) return;
+    const group = groupOf(shown.id);
+    const url = tabOf({ id: shown.id, tab: shown.tab ?? group?.active })?.url ?? '';
+    if (input.value !== url) input.value = url;
   };
-
-  // 正在看的瀏覽器角色；切換時網址列要換成那一個的網址
-  const shown = { id: null };
-  const showUrlOf = (id) =>
-    invoke('browser_current_url', { id }).then((url) => {
-      const input = document.querySelector(`#${BAR_ID} input`);
-      if (url && input && shown.id === id && document.activeElement !== input) input.value = url;
-    });
 
   // 只在位置或顯示狀態變了才通知 Rust
   const placed = { key: '' };
@@ -379,7 +347,7 @@
       placed.key = '';
     });
   };
-  const HIDE_ALL = { id: null, x: 0, y: 0, width: 0, height: 0 };
+  const HIDE_ALL = { id: null, tab: null, x: 0, y: 0, width: 0, height: 0 };
 
   // 網頁是原生視窗，永遠蓋在畫面最上面：外觀面板、選單、確認視窗這些浮在上面的東西會被它擋住。
   // 有浮層跟網頁區域重疊時先把網頁藏起來，浮層關掉再放回來
@@ -441,42 +409,17 @@
       return box.width > 0 && box.height > 0 && box.left < right && box.right > left && box.top < bottom && box.bottom > top;
     });
 
-  // 最後一個分頁被關掉（browser.rs 的 browser_tab_close）：關掉這個瀏覽器角色，回到沒開瀏覽器的狀態；關不掉就開回一個首頁分頁，不留空白瀏覽器
-  window.__paBrowserLastTabClosed = (id) => {
-    const reopen = () => invoke('browser_tab_new', { id });
-    const close = app().closeAgent;
-    if (!close) return reopen();
-    close(id).catch(reopen);
-  };
-
-  // 角色被關掉：網頁一起收掉
-  const known = { ids: new Set() };
-  const closeRemoved = () => {
-    const current = new Set(browserAgentIds());
-    [...known.ids].filter((id) => !current.has(id)).forEach((id) => invoke('browser_close', { id }));
-    known.ids = current;
-  };
-
-  // 現在要把哪個瀏覽器的網頁放在哪裡：看著瀏覽器角色時蓋滿終端機區；看著綁了瀏覽器的 session 且工作區開在「瀏覽器」分頁時放在工作區右邊（workspace.slotOf）
-  const displayTarget = (shownAgentId) => {
-    if (document.hidden) return null;
-    // 首頁 🗂 工作區開著（workspace-home.js）：只放它的瀏覽器分頁，其他的都藏起來
-    const home = window.__paWorkspaceHome?.slot();
-    if (home !== undefined) return home;
-    const xterm = isBrowserAgent(shownAgentId) ? visibleXterm() : null;
-    if (xterm) return { id: shownAgentId, rect: (xterm.parentElement ?? xterm).getBoundingClientRect(), claudeId: null };
-    const slot = window.__paWorkspace?.slotOf(shownAgentId);
-    return slot ? { id: slot.id, rect: slot.rect, claudeId: slot.claudeId } : null;
-  };
+  // 現在要放哪一頁、放在哪：檔案面板檢視區的瀏覽器分頁（git.js 算好位置）
+  const displayTarget = () => (document.hidden ? null : window.__paBrowserDock?.slot() ?? null);
 
   const sync = () => {
-    closeRemoved();
     syncPopOwners();
-    const shownAgentId = app().terminalState().shownAgentId;
-    const target = displayTarget(shownAgentId);
+    // 保底：Rust 會主動通知，這只是偶爾對一次（例如網頁用 pushState 換網址）
+    if (Date.now() - groups.last >= TABS_POLL_MS) refreshGroups();
+    const target = displayTarget();
     const bar = document.getElementById(BAR_ID);
     if (target && popped.has(target.id)) {
-      shown.id = null;
+      Object.assign(shown, { id: null, tab: null });
       if (bar) bar.style.display = 'none';
       window.__paBrowserSelect?.layout(null);
       const note = poppedNoteOf();
@@ -489,7 +432,7 @@
     }
     hidePoppedNote();
     if (!target) {
-      shown.id = null;
+      Object.assign(shown, { id: null, tab: null });
       if (bar) bar.style.display = 'none';
       window.__paBrowserSelect?.layout(null);
       if (placed.key) place(HIDE_ALL);
@@ -497,78 +440,44 @@
     }
     const { rect } = target;
     const shownBar = barOf();
+    const barHeight = NAV_HEIGHT;
     Object.assign(shownBar.style, {
       display: 'flex',
       left: `${rect.left}px`,
       top: `${rect.top}px`,
       width: `${rect.width}px`,
     });
-    if (shown.id !== target.id) {
-      shown.id = target.id;
+    if (shown.id !== target.id || shown.tab !== target.tab) {
+      const isNewGroup = shown.id !== target.id;
+      Object.assign(shown, { id: target.id, tab: target.tab });
       shownBar.querySelector('input').value = '';
-      showUrlOf(target.id);
-      tabsState.key = '';
-      // 換了一個瀏覽器：分頁列馬上重畫，不等保底輪詢
-      tabsState.last = 0;
-      syncRecordingOf(target.id);
+      syncUrl();
+      if (isNewGroup) syncRecordingOf(target.id);
     }
     renderRecordButton();
-    if (Date.now() - tabsState.last >= TABS_POLL_MS) renderTabs(target.id);
     const zoom = pageZoom();
     // 網頁下面留一條對話列給「送給 Claude」（browser-select.js）
     const bottomHeight = window.__paBrowserSelect?.BOTTOM_HEIGHT ?? 0;
-    const webArea = { left: rect.left, top: rect.top + BAR_HEIGHT, right: rect.right, bottom: rect.bottom - bottomHeight };
+    const webArea = { left: rect.left, top: rect.top + barHeight, right: rect.right, bottom: rect.bottom - bottomHeight };
     window.__paBrowserSelect?.layout({ id: target.id, rect, webArea, targetAgent: target.claudeId });
     if (isCoveredByOverlay(webArea)) return freeze({ id: target.id, area: webArea });
     unfreeze();
     place({
       id: target.id,
+      tab: target.tab,
       x: Math.round(rect.left * zoom),
-      y: Math.round((rect.top + BAR_HEIGHT) * zoom),
+      y: Math.round((rect.top + barHeight) * zoom),
       width: Math.round(rect.width * zoom),
-      height: Math.round(Math.max(0, rect.height - BAR_HEIGHT - bottomHeight) * zoom),
+      height: Math.round(Math.max(0, rect.height - barHeight - bottomHeight) * zoom),
     });
   };
 
-  // 開一個新的瀏覽器角色，等它出現後回傳 agentId（官方啟動流程會自動切到它的終端機）
-  const launchBrowser = async () => {
-    const before = new Set(browserAgentIds());
-    await app().launchSpecial?.({ kind: 'browser', name: nextBrowserName() });
-    const deadline = Date.now() + REVEAL_WAIT_MS;
-    return new Promise((resolve, reject) => {
-      const poll = () => {
-        const agentId = browserAgentIds().find((id) => !before.has(id));
-        if (agentId != null) return resolve(agentId);
-        if (Date.now() > deadline) return reject(new Error('等不到新的瀏覽器角色'));
-        setTimeout(poll, REVEAL_POLL_MS);
-      };
-      poll();
-    });
-  };
-
-  // agent 用瀏覽器工具開網頁：綁在某個 session 的瀏覽器就開那個 session 的工作區「瀏覽器」分頁，沒綁的切到瀏覽器角色
-  window.__paBrowserReveal = (id) => {
-    if (popped.has(id)) return popOut({ id });
-    const owner = window.__paWorkspace?.ownerOf(id);
-    if (owner != null) return window.__paWorkspace.reveal({ agentId: owner, mode: 'browser' });
-    if (app().terminalState().shownAgentId !== id) app().activateAgent?.(id);
-  };
-  // owner：Claude session 要的專屬瀏覽器（綁在它的工作區、不出現在外面）；沒有 owner 才是辦公室裡的全局瀏覽器
-  window.__paBrowserCreate = (request, owner = null) => {
-    // 開角色時 pixel-agents 會切到它；專屬瀏覽器開好後切回使用者原本在看的
-    const shownBefore = app().terminalState().shownAgentId;
-    return launchBrowser()
-      .then((agentId) => {
-        if (owner != null) {
-          window.__paWorkspace?.adopt({ agentId: owner, browserId: agentId });
-          if (shownBefore != null && shownBefore !== agentId) app().activateAgent?.(shownBefore);
-        } else {
-          // MCP 要的新瀏覽器：順便綁給最近看過的 Claude（它還沒有綁定的話）
-          window.__paWorkspace?.autoBind(agentId);
-        }
-        return invoke('browser_created', { request, agentId });
-      })
-      .catch(() => {});
+  // 在某個 session 開一個新分頁（還沒有自己的一組就開一組）並在它的檢視區開成分頁、切過去；owner 是 null 就開一組不屬於任何 session 的
+  const newTab = async ({ owner = null, url = null }) => {
+    const opened = await invoke('browser_tab_new_for', { owner, url });
+    await refreshGroups();
+    if (owner != null) app().dockBrowser?.open({ agentId: owner, id: opened.id, tab: opened.tab });
+    return opened;
   };
 
   // 內建瀏覽器下載完成（downloads.rs）、錄影存好（recording.rs）：畫面最上方置中提示（右下角會被網頁蓋住），可以在資料夾中顯示
@@ -611,31 +520,42 @@
     clearTimeout(downloadToast.timer);
     downloadToast.timer = setTimeout(() => (toast.hidden = true), DOWNLOAD_TOAST_MS);
   };
-  // 分頁有變（開、關、切換、載入完成）：網頁要重新放（目前分頁可能換了）、分頁列重畫
-  window.__paBrowserTabsChanged = (id) => {
+  // 分頁有變（開、關、切換、換網址或標題、整組收掉）：重抓分組、網頁重新放
+  window.__paBrowserTabsChanged = () => {
     placed.key = '';
-    if (shown.id === id) {
-      tabsState.key = '';
-      renderTabs(id);
-      showUrlOf(id);
-    }
-  };
-  window.__paBrowserLoaded = (id, url) => {
-    const input = document.querySelector(`#${BAR_ID} input`);
-    if (input && shown.id === id && document.activeElement !== input) input.value = url;
+    refreshGroups();
   };
 
-  // 給工作區（page-view.js）用：有哪些瀏覽器、叫什麼名字、開新的
-  window.__paBrowserApi = { ids: browserAgentIds, nameOf: (id) => app().agentNameOf?.(id) ?? null, launch: launchBrowser };
+  // 給檔案面板（git.js）、工作區相容層（page-view.js）、公開網址等：分組、開新分頁、關分頁、換主人
+  window.__paBrowserApi = {
+    groups: () => groups.list,
+    ids: () => groups.list.map((group) => group.id),
+    groupOf,
+    tabOf,
+    tabLabel,
+    ownedBy,
+    ownerOf: (id) => groupOf(id)?.owner ?? null,
+    newTab,
+    closeTab: ({ id, tab }) => invoke('browser_tab_close', { id, tab }),
+    // 使用者選了這一頁：變成這一組的目前分頁（之後 Claude 也操作這一頁，跟以前在分頁列點一下一樣）
+    selectTab: ({ id, tab }) => groupOf(id)?.active !== tab && invoke('browser_tab_switch', { id, tab }).catch(() => {}),
+    setOwner: ({ id, owner }) => invoke('browser_set_owner', { id, owner }).then(refreshGroups),
+    popOut: (id) => popOut({ id }),
+    refresh: refreshGroups,
+  };
 
   const createButton = () => {
     const button = document.createElement('button');
     button.id = BUTTON_ID;
     button.type = 'button';
-    button.title = '開一個新的內建瀏覽器（登入狀態共用並會保留；agent 也能操作）';
+    button.title = '在這個 session 開一個瀏覽器分頁（開在「📁 檔案」的「🌐 瀏覽器」；登入狀態共用並會保留，Claude 也能操作）';
     button.setAttribute('aria-label', '內建瀏覽器');
     button.textContent = '🌐';
-    button.addEventListener('click', () => launchBrowser().catch(() => {}));
+    button.addEventListener('click', () => {
+      const agentId = app().terminalState().shownAgentId;
+      if (agentId == null) return window.__paUi?.notice({ title: '先開一個 session', lines: ['瀏覽器分頁屬於某個 session：先切到一個 Claude，再按 🌐。'] });
+      newTab({ owner: agentId }).catch((error) => window.__paDownloadNotice?.({ path: '', success: false, kind: 'error', error: `開不了分頁：${window.__paUi.friendlyError(error)}` }));
+    });
     return button;
   };
 
@@ -676,6 +596,7 @@
     );
     window.__paEvery(sync, SYNC_MS);
     invoke('browser_popped').then((ids) => ids.forEach((id) => popped.add(id))).catch(() => {});
+    refreshGroups();
     // 頁面重新整理前先把網頁藏起來，免得蓋在載入畫面上
     window.addEventListener('pagehide', () => invoke('browser_place', HIDE_ALL));
     ensureButton();
