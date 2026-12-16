@@ -1,5 +1,7 @@
 // 左側對話清單（最近、依資料夾）右鍵 →「刪除對話」：確認後把對話紀錄移到資源回收筒（見 conversations.rs）。
 // 正在跑的 agent 的對話不給刪。pixel-agents 下一次重讀清單才會拿掉那一列，先在畫面上藏起來。
+// 「依資料夾」裡 💬 開頭的是「💬 新對話」的資料夾（見 chat-tools.js）：右鍵整段刪掉（資料夾和紀錄一起，見 chats.rs 的 chat_delete）。
+// 一般專案資料夾右鍵只能「從清單移除」：取消 pixel-agents 的登記，檔案和對話紀錄都不動，之後可以再用「+」加回來。
 (() => {
   if (location.hostname !== '127.0.0.1') return;
   const invoke = window.__TAURI_INTERNALS__?.invoke;
@@ -9,6 +11,8 @@
   const MENU_ID = 'pa-conversation-menu';
   const MAX_FIBER_HOPS = 6;
   const HIDDEN_ATTR = 'data-pa-deleted';
+  // 「依資料夾」每個資料夾一個 section，標題按鈕的 title 是資料夾路徑
+  const FOLDER_HEAD = 'section > button[title][aria-expanded]';
 
   const app = () => window.__pixelAgentsApp;
 
@@ -21,14 +25,22 @@
 
   // 已刪的對話在清單重讀前先藏起來；同一個對話可能同時出現在「最近」和資料夾底下
   const deletedIds = new Set();
-  const hideDeletedRows = () =>
+  const deletedFolders = new Set();
+  const folderKey = (path) => (path ?? '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  const hideDeletedRows = () => {
     document.querySelectorAll(ROW).forEach((row) => {
       const isDeleted = deletedIds.has(conversationOf(row)?.sessionId);
       if (isDeleted !== row.hasAttribute(HIDDEN_ATTR)) row.toggleAttribute(HIDDEN_ATTR, isDeleted);
     });
+    document.querySelectorAll(FOLDER_HEAD).forEach((head) => {
+      const section = head.parentElement;
+      const isDeleted = deletedFolders.has(folderKey(head.title));
+      if (isDeleted !== section.hasAttribute(HIDDEN_ATTR)) section.toggleAttribute(HIDDEN_ATTR, isDeleted);
+    });
+  };
 
   const css = `
-    ${ROW}[${HIDDEN_ATTR}] { display: none !important; }
+    ${ROW}[${HIDDEN_ATTR}], section[${HIDDEN_ATTR}] { display: none !important; }
     #${MENU_ID} {
       position: fixed; z-index: 1000; min-width: 200px; max-width: 320px; padding: 6px 0; box-sizing: border-box;
       background: var(--color-bg, #1e1e2e); color: var(--color-text, #ffffffe6);
@@ -106,7 +118,94 @@
     menu.style.top = `${Math.min(y, window.innerHeight - menu.offsetHeight - 8)}px`;
   };
 
+  // ---- 💬 對話資料夾 ----
+
+  const removeChat = async ({ menu, path }) => {
+    menu.replaceChildren(note('刪除中…'));
+    try {
+      await invoke('chat_delete', { directory: path });
+      // 從 pixel-agents 的資料夾登記拿掉，清單才不會再列出來
+      app().sendToServer?.({ type: 'removeDirectory', path });
+      deletedFolders.add(folderKey(path));
+      hideDeletedRows();
+      closeMenu();
+    } catch (error) {
+      menu.replaceChildren(note(`刪除失敗：${error}`), menuItem({ text: '關閉', onClick: closeMenu }));
+    }
+  };
+
+  // 這個資料夾裡有 agent 開著就不給刪（Claude 還在寫紀錄）
+  const hasRunningAgent = (path) =>
+    app()
+      .terminalState()
+      .agentIds.some((agentId) => folderKey(app().launchedDirectoryOf?.(agentId) ?? app().directoryOf?.(agentId)) === folderKey(path));
+
+  const openChatMenu = ({ path, title, x, y }) => {
+    closeMenu();
+    const menu = document.createElement('div');
+    menu.id = MENU_ID;
+    menu.setAttribute('role', 'menu');
+    const heading = document.createElement('div');
+    heading.className = 'pa-menu-title';
+    heading.textContent = title;
+    const confirm = () =>
+      menu.replaceChildren(
+        note('確定要刪除這段對話？對話資料夾和紀錄會移到資源回收筒，刪錯了可以從那裡還原。'),
+        menuItem({ text: '🗑 刪除', isDanger: true, onClick: () => removeChat({ menu, path }) }),
+        menuItem({ text: '取消', onClick: closeMenu }),
+      );
+    menu.append(
+      heading,
+      hasRunningAgent(path)
+        ? note('這段對話的 agent 還開著，先關掉 agent 才能刪除。')
+        : menuItem({ text: '🗑 刪除對話…', isDanger: true, onClick: confirm }),
+    );
+    document.body.append(menu);
+    menu.style.left = `${Math.min(x, window.innerWidth - menu.offsetWidth - 8)}px`;
+    menu.style.top = `${Math.min(y, window.innerHeight - menu.offsetHeight - 8)}px`;
+  };
+
+  // ---- 一般專案資料夾：從清單移除 ----
+
+  const unlistFolder = (path) => {
+    app().sendToServer?.({ type: 'removeDirectory', path });
+    deletedFolders.add(folderKey(path));
+    hideDeletedRows();
+    closeMenu();
+  };
+
+  const openFolderMenu = ({ path, title, x, y }) => {
+    closeMenu();
+    const menu = document.createElement('div');
+    menu.id = MENU_ID;
+    menu.setAttribute('role', 'menu');
+    const heading = document.createElement('div');
+    heading.className = 'pa-menu-title';
+    heading.textContent = title;
+    menu.append(
+      heading,
+      ...(hasRunningAgent(path)
+        ? [note('這個資料夾還有 agent 開著，先關掉 agent 才能移除。')]
+        : [menuItem({ text: '從清單移除', onClick: () => unlistFolder(path) }), note('只是不列在這裡，資料夾裡的檔案和對話紀錄都不會動；之後可以用「+」加回來。')]),
+    );
+    document.body.append(menu);
+    menu.style.left = `${Math.min(x, window.innerWidth - menu.offsetWidth - 8)}px`;
+    menu.style.top = `${Math.min(y, window.innerHeight - menu.offsetHeight - 8)}px`;
+  };
+
+  const onFolderMenu = (event) => {
+    const head = event.target instanceof Element ? event.target.closest(FOLDER_HEAD) : null;
+    if (!head) return false;
+    event.preventDefault();
+    // 第一個 span 是名稱；後面還有「NOW」之類的標記、時間
+    const target = { path: head.title, title: head.querySelector('span')?.textContent.trim() ?? '', x: event.clientX, y: event.clientY };
+    if (window.__paIsChatFolder?.(head.title)) openChatMenu(target);
+    else openFolderMenu(target);
+    return true;
+  };
+
   const onContextMenu = (event) => {
+    if (onFolderMenu(event)) return;
     const row = event.target instanceof Element ? event.target.closest(ROW) : null;
     const conversation = row && conversationOf(row);
     if (!conversation?.sessionId) return;
@@ -130,7 +229,7 @@
     });
     const isScheduled = { value: false };
     new MutationObserver(() => {
-      if (isScheduled.value || deletedIds.size === 0) return;
+      if (isScheduled.value || deletedIds.size + deletedFolders.size === 0) return;
       isScheduled.value = true;
       requestAnimationFrame(() => {
         isScheduled.value = false;

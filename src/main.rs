@@ -18,6 +18,7 @@ mod git;
 // 信封（Sender、envelope）只有 pixel-agents-mcp 用
 #[allow(dead_code)]
 mod handoff;
+mod ide;
 mod mcp_bridge;
 mod notify;
 mod pages;
@@ -74,13 +75,14 @@ const MAIN_WINDOW_TITLE: &str = if cfg!(debug_assertions) { "小黑工作室（�
 // ---- 配色主題（前端見 theme.js）----
 
 /// (id, 選單名稱)；id 要跟 theme.js 的 THEMES 一致
-const THEMES: [(&str, &str); 8] = [
+const THEMES: [(&str, &str); 9] = [
     ("purple", "夜幕紫（預設）"),
     ("ocean", "深海藍"),
     ("forest", "森林綠"),
     ("sakura", "櫻花粉"),
     ("amber", "琥珀橘"),
     ("mono", "黑白"),
+    ("dracula", "Dracula"),
     ("latte", "奶茶米白（淡色）"),
     ("mint", "薄荷綠（淡色）"),
 ];
@@ -149,13 +151,22 @@ fn is_advisor_mode() -> bool {
 }
 
 /// 淡色主題時 Claude 也用 light 主題（它的顏色是固定色碼，深色主題的淺灰字放在淺底上看不見）；
-/// 深色主題不指定，沿用使用者自己的設定。只影響之後新開的 agent
+/// Dracula 用 dark-ansi：Claude 改用終端機的 16 色，字才會變成 theme.js 設的 Dracula 配色。
+/// 其他深色主題不指定，沿用使用者自己的設定。只影響之後新開的 agent
+fn claude_theme_of(theme: &str) -> Option<&'static str> {
+    if is_light_theme(theme) {
+        return Some("light");
+    }
+    (theme == ANSI_COLOR_THEME).then_some("dark-ansi")
+}
+/// 終端機配色交給 16 色的主題（跟 theme.js 的 DRACULA_TERMINAL_COLORS 對應）
+const ANSI_COLOR_THEME: &str = "dracula";
+
 fn claude_settings_json(theme: &str) -> String {
-    let mut settings = if is_light_theme(theme) {
-        serde_json::json!({ "language": CLAUDE_LANGUAGE, "theme": "light" })
-    } else {
-        serde_json::json!({ "language": CLAUDE_LANGUAGE })
-    };
+    let mut settings = serde_json::json!({ "language": CLAUDE_LANGUAGE });
+    if let Some(claude_theme) = claude_theme_of(theme) {
+        settings["theme"] = serde_json::json!(claude_theme);
+    }
     // 截圖（貼上的圖、頁面框選的圖）存在系統暫存資料夾，在 agent 的工作資料夾外面；不列進來 Claude 每次讀圖都會跳出「要不要允許讀工作資料夾以外的檔案」。
     // answer-me-with-html 的頁面資料夾同理：頁面分頁可以拖進終端機給 Claude 讀
     let temp_images = std::env::temp_dir().join(file_drop::TEMP_DIR_NAME).to_string_lossy().into_owned();
@@ -1116,6 +1127,9 @@ fn main() {
             set_coding_style,
             advisor_mode,
             set_advisor_mode,
+            ide::ide_bridge_enabled,
+            ide::set_ide_bridge,
+            ide::ide_selection,
             bmad::bmad_scan,
             bmad::bmad_install,
             bmad::bmad_setup,
@@ -1142,6 +1156,7 @@ fn main() {
             create_chat_folder,
             chats::chat_list,
             chats::chat_move,
+            chats::chat_delete,
             file_drop::save_clipboard_image,
             file_drop::clipboard_text,
             file_drop::clipboard_set_text,
@@ -1256,6 +1271,8 @@ fn main() {
             std::thread::spawn(move || line::start_if_enabled(for_line));
             // 頁面資料夾有變動就通知主畫面（取代每 2 秒輪詢）
             pages::start_watch(app.handle().clone());
+            // 「📁 檔案」檢視的選取要讓 Claude 知道：等 claude-shim 來要連接埠（ide.rs）
+            ide::start();
             // 之前裝過 Claude Desktop 連線、但小程式搬了位置或換了版本：自動把路徑更新成現在的（Desktop 要重開才會生效）
             std::thread::spawn(|| {
                 mcp_bridge::refresh_stale_install();
@@ -1384,6 +1401,7 @@ fn main() {
                 // 公開網址不留在外面
                 tunnels::close_all();
                 line::shutdown();
+                ide::shutdown();
                 stop_owned_server();
             }
         });
@@ -1392,6 +1410,14 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Claude 主題跟著小程式主題：淡色→light、Dracula→dark-ansi（吃終端機的 16 色），其他深色不指定
+    #[test]
+    fn claude_theme_follows_app_theme() {
+        assert_eq!(claude_theme_of("latte"), Some("light"));
+        assert_eq!(claude_theme_of("dracula"), Some("dark-ansi"));
+        assert_eq!(claude_theme_of("purple"), None);
+    }
 
     /// agent 終端機裡的 hook 與 `node ...am.mjs` 靠 PATH 找 node：內附 node 的資料夾要在最前面，蓋過使用者自己的 Node
     #[cfg(windows)]

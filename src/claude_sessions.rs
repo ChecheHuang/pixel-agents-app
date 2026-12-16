@@ -52,7 +52,7 @@ fn live_entries(files: Vec<(u32, Value)>, running: &HashSet<u32>) -> Vec<Value> 
 }
 
 /// ~/.claude/sessions 裡每個 <pid>.json 的 (pid, 內容)
-fn session_files() -> Vec<(u32, Value)> {
+pub(crate) fn session_files() -> Vec<(u32, Value)> {
     let Some(entries) = sessions_dir().and_then(|dir| std::fs::read_dir(dir).ok()) else {
         return Vec::new();
     };
@@ -116,7 +116,7 @@ fn desktop_window(windows: &[TopWindow], exe_of: impl Fn(u32) -> Option<String>)
 }
 
 /// 從 pid 往上的程序鏈（自己在最前面）；parents 是 pid → 父 pid。防止 pid 重複利用造成的迴圈（純計算）
-fn ancestors(pid: u32, parents: &std::collections::HashMap<u32, u32>) -> Vec<u32> {
+pub(crate) fn ancestors(pid: u32, parents: &std::collections::HashMap<u32, u32>) -> Vec<u32> {
     std::iter::successors(Some(pid), |current| parents.get(current).copied().filter(|parent| *parent != 0 && parent != current))
         .scan(HashSet::new(), |seen, pid| seen.insert(pid).then_some(pid))
         .collect()
@@ -216,9 +216,24 @@ fn processes() -> std::collections::HashMap<u32, (u32, String)> {
     all
 }
 
-#[cfg(all(windows, test))]
-fn parent_pids() -> std::collections::HashMap<u32, u32> {
+/// pid → 父 pid（ide.rs 用它從 Claude 程序往上找啟動它的 claude-shim）
+#[cfg(windows)]
+pub(crate) fn parent_pids() -> std::collections::HashMap<u32, u32> {
     processes().into_iter().map(|(pid, (parent, _))| (pid, parent)).collect()
+}
+
+#[cfg(not(windows))]
+pub(crate) fn parent_pids() -> std::collections::HashMap<u32, u32> {
+    let Ok(output) = std::process::Command::new("ps").args(["-A", "-o", "pid=,ppid="]).output() else {
+        return std::collections::HashMap::new();
+    };
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
+        })
+        .collect()
 }
 
 /// 看得到、不是附屬視窗、有標題的頂層視窗

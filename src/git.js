@@ -6,7 +6,7 @@
 // - 檔案樹、變更清單、圖譜的檔案清單每一列都能拖到終端機上放開，把路徑貼進去（見 dock-drag.js）
 // - 「圖譜」分頁（像 Git Graph）：所有分支的 commit 圖、分支／標籤徽章、作者、時間；點 commit 看改了哪些檔案與 diff
 // - 每隔幾秒自動重讀，agent 改檔案或有新 commit 時畫面會跟著更新
-// - 鍵盤：清單用 ↑↓ 選、空白鍵暫存／取消暫存、Delete 捨棄、Enter 跳到 diff；右鍵選單可複製路徑／hash、在 VS Code 開啟
+// - 鍵盤：清單用 ↑↓ 選、空白鍵暫存／取消暫存、Delete 捨棄、Enter 跳到 diff（圖譜的檔案清單 Enter 是開在「📁 檔案」面板）；右鍵選單可複製路徑／hash、在 VS Code 開啟
 // - 捨棄已追蹤檔案前 Rust 端會先備份，可以在幾秒內按「復原」
 (() => {
   if (location.hostname !== '127.0.0.1') return;
@@ -51,6 +51,13 @@
   const GRAPH_DEFAULT_MAX_WIDTH = 140;
   const MIN_GRAPH_WIDTH = 24;
   const GRAPH_WIDTH_VAR = '--pa-git-graph-width';
+  // 作者欄寬度：拖「作者」標題左邊那條線調整，訊息欄跟著變寬變窄
+  const AUTHOR_WIDTH_VAR = '--pa-git-author-width';
+  const AUTHOR_DEFAULT_WIDTH = 90;
+  const MIN_AUTHOR_WIDTH = 40;
+  const MAX_AUTHOR_WIDTH = 320;
+  // 作者欄左邊的間距（樣式 .pa-git-meta 的 margin-left）
+  const META_GAP = 8;
   const MENU_CLASS = 'pa-git-menu';
   // 兩顆進入按鈕：離名字按鈕的距離、找不到名字按鈕時離終端機左上角的距離
   const TOGGLE_GAP = 8;
@@ -115,7 +122,7 @@
     }
   };
   // null＝用預設的比例（見樣式）；拖過之後才變成固定的像素
-  const sizes = { listWidth: LIST_WIDTH, commitsWidth: COMMITS_WIDTH, filesHeight: null, graphWidth: null, ...readSizes() };
+  const sizes = { listWidth: LIST_WIDTH, commitsWidth: COMMITS_WIDTH, filesHeight: null, graphWidth: null, authorWidth: null, ...readSizes() };
   // 舊版（側欄與右邊並排、各佔一半）存下來的寬度會讓終端機沒空間，超過上限的還原成預設
   [['listWidth', LIST_WIDTH], ['commitsWidth', COMMITS_WIDTH]].forEach(([key, fallback]) => {
     if (!(sizes[key] <= MAX_SAVED_SIDE_WIDTH)) sizes[key] = fallback;
@@ -376,6 +383,7 @@
     MIN_PANE_HEIGHT,
     ROW_HEIGHT,
     GRAPH_WIDTH_VAR,
+    AUTHOR_WIDTH_VAR,
     HEADER_HEIGHT,
     UI_FONT,
     MONO_FONT,
@@ -392,6 +400,20 @@
     });
     return button;
   };
+
+  // 程式碼配色（theme.js 依主題設定）：檢視與 diff 向 Rust 要上色結果時帶上
+  const codePalette = () => document.documentElement.dataset.paCode ?? 'dark';
+
+  // Rust 上好色的一行（[[文字, 顏色, 樣式位元], …]，見 files/highlight.rs 的 line_json）→ 一串 span
+  const tokenSpans = (tokens) =>
+    tokens.map(([content, color, bits]) => {
+      const part = element({ tag: 'span', text: content });
+      if (color) part.style.color = color;
+      if (bits & 1) part.style.fontWeight = '700';
+      if (bits & 2) part.style.fontStyle = 'italic';
+      if (bits & 4) part.style.textDecoration = 'underline';
+      return part;
+    });
 
   // 並排的 diff。diffView 是 Rust 整理好的內容（見 git/diffview.rs）：{ kind: 'empty' | 'raw' | 'rows', … }，null＝載入中。
   // scope 讓「隱藏行」的展開狀態在換檔案、重新整理後仍對得上；fetchFold({ id }) 向 Rust 要某一段隱藏行的內容。
@@ -416,7 +438,12 @@
       rowEl.append(
         ...[row.left, row.right].map((side) => {
           const cell = element({ tag: 'div', className: 'pa-git-cell', attributes: { 'data-kind': side?.kind ?? 'empty' } });
-          if (side) cell.append(element({ tag: 'span', className: 'pa-git-no', text: String(side.no) }), element({ tag: 'span', className: 'pa-git-code', text: side.text }));
+          if (side) {
+            // 有上色結果就照片段畫（沒有的是舊格式或認不得的語法）
+            const code = element({ tag: 'span', className: 'pa-git-code', text: side.tokens ? '' : side.text });
+            if (side.tokens) code.append(...tokenSpans(side.tokens));
+            cell.append(element({ tag: 'span', className: 'pa-git-no', text: String(side.no) }), code);
+          }
           return cell;
         }),
       );
@@ -647,6 +674,7 @@
         event,
         path: file.path,
         isMissing: letter === 'D',
+        leading: [openInFilesItem({ path: file.path, isMissing: letter === 'D' })],
         extra: [
           { label: kind === 'staged' ? '取消暫存' : '暫存', onClick: () => (kind === 'staged' ? unstage : stage)([file.path]) },
           ...(kind === 'staged' ? [] : [{ label: '捨棄變更…', onClick: () => askDiscard(confirmKey) }]),
@@ -750,7 +778,7 @@
     const { fragment, stats } = renderDiffView({
       diffView: view.diffView,
       scope: `${kind}:${path}`,
-      fetchFold: ({ id }) => invoke('git_diff_fold', { dir: view.dir, path, kind, id }),
+      fetchFold: ({ id }) => invoke('git_diff_fold', { dir: view.dir, path, kind, palette: codePalette(), id }),
     });
     diffEl.replaceChildren(fragment);
     renderDiffHead({ headEl, path: view.selected.path, stats, scroller: diffEl });
@@ -880,7 +908,7 @@
         drag.attach(row, () => dragEntryOf(path));
         row.addEventListener('contextmenu', (event) => {
           event.preventDefault();
-          openFileMenu({ event, path, isMissing: letter === 'D' });
+          openFileMenu({ event, path, isMissing: letter === 'D', leading: [openInFilesItem({ path, isMissing: letter === 'D' })] });
         });
         row.append(...renderFileLabel({ path }), element({ tag: 'span', className: 'pa-git-letter', text: letter, attributes: { 'data-letter': letter } }));
         return row;
@@ -895,7 +923,7 @@
     const { fragment, stats } = renderDiffView({
       diffView: graph.diffView,
       scope: `${hash}:${path}`,
-      fetchFold: ({ id }) => invoke('git_commit_diff_fold', { dir: view.dir, hash, path, id }),
+      fetchFold: ({ id }) => invoke('git_commit_diff_fold', { dir: view.dir, hash, path, palette: codePalette(), id }),
     });
     diffEl.replaceChildren(fragment);
     renderDiffHead({ headEl: diffHead, path: graph.selectedFile, stats, scroller: diffEl });
@@ -1046,6 +1074,22 @@
       const head = element({ tag: 'div', className: 'pa-git-commit-head' });
       const headGraph = element({ tag: 'div', className: 'pa-git-head-graph' });
       const applyGraphWidth = () => commitsPane.style.setProperty(GRAPH_WIDTH_VAR, `${graphColumnWidth()}px`);
+      const applyAuthorWidth = () => commitsPane.style.setProperty(AUTHOR_WIDTH_VAR, `${sizes.authorWidth ?? AUTHOR_DEFAULT_WIDTH}px`);
+      const headAuthor = element({ tag: 'span', className: 'pa-git-meta pa-git-author pa-git-head-author', text: '作者' });
+      // 線在作者欄左邊：往左拖＝作者欄變寬、訊息欄變窄
+      const authorHandle = createSplitter({
+        axis: 'x',
+        onMove: (event) => {
+          sizes.authorWidth = clamp({ value: headAuthor.getBoundingClientRect().right - event.clientX - META_GAP / 2, min: MIN_AUTHOR_WIDTH, max: MAX_AUTHOR_WIDTH });
+          applyAuthorWidth();
+        },
+        onReset: () => {
+          sizes.authorWidth = null;
+          applyAuthorWidth();
+        },
+      });
+      authorHandle.classList.add('pa-git-colhandle', 'pa-git-colhandle-left');
+      headAuthor.append(authorHandle);
       const colHandle = createSplitter({
         axis: 'x',
         onMove: (event) => {
@@ -1062,16 +1106,17 @@
         },
       });
       colHandle.classList.add('pa-git-colhandle');
-      headGraph.append(element({ tag: 'span', text: 'Graph' }), colHandle);
+      headGraph.append(element({ tag: 'span', text: 'Graph', attributes: { title: 'Graph' } }), colHandle);
       head.append(
         headGraph,
         element({ tag: 'span', className: 'pa-git-subject', text: '訊息' }),
-        element({ tag: 'span', className: 'pa-git-meta pa-git-author', text: '作者' }),
+        headAuthor,
         element({ tag: 'span', className: 'pa-git-meta pa-git-time', text: '時間' }),
         element({ tag: 'span', className: 'pa-git-meta pa-git-hashcol', text: '代碼' }),
       );
       commitsPane.append(head, commits);
       applyGraphWidth();
+      applyAuthorWidth();
       // 捲到接近底部就自動載入下一頁
       commits.addEventListener('scroll', () => {
         if (commits.scrollTop + commits.clientHeight >= commits.scrollHeight - LOAD_MORE_DISTANCE) loadGraph({ mode: 'more' });
@@ -1141,6 +1186,8 @@
         createSplitter,
         menu,
         splitPath,
+        codePalette,
+        tokenSpans,
         loadingBlock,
         snapshot: () => ({ dir: view.dir, status: view.status }),
         attachDrag: (row, getEntry) => drag.attach(row, getEntry),
@@ -1254,7 +1301,7 @@
       const diffKey = selectionKey(selected);
       // 跟上次同一個檔案才帶 diff 的簽章
       const known = diffKey != null && diffKey === view.diffKey ? view.diffSignature : null;
-      const diffAnswer = selected ? await invoke('git_diff', { dir, path: selected.path, kind: selected.kind, known }) : null;
+      const diffAnswer = selected ? await invoke('git_diff', { dir, path: selected.path, kind: selected.kind, palette: codePalette(), known }) : null;
       if (view.agentId !== agentId) return;
       const isDiffChanged = diffAnswer != null && !diffAnswer.unchanged;
       const isChanged = isStatusChanged || isDiffChanged || selectionKey(view.selected) !== diffKey || view.error !== null;
@@ -1337,14 +1384,19 @@
   };
 
   const selectCommitFile = async (path) => {
-    const { graph, agentId, dir } = view;
-    const { selectedHash: hash } = graph;
     revealView();
-    Object.assign(graph, { selectedFile: path, diffView: null });
+    Object.assign(view.graph, { selectedFile: path, diffView: null });
     touch();
     render();
+    await loadCommitDiff();
+  };
+
+  // 讀圖譜選到的 commit 檔案 diff（選檔案時、換主題重新上色時）
+  const loadCommitDiff = async () => {
+    const { graph, agentId, dir } = view;
+    const { selectedHash: hash, selectedFile: path } = graph;
     try {
-      const diffView = await invoke('git_commit_diff', { dir, hash, path });
+      const diffView = await invoke('git_commit_diff', { dir, hash, path, palette: codePalette() });
       if (view.agentId !== agentId || graph.selectedHash !== hash || graph.selectedFile !== path) return;
       graph.diffView = diffView;
     } catch (error) {
@@ -1412,12 +1464,16 @@
 
   const absolutePathOf = (path) => `${view.status?.root ?? view.dir}/${path}`;
 
-  // 檔案的右鍵選單；extra 是這個地方才有的額外項目（例如暫存、捨棄）；isMissing＝檔案已不在工作區，無法開啟
-  const openFileMenu = ({ event, path, isMissing, extra = [] }) =>
+  // 檔案的右鍵選單；leading 放在最上面、extra 放在最下面，都是這個地方才有的項目（例如開啟檔案、暫存、捨棄）；isMissing＝檔案已不在工作區，無法開啟
+  // 「變更」與圖譜的檔案清單才需要（檔案分頁本身就是檔案面板）：跟清單列上的開啟檔案按鈕一樣，開在「📁 檔案」面板
+  const openInFilesItem = ({ path, isMissing }) => ({ label: '開啟檔案', isDisabled: isMissing, onClick: () => app().openInFiles(absolutePathOf(path)) });
+
+  const openFileMenu = ({ event, path, isMissing, leading = [], extra = [] }) =>
     menu.show({
       x: event.clientX,
       y: event.clientY,
       items: [
+        ...(leading.length > 0 ? [...leading, 'separator'] : []),
         { label: '複製路徑', onClick: () => copyToClipboard({ text: path, label: '路徑' }) },
         { label: '複製完整路徑', onClick: () => copyToClipboard({ text: absolutePathOf(path), label: '完整路徑' }) },
         'separator',
@@ -1589,6 +1645,14 @@
   const onCommitFilesKey = (event) => {
     const { files, selectedFile } = view.graph;
     if (!files?.length) return;
+    // Enter：把選到的檔案開在「📁 檔案」面板（開的是工作區目前的檔案；這個 commit 刪掉的檔案已經不在，不開）
+    if (event.key === 'Enter' && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey) {
+      const file = files.find((candidate) => candidate.path === selectedFile);
+      if (!file) return;
+      consume(event);
+      if (file.status.startsWith('D')) return showToast('這個檔案在這個 commit 被刪掉了，工作區裡沒有它');
+      return app().openInFiles(absolutePathOf(file.path));
+    }
     const index = targetIndex({ key: event.key, current: files.findIndex((file) => file.path === selectedFile), length: files.length });
     if (index === null) return;
     consume(event);
@@ -1753,6 +1817,17 @@
     if (view.lightMark !== lightMark) {
       view.lightMark = lightMark;
       touch();
+    }
+    // 程式碼配色變了：diff 重新向 Rust 要（簽章含配色，清掉後下一輪一定拿到新顏色），展開過的隱藏行也作廢
+    const paletteMark = codePalette();
+    if (view.paletteMark !== paletteMark) {
+      const isFirst = view.paletteMark === undefined;
+      view.paletteMark = paletteMark;
+      if (!isFirst) {
+        Object.assign(view, { diffSignature: null, lastFetch: 0 });
+        view.expanded.clear();
+        if (view.graph.selectedFile) loadCommitDiff();
+      }
     }
     const dockView = openDocks.get(shownAgentId);
     const pills = pillsOf();

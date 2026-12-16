@@ -2,7 +2,7 @@
 // 掛在 window.__paGitStyle.build。顏色盡量用主題變數（--color-*）；自己上色的地方用 --pa-git-* 變數，
 // 並在淺色主題（<html data-pa-light="true">，見 theme.js）換一套對比夠的顏色。
 (() => {
-  const build = ({ TOGGLE_ID, PANEL_ID, MENU_CLASS, MIN_PANE_WIDTH, MIN_PANE_HEIGHT, ROW_HEIGHT, GRAPH_WIDTH_VAR, HEADER_HEIGHT, UI_FONT, MONO_FONT }) => `
+  const build = ({ TOGGLE_ID, PANEL_ID, MENU_CLASS, MIN_PANE_WIDTH, MIN_PANE_HEIGHT, ROW_HEIGHT, GRAPH_WIDTH_VAR, AUTHOR_WIDTH_VAR, HEADER_HEIGHT, UI_FONT, MONO_FONT }) => `
     /* 終端機右上角的兩顆按鈕（停靠區收起時） */
     #pa-dock-pills { position: fixed; z-index: 50; display: none; gap: 6px; }
     #${TOGGLE_ID}, #pa-files-toggle, #pa-pure-toggle, #pa-pages-toggle, #pa-shell-toggle {
@@ -69,8 +69,8 @@
     :root[data-pa-dock-bg="on"] #${PANEL_ID} .pa-git-body > *:not(.pa-git-splitter) { background: color-mix(in srgb, var(--color-bg, #1e1e2e) 66%, transparent); }
     /* 側欄收合：左邊的清單與中間的分隔線都藏起來，只剩右邊的檢視 */
     #${PANEL_ID}[data-side-collapsed="true"] .pa-git-body > :not(:last-child) { display: none !important; }
-    /* 檢視收合：右邊的檢視與它前面的分隔線都藏起來（高度由停靠區縮成標題列），只剩左邊的清單，終端機往上拉 */
-    #${PANEL_ID}[data-view-collapsed="true"] .pa-git-body > :not(:first-child) { display: none !important; }
+    /* 檢視收合：只藏右邊的檢視（高度由停靠區縮成標題列），左邊的清單與分隔線留著，終端機往上拉；分隔線全高，收著也能左右拖 */
+    #${PANEL_ID}[data-view-collapsed="true"] .pa-git-body > :nth-child(n+3) { display: none !important; }
     #${PANEL_ID} .pa-git-viewtoggle[aria-pressed="true"] { border-color: var(--color-accent-bright, #8b7bff); }
     #${PANEL_ID} .pa-git-sidetoggle { padding: 0 8px; opacity: .8; }
     #${PANEL_ID} .pa-git-sidetoggle[aria-pressed="true"] { opacity: 1; border-color: var(--color-accent-bright, #8b7bff); }
@@ -157,8 +157,9 @@
     #${PANEL_ID} .pa-git-commits-pane { flex: 1.3; min-width: ${MIN_PANE_WIDTH}px; max-width: calc(100% - ${MIN_PANE_WIDTH}px); display: flex; flex-direction: column; }
     /* 清單變窄時先把作者、時間欄收起來，把空間留給 commit 訊息 */
     #${PANEL_ID} .pa-git-commits-pane { container-type: inline-size; }
-    @container (max-width: 700px) { #${PANEL_ID} .pa-git-author { display: none; } }
-    @container (max-width: 560px) { #${PANEL_ID} .pa-git-time { display: none; } }
+    /* 太窄時依序藏作者、時間（標題那格的 display 被拖曳線的樣式蓋過，要 !important 才會一起藏，不然標題在、內容不見） */
+    @container (max-width: 520px) { #${PANEL_ID} .pa-git-author { display: none !important; } }
+    @container (max-width: 420px) { #${PANEL_ID} .pa-git-time { display: none; } }
     #${PANEL_ID} .pa-git-commits { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; }
     /* 欄位標題：跟每一列同樣的欄位寬度，圖譜欄右邊那條線可以左右拖曳 */
     #${PANEL_ID} .pa-git-commit-head {
@@ -166,6 +167,8 @@
       font-size: 12px; color: var(--color-text-muted, #ffffff80); border-bottom: 1px solid var(--pa-git-line);
     }
     #${PANEL_ID} .pa-git-head-graph { position: relative; flex: none; width: var(${GRAPH_WIDTH_VAR}); height: 100%; display: flex; align-items: center; padding-left: 8px; box-sizing: border-box; }
+    /* 只有一兩條分支線時圖譜欄很窄，標題字放不下就截掉，不要蓋到「訊息」 */
+    #${PANEL_ID} .pa-git-head-graph > span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
     #${PANEL_ID} .pa-git-splitter.pa-git-colhandle { position: absolute; right: -2px; top: 0; bottom: 0; z-index: 3; }
     #${PANEL_ID} .pa-git-commit-row { display: flex; align-items: center; height: ${ROW_HEIGHT}px; cursor: pointer; padding-right: 10px; }
     #${PANEL_ID} .pa-git-commit-row:hover { background: var(--color-panel-hover, #ffffff14); }
@@ -180,7 +183,10 @@
     #${PANEL_ID} .pa-git-badge[data-kind="tag"] { color: var(--pa-git-warn); }
     #${PANEL_ID} .pa-git-badge[data-kind="other"] { color: var(--color-text-muted, #ffffff80); }
     #${PANEL_ID} .pa-git-meta { flex: none; font-size: 12px; color: var(--color-text-muted, #ffffff80); white-space: nowrap; margin-left: 8px; }
-    #${PANEL_ID} .pa-git-author { width: 90px; overflow: hidden; text-overflow: ellipsis; }
+    #${PANEL_ID} .pa-git-author { width: var(${AUTHOR_WIDTH_VAR}, 90px); overflow: hidden; text-overflow: ellipsis; }
+    /* 標題的作者欄要讓左邊那條拖曳線露出來（overflow 不能截），線放在跟訊息欄之間的空隙 */
+    #${PANEL_ID} .pa-git-head-author { position: relative; overflow: visible; align-self: stretch; display: flex; align-items: center; }
+    #${PANEL_ID} .pa-git-splitter.pa-git-colhandle-left { right: auto; left: -6px; }
     #${PANEL_ID} .pa-git-time { width: 68px; text-align: right; }
     #${PANEL_ID} .pa-git-hashcol { width: 60px; }
     #${PANEL_ID} .pa-git-more { width: 100%; height: 32px; cursor: pointer; background: transparent; border: 0; color: var(--color-text-muted, #ffffff80); }

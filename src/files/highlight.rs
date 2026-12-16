@@ -1,6 +1,6 @@
 //! 程式碼語法上色（syntect＋bat 用的擴充語法包 two-face，含 TypeScript、TOML 等）。
 //! 回傳每一行切成的「有顏色的片段」，前端只管畫；顏色是主題的前景色，跟頁面的主題變數無關，
-//! 所以深色與淺色主題各用一套配色（見 `Palette`）。
+//! 所以深色、淺色與 Dracula 主題各用一套配色（見 `Palette`）。
 
 use std::path::Path;
 use std::sync::LazyLock;
@@ -32,6 +32,18 @@ pub struct Token {
 pub enum Palette {
     Dark,
     Light,
+    Dracula,
+}
+
+impl Palette {
+    /// 前端送來的名稱（theme.js 的 codePalette）；認不得的當深色
+    pub fn from_name(name: &str) -> Self {
+        match name {
+            "light" => Palette::Light,
+            "dracula" => Palette::Dracula,
+            _ => Palette::Dark,
+        }
+    }
 }
 
 static SYNTAXES: LazyLock<SyntaxSet> = LazyLock::new(two_face::syntax::extra_newlines);
@@ -42,7 +54,14 @@ fn theme_of(palette: Palette) -> &'static Theme {
         // 同一組作者設計的深色／淺色配色（One Half），兩邊風格一致
         Palette::Dark => EmbeddedThemeName::OneHalfDark,
         Palette::Light => EmbeddedThemeName::OneHalfLight,
+        // 小黑工作室的 Dracula 主題（theme.js）：程式碼也用 Dracula 官方配色
+        Palette::Dracula => EmbeddedThemeName::Dracula,
     })
+}
+
+/// 一行的片段送給前端的格式：[[文字, 顏色或 null, 樣式位元], …]（檢視與 diff 共用）
+pub fn line_json(line: &[Token]) -> serde_json::Value {
+    serde_json::Value::Array(line.iter().map(|token| serde_json::json!([token.text, token.color, token.bits])).collect())
 }
 
 fn color_hex(color: Color) -> String {
@@ -167,6 +186,16 @@ mod tests {
     #[test]
     fn shebang_decides_the_language_when_there_is_no_extension() {
         assert_eq!(highlight("#!/usr/bin/env python\nprint(1)\n", "script", Palette::Dark).0, "Python");
+    }
+
+    #[test]
+    fn dracula_palette_uses_dracula_colors() {
+        let lines = highlight("fn a() {}\n", "a.rs", Palette::Dracula).1;
+        // Dracula 規格裡 fn 這類宣告字是青色 #8be9fd、函式名是綠色 #50fa7b
+        assert!(lines[0].iter().any(|token| token.text == "fn" && token.color.as_deref() == Some("#8be9fd")), "{lines:?}");
+        assert!(lines[0].iter().any(|token| token.text == "a" && token.color.as_deref() == Some("#50fa7b")), "{lines:?}");
+        assert_eq!(Palette::from_name("dracula"), Palette::Dracula);
+        assert_eq!(Palette::from_name("whatever"), Palette::Dark);
     }
 
     #[test]

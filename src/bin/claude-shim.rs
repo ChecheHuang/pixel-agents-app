@@ -11,6 +11,10 @@
 //! 「開終端機」：小程式在上一層資料夾留下 `shell-launch` 記號（寫入時的 Unix 秒數），15 秒內有效、用一次就刪，
 //! 這次就改開 shell（Git Bash 優先，沒有才用 PowerShell），不跑 claude。
 //! 記號內容是「秒數 browser」時是內建瀏覽器的角色：只印一行說明、一直等著，網頁由小程式疊在終端機位置上。
+//!
+//! IDE 連線：啟動 claude 前跟小黑工作室要一個連接埠（上一層資料夾的 ide/ 交換檔案，見 src/ide.rs），
+//! 帶 CLAUDE_CODE_SSE_PORT 啟動，Claude 就把小黑工作室當 IDE，「📁 檔案」檢視選的程式碼它看得到。
+//! 設定面板關掉（ide-bridge 寫 0）或小黑工作室沒回應就照原樣啟動。
 
 #[cfg(windows)]
 #[path = "../shell_choice.rs"]
@@ -101,6 +105,43 @@ mod windows_shim {
     const SHELL_LAUNCH_TTL_SECS: u64 = 15;
 
     const BROWSER_KIND: &str = "browser";
+
+    const IDE_ENABLED_FILE: &str = "ide-bridge";
+    const IDE_EXCHANGE_DIR: &str = "ide";
+    const IDE_PORT_ENV: &str = "CLAUDE_CODE_SSE_PORT";
+    /// 小黑工作室通常幾十毫秒就回；等不到就不連，不能讓 agent 卡著不開
+    const IDE_REPLY_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+    const IDE_REPLY_POLL: std::time::Duration = std::time::Duration::from_millis(50);
+
+    /// 跟小黑工作室要 IDE 連接埠：寫 request-<自己的 pid>.json，等 reply-<pid>.json
+    fn request_ide_port(own_dir: &Path) -> Option<u16> {
+        let app_dir = own_dir.parent()?;
+        let is_enabled = std::fs::read_to_string(app_dir.join(IDE_ENABLED_FILE)).map_or(true, |saved| saved.trim() != "0");
+        if !is_enabled {
+            return None;
+        }
+        let dir = app_dir.join(IDE_EXCHANGE_DIR);
+        std::fs::create_dir_all(&dir).ok()?;
+        let pid = std::process::id();
+        let request = dir.join(format!("request-{pid}.json"));
+        let reply = dir.join(format!("reply-{pid}.json"));
+        let cwd = env::current_dir().ok()?;
+        // 先寫暫存檔再改名：小黑工作室不會讀到寫一半的請求
+        let temp = dir.join(format!("request-{pid}.tmp"));
+        std::fs::write(&temp, serde_json::json!({ "cwd": cwd }).to_string()).ok()?;
+        std::fs::rename(&temp, &request).ok()?;
+        let deadline = std::time::Instant::now() + IDE_REPLY_WAIT;
+        while std::time::Instant::now() < deadline {
+            if let Ok(text) = std::fs::read_to_string(&reply) {
+                let _ = std::fs::remove_file(&reply);
+                return serde_json::from_str::<serde_json::Value>(&text).ok()?["port"].as_u64().and_then(|port| u16::try_from(port).ok());
+            }
+            std::thread::sleep(IDE_REPLY_POLL);
+        }
+        // 小黑工作室沒在處理（沒開、舊版）：收回請求，照原樣啟動
+        let _ = std::fs::remove_file(&request);
+        None
+    }
 
     enum Launch {
         Claude,
@@ -210,6 +251,10 @@ mod windows_shim {
             c.args(&args);
             c
         };
+
+        if let Some(port) = request_ide_port(&own_dir) {
+            command.env(IDE_PORT_ENV, port.to_string());
+        }
 
         match command.status() {
             Ok(status) => status.code().unwrap_or(1),

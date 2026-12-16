@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-ide-bridge"
+description = "Enables the set_ide_bridge command without any pre-configured scope."
+commands.allow = ["set_ide_bridge"]
+
+[[permission]]
+identifier = "deny-set-ide-bridge"
+description = "Denies the set_ide_bridge command without any pre-configured scope."
+commands.deny = ["set_ide_bridge"]

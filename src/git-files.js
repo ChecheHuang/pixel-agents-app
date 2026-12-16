@@ -43,7 +43,7 @@
   const STATUS_RANK = { conflict: 4, modified: 3, deleted: 2, added: 1 };
 
   const create = (ctx) => {
-    const { invoke, element, showToast, copyToClipboard, openInEditor, openFileMenu, createSplitter, menu, splitPath } = ctx;
+    const { invoke, element, showToast, copyToClipboard, openInEditor, openFileMenu, createSplitter, menu, splitPath, codePalette, tokenSpans } = ctx;
 
     const state = {
       agentId: null,
@@ -54,7 +54,7 @@
       selectedPath: null,
       file: null,
       fileSignature: null,
-      fileLight: null,
+      filePalette: null,
       fileError: null,
       markdownMode: 'preview',
       query: '',
@@ -62,7 +62,7 @@
       isDirty: true,
       isStale: false,
       reveal: false,
-      lightMark: null,
+      paletteMark: null,
     };
     const timers = { open: null, search: null };
     const touch = () => {
@@ -73,7 +73,6 @@
 
     const formatSize = (bytes) => (bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
     const extensionOf = (name) => (name.includes('.') ? name.slice(name.lastIndexOf('.') + 1).toLowerCase() : '');
-    const isLight = () => document.documentElement.dataset.paLight === 'true';
     const parentOf = (path) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
     const joinPath = (folder, name) => (folder ? `${folder}/${name}` : name);
 
@@ -141,12 +140,13 @@
     const loadFile = async (path) => {
       const { agentId, dir } = state;
       // 同一個檔案、同一套配色才帶簽章：檔案沒動 Rust 就只回 unchanged
-      const isSameFile = state.file?.path === path && state.fileLight === isLight();
+      const palette = codePalette();
+      const isSameFile = state.file?.path === path && state.filePalette === palette;
       try {
-        const file = await invoke('files_read', { dir, path, isLight: isLight(), known: isSameFile ? state.fileSignature : null });
+        const file = await invoke('files_read', { dir, path, palette, known: isSameFile ? state.fileSignature : null });
         if (state.agentId !== agentId || state.selectedPath !== path) return;
         if (file.unchanged) return;
-        Object.assign(state, { file: { ...file, path }, fileSignature: file.signature, fileLight: isLight(), fileError: null });
+        Object.assign(state, { file: { ...file, path }, fileSignature: file.signature, filePalette: palette, fileError: null });
       } catch (error) {
         if (state.agentId !== agentId || state.selectedPath !== path) return;
         Object.assign(state, { file: null, fileSignature: null, fileError: String(error) });
@@ -354,14 +354,7 @@
       file.lines.forEach((tokens, index) => {
         const line = element({ tag: 'div', className: 'pa-files-line' });
         const text = element({ tag: 'span', className: 'pa-files-text' });
-        tokens.forEach(([content, color, bits]) => {
-          const part = element({ tag: 'span', text: content });
-          if (color) part.style.color = color;
-          if (bits & 1) part.style.fontWeight = '700';
-          if (bits & 2) part.style.fontStyle = 'italic';
-          if (bits & 4) part.style.textDecoration = 'underline';
-          text.append(part);
-        });
+        text.append(...tokenSpans(tokens));
         if (tokens.length === 0 || (tokens.length === 1 && tokens[0][0] === '')) text.textContent = ' ';
         line.append(element({ tag: 'span', className: 'pa-files-no', text: String(index + 1) }), text);
         fragment.append(line);
@@ -564,7 +557,83 @@
       const isPreview = hasPreview && state.markdownMode === 'preview';
       parts.push(isPreview ? (isHtmlFile(file) ? renderHtmlPreview(file) : renderMarkdown(file)) : renderCode(file));
       body.replaceChildren(...parts);
+      // 打開了程式碼：讓 Claude 知道在看哪個檔案（還沒選取就是游標在第一行）
+      if (!isPreview) scheduleSelectionReport();
     };
+
+    // ---- 讓下面的 Claude 知道選了哪幾行（Rust 端見 ide.rs，像 VS Code 的「⧉ 已選 N 行」）----
+
+    const SELECTION_REPORT_MS = 250;
+    const selectionReport = { timer: null, key: null };
+
+    // DOM 裡的位置 → { line, character }（都從 0 起算）：行是第幾個 .pa-files-line，字元是在那行文字前面有幾個字
+    const positionOf = ({ code, node, offset, sourceLines }) => {
+      const lineEl = (node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement)?.closest('.pa-files-line');
+      if (!lineEl || !code.contains(lineEl)) return null;
+      const line = Number(lineEl.querySelector('.pa-files-no').textContent) - 1;
+      const text = lineEl.querySelector('.pa-files-text');
+      // 點在行號上（行號不能選）當作那行開頭
+      if (!text.contains(node)) return { line, character: 0 };
+      const range = document.createRange();
+      range.setStart(text, 0);
+      range.setEnd(node, offset);
+      // 空行顯示成一個空白，不能算進字數
+      return { line, character: Math.min(range.toString().length, sourceLines[line]?.length ?? 0) };
+    };
+
+    // 選取範圍的原文：從 Rust 給的內容切，不從畫面抓（畫面上的行號、空行的佔位空白不算）
+    const textBetween = ({ sourceLines, start, end }) =>
+      sourceLines
+        .slice(start.line, end.line + 1)
+        .map((line, index) => {
+          const from = index === 0 ? start.character : 0;
+          const to = start.line + index === end.line ? end.character : line.length;
+          return line.slice(from, to);
+        })
+        .join('\n');
+
+    // Windows 的工作資料夾給的是 C:\... 或 C:/...：Claude 要跟它自己一樣的路徑格式
+    const absolutePathOf = (path) => {
+      const root = state.dir.replace(/[\\/]+$/, '');
+      const joined = `${root}/${path}`;
+      return /^[A-Za-z]:/.test(root) ? joined.replaceAll('/', '\\') : joined;
+    };
+
+    const reportSelection = () => {
+      selectionReport.timer = null;
+      const code = viewer.querySelector('.pa-files-code');
+      const { file } = state;
+      // 對話 ID：新開的 agent 第一次對話前還沒有，Rust 會改用工作資料夾找
+      const session = window.__pixelAgentsApp.sessionOf?.(state.agentId) ?? null;
+      if (!code || !file?.lines || !state.dir || !code.isConnected) return;
+      const sourceLines = file.lines.map((tokens) => tokens.map(([content]) => content).join(''));
+      const selection = document.getSelection();
+      const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+      const isInCode = range && code.contains(range.startContainer) && code.contains(range.endContainer);
+      // 選取在別的地方（終端機、清單）：Claude 那邊維持上一次的；但換了檔案要至少告訴它在看哪個檔案
+      const start = isInCode ? positionOf({ code, node: range.startContainer, offset: range.startOffset, sourceLines }) : { line: 0, character: 0 };
+      const end = isInCode ? positionOf({ code, node: range.endContainer, offset: range.endOffset, sourceLines }) : start;
+      if (!start || !end) return;
+      const filePath = absolutePathOf(file.path);
+      const isSameFile = selectionReport.key?.startsWith(`${session}|${filePath}|`);
+      if (!isInCode && isSameFile) return;
+      const key = `${session}|${filePath}|${start.line}:${start.character}-${end.line}:${end.character}`;
+      if (key === selectionReport.key) return;
+      selectionReport.key = key;
+      invoke('ide_selection', {
+        session,
+        dir: state.dir,
+        selection: { filePath, text: textBetween({ sourceLines, start, end }), startLine: start.line, startCharacter: start.character, endLine: end.line, endCharacter: end.character },
+      }).catch(() => {});
+    };
+    // selectionchange 拖曳時一直觸發：停下來才回報
+    const scheduleSelectionReport = () => {
+      clearTimeout(selectionReport.timer);
+      selectionReport.timer = setTimeout(reportSelection, SELECTION_REPORT_MS);
+    };
+    document.addEventListener('selectionchange', () => {
+      if (viewer.isConnected && viewer.querySelector('.pa-files-code')) scheduleSelectionReport();
+    });
 
     // ---- 畫面骨架 ----
 
@@ -708,10 +777,10 @@
     // ---- 重畫 ----
 
     const update = () => {
-      // 淺色／深色主題切換：程式碼配色要重新向 Rust 要
-      const lightMark = String(isLight());
-      if (state.lightMark !== null && state.lightMark !== lightMark && state.selectedPath && !isFolder(state.selectedPath)) loadFile(state.selectedPath);
-      state.lightMark = lightMark;
+      // 換主題（程式碼配色變了）：重新向 Rust 要上色結果
+      const paletteMark = codePalette();
+      if (state.paletteMark !== null && state.paletteMark !== paletteMark && state.selectedPath && !isFolder(state.selectedPath)) loadFile(state.selectedPath);
+      state.paletteMark = paletteMark;
       if (!state.isDirty) return;
       state.isDirty = false;
       syncWatch();
@@ -746,7 +815,7 @@
         selectedPath: null,
         file: null,
         fileSignature: null,
-        fileLight: null,
+        filePalette: null,
         fileError: null,
         query: '',
         results: null,

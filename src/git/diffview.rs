@@ -1,6 +1,8 @@
 //! 把 unified diff 整理成「左舊右新」並排的列，並把沒改的行折疊起來（純計算，不啟動 git）。
 //! 前端只負責畫：大檔案的整份 diff 不用再傳進頁面、在 JS 裡一行行解析，折疊起來的隱藏行點開才來要。
+//! 每一側的程式碼也在這裡語法上色（跟檔案檢視同一套 highlight），前端照片段的顏色畫。
 
+use crate::files::highlight::{self, Palette, Token};
 use serde_json::{json, Value};
 
 /// 改動前後各留幾行沒改的 context；其餘收成「N 條隱藏行」
@@ -166,19 +168,47 @@ pub fn fold_range(rows: &[Row], context: usize, id: usize) -> Option<&[Row]> {
     })
 }
 
-fn side_json(side: &Option<Side>) -> Value {
-    side.as_ref().map_or(Value::Null, |side| json!({ "no": side.no, "text": side.text, "kind": side.kind.name() }))
+/// 每一列某一側的上色結果，跟 rows 同樣的索引；那一側沒有內容是 None
+type SideTokens = Vec<Option<Vec<Token>>>;
+
+/// 一側（舊檔或新檔）出現的行依序接成一段再上色：同一側連續的行共用解析狀態，多行註解、字串才上得對。
+/// 中間被省略的部分（hunk 之間）接不起來，只會影響跨越那裡的多行結構
+fn highlight_side(rows: &[Row], file_name: &str, palette: Palette, side_of: impl Fn(&Row) -> Option<&Side>) -> SideTokens {
+    let text: String = rows.iter().filter_map(&side_of).map(|side| format!("{}\n", side.text)).collect();
+    let mut lines = highlight::highlight(&text, file_name, palette).1.into_iter();
+    rows.iter().map(|row| side_of(row).map(|_| lines.next().unwrap_or_default())).collect()
 }
 
-pub fn row_json(row: &Row) -> Value {
-    json!({ "left": side_json(&row.left), "right": side_json(&row.right), "isChangeStart": row.is_change_start })
+/// 左右兩側的上色結果
+fn highlight_rows(rows: &[Row], file_name: &str, palette: Palette) -> (SideTokens, SideTokens) {
+    (
+        highlight_side(rows, file_name, palette, |row| row.left.as_ref()),
+        highlight_side(rows, file_name, palette, |row| row.right.as_ref()),
+    )
+}
+
+fn side_json(side: &Option<Side>, tokens: &Option<Vec<Token>>) -> Value {
+    side.as_ref().map_or(Value::Null, |side| {
+        json!({ "no": side.no, "text": side.text, "kind": side.kind.name(), "tokens": tokens.as_deref().map(highlight::line_json) })
+    })
+}
+
+/// index 是這一列在全部列中的位置（拿來找它的上色結果）
+fn row_json(rows: &[Row], tokens: &(SideTokens, SideTokens), index: usize) -> Value {
+    let row = &rows[index];
+    json!({
+        "left": side_json(&row.left, &tokens.0[index]),
+        "right": side_json(&row.right, &tokens.1[index]),
+        "isChangeStart": row.is_change_start,
+    })
 }
 
 /// 回給前端畫的內容：
 /// - `{ kind: "empty" }`：沒有差異；`{ kind: "raw", text }`：沒有 @@（二進位檔、只改權限），顯示 git 的原文
 /// - `{ kind: "rows", items, added, removed, note? }`：items 是 `{ row }` 或 `{ fold: { id, len } }`；
-///   note 是 diff 被截斷時結尾的那行說明
-pub fn view_json(diff: &str) -> Value {
+///   note 是 diff 被截斷時結尾的那行說明。每一側有 tokens（上色後的片段，格式同 highlight::line_json）
+/// file_name 決定語法（看副檔名）
+pub fn view_json(diff: &str, file_name: &str, palette: Palette) -> Value {
     if diff.trim().is_empty() {
         return json!({ "kind": "empty" });
     }
@@ -187,10 +217,11 @@ pub fn view_json(diff: &str) -> Value {
         return json!({ "kind": "raw", "text": diff });
     }
     let (added, removed) = diff_stats(&rows);
+    let tokens = highlight_rows(&rows, file_name, palette);
     let items: Vec<Value> = fold_rows(&rows, CONTEXT_LINES)
         .into_iter()
         .map(|item| match item {
-            Item::Shown(index) => json!({ "row": row_json(&rows[index]) }),
+            Item::Shown(index) => json!({ "row": row_json(&rows, &tokens, index) }),
             Item::Fold { id, len } => json!({ "fold": { "id": id, "len": len } }),
         })
         .collect();
@@ -199,10 +230,12 @@ pub fn view_json(diff: &str) -> Value {
     json!({ "kind": "rows", "items": items, "added": added, "removed": removed, "note": note })
 }
 
-/// 展開某一段隱藏行：回傳那一段的列
-pub fn fold_json(diff: &str, id: usize) -> Value {
+/// 展開某一段隱藏行：回傳那一段的列（整份重新上色，跟 view_json 的顏色一致）
+pub fn fold_json(diff: &str, id: usize, file_name: &str, palette: Palette) -> Value {
     let rows = parse_side_by_side(diff);
-    json!(fold_range(&rows, CONTEXT_LINES, id).map(|slice| slice.iter().map(row_json).collect::<Vec<_>>()).unwrap_or_default())
+    let Some(slice) = fold_range(&rows, CONTEXT_LINES, id) else { return json!([]) };
+    let tokens = highlight_rows(&rows, file_name, palette);
+    json!((id..id + slice.len()).map(|index| row_json(&rows, &tokens, index)).collect::<Vec<_>>())
 }
 
 #[cfg(test)]
@@ -270,15 +303,36 @@ mod tests {
         assert!(fold_range(&rows, CONTEXT_LINES, 999).is_none());
     }
 
+    fn view(diff: &str) -> Value {
+        view_json(diff, "f", Palette::Dark)
+    }
+
     #[test]
     fn view_json_covers_empty_raw_and_rows() {
-        assert_eq!(view_json("  \n")["kind"], "empty");
-        assert_eq!(view_json("Binary files differ\n")["kind"], "raw");
-        let view = view_json(SAMPLE);
-        assert_eq!((view["kind"].clone(), view["added"].clone(), view["removed"].clone()), ("rows".into(), 2.into(), 2.into()));
-        assert!(view["note"].is_null());
+        assert_eq!(view("  \n")["kind"], "empty");
+        assert_eq!(view("Binary files differ\n")["kind"], "raw");
+        let shown = view(SAMPLE);
+        assert_eq!((shown["kind"].clone(), shown["added"].clone(), shown["removed"].clone()), ("rows".into(), 2.into(), 2.into()));
+        assert!(shown["note"].is_null());
         let truncated = format!("{SAMPLE}\n… 內容太長，只顯示前 1000 KB");
-        assert_eq!(view_json(&truncated)["note"], "… 內容太長，只顯示前 1000 KB");
+        assert_eq!(view(&truncated)["note"], "… 內容太長，只顯示前 1000 KB");
+    }
+
+    /// 每一側照自己那邊的行上色；片段接回去要跟原文一樣，關鍵字有顏色
+    #[test]
+    fn each_side_is_highlighted_by_file_type() {
+        let diff = "@@ -1,2 +1,2 @@\n const a = 1\n-let b = 'x'\n+let b = 'y'\n";
+        let shown = view_json(diff, "a.ts", Palette::Dracula);
+        let rows: Vec<&Value> = shown["items"].as_array().unwrap().iter().map(|item| &item["row"]).collect();
+        let text_of = |tokens: &Value| tokens.as_array().unwrap().iter().map(|t| t[0].as_str().unwrap().to_string()).collect::<String>();
+        assert_eq!(text_of(&rows[1]["left"]["tokens"]), "let b = 'x'");
+        assert_eq!(text_of(&rows[1]["right"]["tokens"]), "let b = 'y'");
+        let keyword = rows[0]["left"]["tokens"].as_array().unwrap().iter().find(|t| t[0] == "const").unwrap();
+        assert_eq!(keyword[1], "#8be9fd");
+        // 展開隱藏行也帶上色結果
+        let long: String = (1..=30).map(|n| format!(" line{n}\n")).collect();
+        let folded = fold_json(&format!("@@ -1,31 +1,31 @@\n-x\n+y\n{long}"), 4, "a.ts", Palette::Dark);
+        assert!(folded[0]["right"]["tokens"].is_array());
     }
 
     #[test]

@@ -126,6 +126,17 @@
       write: (enabled) => invoke('set_coding_style', { enabled }),
     });
 
+  // IDE 連線（ide.rs）：「📁 檔案」檢視選的程式碼讓下面的 Claude 知道；只影響之後新開的 agent
+  const createIdeBridgeRow = (template) =>
+    createCheckRow({
+      template,
+      attribute: 'data-pa-ide-bridge',
+      label: '檢視選取的程式碼讓 Claude 知道',
+      title: '勾：小黑工作室當作 Claude 的 IDE，在「📁 檔案」檢視選幾行，下面的 Claude 輸入框就會顯示「已選 N 行」，問它就知道你在說哪裡（取代 VS Code 的連線，想換回 VS Code 在 Claude 裡打 /ide）。不勾：Claude 照舊連 VS Code。只影響之後新開的 agent',
+      read: () => invoke('ide_bridge_enabled'),
+      write: (enabled) => invoke('set_ide_bridge', { enabled }),
+    });
+
   // 「上傳 HTML 模板」列：選一個 .html，開一個新的 Claude 照它的外觀做成自訂主題、設成預設，並做一頁示範給你預覽
   const TEMPLATE_AGENT_NAME = 'HTML 模板';
   const TEMPLATE_REQUEST =
@@ -434,7 +445,7 @@
       title: 'Agent 與對話',
       keys: ['監看所有工作階段', '即時偵測 agent 狀態', '用量條', 'data-pa-advisor-mode', 'data-pa-coding-style', 'data-pa-html-proactive', 'data-pa-html-template', 'data-pa-html-template-clear', 'data-pa-voice-hotkey'],
     },
-    { title: '工具與整合', keys: ['data-pa-new-window', 'data-pa-install-mcp', 'data-pa-record-system', 'data-pa-record-mic', 'data-pa-update'] },
+    { title: '工具與整合', keys: ['data-pa-new-window', 'data-pa-ide-bridge', 'data-pa-install-mcp', 'data-pa-record-system', 'data-pa-record-mic', 'data-pa-update'] },
     // 會讓 Claude 不問就動手的開關放最底下，避免夾在外觀選項裡被誤點
     { title: '進階', keys: ['除錯檢視', '略過權限確認'] },
   ];
@@ -545,7 +556,7 @@
     if (template?.parentElement?.querySelector(`[${ROW_ATTRIBUTE}]`)) return applyGroups(template.parentElement);
     if (!template) return;
     // 放在面板所有列的最後面
-    template.parentElement.append(createNewWindowRow(template), createRow(template), ...(window.__paLine ? [window.__paLine.settingsRow(template)] : []), ...(window.__paLan ? [window.__paLan.settingsRow(template)] : []), ...(window.__paPhonePush ? [window.__paPhonePush.settingsRow(template)] : []), ...(window.__paUpdate ? [window.__paUpdate.settingsRow(template)] : []), createHtmlRow(template), createAdvisorRow(template), createCodingStyleRow(template), createTemplateRow(template), createClearTemplateRow(template), createVoiceKeyRow(template), ...(window.__paToolbar ? createToolbarRows(template) : []), createPowerRow(template), createSmoothRow(template), createDockBackgroundRow(template), createDesktopNotifyRow(template), createDesktopElicitRow(template), ...(IS_WINDOWS ? [createAttentionBadgeRow(template)] : []), createAttentionBubbleRow(template), ...(IS_WINDOWS ? [createRecordSystemRow(template), createRecordMicRow(template)] : []));
+    template.parentElement.append(createNewWindowRow(template), createRow(template), ...(window.__paLine ? [window.__paLine.settingsRow(template)] : []), ...(window.__paLan ? [window.__paLan.settingsRow(template)] : []), ...(window.__paPhonePush ? [window.__paPhonePush.settingsRow(template)] : []), ...(window.__paUpdate ? [window.__paUpdate.settingsRow(template)] : []), createHtmlRow(template), createAdvisorRow(template), createCodingStyleRow(template), createIdeBridgeRow(template), createTemplateRow(template), createClearTemplateRow(template), createVoiceKeyRow(template), ...(window.__paToolbar ? createToolbarRows(template) : []), createPowerRow(template), createSmoothRow(template), createDockBackgroundRow(template), createDesktopNotifyRow(template), createDesktopElicitRow(template), ...(IS_WINDOWS ? [createAttentionBadgeRow(template)] : []), createAttentionBubbleRow(template), ...(IS_WINDOWS ? [createRecordSystemRow(template), createRecordMicRow(template)] : []));
     if (window.__paToolbar) arrangeToolbarRows(template.parentElement);
     applyGroups(template.parentElement);
   };

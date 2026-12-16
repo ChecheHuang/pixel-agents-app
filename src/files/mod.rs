@@ -6,7 +6,7 @@
 //! 安全：所有路徑都限制在使用者開啟的資料夾內（含符號連結指到外面也擋掉）；完全不寫入。
 
 mod docx;
-mod highlight;
+pub(crate) mod highlight;
 mod markdown;
 mod watch;
 mod xlsx;
@@ -361,9 +361,9 @@ fn markdown_image_loader(dir: &str) -> impl FnMut(&str) -> Option<String> + '_ {
 ///   Markdown 檔另外附 html（已清理過，可安全放進頁面）
 /// - `kind: "image"`：mime、data（base64）；`kind: "docx"`：html（已清理過，可安全放進頁面）；
 ///   `kind: "binary"`：size、extension（讀不了的 Word 檔也是它，note 說明原因）
-/// is_light：用淺色或深色的程式碼配色；known：上次拿到的簽章，檔案沒動就只回 { unchanged: true }
+/// palette：程式碼配色（dark、light、dracula，見 highlight::Palette）；known：上次拿到的簽章，檔案沒動就只回 { unchanged: true }
 #[tauri::command]
-pub async fn files_read(dir: String, path: String, is_light: bool, known: Option<String>) -> Result<Value, String> {
+pub async fn files_read(dir: String, path: String, palette: String, known: Option<String>) -> Result<Value, String> {
     let (_, target) = resolve(&dir, &path)?;
     let metadata = std::fs::metadata(&target).map_err(|e| e.to_string())?;
     if metadata.is_dir() {
@@ -401,11 +401,11 @@ pub async fn files_read(dir: String, path: String, is_light: bool, known: Option
         return Ok(json!({ "kind": "binary", "name": name, "size": size, "extension": extension_of(&name), "signature": signature }));
     }
     let text = text_of(&bytes);
-    let palette = if is_light { highlight::Palette::Light } else { highlight::Palette::Dark };
+    let palette = highlight::Palette::from_name(&palette);
     let (language, lines) = highlight::highlight(&text, &name, palette);
     let rendered: Vec<Value> = lines
         .iter()
-        .map(|line| json!(line.iter().map(|token| json!([token.text, token.color, token.bits])).collect::<Vec<_>>()))
+        .map(|line| highlight::line_json(line))
         .collect();
     let is_markdown = matches!(extension_of(&name).as_str(), "md" | "markdown" | "mdx");
     let html = (is_markdown && !is_truncated && text.len() <= MAX_MARKDOWN_BYTES)
@@ -609,9 +609,9 @@ mod tests {
         let folder = temp_folder("escape");
         std::fs::write(folder.join("a.txt"), "x").unwrap();
         let dir = folder.to_string_lossy().to_string();
-        assert!(block_on(files_read(dir.clone(), "../secret".into(), false, None)).is_err());
+        assert!(block_on(files_read(dir.clone(), "../secret".into(), "dark".into(), None)).is_err());
         assert!(block_on(files_list(dir.clone(), "/etc".into())).is_err());
-        assert!(block_on(files_read(dir.clone(), "a.txt".into(), false, None)).is_ok());
+        assert!(block_on(files_read(dir.clone(), "a.txt".into(), "dark".into(), None)).is_ok());
         let _ = std::fs::remove_dir_all(&folder);
     }
 
@@ -651,24 +651,24 @@ mod tests {
         std::fs::write(folder.join("data.bin"), [1u8, 0, 2, 0, 3]).unwrap();
         let dir = folder.to_string_lossy().to_string();
 
-        let code = block_on(files_read(dir.clone(), "main.rs".into(), false, None)).unwrap();
+        let code = block_on(files_read(dir.clone(), "main.rs".into(), "dark".into(), None)).unwrap();
         assert_eq!((code["kind"].clone(), code["language"].clone(), code["lineCount"].clone()), ("text".into(), "Rust".into(), 1.into()));
         assert!(code["html"].is_null());
         // 檔案沒動：帶上次的簽章就只回 unchanged
         let signature = code["signature"].as_str().unwrap().to_string();
-        assert_eq!(block_on(files_read(dir.clone(), "main.rs".into(), false, Some(signature))).unwrap(), json!({ "unchanged": true }));
+        assert_eq!(block_on(files_read(dir.clone(), "main.rs".into(), "dark".into(), Some(signature))).unwrap(), json!({ "unchanged": true }));
 
-        let markdown = block_on(files_read(dir.clone(), "README.md".into(), false, None)).unwrap();
+        let markdown = block_on(files_read(dir.clone(), "README.md".into(), "dark".into(), None)).unwrap();
         let html = markdown["html"].as_str().unwrap();
         assert!(html.contains("<h1 id=\"md-標題\">標題</h1>") && !html.contains("<script"));
 
-        let image = block_on(files_read(dir.clone(), "pic.png".into(), false, None)).unwrap();
+        let image = block_on(files_read(dir.clone(), "pic.png".into(), "dark".into(), None)).unwrap();
         assert_eq!((image["kind"].clone(), image["mime"].clone()), ("image".into(), "image/png".into()));
         assert_eq!(image["data"], "iVBORw==");
 
-        let binary = block_on(files_read(dir.clone(), "data.bin".into(), false, None)).unwrap();
+        let binary = block_on(files_read(dir.clone(), "data.bin".into(), "dark".into(), None)).unwrap();
         assert_eq!((binary["kind"].clone(), binary["extension"].clone()), ("binary".into(), "bin".into()));
-        assert!(block_on(files_read(dir, "".into(), false, None)).is_err());
+        assert!(block_on(files_read(dir, "".into(), "dark".into(), None)).is_err());
         let _ = std::fs::remove_dir_all(&folder);
     }
 
@@ -677,7 +677,7 @@ mod tests {
         let folder = temp_folder("docx");
         std::fs::write(folder.join("broken.docx"), "not a zip").unwrap();
         let dir = folder.to_string_lossy().to_string();
-        let broken = block_on(files_read(dir.clone(), "broken.docx".into(), false, None)).unwrap();
+        let broken = block_on(files_read(dir.clone(), "broken.docx".into(), "dark".into(), None)).unwrap();
         assert_eq!((broken["kind"].clone(), broken["extension"].clone()), ("binary".into(), "docx".into()));
         assert!(broken["note"].as_str().unwrap().contains("不是有效的 .docx"));
 
@@ -688,10 +688,10 @@ mod tests {
             .unwrap();
         std::fs::write(folder.join("ok.docx"), writer.finish().unwrap().into_inner()).unwrap();
         std::fs::write(folder.join("broken.xlsx"), "not a zip").unwrap();
-        let broken_sheet = block_on(files_read(dir.clone(), "broken.xlsx".into(), false, None)).unwrap();
+        let broken_sheet = block_on(files_read(dir.clone(), "broken.xlsx".into(), "dark".into(), None)).unwrap();
         assert_eq!((broken_sheet["kind"].clone(), broken_sheet["extension"].clone()), ("binary".into(), "xlsx".into()));
         assert!(block_on(files_sheet(dir.clone(), "ok.docx".into(), 0)).is_err());
-        let ok = block_on(files_read(dir, "ok.docx".into(), false, None)).unwrap();
+        let ok = block_on(files_read(dir, "ok.docx".into(), "dark".into(), None)).unwrap();
         assert_eq!((ok["kind"].clone(), ok["html"].clone()), ("docx".into(), "<p>你好</p>".into()));
         let _ = std::fs::remove_dir_all(&folder);
     }
@@ -718,7 +718,7 @@ mod tests {
         let folder = temp_folder("large");
         std::fs::write(folder.join("big.txt"), "x".repeat(MAX_TEXT_BYTES + 500)).unwrap();
         let dir = folder.to_string_lossy().to_string();
-        let result = block_on(files_read(dir, "big.txt".into(), false, None)).unwrap();
+        let result = block_on(files_read(dir, "big.txt".into(), "dark".into(), None)).unwrap();
         assert_eq!(result["truncated"], true);
         assert_eq!(result["size"], (MAX_TEXT_BYTES + 500) as u64);
         let _ = std::fs::remove_dir_all(&folder);

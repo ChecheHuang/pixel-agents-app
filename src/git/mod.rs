@@ -10,6 +10,7 @@ mod watch;
 // 開在獨立分支（worktree）的 agent：建立、合併回原分支、丟棄
 pub mod worktree;
 
+use crate::files::highlight::Palette;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -223,21 +224,36 @@ fn run_diff(root: &Path, path: &str, kind: &str) -> Result<String, String> {
     Ok(truncate_diff(String::from_utf8_lossy(&output.stdout).into_owned()))
 }
 
-/// 整理好的並排 diff（見 diffview::view_json）＋簽章；diff 原文沒變就只回 { unchanged: true }
-fn diff_answer(diff: &str, known: Option<&str>) -> Value {
-    answer_with_signature(diffview::view_json(diff), signature_of(diff), known)
+/// 整理好的並排 diff（見 diffview::view_json）＋簽章；diff 原文與配色都沒變就只回 { unchanged: true }。
+/// palette：程式碼配色名稱（見 highlight::Palette::from_name），換主題時簽章跟著變，前端才會拿到新顏色
+fn diff_answer(DiffSource { diff, path, palette }: DiffSource, known: Option<&str>) -> Value {
+    let view = diffview::view_json(diff, path, Palette::from_name(palette));
+    answer_with_signature(view, signature_of(&format!("{palette}\n{diff}")), known)
+}
+
+/// 要畫成並排 diff 的來源：diff 原文、檔案路徑（決定語法）、配色名稱
+struct DiffSource<'a> {
+    diff: &'a str,
+    path: &'a str,
+    palette: &'a str,
+}
+
+fn fold_answer(DiffSource { diff, path, palette }: DiffSource, id: usize) -> Value {
+    diffview::fold_json(diff, id, path, Palette::from_name(palette))
 }
 
 /// 工作區的檔案 diff：{ kind: "empty" | "raw" | "rows", … , signature } 或 { unchanged: true }
 #[tauri::command]
-pub async fn git_diff(dir: String, path: String, kind: String, known: Option<String>) -> Result<Value, String> {
-    Ok(diff_answer(&read_diff(&dir, &path, &kind)?, known.as_deref()))
+pub async fn git_diff(dir: String, path: String, kind: String, palette: String, known: Option<String>) -> Result<Value, String> {
+    let diff = read_diff(&dir, &path, &kind)?;
+    Ok(diff_answer(DiffSource { diff: &diff, path: &path, palette: &palette }, known.as_deref()))
 }
 
 /// 展開某一段隱藏行（id 來自 git_diff 回傳的 fold.id）：回傳那一段的列
 #[tauri::command]
-pub async fn git_diff_fold(dir: String, path: String, kind: String, id: usize) -> Result<Value, String> {
-    Ok(diffview::fold_json(&read_diff(&dir, &path, &kind)?, id))
+pub async fn git_diff_fold(dir: String, path: String, kind: String, palette: String, id: usize) -> Result<Value, String> {
+    let diff = read_diff(&dir, &path, &kind)?;
+    Ok(fold_answer(DiffSource { diff: &diff, path: &path, palette: &palette }, id))
 }
 
 // ---- Git Graph：commit 歷史 ----
@@ -368,14 +384,16 @@ fn read_commit_diff(dir: &str, hash: &str, path: &str) -> Result<String, String>
 
 /// 這個 commit 裡單一檔案的並排 diff（格式同 git_diff）
 #[tauri::command]
-pub async fn git_commit_diff(dir: String, hash: String, path: String, known: Option<String>) -> Result<Value, String> {
-    Ok(diff_answer(&read_commit_diff(&dir, &hash, &path)?, known.as_deref()))
+pub async fn git_commit_diff(dir: String, hash: String, path: String, palette: String, known: Option<String>) -> Result<Value, String> {
+    let diff = read_commit_diff(&dir, &hash, &path)?;
+    Ok(diff_answer(DiffSource { diff: &diff, path: &path, palette: &palette }, known.as_deref()))
 }
 
 /// 展開 commit diff 裡某一段隱藏行
 #[tauri::command]
-pub async fn git_commit_diff_fold(dir: String, hash: String, path: String, id: usize) -> Result<Value, String> {
-    Ok(diffview::fold_json(&read_commit_diff(&dir, &hash, &path)?, id))
+pub async fn git_commit_diff_fold(dir: String, hash: String, path: String, palette: String, id: usize) -> Result<Value, String> {
+    let diff = read_commit_diff(&dir, &hash, &path)?;
+    Ok(fold_answer(DiffSource { diff: &diff, path: &path, palette: &palette }, id))
 }
 
 // ---- 檔案監看：有變動才通知前端，取代每隔幾秒輪詢 ----

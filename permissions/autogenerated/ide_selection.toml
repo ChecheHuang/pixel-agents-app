@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ide-selection"
+description = "Enables the ide_selection command without any pre-configured scope."
+commands.allow = ["ide_selection"]
+
+[[permission]]
+identifier = "deny-ide-selection"
+description = "Denies the ide_selection command without any pre-configured scope."
+commands.deny = ["ide_selection"]

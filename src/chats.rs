@@ -1,6 +1,7 @@
 //! 「💬 新對話」的後續（前端見 chat-tools.js）：
 //! - 列出以前的對話（小程式 chats 資料夾底下那些），可以再接著聊
 //! - 「搬到專案」：把一段對話的紀錄搬到某個專案資料夾，之後在那個專案接著同一段對話（pixel-agents 的「繼續對話」會在那裡找紀錄）
+//! - 刪除：左側「依資料夾」的 💬 對話右鍵刪除，對話資料夾和它的紀錄一起移到資源回收筒
 //! - 清理：從來沒有聊過的空對話資料夾，放超過一天就刪掉，免得越積越多
 //!
 //! Claude Code 把對話紀錄放在 ~/.claude/projects/<工作資料夾編碼>/<sessionId>.jsonl；
@@ -19,6 +20,8 @@ const MAX_LISTED: usize = 50;
 /// 找標題時最多讀幾行（紀錄可能很長）
 const TITLE_SCAN_LINES: usize = 400;
 const TITLE_MAX_CHARS: usize = 60;
+/// Windows 回收筒「檔案正在使用中」的錯誤碼（COPYENGINE_E_SHARING_VIOLATION_SRC）
+const FILE_IN_USE: u32 = 0x80270027;
 /// 沒聊過的空對話資料夾放多久才清掉
 const EMPTY_CHAT_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -119,6 +122,55 @@ pub fn chat_move(session_id: String, from: String, to: String) -> Result<String,
     Ok(to)
 }
 
+/// 同一個資料夾嗎：斜線方向、結尾斜線、大小寫都不算（小程式只在 Windows 用 chats）
+fn is_same_folder(a: &Path, b: &Path) -> bool {
+    let normalize = |path: &Path| path.to_string_lossy().replace('\\', "/").trim_end_matches('/').to_lowercase();
+    normalize(a) == normalize(b)
+}
+
+/// 要刪的路徑是不是 chats 底下的一個對話資料夾（不能是 chats 本身、更深的地方或別處）
+fn is_chat_folder(root: &Path, folder: &Path) -> bool {
+    let is_named = folder.file_name().and_then(|name| name.to_str()).is_some_and(|name| !name.is_empty() && name != "." && name != "..");
+    is_named && folder.parent().is_some_and(|parent| is_same_folder(parent, root))
+}
+
+/// 刪掉一段 💬 對話：對話資料夾和 Claude Code 的紀錄資料夾都移到資源回收筒（刪錯可以還原）。回傳移走幾個
+#[tauri::command]
+pub async fn chat_delete(directory: String) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (root, projects) = chats_root().zip(projects_dir()).ok_or("找不到小程式或 Claude 的資料夾")?;
+        let folder = PathBuf::from(directory.trim_end_matches(['\\', '/']));
+        if !is_chat_folder(&root, &folder) {
+            return Err(format!("這不是 💬 對話的資料夾：{directory}"));
+        }
+        // 還有 Claude 開在這裡（它會繼續寫紀錄）就不刪；頁面不一定知道每個 agent 的資料夾，這裡用 Claude 自己寫的 session 檔判斷
+        let running = crate::claude_sessions::running_pids();
+        let is_open = crate::claude_sessions::session_files()
+            .iter()
+            .filter(|(pid, _)| running.contains(pid))
+            .any(|(_, info)| info["cwd"].as_str().is_some_and(|cwd| is_same_folder(Path::new(cwd), &folder)));
+        if is_open {
+            return Err("這段對話的 agent 還開著，先關掉 agent 才能刪除".to_string());
+        }
+        let targets: Vec<PathBuf> = [folder.clone(), projects.join(encode(&folder))].into_iter().filter(|path| path.exists()).collect();
+        if targets.is_empty() {
+            return Err("找不到這段對話的資料夾".to_string());
+        }
+        trash::delete_all(&targets).map_err(|e| {
+            // 有程式把資料夾當工作目錄（例如還在問「信任這個資料夾？」的 Claude、開在裡面的終端機）
+            let is_in_use = e.to_string().contains(&format!("{FILE_IN_USE:#x}"));
+            if is_in_use {
+                "資料夾還有程式在用（agent 或終端機開在裡面），關掉之後再刪".to_string()
+            } else {
+                format!("移到資源回收筒失敗：{e}")
+            }
+        })?;
+        Ok(targets.len())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// 搬檔：同一顆磁碟直接改名，跨磁碟就複製後刪掉原本的
 fn move_file(from: &Path, to: &Path) -> Result<(), String> {
     if std::fs::rename(from, to).is_ok() {
@@ -168,6 +220,17 @@ mod tests {
         std::fs::write(&without_title, "{\"type\":\"mode\"}\n{\"type\":\"user\",\"origin\":{\"kind\":\"human\"},\"message\":{\"content\":\"你好\"}}\n").unwrap();
         assert_eq!(title_of(&without_title), "你好");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn only_folders_directly_under_chats_can_be_deleted() {
+        let root = Path::new(r"C:\Users\me\AppData\Local\pixel-agents-app\chats");
+        assert!(is_chat_folder(root, Path::new(r"C:\Users\me\AppData\Local\pixel-agents-app\chats\2026-12-14-155542")));
+        assert!(is_chat_folder(root, Path::new("c:/users/me/appdata/local/pixel-agents-app/chats/2026-12-14-155542")));
+        assert!(!is_chat_folder(root, root));
+        assert!(!is_chat_folder(root, Path::new(r"C:\Users\me\AppData\Local\pixel-agents-app\chats\a\b")));
+        assert!(!is_chat_folder(root, Path::new(r"C:\Users\me\AppData\Local\pixel-agents-app\chats\..")));
+        assert!(!is_chat_folder(root, Path::new(r"C:\work\rog-webapp")));
     }
 
     #[test]
