@@ -3,7 +3,8 @@
   <head>
     <meta charset="utf-8" />
     <title>瀏覽器</title>
-    <!-- 內建瀏覽器視窗的工具列（browser.rs 的 open_window），網頁本身是中間的原生 webview。所有組（使用者自己的、每個 Claude 的）的分頁排成一條，
+    <!-- 內建瀏覽器的工具列（browser.rs 的 build_bars），擺在獨立的瀏覽器視窗或主視窗最右邊一欄都是這一份，網頁本身是中間的原生 webview。
+         網址列最右邊的鈕切換兩種擺法（browser_switch_placement），分頁列最右邊的 ✕ 收起（分頁都留著）。所有組（使用者自己的、每個 Claude 的）的分頁排成一條，
          Claude 開的分頁前面標它的名字；點哪一頁就看哪一頁（browser_window_show）。同一個檔案開兩份：
          part=top 放最上面：分頁列＋網址列（高度＝POP_BAR_HEIGHT，30 + 34）；part=chat 放最下面：對話列（POP_CHAT_HEIGHT 44）。
          「💬」展開／收起對話列連同 ✂ 截圖標註（browser_pop_chat，預設收起，看起來像一般瀏覽器視窗）。
@@ -27,6 +28,8 @@
       @media (prefers-reduced-motion: reduce) { .tab[data-busy="true"] .owner { animation: none; outline: 1px solid #fff; } }
       .tab button, .new { width: 20px; min-width: 0; height: 20px; padding: 0; border: 0; background: transparent; font-size: 13px; }
       .new { align-self: center; flex: none; }
+      .tabs .hide { align-self: center; flex: none; margin-left: auto; width: 26px; height: 22px; padding: 0; border: 0; background: transparent; font-size: 14px; opacity: .75; }
+      .tabs .hide:hover { opacity: 1; background: #3a3a52; }
       .nav { height: 34px; box-sizing: border-box; display: flex; align-items: center; gap: 4px; padding: 3px 6px; }
       .nav { border-bottom: 2px solid #4a4a6a; }
       .composer { height: 44px; box-sizing: border-box; display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-top: 2px solid #4a4a6a; }
@@ -66,7 +69,7 @@
       <button type="button" class="chat-toggle" aria-pressed="false" title="展開／收起對話列（框選、元素、送給 Claude）">💬</button>
       <span class="notice top-notice"></span>
       <span class="shared">🌐</span>
-      <button type="button" class="popin" title="關掉瀏覽器視窗（分頁都會留著，Claude 也照樣在背景操作；按小黑工作室的 🌐 再打開）">↙ 收起</button>
+      <button type="button" class="placement" title="換擺法"></button>
     </div>
     <div class="composer">
       <div class="chips"></div>
@@ -176,12 +179,21 @@
           shared.title = shownGroup?.owner ? '這一頁是這個 Claude 開的；你在這裡操作，它之後也會接著用這一頁' : '你自己的分頁（🌐 與 ＋ 開的都在這裡）';
           const shownUrl = shownGroup?.tabs.find((tab) => tab.tab === shownTab)?.url ?? '';
           if (document.activeElement !== address && address.value !== shownUrl) address.value = shownUrl;
+          const placementButton = document.querySelector('.placement');
+          const placementText = view.placement === 'dock' ? '↗ 開成視窗' : '↙ 收到右邊';
+          if (placementButton.textContent !== placementText) {
+            placementButton.textContent = placementText;
+            placementButton.title = view.placement === 'dock' ? '把瀏覽器開成獨立的視窗（可以拖到別的螢幕）' : '把瀏覽器收到小黑工作室主視窗的最右邊一欄';
+          }
           const key = JSON.stringify([view.shown, view.groups]);
           if (key === state.key) return;
           state.key = key;
           const newButton = Object.assign(document.createElement('button'), { type: 'button', className: 'new', textContent: '＋', title: '開新分頁' });
           newButton.addEventListener('click', () => invoke('browser_window_new_tab').then(render).then(() => address.focus()).catch((error) => showNotice(`開不了分頁：${error}`)));
-          tabsRow.replaceChildren(...view.groups.flatMap((group) => group.tabs.map((tab) => tabElement({ group, tab }))), newButton);
+          const hideButton = Object.assign(document.createElement('button'), { type: 'button', className: 'hide', textContent: '✕', title: '收起瀏覽器（分頁都留著，Claude 也照樣在背景操作；按小黑工作室的 🌐 再打開）' });
+          hideButton.setAttribute('aria-label', '收起瀏覽器');
+          hideButton.addEventListener('click', () => invoke('browser_popin', { id: id ?? 0 }));
+          tabsRow.replaceChildren(...view.groups.flatMap((group) => group.tabs.map((tab) => tabElement({ group, tab }))), newButton, hideButton);
           tabsRow.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
         };
         // browser.rs 在分頁或「送給」選單有變時呼叫
@@ -197,7 +209,7 @@
           button.addEventListener('click', () => id != null && invoke('browser_history', { id, tab: shownTab, action: button.dataset.history })),
         );
         document.querySelector('.home').addEventListener('click', () => id != null && invoke('browser_navigate', { id, tab: shownTab, url: HOME_URL }));
-        document.querySelector('.popin').addEventListener('click', () => invoke('browser_popin', { id: id ?? 0 }));
+        document.querySelector('.placement').addEventListener('click', () => invoke('browser_switch_placement').catch((error) => showNotice(`換不了擺法：${error}`)));
 
         // ---- 框選／元素（跟主畫面的 browser-select.js 同一套） ----
         const refreshModeButtons = () =>

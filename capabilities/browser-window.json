@@ -10,6 +10,7 @@
     "allow-browser-history",
     "allow-browser-popin",
     "allow-browser-window-new-tab",
+    "allow-browser-switch-placement",
     "allow-browser-window-show",
     "allow-browser-window-state",
     "allow-browser-pick",

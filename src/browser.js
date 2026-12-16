@@ -1,6 +1,8 @@
 // 內建瀏覽器的主畫面端（Rust 端見 browser.rs，瀏覽器視窗的工具列是 dist/browser-window.html）：
-// - 只有一個瀏覽器視窗，所有分頁都在那裡：使用者自己的分頁一組，每個 Claude session 各一組（每個 Claude 只操作自己那一組）。
-//   主畫面不放網頁；視窗關著時分頁藏在主視窗裡，Claude 照樣在背景操作
+// - 只有一個瀏覽器，所有分頁都在一起：使用者自己的分頁一組，每個 Claude session 各一組（每個 Claude 只操作自己那一組）。
+//   兩種擺法：獨立的瀏覽器視窗，或主視窗最右邊一欄（全高、可以拖寬窄）；工具列的鈕切換，這裡記住上次選的。
+//   擺在右欄時這裡把 #root 縮窄騰出位置、量好位置告訴 Rust（browser_dock_rect）；主畫面的浮層蓋到右欄時先請 Rust 藏起來（browser_dock_cover）。
+//   收起來時分頁藏在主視窗裡，Claude 照樣在背景操作
 // - 「>_」旁邊的「🌐」：在使用者自己的分頁開一頁，打開瀏覽器視窗（browser_window_new_tab）。
 //   視窗關著時 Claude 開了新分頁、或請使用者接手（browser_show），🌐 右上角顯示數字；這時按 🌐 直接看最新的那一頁（打開視窗就清掉）
 // - 分組資料（browser_groups）：session 結束時收掉它那一組；把每組屬於誰的名字、「送給」選單送給視窗的分頁列（browser_pop_owner）
@@ -16,7 +18,20 @@
   const TABS_POLL_MS = 5000;
   // 名字、「送給」選單很少變：一秒對一次，沒變不送
   const OWNERS_SYNC_MS = 1000;
-  const BUTTON_TITLE = '打開瀏覽器視窗並開一個新分頁（所有分頁都在這個視窗，Claude 開的會標上它的名字；登入狀態共用並會保留）';
+  const BUTTON_TITLE = '打開瀏覽器並開一個新分頁（所有分頁都在一起，Claude 開的會標上它的名字；登入狀態共用並會保留）';
+  // 上次選的擺法（'window'／'dock'）與右欄寬度（CSS px）
+  const PLACEMENT_KEY = 'pixel-agents-app:browser-placement';
+  const DOCK_WIDTH_KEY = 'pixel-agents-app:browser-dock-width';
+  const DOCK_WIDTH_DEFAULT = 440;
+  const DOCK_WIDTH_MIN = 320;
+  // 右欄最多拉到左邊只剩這麼寬（對話清單約 260、頭像列約 72，辦公室至少還要留一些）
+  const DOCK_LEFT_MIN = 600;
+  const SPLITTER_ID = 'pa-browser-dock-splitter';
+  const DOCK_BG_ID = 'pa-browser-dock-bg';
+  const COVER_CHECK_MS = 250;
+  const ZOOM_KEY = 'pixel-agents-app:page-zoom';
+  // 會浮在畫面上、可能蓋到右欄的東西（原生網頁永遠在最上面，蓋到時要先把右欄藏起來）
+  const OVERLAY_SELECTOR = '#pa-term-bg-popover, #pa-desktop-confirm, #pa-bmad-popover, #pa-shell-popover, #pa-html-ask-pop, #pa-ask-me-pop, #pa-browser-ask-pop, [role="dialog"], [data-testid*="modal"], [role="menu"], [role="listbox"]';
 
   const app = () => window.__pixelAgentsApp;
   const reportError = (prefix) => (error) => window.__paDownloadNotice?.({ path: '', success: false, kind: 'error', error: `${prefix}：${window.__paUi.friendlyError(error)}` });
@@ -140,11 +155,108 @@
     });
   };
 
-  // 打開瀏覽器視窗看某一組的目前分頁（已經開著就叫到前面）
-  const popOut = ({ id }) => invoke('browser_popout', { id, x: null, y: null }).catch(reportError('打不開瀏覽器視窗'));
-  // 開一個新分頁並打開瀏覽器視窗看它：owner 給了開在那個 session 那一組，沒給開在使用者自己那一組
+  // ---- 擺法：獨立視窗或右欄 ----
+  const readStored = (key) => {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  };
+  const writeStored = ({ key, value }) => {
+    try {
+      localStorage.setItem(key, value);
+    } catch {
+      // 存不進去就只在這次開著的時候有效
+    }
+  };
+  const prefersDock = () => readStored(PLACEMENT_KEY) === 'dock';
+  const pageZoom = () => Number(readStored(ZOOM_KEY)) || 1;
+  // 右欄寬度限制在合理範圍（純計算）
+  const clampDockWidth = ({ width, viewport }) => Math.round(Math.max(DOCK_WIDTH_MIN, Math.min(width, viewport - DOCK_LEFT_MIN)));
+  const dock = { isDocked: false, width: clampDockWidth({ width: Number(readStored(DOCK_WIDTH_KEY)) || DOCK_WIDTH_DEFAULT, viewport: window.innerWidth }), rectKey: '', isCovered: false, coverTimer: null };
+
+  // 量好右欄位置（Rust 用邏輯像素：CSS px × 整頁縮放），變了才告訴 Rust
+  const reportDockRect = () => {
+    if (!dock.isDocked) return;
+    const zoom = pageZoom();
+    const rect = { x: Math.round((window.innerWidth - dock.width) * zoom), y: 0, width: Math.round(dock.width * zoom), height: Math.round(window.innerHeight * zoom) };
+    const key = JSON.stringify(rect);
+    if (key === dock.rectKey) return;
+    dock.rectKey = key;
+    invoke('browser_dock_rect', rect).catch(() => (dock.rectKey = ''));
+  };
+  const applyDockWidth = () => document.documentElement.style.setProperty('--pa-browser-dock-w', `${dock.width}px`);
+
+  // 主畫面的浮層蓋到右欄：請 Rust 先把右欄藏起來（狀態變了才通知）
+  const checkCover = () => {
+    const left = window.innerWidth - dock.width;
+    const isCovered = [...document.querySelectorAll(OVERLAY_SELECTOR)].some((element) => {
+      const box = element.getBoundingClientRect();
+      return box.width > 0 && box.height > 0 && box.right > left;
+    });
+    if (isCovered === dock.isCovered) return;
+    dock.isCovered = isCovered;
+    invoke('browser_dock_cover', { covered: isCovered }).catch(() => {});
+  };
+
+  // 分隔線：拖曳改寬度，放開記住；雙擊還原預設
+  const ensureSplitter = () => {
+    if (document.getElementById(SPLITTER_ID)) return;
+    const background = Object.assign(document.createElement('div'), { id: DOCK_BG_ID, textContent: '🌐 瀏覽器' });
+    const splitter = Object.assign(document.createElement('div'), { id: SPLITTER_ID, title: '拖曳調整瀏覽器寬度（雙擊還原）' });
+    splitter.addEventListener('pointerdown', (event) => {
+      event.preventDefault();
+      splitter.setPointerCapture(event.pointerId);
+      const onMove = (move) => {
+        dock.width = clampDockWidth({ width: window.innerWidth - move.clientX, viewport: window.innerWidth });
+        applyDockWidth();
+        reportDockRect();
+      };
+      const onUp = () => {
+        splitter.removeEventListener('pointermove', onMove);
+        writeStored({ key: DOCK_WIDTH_KEY, value: String(dock.width) });
+      };
+      splitter.addEventListener('pointermove', onMove);
+      splitter.addEventListener('pointerup', onUp, { once: true });
+    });
+    splitter.addEventListener('dblclick', () => {
+      dock.width = clampDockWidth({ width: DOCK_WIDTH_DEFAULT, viewport: window.innerWidth });
+      applyDockWidth();
+      reportDockRect();
+      writeStored({ key: DOCK_WIDTH_KEY, value: String(dock.width) });
+    });
+    document.body.append(background, splitter);
+  };
+
+  // Rust 告訴我們瀏覽器擺在哪（'hidden'／'window'／'dock'）：右欄騰出或收回；使用者換了擺法就記住
+  const applyPlacement = (placement) => {
+    const isDocked = placement === 'dock';
+    if (placement !== 'hidden') writeStored({ key: PLACEMENT_KEY, value: placement });
+    if (isDocked === dock.isDocked) return;
+    dock.isDocked = isDocked;
+    dock.rectKey = '';
+    dock.isCovered = false;
+    clearInterval(dock.coverTimer);
+    if (isDocked) {
+      ensureSplitter();
+      dock.width = clampDockWidth({ width: dock.width, viewport: window.innerWidth });
+      applyDockWidth();
+      document.documentElement.dataset.paBrowserDocked = 'true';
+      reportDockRect();
+      // 只有右欄開著時才檢查浮層；視窗看不到時不跑
+      dock.coverTimer = window.__paEvery(checkCover, COVER_CHECK_MS);
+      return;
+    }
+    delete document.documentElement.dataset.paBrowserDocked;
+  };
+  window.__paBrowserPlacement = applyPlacement;
+
+  // 看某一組的目前分頁（已經擺出來就留在原處，藏著時照上次選的擺法）
+  const popOut = ({ id }) => invoke('browser_popout', { id, dock: dock.isDocked || prefersDock() }).catch(reportError('打不開瀏覽器'));
+  // 開一個新分頁並看它：owner 給了開在那個 session 那一組，沒給開在使用者自己那一組
   const newTab = async ({ owner = null, url = null } = {}) => {
-    if (owner == null) return invoke('browser_window_new_tab', { url });
+    if (owner == null) return invoke('browser_window_new_tab', { url, dock: prefersDock() });
     const opened = await invoke('browser_tab_new_for', { owner, url });
     await popOut({ id: opened.id });
     return opened;
@@ -219,6 +331,18 @@
       color: var(--color-text, #ffffffe6); font: inherit; font-size: 22px; cursor: pointer; user-select: none;
     }
     #${BUTTON_ID}:hover { background: var(--color-panel-hover, #3a3a52); }
+    /* 右欄：#root 縮窄騰出位置，分隔線貼在右欄左緣；網頁與工具列是 Rust 放的原生 webview，蓋在 #${DOCK_BG_ID} 上 */
+    #${SPLITTER_ID}, #${DOCK_BG_ID} { display: none; }
+    html[data-pa-browser-docked] #root { width: calc(100% - var(--pa-browser-dock-w)) !important; }
+    html[data-pa-browser-docked] #${DOCK_BG_ID} {
+      display: flex; align-items: center; justify-content: center; position: fixed; z-index: 20; top: 0; bottom: 0; right: 0; width: var(--pa-browser-dock-w);
+      background: var(--color-bg, #1e1e2e); color: var(--color-text-muted, #ffffff80); font: 14px system-ui, "Microsoft JhengHei", sans-serif;
+    }
+    html[data-pa-browser-docked] #${SPLITTER_ID} {
+      display: block; position: fixed; z-index: 21; top: 0; bottom: 0; right: calc(var(--pa-browser-dock-w) - 3px); width: 6px; cursor: col-resize;
+      background: linear-gradient(to right, transparent 2px, var(--color-border, #4a4a6a) 2px, var(--color-border, #4a4a6a) 4px, transparent 4px);
+    }
+    html[data-pa-browser-docked] #${SPLITTER_ID}:hover { background: var(--color-accent-bright, #8b7bff); }
     /* Claude 開了還沒看的分頁：右上角數字 */
     #${BUTTON_ID}:not([data-unseen=""])[data-unseen]::after {
       content: attr(data-unseen); position: absolute; top: -6px; right: -6px; min-width: 18px; height: 18px; padding: 0 4px; box-sizing: border-box;
@@ -266,6 +390,15 @@
     }).observe(document.body, { subtree: true, childList: true });
     window.__paEvery(refreshGroups, TABS_POLL_MS);
     window.__paEvery(syncOwners, OWNERS_SYNC_MS);
+    // 主視窗大小、整頁縮放變了：右欄寬度重新限制、位置重新告訴 Rust
+    window.addEventListener('resize', () => {
+      if (!dock.isDocked) return;
+      dock.width = clampDockWidth({ width: dock.width, viewport: window.innerWidth });
+      applyDockWidth();
+      reportDockRect();
+    });
+    // 頁面重新整理後：瀏覽器可能還擺在右欄，要重新騰出位置
+    invoke('browser_placement_state').then(applyPlacement).catch(() => {});
     refreshGroups();
     ensureButton();
   };

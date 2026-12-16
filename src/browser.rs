@@ -1,8 +1,9 @@
 //! 內建瀏覽器：只有一個瀏覽器、很多分頁（像 Chrome），每個分頁一個子 webview（label `browser-<組>-<分頁編號>`）。
 //! 分頁依「屬於哪個 Claude session」分成好幾組（組編號由這裡自己發，不是辦公室裡的角色）：每個 session 的 Claude 只操作自己那一組，
 //! 組裡的「目前分頁」就是 Claude 這次操作的分頁；網頁用 target=_blank／window.open 開新視窗時在同一組開新分頁。
-//! 瀏覽器視窗（label `popwin-browser`）：所有組的分頁都放在這一個視窗，上面一條工具列 `popbar-top`、最下面對話列 `popbar-chat`
-//! （都是 dist/browser-window.html）。分頁列把全部組的分頁排成一條，Claude 開的分頁標上它的名字；使用者點哪一頁就看哪一頁（SHOWN），
+//! 瀏覽器有兩種擺法，都是同一條工具列 `popbar-top`、最下面對話列 `popbar-chat`（都是 dist/browser-window.html）加上分頁的網頁：
+//! 獨立的瀏覽器視窗（label `popwin-browser`），或主視窗最右邊一欄（工具列與網頁直接掛在主視窗上，位置由主畫面的 browser.js 用 browser_dock_rect 告訴我們）。
+//! 工具列的鈕在兩種擺法之間切換（browser_switch_placement）。分頁列把全部組的分頁排成一條，Claude 開的分頁標上它的名字；使用者點哪一頁就看哪一頁（SHOWN），
 //! 那一頁也變成它那一組的目前分頁。視窗沒開時，分頁搬回主視窗藏著（主視窗不顯示網頁），Claude 照樣在背景操作。
 //! 所有分頁共用小程式的 WebView2 資料夾，cookie 與登入狀態共通、重開也會留著。
 //!
@@ -155,8 +156,18 @@ const AGENT_ACTIVE_WINDOW: Duration = Duration::from_secs(10);
 const OFFSCREEN: f64 = -20000.0;
 // 「沒有分頁就建第一個」要一次只讓一條執行緒做，不然同時有人量位置、有人讀分頁，會各建一個
 static FIRST_TAB: Mutex<()> = Mutex::new(());
-// 瀏覽器視窗開著沒有（所有組的分頁都在它裡面）
-static WINDOW_OPEN: AtomicBool = AtomicBool::new(false);
+// 瀏覽器放在哪：藏著（分頁在主視窗裡藏著）、獨立視窗、主視窗最右邊一欄
+#[derive(Debug, PartialEq, Clone, Copy)]
+enum HostPlacement {
+    Hidden,
+    Window,
+    Dock,
+}
+static HOST: Mutex<HostPlacement> = Mutex::new(HostPlacement::Hidden);
+// 右欄在主視窗裡的位置（邏輯像素：x, y, 寬, 高），主畫面量好告訴我們
+static DOCK_RECT: Mutex<Option<(f64, f64, f64, f64)>> = Mutex::new(None);
+// 右欄被主畫面的浮層（設定、確認視窗、選單）蓋到：原生網頁永遠在最上面，先整欄藏起來
+static DOCK_COVERED: AtomicBool = AtomicBool::new(false);
 const BROWSER_WINDOW: &str = "popwin-browser";
 pub const POP_BAR_PREFIX: &str = "popbar-";
 const POP_BAR: &str = "popbar-top";
@@ -231,8 +242,19 @@ fn browser_exists(id: u64) -> bool {
     active_tab(id).is_some()
 }
 
-fn is_window_open() -> bool {
-    WINDOW_OPEN.load(Ordering::SeqCst)
+fn host_placement() -> HostPlacement {
+    HOST.lock().map(|host| *host).unwrap_or(HostPlacement::Hidden)
+}
+
+fn set_host(next: HostPlacement) {
+    if let Ok(mut host) = HOST.lock() {
+        *host = next;
+    }
+}
+
+/// 瀏覽器有沒有擺出來（獨立視窗或右欄）：有的話工具列在、使用者看得到分頁
+fn is_browser_shown() -> bool {
+    host_placement() != HostPlacement::Hidden
 }
 
 /// 所有分頁組，依編號排
@@ -369,9 +391,9 @@ fn browser_window(app: &AppHandle) -> Option<Window<Wry>> {
     app.get_window(BROWSER_WINDOW)
 }
 
-/// 分頁要放在哪個視窗：瀏覽器視窗開著就放那裡（所有組都是），不然放主視窗
+/// 分頁要放在哪個視窗：獨立視窗開著就放那裡（所有組都是），不然放主視窗（右欄或藏著）
 fn host_window(app: &AppHandle) -> Result<Window<Wry>, String> {
-    let window = if is_window_open() { browser_window(app) } else { None };
+    let window = if host_placement() == HostPlacement::Window { browser_window(app) } else { None };
     window
         .or_else(|| app.get_window(MAIN_WINDOW))
         .ok_or_else(|| "找不到主視窗".to_string())
@@ -435,28 +457,46 @@ fn working_tabs() -> Vec<(u64, u64)> {
     awake.into_iter().filter_map(|id| Some((id, active_tab(id)?))).collect()
 }
 
-/// 瀏覽器視窗的排版：上面工具列，中間是使用者正在看的分頁，agent 在背景操作的放視窗外，其他藏起來
+/// 瀏覽器擺在哪個視窗、哪一塊（邏輯像素：x, y, 寬, 高）
+fn view_area(app: &AppHandle) -> Option<(Window<Wry>, (f64, f64, f64, f64))> {
+    match host_placement() {
+        HostPlacement::Hidden => None,
+        HostPlacement::Window => {
+            let window = browser_window(app)?;
+            let (size, scale) = (window.inner_size().ok()?, window.scale_factor().ok()?);
+            let size = size.to_logical::<f64>(scale);
+            Some((window, (0.0, 0.0, size.width, size.height)))
+        }
+        HostPlacement::Dock => {
+            let rect = DOCK_RECT.lock().ok().and_then(|rect| *rect)?;
+            Some((app.get_window(MAIN_WINDOW)?, rect))
+        }
+    }
+}
+
+/// 瀏覽器的排版：上面工具列，中間是使用者正在看的分頁，agent 在背景操作的放視窗外，其他藏起來
 fn layout_window(app: &AppHandle) {
-    let Some(window) = browser_window(app).filter(|_| is_window_open()) else { return };
-    let (Ok(size), Ok(scale)) = (window.inner_size(), window.scale_factor()) else { return };
-    let size = size.to_logical::<f64>(scale);
+    let Some((window, (left, top_edge, width, height))) = view_area(app) else { return };
+    // 右欄被主畫面的浮層蓋到：工具列與網頁都先藏起來（agent 在背景操作的照樣放在畫面外）
+    let is_covered = host_placement() == HostPlacement::Dock && DOCK_COVERED.load(Ordering::SeqCst);
     let groups: Vec<(u64, Vec<u64>, u64)> = group_ids().into_iter().filter_map(|id| Some((id, tab_order(id), active_tab(id)?))).collect();
     let shown = fallback_shown(shown_tab(), &groups, shared_group());
     if let Ok(mut current) = SHOWN.lock() {
         *current = shown;
     }
     if let Some(bar) = pop_bar(app) {
-        let _ = bar.set_position(LogicalPosition::new(0.0, 0.0));
-        let _ = bar.set_size(LogicalSize::new(size.width, POP_BAR_HEIGHT));
+        let _ = bar.set_position(LogicalPosition::new(left, top_edge));
+        let _ = bar.set_size(LogicalSize::new(width, POP_BAR_HEIGHT));
+        let _ = if is_covered { bar.hide() } else { bar.show() };
     }
     let is_annotating = is_pop_annotating();
     let chat_height = if is_chat_open() { POP_CHAT_HEIGHT } else { 0.0 };
     if let Some(chat) = pop_chat(app) {
         // 標註時對話列撐滿工具列以下（上面是截圖、最下面還是原本的對話列）
-        let top = if is_annotating { POP_BAR_HEIGHT } else { (size.height - POP_CHAT_HEIGHT).max(0.0) };
-        let _ = chat.set_position(LogicalPosition::new(0.0, top));
-        let _ = chat.set_size(LogicalSize::new(size.width, (size.height - top).max(POP_CHAT_HEIGHT)));
-        let _ = if chat_height > 0.0 || is_annotating { chat.show() } else { chat.hide() };
+        let top = if is_annotating { POP_BAR_HEIGHT } else { (height - POP_CHAT_HEIGHT).max(0.0) };
+        let _ = chat.set_position(LogicalPosition::new(left, top_edge + top));
+        let _ = chat.set_size(LogicalSize::new(width, (height - top).max(POP_CHAT_HEIGHT)));
+        let _ = if (chat_height > 0.0 || is_annotating) && !is_covered { chat.show() } else { chat.hide() };
     }
     let working = working_tabs();
     for (id, tabs, _) in &groups {
@@ -464,13 +504,13 @@ fn layout_window(app: &AppHandle) {
             let Some(webview) = app.get_webview(&label_of(*id, *tab)) else { continue };
             // 標註時網頁先藏起來（原生網頁永遠蓋在最上面）
             let placement = match placement_of((*id, *tab), shown, &working) {
-                Placement::Content if is_annotating => Placement::Hidden,
+                Placement::Content if is_annotating || is_covered => Placement::Hidden,
                 other => other,
             };
             match placement {
                 Placement::Content => {
-                    let _ = webview.set_position(LogicalPosition::new(0.0, POP_BAR_HEIGHT));
-                    let _ = webview.set_size(LogicalSize::new(size.width.max(HIDDEN_SIZE), (size.height - POP_BAR_HEIGHT - chat_height).max(HIDDEN_SIZE)));
+                    let _ = webview.set_position(LogicalPosition::new(left, top_edge + POP_BAR_HEIGHT));
+                    let _ = webview.set_size(LogicalSize::new(width.max(HIDDEN_SIZE), (height - POP_BAR_HEIGHT - chat_height).max(HIDDEN_SIZE)));
                     let _ = webview.show();
                 }
                 Placement::Offscreen => {
@@ -486,13 +526,16 @@ fn layout_window(app: &AppHandle) {
     }
     let page = shown.map(|(id, tab)| title_of(id, tab)).filter(|t| !t.is_empty()).unwrap_or_else(|| "新分頁".to_string());
     let owner = shown.map(|(id, _)| pop_owner(id)).unwrap_or_default();
-    let _ = window.set_title(&pop_title(&owner, &page));
+    // 右欄在主視窗裡，主視窗的標題不動
+    if host_placement() == HostPlacement::Window {
+        let _ = window.set_title(&pop_title(&owner, &page));
+    }
 }
 
 /// 分頁有變（開、關、切換、換網址或標題）：請頁面重畫分頁列，並重新放一次網頁
 fn notify_tabs(app: &AppHandle, id: u64) {
     eval_ui(app, id, format!("window.__paBrowserTabsChanged?.({id})"));
-    if is_window_open() {
+    if is_browser_shown() {
         layout_window(app);
         refresh_pop_bars(app);
     }
@@ -683,7 +726,7 @@ pub fn browser_selection(app: AppHandle, webview: Webview<Wry>, id: u64, payload
         return;
     }
     // 交給瀏覽器視窗最下面的對話列（收起來的話先展開）；選取只能從瀏覽器視窗開始，視窗關掉了就不收
-    let Some(chat) = pop_chat(&app).filter(|_| is_window_open()) else { return };
+    let Some(chat) = pop_chat(&app).filter(|_| is_browser_shown()) else { return };
     set_chat_open(&app, true);
     let _ = chat.set_focus();
     let _ = chat.eval(format!("window.__paPopReceive?.({})", json!(payload)));
@@ -931,12 +974,197 @@ fn close_group(app: &AppHandle, id: u64) -> Result<(), String> {
     closed
 }
 
-/// 主畫面工具列「↗」：打開瀏覽器視窗並看這一組的目前分頁；已經開著就把它叫到前面。
-/// x、y 是放開滑鼠的螢幕位置（邏輯像素），視窗開在那裡
+/// 主畫面要看某一組的目前分頁（🌐 的「還沒看」、看某個 session 的瀏覽器）：dock 是 true 就擺在右欄，不然開獨立視窗
 #[tauri::command]
-pub async fn browser_popout(app: AppHandle, id: u64, x: Option<f64>, y: Option<f64>) -> Result<(), String> {
+pub async fn browser_popout(app: AppHandle, id: u64, dock: Option<bool>) -> Result<(), String> {
     let shown = active_tab(id).map(|tab| (id, tab));
-    open_window(&app, shown, x.zip(y))
+    show_browser(&app, shown, dock.unwrap_or(false))
+}
+
+/// 擺出瀏覽器看某一頁：右欄或獨立視窗（已經擺在別的地方就先收掉那邊）
+fn show_browser(app: &AppHandle, show: Option<(u64, u64)>, dock: bool) -> Result<(), String> {
+    if dock {
+        open_dock(app, show)
+    } else {
+        open_window(app, show, None)
+    }
+}
+
+/// 工具列建在 window 的 (x, y)，寬 width；對話列先放在下面，排版時再對齊
+fn build_bars(window: &Window<Wry>, (x, y, width, height): (f64, f64, f64, f64)) -> Result<(), String> {
+    // 工具列載入完才收得到對話列開關：載入完補送一次
+    let bar_of = |label: &str, part: &str| {
+        WebviewBuilder::new(label, WebviewUrl::App(format!("browser-window.html?part={part}").into())).on_page_load(|webview, payload| {
+            if payload.event() == PageLoadEvent::Finished {
+                let _ = webview.eval(format!("window.__paPopChatOpen?.({})", is_chat_open()));
+            }
+        })
+    };
+    window
+        .add_child(bar_of(POP_BAR, "top"), LogicalPosition::new(x, y), LogicalSize::new(width, POP_BAR_HEIGHT))
+        .map_err(|e| format!("開瀏覽器失敗：{e}"))?;
+    window
+        .add_child(bar_of(POP_CHAT, "chat"), LogicalPosition::new(x, y + (height - POP_CHAT_HEIGHT).max(0.0)), LogicalSize::new(width, POP_CHAT_HEIGHT))
+        .map_err(|e| format!("開瀏覽器失敗：{e}"))?;
+    Ok(())
+}
+
+/// 工具列放到 window：已經有（換擺法、或上次收起時還沒關完）就搬過去，不用重新載入；沒有才建。
+/// 不能直接重建：舊的關掉是非同步的，同名的 webview 還在時建新的會失敗
+fn ensure_bars(app: &AppHandle, window: &Window<Wry>, rect: (f64, f64, f64, f64)) -> Result<(), String> {
+    let existing: Vec<Webview<Wry>> = pop_bar(app).into_iter().chain(pop_chat(app)).collect();
+    if existing.is_empty() {
+        return build_bars(window, rect);
+    }
+    existing.iter().try_for_each(|webview| webview.reparent(window).map_err(|e| e.to_string()))
+}
+
+/// 收掉工具列（收起瀏覽器時）
+fn close_bars(app: &AppHandle) {
+    pop_bar(app).into_iter().chain(pop_chat(app)).for_each(|webview| {
+        let _ = webview.close();
+    });
+}
+
+/// 所有分頁搬到 window（換擺法時）；hide 為 true 就順便藏起來
+fn move_tabs(app: &AppHandle, window: &Window<Wry>, hide: bool) -> Result<(), String> {
+    group_ids()
+        .into_iter()
+        .flat_map(|id| tab_order(id).into_iter().map(move |tab| label_of(id, tab)))
+        .filter_map(|label| app.get_webview(&label))
+        .try_for_each(|webview| {
+            webview.reparent(window).map_err(|e| e.to_string())?;
+            if hide {
+                let _ = webview.hide();
+            }
+            Ok(())
+        })
+}
+
+/// 告訴主畫面瀏覽器現在擺在哪（browser.js 依它騰出右欄、記住使用者上次選的擺法）
+fn announce_placement(app: &AppHandle) {
+    let name = match host_placement() {
+        HostPlacement::Hidden => "hidden",
+        HostPlacement::Window => "window",
+        HostPlacement::Dock => "dock",
+    };
+    eval_main(app, format!("window.__paBrowserPlacement?.({})", json!(name)));
+    group_ids().into_iter().for_each(|id| eval_main(app, format!("window.__paBrowserPopped?.({id}, {})", name != "hidden")));
+}
+
+/// 擺到主視窗最右邊一欄（已經在右欄就只換要看的那一頁）
+fn open_dock(app: &AppHandle, show: Option<(u64, u64)>) -> Result<(), String> {
+    if show.is_some() {
+        if let Ok(mut current) = SHOWN.lock() {
+            *current = show;
+        }
+    }
+    if host_placement() == HostPlacement::Dock {
+        layout_window(app);
+        refresh_pop_bars(app);
+        return Ok(());
+    }
+    if host_placement() == HostPlacement::Window {
+        close_window_only(app, true)?;
+    }
+    let main = app.get_window(MAIN_WINDOW).ok_or("找不到主視窗")?;
+    // 位置還不知道（主畫面收到通知才騰出右欄、量好告訴我們）：先建在角落，量好再排
+    let rect = DOCK_RECT.lock().ok().and_then(|rect| *rect).unwrap_or((0.0, 0.0, HIDDEN_SIZE, HIDDEN_SIZE));
+    ensure_bars(app, &main, rect)?;
+    set_host(HostPlacement::Dock);
+    layout_window(app);
+    announce_placement(app);
+    Ok(())
+}
+
+/// 獨立視窗關掉、分頁搬回主視窗藏著，但不通知主畫面（換到右欄時用；收起來用 close_window）。
+/// keep_bars：換擺法時工具列先搬到主視窗留著，等一下再搬到右欄；收起來就關掉
+fn close_window_only(app: &AppHandle, keep_bars: bool) -> Result<(), String> {
+    set_host(HostPlacement::Hidden);
+    ANNOTATING.store(false, Ordering::SeqCst);
+    let main = app.get_window(MAIN_WINDOW).ok_or("找不到主視窗")?;
+    if keep_bars {
+        pop_bar(app).into_iter().chain(pop_chat(app)).for_each(|webview| {
+            let _ = webview.reparent(&main);
+        });
+    } else {
+        close_bars(app);
+    }
+    move_tabs(app, &main, true)?;
+    if let Some(window) = browser_window(app) {
+        let _ = window.destroy();
+    }
+    Ok(())
+}
+
+/// 收起右欄：分頁藏著（agent 照樣在背景操作）。keep_bars：換到獨立視窗時工具列留著，等一下搬過去；收起來就關掉
+fn close_dock_only(app: &AppHandle, keep_bars: bool) {
+    set_host(HostPlacement::Hidden);
+    ANNOTATING.store(false, Ordering::SeqCst);
+    DOCK_COVERED.store(false, Ordering::SeqCst);
+    if !keep_bars {
+        close_bars(app);
+    }
+    group_ids().into_iter().flat_map(|id| tab_order(id).into_iter().map(move |tab| label_of(id, tab))).filter_map(|label| app.get_webview(&label)).for_each(|webview| {
+        let _ = webview.hide();
+    });
+}
+
+/// 收起瀏覽器（不管擺在哪），分頁都留著
+fn hide_browser(app: &AppHandle) -> Result<(), String> {
+    match host_placement() {
+        HostPlacement::Window => close_window(app),
+        HostPlacement::Dock => {
+            close_dock_only(app, false);
+            if let Ok(mut current) = SHOWN.lock() {
+                *current = None;
+            }
+            announce_placement(app);
+            group_ids().into_iter().for_each(|id| notify_tabs(app, id));
+            Ok(())
+        }
+        HostPlacement::Hidden => Ok(()),
+    }
+}
+
+/// 瀏覽器工具列的「↗ 開成視窗／↙ 收到右邊」：換擺法，看的那一頁不變
+#[tauri::command]
+pub async fn browser_switch_placement(app: AppHandle) -> Result<(), String> {
+    let shown = shown_tab();
+    match host_placement() {
+        HostPlacement::Dock => {
+            close_dock_only(&app, true);
+            open_window(&app, shown, None)
+        }
+        _ => open_dock(&app, shown),
+    }
+}
+
+/// 主畫面量好的右欄位置（邏輯像素）；換了才重排
+#[tauri::command]
+pub async fn browser_dock_rect(app: AppHandle, x: f64, y: f64, width: f64, height: f64) {
+    if let Ok(mut rect) = DOCK_RECT.lock() {
+        *rect = Some((x, y, width, height));
+    }
+    layout_window(&app);
+}
+
+/// 主畫面的浮層（設定、確認視窗、選單）蓋到右欄：先藏起來，關掉再放回來
+#[tauri::command]
+pub async fn browser_dock_cover(app: AppHandle, covered: bool) {
+    DOCK_COVERED.store(covered, Ordering::SeqCst);
+    layout_window(&app);
+}
+
+/// 瀏覽器現在擺在哪（主畫面重新整理後問一次）："hidden"／"window"／"dock"
+#[tauri::command]
+pub fn browser_placement_state() -> String {
+    match host_placement() {
+        HostPlacement::Hidden => "hidden",
+        HostPlacement::Window => "window",
+        HostPlacement::Dock => "dock",
+    }
+    .to_string()
 }
 
 /// 打開瀏覽器視窗（已經開著就叫到前面），show 給了就看那一頁
@@ -946,11 +1174,14 @@ fn open_window(app: &AppHandle, show: Option<(u64, u64)>, at: Option<(f64, f64)>
             *current = show;
         }
     }
-    if let Some(window) = browser_window(app).filter(|_| is_window_open()) {
+    if let Some(window) = browser_window(app).filter(|_| host_placement() == HostPlacement::Window) {
         layout_window(app);
         refresh_pop_bars(app);
         let _ = window.unminimize();
         return window.set_focus().map_err(|e| e.to_string());
+    }
+    if host_placement() == HostPlacement::Dock {
+        close_dock_only(app, true);
     }
     let builder = tauri::window::WindowBuilder::new(app, BROWSER_WINDOW)
         .title("瀏覽器 — 小黑工作室")
@@ -964,32 +1195,15 @@ fn open_window(app: &AppHandle, show: Option<(u64, u64)>, at: Option<(f64, f64)>
     // Windows 沒有選單列（跟主視窗一樣拿掉 build_menu 的空選單）
     #[cfg(not(target_os = "macos"))]
     let _ = window.remove_menu();
-    // 工具列載入完才收得到對話列開關：載入完補送一次
-    let bar_of = |label: &str, part: &str| {
-        WebviewBuilder::new(label, WebviewUrl::App(format!("browser-window.html?part={part}").into())).on_page_load(|webview, payload| {
-            if payload.event() == PageLoadEvent::Finished {
-                let _ = webview.eval(format!("window.__paPopChatOpen?.({})", is_chat_open()));
-            }
-        })
-    };
-    window
-        .add_child(bar_of(POP_BAR, "top"), LogicalPosition::new(0.0, 0.0), LogicalSize::new(POP_WIDTH, POP_BAR_HEIGHT))
-        .map_err(|e| format!("開視窗失敗：{e}"))?;
-    window
-        .add_child(bar_of(POP_CHAT, "chat"), LogicalPosition::new(0.0, POP_HEIGHT - POP_CHAT_HEIGHT), LogicalSize::new(POP_WIDTH, POP_CHAT_HEIGHT))
-        .map_err(|e| format!("開視窗失敗：{e}"))?;
-    WINDOW_OPEN.store(true, Ordering::SeqCst);
+    ensure_bars(app, &window, (0.0, 0.0, POP_WIDTH, POP_HEIGHT))?;
+    set_host(HostPlacement::Window);
     // 全部組的分頁搬進來（之後新開的分頁會直接開在這裡，見 host_window）
-    group_ids()
-        .into_iter()
-        .flat_map(|id| tab_order(id).into_iter().map(move |tab| label_of(id, tab)))
-        .filter_map(|label| app.get_webview(&label))
-        .try_for_each(|webview| webview.reparent(&window).map_err(|e| e.to_string()))?;
+    move_tabs(app, &window, false)?;
     layout_window(app);
     let for_events = app.clone();
     window.on_window_event(move |event| match event {
         WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => layout_window(&for_events),
-        // 關掉視窗＝分頁搬回主視窗藏著（在別的執行緒做：搬 webview 要等主執行緒處理）
+        // 關掉視窗＝收起瀏覽器，分頁搬回主視窗藏著（在別的執行緒做：搬 webview 要等主執行緒處理）
         WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
             let app = for_events.clone();
@@ -999,42 +1213,35 @@ fn open_window(app: &AppHandle, show: Option<(u64, u64)>, at: Option<(f64, f64)>
         }
         _ => {}
     });
-    group_ids().into_iter().for_each(|id| eval_main(app, format!("window.__paBrowserPopped?.({id}, true)")));
+    announce_placement(app);
     Ok(())
 }
 
 /// 關掉瀏覽器視窗：分頁搬回主視窗藏著（agent 照樣在背景操作）
 fn close_window(app: &AppHandle) -> Result<(), String> {
-    WINDOW_OPEN.store(false, Ordering::SeqCst);
-    ANNOTATING.store(false, Ordering::SeqCst);
+    if host_placement() != HostPlacement::Window {
+        return Ok(());
+    }
+    close_window_only(app, false)?;
     if let Ok(mut current) = SHOWN.lock() {
         *current = None;
     }
-    let main = app.get_window(MAIN_WINDOW).ok_or("找不到主視窗")?;
-    group_ids().into_iter().flat_map(|id| tab_order(id).into_iter().map(move |tab| label_of(id, tab))).filter_map(|label| app.get_webview(&label)).for_each(|webview| {
-        let _ = webview.reparent(&main);
-        let _ = webview.hide();
-    });
-    if let Some(window) = browser_window(app) {
-        let _ = window.destroy();
-    }
-    group_ids().into_iter().for_each(|id| {
-        eval_main(app, format!("window.__paBrowserPopped?.({id}, false)"));
-        notify_tabs(app, id);
-    });
+    announce_placement(app);
+    group_ids().into_iter().for_each(|id| notify_tabs(app, id));
     Ok(())
 }
 
-/// 瀏覽器視窗的「↙ 放回」與主畫面的「放回這裡」：關掉瀏覽器視窗
+/// 瀏覽器工具列的 ✕：收起瀏覽器（獨立視窗或右欄都一樣），分頁都留著
 #[tauri::command]
 pub async fn browser_popin(app: AppHandle, id: u64) -> Result<(), String> {
     let _ = id;
-    close_window(&app)
+    hide_browser(&app)
 }
 
-/// 主畫面的 🌐、瀏覽器視窗的 ＋、用內建瀏覽器開網址：在使用者自己那一組開一個新分頁（url 沒給開首頁），打開瀏覽器視窗看它
+/// 主畫面的 🌐、瀏覽器工具列的 ＋、用內建瀏覽器開網址：在使用者自己那一組開一個新分頁（url 沒給開首頁）並看它。
+/// 瀏覽器已經擺出來就留在原處；還藏著時 dock 是 true 擺到右欄，不然開獨立視窗
 #[tauri::command]
-pub async fn browser_window_new_tab(app: AppHandle, url: Option<String>) -> Result<(), String> {
+pub async fn browser_window_new_tab(app: AppHandle, url: Option<String>, dock: Option<bool>) -> Result<(), String> {
     let shown = match shared_group() {
         Some(id) => (id, new_tab(&app, id, url.as_deref())?),
         None => {
@@ -1045,7 +1252,12 @@ pub async fn browser_window_new_tab(app: AppHandle, url: Option<String>) -> Resu
             (id, active_tab(id).ok_or("開分頁失敗")?)
         }
     };
-    open_window(&app, Some(shown), None)
+    let dock = match host_placement() {
+        HostPlacement::Dock => true,
+        HostPlacement::Window => false,
+        HostPlacement::Hidden => dock.unwrap_or(false),
+    };
+    show_browser(&app, Some(shown), dock)
 }
 
 /// 瀏覽器視窗的分頁列點了某一頁：看那一頁，它也變成那一組的目前分頁（Claude 之後操作這一頁，跟主畫面點分頁一樣）
@@ -1060,7 +1272,7 @@ pub async fn browser_window_show(app: AppHandle, id: u64, tab: u64) -> Result<()
 /// 瀏覽器視窗工具列要的資料：正在看哪一頁、對話列開著沒、所有組的分頁（屬於誰的名字）、「送給」選單
 #[tauri::command]
 pub async fn browser_window_state(app: AppHandle) -> Value {
-    let shown = shown_tab().filter(|_| is_window_open());
+    let shown = shown_tab().filter(|_| is_browser_shown());
     let groups: Vec<Value> = group_ids()
         .into_iter()
         .map(|id| {
@@ -1077,6 +1289,7 @@ pub async fn browser_window_state(app: AppHandle) -> Value {
         })
         .collect();
     json!({
+        "placement": browser_placement_state(),
         "shown": shown.map(|(id, tab)| json!({ "id": id, "tab": tab })),
         "chatOpen": is_chat_open(),
         "groups": groups,
@@ -1256,7 +1469,7 @@ fn create_browser(app: &AppHandle, owner: Option<u64>) -> Result<u64, String> {
     }
     browser(app, id)?;
     // 瀏覽器視窗開著時新開的組也在視窗裡：主畫面要知道，才會把「屬於誰」送給視窗的分頁列
-    if is_window_open() {
+    if is_browser_shown() {
         eval_main(app, format!("window.__paBrowserPopped?.({id}, true)"));
     }
     Ok(id)
@@ -1275,7 +1488,7 @@ pub async fn browser_groups(app: AppHandle) -> Vec<Value> {
                     json!({ "tab": tab, "url": url, "title": title_of(id, tab) })
                 })
                 .collect();
-            json!({ "id": id, "owner": owner_of(id), "active": active_tab(id), "popped": is_window_open(), "tabs": tabs })
+            json!({ "id": id, "owner": owner_of(id), "active": active_tab(id), "popped": is_browser_shown(), "tabs": tabs })
         })
         .collect()
 }
@@ -1901,7 +2114,7 @@ fn wake(app: &AppHandle, id: u64) {
     if is_active_shown(id) {
         return;
     }
-    if is_window_open() {
+    if is_browser_shown() {
         // 瀏覽器視窗開著：交給視窗排版（這一組的目前分頁會放到視窗外面繼續跑）
         let _ = browser(app, id);
         layout_window(app);

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-browser-dock-rect"
+description = "Enables the browser_dock_rect command without any pre-configured scope."
+commands.allow = ["browser_dock_rect"]
+
+[[permission]]
+identifier = "deny-browser-dock-rect"
+description = "Denies the browser_dock_rect command without any pre-configured scope."
+commands.deny = ["browser_dock_rect"]

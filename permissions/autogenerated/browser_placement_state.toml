@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-browser-placement-state"
+description = "Enables the browser_placement_state command without any pre-configured scope."
+commands.allow = ["browser_placement_state"]
+
+[[permission]]
+identifier = "deny-browser-placement-state"
+description = "Denies the browser_placement_state command without any pre-configured scope."
+commands.deny = ["browser_placement_state"]
