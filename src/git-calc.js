@@ -43,11 +43,12 @@
   };
 
   // ---- 檢視區的分頁（像 VS Code 的編輯器分頁）----
-  // editor = { tabs: [{ id, kind: 'graph'|'file'|'change'|'commit', path?, group?, hash?, isPreview }], activeId }
+  // editor = { tabs: [{ id, kind: 'graph'|'file'|'change'|'commit'|'page', path?, group?, hash?, isPreview }], activeId }
+  // page：Claude 用 HTML 回答產生的頁面（path 是絕對路徑，內容由 page-view.js 蓋在檢視區上）
 
   const GRAPH_TAB = { id: 'graph', kind: 'graph', isPreview: false };
   const tabIdOf = ({ kind, path, group, hash }) =>
-    kind === 'graph' ? 'graph' : kind === 'change' ? `change:${group}:${path}` : kind === 'commit' ? `commit:${hash}:${path}` : `file:${path}`;
+    kind === 'graph' ? 'graph' : kind === 'change' ? `change:${group}:${path}` : kind === 'commit' ? `commit:${hash}:${path}` : `${kind}:${path}`;
   const makeTab = ({ kind, path = null, group = null, hash = null }) => ({ id: tabIdOf({ kind, path, group, hash }), kind, path, group, hash, isPreview: kind !== 'graph' });
   const pinned = (tab) => ({ ...tab, isPreview: false });
 

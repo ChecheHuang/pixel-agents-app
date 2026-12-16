@@ -1,4 +1,9 @@
-// 每個 session 右邊的「工作區」：上方分頁「📄 頁面｜🌐 瀏覽器」。「頁面」是 Claude 用 answer-me-with-html skill 產生的互動 HTML 頁面（下面是這一塊的說明）；
+// 兩塊東西：
+// 1. 「頁面」：Claude 用 answer-me-with-html skill 產生的互動 HTML 頁面，開在「📁 檔案」面板（git.js）的檢視區分頁裡。
+//    開哪些頁面由檢視區的分頁決定（git.js 的 app().dockPages），這裡負責讀檔、iframe、對話列與標註；
+//    iframe 搬動位置會重新載入，所以整塊（#pa-pages-dock）放在 body 底下，蓋在檢視區留的位置上（git.js 每次排版後呼叫 __paPages.place）。
+//    側欄的「📄 頁面」清單也由這裡畫（__paPages.listElement）。
+// 2. 每個 session 右邊的「工作區」：上方分頁「🌐 瀏覽器｜🔌 公開網址」（下面說明裡講到分頁、全部頁面的部分現在都在檔案面板）；
 // 「瀏覽器」分頁可以綁一個全局的內建瀏覽器角色進來（網頁蓋在這一塊，網址列與對話列由 browser.js、browser-select.js 畫），
 // 同一個瀏覽器同一時間只綁給一個 session；開關、目前分頁、綁定都依 session 記住。（寫在 <app 資料夾>/answer-me-with-html/pages，見 pages.rs）。
 // 跟 Claude 搭配使用，所以是「終端機在左、頁面在右」左右並排：終端機容器右邊留出一塊（margin-right），面板放在騰出來的位置，
@@ -14,6 +19,8 @@
   if (!invoke) return;
 
   const PANEL_ID = 'pa-pages-panel';
+  // 蓋在檔案面板檢視區上的頁面（iframe＋標註＋對話列）
+  const PAGES_ID = 'pa-pages-dock';
   const SPLITTER_ID = 'pa-pages-splitter';
   const TOGGLE_ID = 'pa-pages-toggle';
   const TERMINAL_CONTAINER = '.absolute.inset-4';
@@ -95,14 +102,10 @@
   const stateOf = (agentId) => {
     if (!agents.has(agentId)) {
       const saved = readWorkspaceStore()[app().keyOf(agentId)] ?? {};
-      agents.set(agentId, { isOpen: Boolean(saved.isOpen), mode: ['browser', 'share'].includes(saved.mode) ? saved.mode : 'pages', paths: [], active: null, seen: new Set(), isScanned: false, attachments: [], remarks: new Map(), sentRemarks: new Set(), replyCount: '', draft: '' });
-      // 工作區視窗：接著用主視窗彈出時的分頁與模式（公開網址面板留在主視窗）
-      if (WS && agentId === WS.agent) {
-        const seed = WS.seed ?? {};
-        const paths = Array.isArray(seed.paths) ? seed.paths.filter((path) => typeof path === 'string') : [];
-        Object.assign(agents.get(agentId), { isOpen: true, mode: seed.mode === 'browser' ? 'browser' : 'pages', paths, active: paths.includes(seed.active) ? seed.active : paths.at(-1) ?? null, seen: new Set(paths) });
-        paths.forEach((path) => loadPage(path));
-      }
+      // paths／active：檢視區開著的頁面分頁與目前那一頁，每次同步從 git.js 抄過來（只讀）
+      agents.set(agentId, { isOpen: Boolean(saved.isOpen), mode: saved.mode === 'share' ? 'share' : 'browser', paths: [], active: null, seen: new Set(), isScanned: false, attachments: [], remarks: new Map(), sentRemarks: new Set(), replyCount: '', draft: '' });
+      // 工作區視窗：一直開著、只有瀏覽器（公開網址面板留在主視窗）
+      if (WS && agentId === WS.agent) Object.assign(agents.get(agentId), { isOpen: true, mode: 'browser' });
     }
     return agents.get(agentId);
   };
@@ -159,7 +162,7 @@
   const frames = new Map();
   // 資料夾裡已經有的頁面（第一次列出時記下，之後出現的才是「新頁面」）
   const knownPages = { paths: null, list: [] };
-  const ui = { width: readWidth(), isDirty: true, lastPoll: 0, lastScan: 0, lastNewPages: 0, isListOpen: false, panel: null, splitter: null, baseTop: 0, fullRight: 0, fullWidth: 0 };
+  const ui = { width: readWidth(), isDirty: true, lastPoll: 0, lastScan: 0, lastNewPages: 0, panel: null, splitter: null, baseTop: 0, fullRight: 0, fullWidth: 0 };
   const touch = () => {
     ui.isDirty = true;
   };
@@ -188,8 +191,12 @@
 
   const titleOf = (path) => pageCache.get(path)?.title || path.split(/[\\/]/).pop();
 
-  // 檔案沒變（簽章一樣）Rust 只回 unchanged；檔案不在了（被新頁面取代、被清掉）就把所有 agent 的這個分頁拿掉
+  // 檔案沒變（簽章一樣）Rust 只回 unchanged；檔案不在了（被新頁面取代、被清掉）就把所有 agent 的這個分頁拿掉。
+  // 同一頁同時只讀一次（同步每一輪都會檢查有沒有還沒讀的分頁）
+  const loadingPages = new Set();
   const loadPage = async (path) => {
+    if (loadingPages.has(path)) return;
+    loadingPages.add(path);
     const known = pageCache.get(path)?.signature ?? null;
     try {
       const answer = await invoke('page_read', { path, known });
@@ -197,45 +204,30 @@
       pageCache.set(path, { title: answer.title, signature: answer.signature, html: answer.html, error: null });
     } catch (error) {
       if (String(error).includes('找不到')) {
-        agents.forEach((_state, agentId) => closeTab({ agentId, path }));
+        app().terminalState().agentIds.forEach((agentId) => app().dockPages?.close({ agentId, path }));
         return;
       }
       pageCache.set(path, { title: '', signature: null, html: '', error: String(error) });
+    } finally {
+      loadingPages.delete(path);
     }
     touch();
+    // 分頁上的標題要跟著換
+    app().dockPages?.refresh();
   };
 
   // ---- 分頁 ----
 
+  // isOpen：開成檢視區的分頁並切過去；否則只記下「看過了」（終端機裡以前的路徑，到側欄「📄 頁面」再開）
   const addPage = ({ agentId, path, isOpen }) => {
-    const state = stateOf(agentId);
-    state.seen.add(path);
-    if (!state.paths.includes(path)) state.paths.push(path);
-    state.active = path;
-    if (isOpen) {
-      state.isOpen = true;
-      // 新開的頁面要看得到：切到「頁面」分頁、清單收起來
-      state.mode = 'pages';
-      ui.isListOpen = false;
-      saveWorkspace(agentId);
-    }
-    touch();
+    stateOf(agentId).seen.add(path);
     loadPage(path);
-  };
-
-  function closeTab({ agentId, path }) {
-    const state = stateOf(agentId);
-    state.paths = state.paths.filter((candidate) => candidate !== path);
-    if (state.active === path) state.active = state.paths.at(-1) ?? null;
-    const key = `${agentId}|${path}`;
-    frames.get(key)?.remove();
-    frames.delete(key);
+    if (isOpen) app().dockPages?.open({ agentId, path });
     touch();
-  }
+  };
 
   const setOpen = ({ agentId, isOpen }) => {
     stateOf(agentId).isOpen = isOpen;
-    ui.isListOpen = false;
     saveWorkspace(agentId);
     touch();
     sync();
@@ -251,9 +243,9 @@
 
   // 整個工作區彈出成獨立視窗（workspace_window.rs）：把現在的分頁、模式、綁的瀏覽器帶過去
   const popOut = (agentId) => {
-    const state = stateOf(agentId);
     const browserId = bindingOf(agentId);
-    const seed = { paths: state.paths, active: state.active, mode: state.mode, browser: browserId, isOwned: browserId != null && isOwnedBrowser(browserId), name: app().agentNameOf?.(agentId) ?? '' };
+    // 頁面現在開在檔案面板，獨立視窗只帶瀏覽器
+    const seed = { paths: [], active: null, mode: 'browser', browser: browserId, isOwned: browserId != null && isOwnedBrowser(browserId), name: app().agentNameOf?.(agentId) ?? '' };
     invoke('workspace_popout', { agent: agentId, seed }).catch((error) => showToast(`彈出視窗失敗：${window.__paUi.friendlyError(error)}`));
   };
   window.__paWorkspacePopped = (agentId, isPopped) => {
@@ -345,7 +337,10 @@
     pages.forEach((page) => pageCache.set(page.path, { ...(pageCache.get(page.path) ?? { signature: null, html: '', error: null }), title: page.title }));
     const isListChanged = JSON.stringify(pages.map((page) => [page.path, page.modified, page.title])) !== JSON.stringify(knownPages.list.map((page) => [page.path, page.modified, page.title]));
     knownPages.list = pages;
-    if (isListChanged) touch();
+    if (isListChanged) {
+      touch();
+      app().dockPages?.refresh();
+    }
     findProjects(pages);
     const isFirst = knownPages.paths === null;
     const fresh = pages.filter((page) => !isFirst && !knownPages.paths.has(page.path));
@@ -391,9 +386,7 @@
           label: '開啟',
           onClick: () => {
             const agentId = shownAgentId();
-            ui.isListOpen = false;
             if (agentId != null) addPage({ agentId, path, isOpen: true });
-            sync();
           },
         },
         { label: '複製路徑', onClick: async () => showToast((await menu.copyText(path)) ? '已複製路徑' : '複製路徑失敗') },
@@ -405,11 +398,11 @@
           onClick: async () => {
             try {
               await invoke('page_delete', { path });
-              agents.forEach((_state, agentId) => closeTab({ agentId, path }));
+              app().terminalState().agentIds.forEach((agentId) => app().dockPages?.close({ agentId, path }));
               pageCache.delete(path);
               knownPages.list = knownPages.list.filter((page) => page.path !== path);
               touch();
-              sync();
+              app().dockPages?.refresh();
               showToast('已移到資源回收筒');
             } catch (error) {
               showToast(`刪除失敗：${window.__paUi.friendlyError(error)}`);
@@ -427,42 +420,37 @@
   };
   // 專案資料夾只顯示最後一段（完整路徑放在滑鼠提示）
   const folderNameOf = (path) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
-  const renderList = (agentId) => {
-    const state = stateOf(agentId);
-    const list = ui.host.querySelector('.pa-pg-list') ?? ui.host.appendChild(element({ tag: 'div', className: 'pa-pg-list' }));
+  // 檔案面板「📄 頁面」側欄的清單（git.js 畫側欄時呼叫）：openPaths 是這個 agent 已開成分頁的，activePath 是目前那一頁。
+  // 點一下開成預覽分頁、雙擊固定（跟檔案一樣）；可以拖進終端機、右鍵有分享與刪除
+  const listElement = ({ openPaths, activePath, onOpen }) => {
+    const list = element({ tag: 'div', className: 'pa-pg-list' });
     const pages = knownPages.list;
-    list.replaceChildren(
-      element({ tag: 'div', className: 'pa-pg-list-title', text: pages.length > 0 ? `Claude 用 HTML 回答產生的頁面（${pages.length} 個，最新在前）` : '還沒有頁面。請 Claude「用 HTML 回答」或「畫個圖」，產生後會自動出現。' }),
+    list.append(
+      element({ tag: 'div', className: 'pa-pg-list-title', text: pages.length > 0 ? `Claude 用 HTML 回答產生的頁面（${pages.length} 個，最新在前）` : '還沒有頁面。請 Claude「用 HTML 回答」或「畫個圖」，產生後會自動開在這裡。' }),
       ...pages.map((page) => {
-        const row = element({ tag: 'button', className: 'pa-pg-item', attributes: { type: 'button', title: `${page.project ? `專案：${page.project}\n檔案：${page.path}` : page.path}\n（可以拖進終端機給 Claude 讀）` } });
+        const row = element({ tag: 'button', className: 'pa-pg-item', attributes: { type: 'button', 'aria-selected': String(page.path === activePath), title: `${page.project ? `專案：${page.project}\n檔案：${page.path}` : page.path}\n（可以拖進終端機給 Claude 讀）` } });
         row.append(
           element({ tag: 'span', className: 'pa-pg-item-title', text: page.title }),
           ...(page.project ? [element({ tag: 'span', className: 'pa-pg-item-project', text: `📁 ${folderNameOf(page.project)}` })] : []),
-          element({ tag: 'span', className: 'pa-pg-item-meta', text: `${state.paths.includes(page.path) ? '已開啟 · ' : ''}${relativeTimeOf(page.modified)}` }),
+          element({ tag: 'span', className: 'pa-pg-item-meta', text: `${openPaths.has(page.path) ? '已開啟 · ' : ''}${relativeTimeOf(page.modified)}` }),
         );
         row.addEventListener('contextmenu', (event) => showPageMenu({ event, path: page.path }));
         row.setAttribute('draggable', 'true');
         row.addEventListener('dragstart', (event) => startPageDrag({ event, path: page.path }));
         row.addEventListener('click', () => {
-          ui.isListOpen = false;
-          addPage({ agentId, path: page.path, isOpen: true });
-          sync();
+          loadPage(page.path);
+          onOpen({ path: page.path, isPinned: false });
         });
+        row.addEventListener('dblclick', () => onOpen({ path: page.path, isPinned: true }));
         return row;
       }),
     );
+    return list;
   };
 
   const ensurePanel = () => {
     if (ui.panel) return ui.panel;
     const panel = element({ tag: 'div', attributes: { id: PANEL_ID } });
-    const tabs = element({ tag: 'div', className: 'pa-pg-tabs', attributes: { role: 'tablist' } });
-    const allButton = element({ tag: 'button', className: 'pa-pg-btn', text: '☰ 全部頁面', attributes: { type: 'button', title: '列出所有產生過的頁面' } });
-    allButton.addEventListener('click', () => {
-      ui.isListOpen = !ui.isListOpen;
-      touch();
-      sync();
-    });
     const closeButton = element({ tag: 'button', className: 'pa-pg-btn', text: '✕', attributes: { type: 'button', title: '收起工作區（終端機恢復原本大小）' } });
     closeButton.addEventListener('click', () => {
       if (WS) return void invoke('workspace_popin', { agent: WS.agent }).catch((error) => showToast(`放不回去：${error}`));
@@ -470,8 +458,8 @@
       if (agentId != null) setOpen({ agentId, isOpen: false });
     });
     if (WS) Object.assign(closeButton, { textContent: '↙ 放回', title: '放回主視窗（關掉這個視窗也一樣）' });
-    // ↗：整個工作區（頁面＋瀏覽器）彈出成獨立視窗，可以拖到別的螢幕
-    const popButton = element({ tag: 'button', className: 'pa-pg-btn', text: '↗', attributes: { type: 'button', title: '彈出成獨立視窗（頁面＋瀏覽器；可以拖到別的螢幕）' } });
+    // ↗：工作區（瀏覽器）彈出成獨立視窗，可以拖到別的螢幕
+    const popButton = element({ tag: 'button', className: 'pa-pg-btn', text: '↗', attributes: { type: 'button', title: '彈出成獨立視窗（瀏覽器；可以拖到別的螢幕）' } });
     popButton.addEventListener('click', () => {
       const agentId = shownAgentId();
       if (agentId != null) popOut(agentId);
@@ -480,15 +468,14 @@
     // 分享目前這一頁（share-panel.js 的公開網址）：還沒分享就建立並複製網址；已經在分享就複製網址
     const shareButton = element({ tag: 'button', className: 'pa-pg-btn pa-pg-share', text: '🔗 分享', attributes: { type: 'button', title: '把這一頁變成公開網址，貼給別人就能看、也能留言給你' } });
     shareButton.addEventListener('click', async () => {
-      const agentId = shownAgentId();
-      const path = agentId == null ? null : stateOf(agentId).active;
+      const path = ui.slot?.path;
       if (!path || !window.__paShare) return;
       await window.__paShare.sharePage(path);
       touch();
       sync();
     });
     const header = element({ tag: 'div', className: 'pa-pg-header' });
-    header.append(tabs, shareButton, allButton);
+    header.append(element({ tag: 'span', className: 'pa-pg-spacer' }), shareButton);
     const host = element({ tag: 'div', className: 'pa-pg-host' });
     const composer = element({ tag: 'div', className: 'pa-pg-composer' });
     const chips = element({ tag: 'div', className: 'pa-pg-chips' });
@@ -524,9 +511,12 @@
     annoHead.append(annoTitle, annoSendAll);
     const annoList = element({ tag: 'div', className: 'pa-pg-anno-list' });
     annos.append(annoHead, annoList);
-    const pagesView = element({ tag: 'div', className: 'pa-ws-pages' });
+    // 頁面整塊放在 body 底下、蓋在檔案面板檢視區的位置上（見 place）
+    const pagesView = element({ tag: 'div', attributes: { id: PAGES_ID } });
     pagesView.append(header, host, annos, composer);
-    // 工作區最上面一列：分頁（頁面｜瀏覽器）、綁定哪個瀏覽器（瀏覽器分頁才出現）、收起
+    pagesView.style.display = 'none';
+    document.body.append(pagesView);
+    // 工作區最上面一列：分頁（瀏覽器｜公開網址）、綁定哪個瀏覽器（瀏覽器分頁才出現）、收起
     const modes = element({ tag: 'div', className: 'pa-ws-modes' });
     // 🔌 公開網址：share-panel.js 那一塊（開著的網址、留言、Dev Tunnels 帳號、轉送連接埠）放進來
     // 公開網址分頁上的標記：開著網址是綠點、有沒看過的訪客留言是數字（share-panel.js 狀態變了會發 pa-share-badges）
@@ -540,7 +530,7 @@
       renderShareBadges(window.__paShare.badges());
       window.addEventListener('pa-share-badges', (event) => renderShareBadges(event.detail));
     }
-    const modeButtons = [['pages', '📄 頁面'], ['browser', '🌐 瀏覽器'], ...(window.__paShare ? [['share', '🔌 公開網址']] : [])].map(([mode, text]) => {
+    const modeButtons = [['browser', '🌐 瀏覽器'], ...(window.__paShare ? [['share', '🔌 公開網址']] : [])].map(([mode, text]) => {
       const button = element({ tag: 'button', className: 'pa-ws-mode', text, attributes: { type: 'button', 'data-mode': mode } });
       if (mode === 'share') button.append(shareBadges);
       button.addEventListener('click', () => {
@@ -569,8 +559,8 @@
     });
     const poppedActions = element({ tag: 'div', className: 'pa-ws-popped-actions' });
     poppedActions.append(poppedFront, poppedBack);
-    poppedView.append(element({ tag: 'div', text: '這個 session 的工作區（頁面＋瀏覽器）開在獨立視窗裡。' }), poppedActions);
-    panel.append(modes, pagesView, browserView, shareView, poppedView);
+    poppedView.append(element({ tag: 'div', text: '這個 session 的工作區（瀏覽器）開在獨立視窗裡。' }), poppedActions);
+    panel.append(modes, browserView, shareView, poppedView);
     panel.style.display = 'none';
     document.body.append(panel);
 
@@ -601,7 +591,7 @@
       sync();
     });
     document.body.append(splitter);
-    Object.assign(ui, { panel, splitter, tabs, host, annos, annoTitle, annoList, annoSendAll, composer, chips, input, micButton, modes, modeButtons, bindSelect, pagesView, browserView, shareView, poppedView, popButton });
+    Object.assign(ui, { panel, splitter, host, annos, annoTitle, annoList, annoSendAll, composer, chips, input, micButton, modes, modeButtons, bindSelect, pagesView, browserView, shareView, poppedView, popButton });
     return panel;
   };
 
@@ -620,33 +610,13 @@
     event.dataTransfer.setData('text/uri-list', fileUriOf(path));
     event.dataTransfer.setData('text/plain', path);
   };
-  const renderTabs = (agentId) => {
-    const state = stateOf(agentId);
-    ui.tabs.replaceChildren(
-      ...state.paths.map((path) => {
-        const tab = element({ tag: 'div', className: 'pa-pg-tab', attributes: { role: 'tab', 'aria-selected': String(path === state.active), title: `${path}\n（可以拖進終端機給 Claude 讀）`, draggable: 'true' } });
-        tab.addEventListener('dragstart', (event) => startPageDrag({ event, path }));
-        const close = element({ tag: 'button', className: 'pa-pg-tab-close', text: '✕', attributes: { type: 'button', title: '關閉這個分頁（檔案還在，可從「全部頁面」再開）' } });
-        close.addEventListener('click', (event) => {
-          event.stopPropagation();
-          closeTab({ agentId, path });
-          sync();
-        });
-        tab.append(element({ tag: 'span', className: 'pa-pg-tab-title', text: titleOf(path) }), close);
-        tab.addEventListener('contextmenu', (event) => showPageMenu({ event, path }));
-        tab.addEventListener('click', () => {
-          state.active = path;
-          touch();
-          sync();
-        });
-        return tab;
-      }),
-    );
-  };
-
-  // 每個分頁一個 iframe，只顯示目前分頁的；內容變了（簽章不同）才換新的 iframe
+  // 每個頁面分頁一個 iframe，只顯示目前那一頁的；內容變了（簽章不同）才換新的 iframe。分頁關掉了就把它的 iframe 拿掉
   const renderFrames = (agentId) => {
     const state = stateOf(agentId);
+    [...frames].filter(([key]) => key.startsWith(`${agentId}|`) && !state.paths.includes(key.slice(`${agentId}|`.length))).forEach(([key, frame]) => {
+      frame.remove();
+      frames.delete(key);
+    });
     state.paths.forEach((path) => {
       const cached = pageCache.get(path);
       const key = `${agentId}|${path}`;
@@ -663,18 +633,13 @@
       frames.set(key, frame);
       ui.host.append(frame);
     });
-    // 提示文字（讀取失敗、讀取中）；沒有分頁，或按了「☰ 全部頁面」時顯示清單
+    // 提示文字（讀取失敗、讀取中）
     ui.host.querySelector('.pa-pg-empty')?.remove();
-    const isList = ui.isListOpen || state.paths.length === 0;
-    const listEl = ui.host.querySelector('.pa-pg-list');
-    if (isList) renderList(agentId);
-    if (listEl && !isList) listEl.remove();
     const activeCached = state.active ? pageCache.get(state.active) : null;
-    const message = isList ? '' : activeCached?.error ? activeCached.error : !activeCached?.html ? '讀取中…' : null;
+    const message = !state.active ? '' : activeCached?.error ? activeCached.error : !activeCached?.html ? '讀取中…' : null;
     if (message) ui.host.append(element({ tag: 'div', className: 'pa-pg-empty', text: message }));
-    ui.host.parentElement.querySelector('.pa-pg-btn:not(.pa-pg-share)').setAttribute('aria-pressed', String(ui.isListOpen));
     // 分享按鈕：目前這一頁有沒有在分享
-    const shareButton = ui.host.parentElement.querySelector('.pa-pg-share');
+    const shareButton = ui.pagesView.querySelector('.pa-pg-share');
     if (shareButton) {
       const shared = state.active ? window.__paShare?.sharedPage(state.active) : null;
       const label = shared ? '🔗 已分享（看網址）' : '🔗 分享';
@@ -682,20 +647,44 @@
       shareButton.hidden = !state.active || !window.__paShare;
       shareButton.title = shared ? `${shared.url}\n按一下看網址、複製或停止分享` : '把這一頁變成公開網址，貼給別人就能看、也能留言給你';
     }
-    ui.showComposer = !isList && !message;
+    ui.showComposer = Boolean(state.active) && !message;
     frames.forEach((frame, key) => {
-      frame.style.display = key === `${agentId}|${state.active}` && !message && !isList ? 'block' : 'none';
+      frame.style.display = key === `${agentId}|${state.active}` && !message ? 'block' : 'none';
     });
   };
 
   const render = (agentId) => {
     if (!ui.isDirty) return;
     ui.isDirty = false;
-    renderTabs(agentId);
     renderFrames(agentId);
     renderComposer(agentId);
-    updateToggle();
   };
+
+  // git.js 每次排版後呼叫：slot＝{ agentId, path, rect } 目前分頁是頁面時檢視區的位置，不是頁面（或面板收著）就是 null。
+  // 位置沒變就不寫樣式
+  const place = (slot) => {
+    ui.slot = slot;
+    if (!slot && !ui.pagesView) return;
+    ensurePanel();
+    const view = ui.pagesView;
+    if (!slot) {
+      if (view.style.display !== 'none') view.style.display = 'none';
+      return;
+    }
+    const state = stateOf(slot.agentId);
+    if (state.active !== slot.path) {
+      state.active = slot.path;
+      touch();
+    }
+    const { left, top, width, height } = slot.rect;
+    const box = { display: 'flex', left: `${Math.round(left)}px`, top: `${Math.round(top)}px`, width: `${Math.round(width)}px`, height: `${Math.round(height)}px` };
+    Object.entries(box).forEach(([name, value]) => {
+      if (view.style[name] !== value) view.style[name] = value;
+    });
+    render(slot.agentId);
+  };
+  // 給 git.js（檔案面板）：放頁面、分頁標題、側欄的頁面清單
+  window.__paPages = { place, titleOf, listElement };
 
   // ---- 工作區：分頁、綁定瀏覽器 ----
 
@@ -759,11 +748,10 @@
     });
     ui.popButton.hidden = Boolean(WS) || isPopped;
     if (isPopped) {
-      [ui.pagesView, ui.browserView, ui.shareView, ui.bindSelect].forEach((view) => (view.style.display = 'none'));
+      [ui.browserView, ui.shareView, ui.bindSelect].forEach((view) => (view.style.display = 'none'));
       window.__paShare?.unmount(ui.shareView);
       return;
     }
-    ui.pagesView.style.display = state.mode === 'pages' ? 'flex' : 'none';
     ui.browserView.style.display = state.mode === 'browser' ? 'flex' : 'none';
     ui.shareView.style.display = state.mode === 'share' ? 'flex' : 'none';
     if (state.mode === 'share') window.__paShare?.mount(ui.shareView);
@@ -824,15 +812,16 @@
     // 頭像卡片徽章要的資料（card-badges.js）
     summaryOf: (agentId) => {
       const state = agents.get(agentId);
-      return state ? { pages: state.paths.length, isOpen: state.isOpen, mode: state.mode, boundBrowser: bindings.get(agentId) ?? null } : { pages: 0, isOpen: false, mode: "pages", boundBrowser: bindings.get(agentId) ?? null };
+      const pages = app().dockPages?.of(agentId).paths.length ?? 0;
+      return state ? { pages, isOpen: state.isOpen, mode: state.mode, boundBrowser: bindings.get(agentId) ?? null } : { pages, isOpen: false, mode: 'browser', boundBrowser: bindings.get(agentId) ?? null };
     },
     reveal,
     // 訪客在分享的頁面上留言：要通知哪個 session（工作區開著這一頁的，正在看的優先；都沒有就最近看過的 Claude）
     pageOwner: (path) => {
-      const owners = [...agents].filter(([, state]) => state.paths.includes(path)).map(([agentId]) => agentId);
+      const owners = app().terminalState().agentIds.filter((agentId) => app().dockPages?.of(agentId).paths.includes(path));
       return owners.includes(shownAgentId()) ? shownAgentId() : owners[owners.length - 1] ?? tracked.lastClaude;
     },
-    // 打開某個 session 的工作區（首頁「🗂 工作區」開好 session 後用）；給了 path 就順便開成分頁
+    // 打開某個 session 的工作區（首頁「🗂 工作區」開好 session 後用）；給了 path 就開在它的檔案面板（頁面分頁）
     open: ({ agentId, path = null }) => {
       if (path) addPage({ agentId, path, isOpen: true });
       else setOpen({ agentId, isOpen: true });
@@ -953,10 +942,8 @@
     const agentId = shownAgentId();
     if (!toggle || agentId == null) return;
     const state = stateOf(agentId);
-    toggle.setAttribute('aria-pressed', String(state.isOpen));
-    const badge = toggle.querySelector('.pa-pg-badge');
-    badge.textContent = state.paths.length > 0 ? String(state.paths.length) : '';
-    badge.hidden = state.paths.length === 0;
+    const isPressed = String(state.isOpen);
+    if (toggle.getAttribute('aria-pressed') !== isPressed) toggle.setAttribute('aria-pressed', isPressed);
   };
 
   const toggleShownWorkspace = () => {
@@ -967,10 +954,10 @@
   const ensureToggle = () => {
     const pills = document.getElementById('pa-dock-pills');
     if (!pills || document.getElementById(TOGGLE_ID)) return;
-    const button = element({ tag: 'button', attributes: { id: TOGGLE_ID, type: 'button', title: '工作區（在終端機右邊）：Claude 產生的 HTML 頁面、綁定的內建瀏覽器（Ctrl+`）' } });
+    const button = element({ tag: 'button', attributes: { id: TOGGLE_ID, type: 'button', title: '工作區（在終端機右邊）：綁定的內建瀏覽器、公開網址（Ctrl+`）。Claude 產生的頁面在「📁 檔案」的「📄 頁面」' } });
     const text = element({ tag: 'span', className: 'pa-pill-text' });
     text.append(element({ tag: 'span', text: '🗂' }), element({ tag: 'span', className: 'pa-pill-label', text: ' 工作區' }));
-    button.append(text, element({ tag: 'span', className: 'pa-pg-badge', attributes: { hidden: '' } }));
+    button.append(text);
     button.addEventListener('click', toggleShownWorkspace);
     pills.append(button);
   };
@@ -1020,23 +1007,41 @@
       scanTerminal();
     }
     const state = stateOf(agentId);
+    syncPageTabs({ agentId, state });
     updateToggle();
+    if (state.paths.length > 0) {
+      ensurePanel();
+      if (state.active && Date.now() - ui.lastPoll >= POLL_MS) {
+        ui.lastPoll = Date.now();
+        loadPage(state.active);
+      }
+      render(agentId);
+    }
     if (!state.isOpen) return release(xterm);
     ensurePanel();
-    if (state.mode === 'pages' && Date.now() - ui.lastPoll >= POLL_MS) {
-      ui.lastPoll = Date.now();
-      if (state.active) loadPage(state.active);
-    }
-    render(agentId);
     renderWorkspace(agentId);
     layout(xterm);
+  };
+
+  // 從檢視區（git.js）抄這個 agent 開著的頁面分頁與目前那一頁；還沒讀過內容的分頁（從側欄清單剛開的）去讀
+  const syncPageTabs = ({ agentId, state }) => {
+    const docked = app().dockPages?.of(agentId) ?? { paths: [], active: null };
+    if (docked.paths.join('\n') !== state.paths.join('\n')) {
+      state.paths = docked.paths;
+      touch();
+    }
+    if (docked.active && docked.active !== state.active) {
+      state.active = docked.active;
+      touch();
+    }
+    docked.paths.filter((path) => !pageCache.get(path)?.html && !pageCache.get(path)?.error).forEach(loadPage);
   };
 
   // ---- 頁面送來的訊息 ----
 
   // 這個 iframe 是不是正顯示在畫面上、而且屬於正在看的 agent：只有這種頁面能把回覆送進終端機。
   // 頁面內容可能被模型讀過的網頁、留言帶偏；切到別的 agent 後，舊頁面（只是藏起來、腳本還在跑）不能把字送進另一個 agent 的 Claude
-  const isFrameShown = (frame) => frame.style.display === 'block' && Number(frame.dataset.agentId) === shownAgentId();
+  const isFrameShown = (frame) => ui.pagesView?.style.display === 'flex' && frame.style.display === 'block' && Number(frame.dataset.agentId) === shownAgentId();
 
   // 回覆送進正在顯示的 agent 的終端機並按 Enter；其他文字放進剪貼簿。
   // 兩種都只收畫面上這一頁送來的：藏起來的頁面（腳本還在跑）不能把字送進終端機，也不能偷偷換掉剪貼簿
@@ -1397,7 +1402,13 @@
       position: fixed; z-index: 50; display: none; flex-direction: column; box-sizing: border-box;
       background: var(--color-bg, #1e1e2e); color: var(--color-text, #ffffffe6); font: 14px system-ui, "Microsoft JhengHei", "PingFang TC", sans-serif;
     }
-    #${PANEL_ID} *, #pa-pages-toast { font-family: system-ui, "Microsoft JhengHei", "PingFang TC", sans-serif; }
+    /* 蓋在檔案面板檢視區上的頁面：比面板（z-index 50）高一層，右鍵選單（1000）還是在它上面 */
+    #${PAGES_ID} {
+      position: fixed; z-index: 51; display: none; flex-direction: column; box-sizing: border-box;
+      background: var(--color-bg, #1e1e2e); color: var(--color-text, #ffffffe6); font: 14px system-ui, "Microsoft JhengHei", "PingFang TC", sans-serif;
+    }
+    #${PAGES_ID} .pa-pg-spacer { flex: 1; }
+    #${PANEL_ID} *, #${PAGES_ID} *, #pa-pages-toast { font-family: system-ui, "Microsoft JhengHei", "PingFang TC", sans-serif; }
     #${SPLITTER_ID} { position: fixed; z-index: 51; background: color-mix(in srgb, var(--color-text, #ffffffe6) 42%, transparent); cursor: col-resize; touch-action: none; }
     #${SPLITTER_ID}::before { content: ''; position: absolute; inset: 0 -3px; }
     #${SPLITTER_ID}:hover, #${SPLITTER_ID}[data-dragging="true"] { background: var(--color-accent-bright, #8b7bff); }
@@ -1411,7 +1422,6 @@
     #${PANEL_ID} .pa-ws-live { width: 8px; height: 8px; border-radius: 50%; background: #4caf50; box-shadow: 0 0 0 2px color-mix(in srgb, #4caf50 30%, transparent); }
     #${PANEL_ID} .pa-ws-unread { min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 9px; background: #e5484d; color: #fff; font-size: 11px; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
     #${PANEL_ID} .pa-ws-bind { align-self: center; max-width: 240px; height: 24px; margin-left: 10px; font: inherit; font-size: 13px; background: var(--color-bg, #1e1e2e); color: inherit; border: 1px solid var(--color-border, #4a4a6a); }
-    #${PANEL_ID} .pa-ws-pages { flex: 1; min-height: 0; display: flex; flex-direction: column; }
     #${PANEL_ID} .pa-ws-browser { flex: 1; min-height: 0; display: none; align-items: center; justify-content: center; }
     #${PANEL_ID} .pa-ws-share { flex: 1; min-height: 0; display: none; }
     #${PANEL_ID} .pa-ws-popped { flex: 1; min-height: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; color: var(--color-text-muted, #ffffff80); text-align: center; }
@@ -1427,62 +1437,51 @@
     body[data-pa-ws] .pa-git-menu button:hover:not(:disabled), body[data-pa-ws] .pa-git-menu button:focus-visible { background: var(--color-panel-hover, #3a3a52); outline: none; }
     body[data-pa-ws] .pa-git-menu hr { margin: 4px 0; border: 0; border-top: 1px solid var(--color-border, #4a4a6a); }
     #${PANEL_ID} .pa-ws-empty { max-width: 360px; padding: 24px; line-height: 1.7; color: var(--color-text-muted, #ffffff80); text-align: center; }
-    #${PANEL_ID} .pa-pg-header { flex: none; display: flex; align-items: stretch; height: 36px; border-bottom: 2px solid color-mix(in srgb, var(--color-text, #ffffffe6) 42%, transparent); }
-    #${PANEL_ID} .pa-pg-tabs { flex: 1; min-width: 0; display: flex; overflow-x: auto; scrollbar-width: none; }
-    #${PANEL_ID} .pa-pg-tab {
-      flex: none; max-width: 220px; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 12px; cursor: pointer;
-      border-bottom: 2px solid transparent; opacity: .7;
-    }
-    #${PANEL_ID} .pa-pg-tab:hover { opacity: 1; background: var(--color-panel-hover, #ffffff14); }
-    #${PANEL_ID} .pa-pg-tab[aria-selected="true"] { opacity: 1; border-bottom-color: var(--color-accent-bright, #8b7bff); }
-    #${PANEL_ID} .pa-pg-tab-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    #${PANEL_ID} .pa-pg-tab-close, #${PANEL_ID} .pa-pg-btn { cursor: pointer; background: transparent; color: inherit; border: 0; font: inherit; }
-    #${PANEL_ID} .pa-pg-tab-close { padding: 0 4px; opacity: .6; }
-    #${PANEL_ID} .pa-pg-tab-close:hover { opacity: 1; }
-    #${PANEL_ID} .pa-pg-btn { flex: none; padding: 0 12px; opacity: .8; }
-    #${PANEL_ID} .pa-pg-btn:hover { opacity: 1; background: var(--color-panel-hover, #ffffff14); }
-    #${PANEL_ID} .pa-pg-host { flex: 1; min-height: 0; position: relative; }
-    #${PANEL_ID} .pa-pg-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; }
-    #${PANEL_ID} .pa-pg-empty { padding: 24px; color: var(--color-text-muted, #ffffff80); line-height: 1.6; }
-    #${PANEL_ID} .pa-pg-btn[aria-pressed="true"] { opacity: 1; background: var(--color-panel-hover, #ffffff24); }
-    #${PANEL_ID} .pa-pg-list { position: absolute; inset: 0; overflow-y: auto; background: var(--color-bg, #1e1e2e); }
-    #${PANEL_ID} .pa-pg-list-title { padding: 14px 16px 8px; color: var(--color-text-muted, #ffffff80); }
-    #${PANEL_ID} .pa-pg-item { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 16px; box-sizing: border-box; text-align: left; cursor: pointer; background: transparent; color: inherit; border: 0; font: inherit; }
-    #${PANEL_ID} .pa-pg-item:hover { background: var(--color-panel-hover, #ffffff14); }
-    #${PANEL_ID} .pa-pg-item-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    #${PANEL_ID} .pa-pg-item-project { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; padding: 1px 6px; border-radius: 3px; background: var(--color-panel-hover, #ffffff14); color: var(--color-text-muted, #ffffffb0); }
-    #${PANEL_ID} .pa-pg-item-meta { flex: none; font-size: 12px; color: var(--color-text-muted, #ffffff80); }
-    #${TOGGLE_ID} .pa-pg-badge { margin-left: 6px; min-width: 16px; padding: 0 5px; border-radius: 8px; font-size: 12px; font-weight: 700; line-height: 16px; text-align: center; color: #1e1e2e; background: var(--color-accent-bright, #8b7bff); }
-    #${PANEL_ID} .pa-pg-composer { flex: none; display: none; flex-direction: column; gap: 6px; padding: 8px; border-top: 2px solid color-mix(in srgb, var(--color-text, #ffffffe6) 42%, transparent); }
-    #${PANEL_ID} .pa-pg-chips { display: none; flex-wrap: wrap; gap: 6px; }
-    #${PANEL_ID} .pa-pg-chip { display: flex; align-items: center; gap: 6px; max-width: 100%; padding: 3px 6px; font-size: 13px; border: 1px solid var(--color-border, #4a4a6a); background: var(--color-btn-bg, #2a2a3e); }
-    #${PANEL_ID} .pa-pg-chip-img { height: 32px; max-width: 80px; object-fit: cover; border: 1px solid var(--color-border, #4a4a6a); background: #fff; }
-    #${PANEL_ID} .pa-pg-chip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    #${PANEL_ID} .pa-pg-annos { flex: none; display: none; flex-direction: column; gap: 6px; max-height: 40%; padding: 8px; border-top: 2px solid color-mix(in srgb, var(--color-text, #ffffffe6) 42%, transparent); }
-    #${PANEL_ID} .pa-pg-annos-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 13px; font-weight: 600; }
-    #${PANEL_ID} .pa-pg-anno-list { display: flex; flex-direction: column; gap: 6px; overflow: auto; min-height: 0; }
-    #${PANEL_ID} .pa-pg-anno { display: flex; align-items: center; gap: 6px; padding: 4px 6px; font-size: 13px; border: 1px solid var(--color-border, #4a4a6a); background: var(--color-btn-bg, #2a2a3e); }
-    #${PANEL_ID} .pa-pg-anno-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-    #${PANEL_ID} .pa-pg-anno-body span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    #${PANEL_ID} .pa-pg-anno .pa-pg-chip-note { width: 100%; box-sizing: border-box; }
-    #${PANEL_ID} .pa-pg-anno-note { opacity: .8; font-size: 12px; }
-    #${PANEL_ID} .pa-pg-anno-sent { opacity: .5; }
-    #${PANEL_ID} .pa-pg-anno-send:disabled { cursor: default; opacity: .6; }
-    #${PANEL_ID} .pa-pg-anno-send { flex: none; padding: 4px 10px; cursor: pointer; border: 0; color: #fff; font: inherit; font-size: 12px; background: var(--color-accent, #5b4bd5); }
-    #${PANEL_ID} .pa-pg-chip-note { width: 160px; min-width: 80px; padding: 2px 6px; font: inherit; color: inherit; background: var(--color-bg, #1e1e2e); border: 1px solid var(--color-border, #4a4a6a); }
-    #${PANEL_ID} .pa-pg-chip-note:focus { outline: none; border-color: var(--color-accent-bright, #8b7bff); }
-    #${PANEL_ID} .pa-pg-chip-x { cursor: pointer; padding: 0 4px; background: transparent; color: inherit; border: 0; opacity: .6; }
-    #${PANEL_ID} .pa-pg-chip-x:hover { opacity: 1; }
-    #${PANEL_ID} .pa-pg-composer-row { display: flex; gap: 6px; align-items: stretch; }
-    #${PANEL_ID} .pa-pg-input {
+    #${PAGES_ID} .pa-pg-header { flex: none; display: flex; align-items: stretch; height: 30px; border-bottom: 2px solid color-mix(in srgb, var(--color-text, #ffffffe6) 42%, transparent); }
+    #${PANEL_ID} .pa-pg-btn, #${PAGES_ID} .pa-pg-btn { cursor: pointer; background: transparent; color: inherit; border: 0; font: inherit; }
+    #${PANEL_ID} .pa-pg-btn, #${PAGES_ID} .pa-pg-btn { flex: none; padding: 0 12px; opacity: .8; }
+    #${PANEL_ID} .pa-pg-btn:hover, #${PAGES_ID} .pa-pg-btn:hover { opacity: 1; background: var(--color-panel-hover, #ffffff14); }
+    #${PAGES_ID} .pa-pg-host { flex: 1; min-height: 0; position: relative; }
+    #${PAGES_ID} .pa-pg-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; }
+    #${PAGES_ID} .pa-pg-empty { padding: 24px; color: var(--color-text-muted, #ffffff80); line-height: 1.6; }
+    #pa-git-panel .pa-pg-list { min-height: 100%; }
+    #pa-git-panel .pa-pg-list-title { padding: 14px 16px 8px; color: var(--color-text-muted, #ffffff80); }
+    #pa-git-panel .pa-pg-item { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 16px; box-sizing: border-box; text-align: left; cursor: pointer; background: transparent; color: inherit; border: 0; font: inherit; }
+    #pa-git-panel .pa-pg-item:hover { background: var(--color-panel-hover, #ffffff14); }
+    #pa-git-panel .pa-pg-item[aria-selected="true"] { background: var(--color-panel-hover, #ffffff24); }
+    #pa-git-panel .pa-pg-item-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #pa-git-panel .pa-pg-item-project { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; padding: 1px 6px; border-radius: 3px; background: var(--color-panel-hover, #ffffff14); color: var(--color-text-muted, #ffffffb0); }
+    #pa-git-panel .pa-pg-item-meta { flex: none; font-size: 12px; color: var(--color-text-muted, #ffffff80); }
+    #${PAGES_ID} .pa-pg-composer { flex: none; display: none; flex-direction: column; gap: 6px; padding: 8px; border-top: 2px solid color-mix(in srgb, var(--color-text, #ffffffe6) 42%, transparent); }
+    #${PAGES_ID} .pa-pg-chips { display: none; flex-wrap: wrap; gap: 6px; }
+    #${PAGES_ID} .pa-pg-chip { display: flex; align-items: center; gap: 6px; max-width: 100%; padding: 3px 6px; font-size: 13px; border: 1px solid var(--color-border, #4a4a6a); background: var(--color-btn-bg, #2a2a3e); }
+    #${PAGES_ID} .pa-pg-chip-img { height: 32px; max-width: 80px; object-fit: cover; border: 1px solid var(--color-border, #4a4a6a); background: #fff; }
+    #${PAGES_ID} .pa-pg-chip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #${PAGES_ID} .pa-pg-annos { flex: none; display: none; flex-direction: column; gap: 6px; max-height: 40%; padding: 8px; border-top: 2px solid color-mix(in srgb, var(--color-text, #ffffffe6) 42%, transparent); }
+    #${PAGES_ID} .pa-pg-annos-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 13px; font-weight: 600; }
+    #${PAGES_ID} .pa-pg-anno-list { display: flex; flex-direction: column; gap: 6px; overflow: auto; min-height: 0; }
+    #${PAGES_ID} .pa-pg-anno { display: flex; align-items: center; gap: 6px; padding: 4px 6px; font-size: 13px; border: 1px solid var(--color-border, #4a4a6a); background: var(--color-btn-bg, #2a2a3e); }
+    #${PAGES_ID} .pa-pg-anno-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+    #${PAGES_ID} .pa-pg-anno-body span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #${PAGES_ID} .pa-pg-anno .pa-pg-chip-note { width: 100%; box-sizing: border-box; }
+    #${PAGES_ID} .pa-pg-anno-note { opacity: .8; font-size: 12px; }
+    #${PAGES_ID} .pa-pg-anno-sent { opacity: .5; }
+    #${PAGES_ID} .pa-pg-anno-send:disabled { cursor: default; opacity: .6; }
+    #${PAGES_ID} .pa-pg-anno-send { flex: none; padding: 4px 10px; cursor: pointer; border: 0; color: #fff; font: inherit; font-size: 12px; background: var(--color-accent, #5b4bd5); }
+    #${PAGES_ID} .pa-pg-chip-note { width: 160px; min-width: 80px; padding: 2px 6px; font: inherit; color: inherit; background: var(--color-bg, #1e1e2e); border: 1px solid var(--color-border, #4a4a6a); }
+    #${PAGES_ID} .pa-pg-chip-note:focus { outline: none; border-color: var(--color-accent-bright, #8b7bff); }
+    #${PAGES_ID} .pa-pg-chip-x { cursor: pointer; padding: 0 4px; background: transparent; color: inherit; border: 0; opacity: .6; }
+    #${PAGES_ID} .pa-pg-chip-x:hover { opacity: 1; }
+    #${PAGES_ID} .pa-pg-composer-row { display: flex; gap: 6px; align-items: stretch; }
+    #${PAGES_ID} .pa-pg-input {
       flex: 1; min-width: 0; resize: none; padding: 6px 8px; font: inherit; font-size: 14px; box-sizing: border-box;
       background: var(--color-bg-dark, #181828); color: var(--color-text, #ffffffe6); border: 1px solid var(--color-border, #4a4a6a); outline: none;
     }
-    #${PANEL_ID} .pa-pg-input:focus { border-color: var(--color-accent-bright, #8b7bff); }
-    #${PANEL_ID} .pa-pg-mic { border: 1px solid var(--color-border, #4a4a6a); }
-    #${PANEL_ID} .pa-pg-mic[aria-pressed="true"] { background: #c4352f; opacity: 1; }
-    #${PANEL_ID} .pa-pg-send { flex: none; padding: 0 16px; cursor: pointer; border: 0; color: #fff; font-weight: 600; background: var(--color-accent, #5b4bd5); }
-    #${PANEL_ID} .pa-pg-send:hover { filter: brightness(1.15); }
+    #${PAGES_ID} .pa-pg-input:focus { border-color: var(--color-accent-bright, #8b7bff); }
+    #${PAGES_ID} .pa-pg-mic { border: 1px solid var(--color-border, #4a4a6a); }
+    #${PAGES_ID} .pa-pg-mic[aria-pressed="true"] { background: #c4352f; opacity: 1; }
+    #${PAGES_ID} .pa-pg-send { flex: none; padding: 0 16px; cursor: pointer; border: 0; color: #fff; font-weight: 600; background: var(--color-accent, #5b4bd5); }
+    #${PAGES_ID} .pa-pg-send:hover { filter: brightness(1.15); }
     #pa-pages-toast {
       position: fixed; z-index: 1001; left: 50%; bottom: 24px; transform: translateX(-50%); padding: 8px 16px; max-width: 70vw;
       background: var(--color-bg, #1e1e2e); color: var(--color-text, #ffffffe6); border: 2px solid var(--color-border, #4a4a6a); box-shadow: 4px 4px 0 var(--color-shadow, #0008);

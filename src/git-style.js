@@ -55,6 +55,8 @@
     #${PANEL_ID} .pa-git-tab { display: inline-flex; align-items: center; }
     #${PANEL_ID} .pa-git-stash { margin-left: 4px; padding: 0 8px; font-size: 13px; line-height: 20px; border-radius: 10px; color: var(--pa-git-warn); border: 1px solid var(--pa-git-warn); white-space: nowrap; cursor: help; }
     #${PANEL_ID} .pa-git-tab[aria-selected="true"] { opacity: 1; border-bottom-color: var(--color-accent-bright, #8b7bff); }
+    /* 側欄收著：目前的側欄頁籤底線改成虛線（再點一次就展開） */
+    #${PANEL_ID}[data-side-collapsed="true"] .pa-git-tab[aria-selected="true"]:not([data-tab="graph"]) { border-bottom-style: dashed; opacity: .85; }
     #${PANEL_ID} .pa-git-branch { font-weight: 700; color: var(--color-accent-bright, #8b7bff); white-space: nowrap; margin-left: 8px; }
     #${PANEL_ID} .pa-git-root {
       flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -70,10 +72,8 @@
     /* 側欄收合：左邊的清單與中間的分隔線都藏起來，只剩右邊的檢視 */
     #${PANEL_ID}[data-side-collapsed="true"] .pa-git-body > :not(:last-child) { display: none !important; }
     /* 檢視收合：只藏右邊的檢視（高度由停靠區縮成標題列），左邊的清單與分隔線留著，終端機往上拉；分隔線全高，收著也能左右拖 */
-    #${PANEL_ID}[data-view-collapsed="true"] .pa-git-body > :nth-child(n+3) { display: none !important; }
+    #${PANEL_ID}[data-view-collapsed="true"] .pa-git-body > :nth-child(n+4) { display: none !important; }
     #${PANEL_ID} .pa-git-viewtoggle[aria-pressed="true"] { border-color: var(--color-accent-bright, #8b7bff); }
-    #${PANEL_ID} .pa-git-sidetoggle { padding: 0 8px; opacity: .8; }
-    #${PANEL_ID} .pa-git-sidetoggle[aria-pressed="true"] { opacity: 1; border-color: var(--color-accent-bright, #8b7bff); }
     #${PANEL_ID} .pa-git-body > :last-child { align-self: flex-start; height: var(--pa-view-h, 50%); }
     #${PANEL_ID} .pa-git-left { flex: none; min-width: ${MIN_PANE_WIDTH}px; max-width: calc(100% - ${MIN_PANE_WIDTH}px); display: flex; flex-direction: column; }
     /* 提交訊息＋提交按鈕（像 VS Code 的原始檔控制） */
@@ -183,6 +183,7 @@
     #${PANEL_ID} .pa-git-edtab:hover .pa-git-edtab-close, #${PANEL_ID} .pa-git-edtab[aria-selected="true"] .pa-git-edtab-close { visibility: visible; }
     #${PANEL_ID} .pa-git-edtab-close:hover { background: var(--color-panel-hover, #ffffff24); }
     #${PANEL_ID} .pa-git-edempty { flex: 1; display: flex; align-items: center; justify-content: center; }
+    #${PANEL_ID} .pa-git-pageslot { flex: 1; min-height: 0; }
     #${PANEL_ID} .pa-git-commits-pane { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
     /* 清單變窄時先把作者、時間欄收起來，把空間留給 commit 訊息 */
     #${PANEL_ID} .pa-git-commits-pane { container-type: inline-size; }

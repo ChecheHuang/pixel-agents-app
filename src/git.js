@@ -1202,7 +1202,7 @@
       const panel = element({ tag: 'div', attributes: { id: PANEL_ID } });
       // 標題列的三個頁籤：檔案（檔案樹）、變更、圖譜（後兩個是 Git）
       const tab = ({ id, text }) => {
-        const button = element({ tag: 'button', className: 'pa-git-tab', attributes: { type: 'button', 'data-tab': id } });
+        const button = element({ tag: 'button', className: 'pa-git-tab', attributes: { type: 'button', 'data-tab': id, ...(id === 'graph' ? {} : { title: '再點一次可以收起／展開左邊的側欄' }) } });
         button.append(element({ tag: 'span', className: 'pa-git-tab-text', text }), element({ tag: 'span', className: 'pa-git-tab-badge' }));
         button.addEventListener('click', () => selectMode(id));
         return button;
@@ -1225,11 +1225,9 @@
       pushButton.addEventListener('click', () => syncRemote({ action: 'push', button: pushButton }));
       headButton.addEventListener('click', jumpToHead);
       const header = element({ tag: 'div', className: 'pa-git-header' });
-      const sideToggle = element({ tag: 'button', className: 'pa-git-btn pa-git-sidetoggle', text: '◧', attributes: { type: 'button', title: '收合／展開左邊的側欄' } });
-      sideToggle.addEventListener('click', toggleSide);
       header.append(
-        sideToggle,
         tab({ id: 'files', text: '📁 檔案' }),
+        tab({ id: 'pages', text: '📄 頁面' }),
         tab({ id: 'changes', text: '⎇ 變更' }),
         tab({ id: 'graph', text: 'Graph' }),
         element({ tag: 'span', className: 'pa-git-branch' }),
@@ -1363,14 +1361,21 @@
         diffPane({ holder: 'change', headClass: 'pa-git-changes-head', diffClass: 'pa-git-changes-diff' }),
         diffPane({ holder: 'commit', headClass: 'pa-git-detail-diffhead', diffClass: 'pa-git-detail-diff' }),
         filesRef.tab.viewer,
+        // 頁面分頁：這裡只佔位置，頁面（iframe＋對話列）由 page-view.js 蓋在上面（搬動 iframe 會重新載入，所以不放進來）
+        element({ tag: 'div', className: 'pa-git-pageslot', attributes: { 'data-holder': 'page' } }),
         element({ tag: 'div', className: 'pa-git-empty pa-git-edempty', text: '從左邊點一個檔案就會開在這裡；按上面的「Graph」看 Git Graph', attributes: { 'data-holder': 'empty' } }),
       );
 
-      // 左邊側欄（變更清單或檔案樹，兩個共用寬度）＋分隔線＋檢視區
+      // 「頁面」側欄：Claude 用 HTML 回答產生的頁面清單（清單內容由 page-view.js 畫）
+      const pagesLeft = element({ tag: 'div', className: 'pa-git-left pa-pages-left' });
+      pagesLeft.append(element({ tag: 'div', className: 'pa-git-list pa-pages-list' }));
+
+      // 左邊側欄（變更清單、檔案樹或頁面清單，共用寬度）＋分隔線＋檢視區
       const body = element({ tag: 'div', className: 'pa-git-body' });
       const applyListWidth = () => {
         const width = `${sizes.listWidth}px`;
         if (left.style.width !== width) left.style.width = width;
+        if (pagesLeft.style.width !== width) pagesLeft.style.width = width;
         filesRef.tab.applyWidth();
       };
       applyListWidth();
@@ -1378,6 +1383,7 @@
       body.append(
         left,
         filesRef.tab.left,
+        pagesLeft,
         createSplitter({
           axis: 'x',
           onMove: (event) => {
@@ -1444,6 +1450,7 @@
     const { name } = splitPath(tab.path);
     if (tab.kind === 'change') return { icon: '±', name, note: TAB_NOTES[tab.group] ?? '' };
     if (tab.kind === 'commit') return { icon: '◇', name, note: tab.hash.slice(0, 7) };
+    if (tab.kind === 'page') return { icon: '📄', name: window.__paPages?.titleOf(tab.path) ?? name, note: '' };
     return { icon: '', name, note: '' };
   };
   const openTabMenu = ({ event, tab }) =>
@@ -1460,7 +1467,8 @@
   // 分頁列只在分頁有變時重建
   const renderTabStrip = (panel) => {
     const strip = panel.querySelector('.pa-git-edtabs');
-    const key = JSON.stringify(view.editor);
+    // 頁面的標題是讀到檔案後才知道的，也要算進去
+    const key = JSON.stringify([view.editor, view.editor.tabs.map((tab) => tabLabelOf(tab).name)]);
     if (strip.dataset.key === key) return;
     strip.dataset.key = key;
     strip.replaceChildren(
@@ -1511,32 +1519,35 @@
     panel.querySelector('.pa-git-branch').textContent = view.status ? `⎇ ${view.status.branch}` : '';
     const stashes = view.status?.stashes ?? 0;
     const stashTag = panel.querySelector('.pa-git-stash');
-    stashTag.hidden = view.dock === 'files' || stashes === 0;
+    stashTag.hidden = view.dock !== 'git' || stashes === 0;
     stashTag.textContent = `📦 ${stashes} 個 stash`;
     stashTag.title = `有 ${stashes} 筆 stash（用 git stash 暫放起來的變更），記得去看看要不要取回：終端機打 git stash list／git stash pop`;
     const changeCount = view.status?.changes.length ?? 0;
     panel.querySelector('[data-tab="changes"] .pa-git-tab-badge').replaceChildren(...(changeCount > 0 ? [countBadge(changeCount)] : []));
     panel.querySelector('.pa-git-root').textContent = `‎${view.status?.root ?? view.dir ?? ''}`;
     const isFiles = view.dock === 'files';
+    const isPages = view.dock === 'pages';
+    const isGit = !isFiles && !isPages;
     const holder = activeTab()?.kind ?? 'empty';
     panel.dataset.sideCollapsed = String(sideState.isCollapsed);
-    panel.querySelector('.pa-git-sidetoggle').setAttribute('aria-pressed', String(sideState.isCollapsed));
-    panel.querySelector('.pa-git-branch').hidden = isFiles;
-    // 「檔案」「變更」是左邊側欄；「Graph」是檢視區的一個分頁
-    const sideTab = isFiles ? 'files' : 'changes';
+    panel.querySelector('.pa-git-branch').hidden = !isGit;
+    // 「檔案」「頁面」「變更」是左邊側欄；「Graph」是檢視區的一個分頁
+    const sideTab = isFiles ? 'files' : isPages ? 'pages' : 'changes';
     panel.querySelectorAll('.pa-git-tab').forEach((button) => button.setAttribute('aria-selected', String(button.dataset.tab === 'graph' ? holder === 'graph' : button.dataset.tab === sideTab)));
     panel.querySelector('.pa-git-head-button').hidden = holder !== 'graph';
-    panel.querySelectorAll('.pa-git-remote-button').forEach((button) => (button.hidden = isFiles));
-    const changesLeft = panel.querySelector('.pa-git-body > .pa-git-left:not(.pa-files-left)');
-    changesLeft.style.display = isFiles ? 'none' : '';
+    panel.querySelectorAll('.pa-git-remote-button').forEach((button) => (button.hidden = !isGit));
+    const changesLeft = panel.querySelector('.pa-git-body > .pa-git-left:not(.pa-files-left):not(.pa-pages-left)');
+    changesLeft.style.display = isGit ? '' : 'none';
     filesRef.tab.left.style.display = isFiles ? '' : 'none';
+    panel.querySelector('.pa-pages-left').style.display = isPages ? '' : 'none';
     panel.querySelectorAll('.pa-git-editor > [data-holder]').forEach((el) => {
       const display = el.dataset.holder === holder ? '' : 'none';
       if (el.style.display !== display) el.style.display = display;
     });
     renderTabStrip(panel);
     if (isFiles || holder === 'file') renderFiles();
-    if (!isFiles) renderChangesSidebar(panel);
+    if (isGit) renderChangesSidebar(panel);
+    if (isPages) renderPagesSidebar(panel);
     if (holder === 'change') renderChangeDiff(panel);
     if (holder === 'graph') renderGraph(panel);
     if (holder === 'commit') renderCommitDiff(panel);
@@ -1552,10 +1563,54 @@
     }
   };
 
-  // 標題列頁籤：「檔案」「變更」切換左邊側欄，「Graph」打開 Git Graph 分頁
+  // 標題列頁籤：「檔案」「頁面」「變更」切換左邊側欄，「Graph」打開 Git Graph 分頁。
+  // 像 VS Code 的活動列：再點一次目前的側欄頁籤就收起側欄；收著時點任何一個都會展開
+  const SIDE_DOCKS = { files: 'files', pages: 'pages', changes: 'git' };
   const selectMode = (id) => {
     if (id === 'graph') return openEditorTab({ tab: GRAPH_TAB });
-    openDock({ agentId: view.agentId, id: id === 'files' ? 'files' : 'git' });
+    const dockId = SIDE_DOCKS[id] ?? 'git';
+    if (view.dock === dockId) return setSideCollapsed(!sideState.isCollapsed);
+    if (sideState.isCollapsed) setSideCollapsed(false);
+    openDock({ agentId: view.agentId, id: dockId });
+  };
+
+  // ---- 頁面（Claude 用 HTML 回答產生的；讀檔、iframe、對話列都在 page-view.js）----
+
+  // 某個 agent 檢視區的分頁：正在看的 agent 用 view.editor，其他的用記下來的
+  const editorOf = (agentId) => (view.agentId === agentId ? view.editor : editorsOf.get(agentId) ?? EMPTY_EDITOR);
+  const pagePathsOf = (agentId) => editorOf(agentId).tabs.filter((tab) => tab.kind === 'page').map((tab) => tab.path);
+  const updateEditorOf = ({ agentId, update }) => {
+    if (view.agentId === agentId) return setEditor(update(view.editor));
+    editorsOf.set(agentId, update(editorOf(agentId)));
+  };
+  const openPageTab = ({ path, isPinned }) => openEditorTab({ tab: makeTab({ kind: 'page', path }), isPinned });
+  const renderPagesSidebar = (panel) => {
+    const list = panel.querySelector('.pa-pages-list');
+    const pages = window.__paPages;
+    if (!pages) return list.replaceChildren(element({ tag: 'div', className: 'pa-git-empty', text: '頁面功能沒有載入' }));
+    const shown = activeTab();
+    list.replaceChildren(pages.listElement({ agentId: view.agentId, openPaths: new Set(pagePathsOf(view.agentId)), activePath: shown?.kind === 'page' ? shown.path : null, onOpen: openPageTab }));
+  };
+  app().dockPages = {
+    // Claude 產生了新頁面、或從別處（首頁工作區、終端機裡的路徑）要開：檔案面板沒開就開在「頁面」側欄，頁面開成固定分頁
+    open: ({ agentId, path }) => {
+      if (!openDocks.has(agentId)) openDock({ agentId, id: 'pages' });
+      updateEditorOf({ agentId, update: (editor) => calc.openTab({ editor, tab: makeTab({ kind: 'page', path }), isPinned: true }) });
+      if (view.agentId === agentId) revealView();
+    },
+    // 頁面檔案不見了（被清掉）：關掉它的分頁
+    close: ({ agentId, path }) => updateEditorOf({ agentId, update: (editor) => calc.closeTab({ editor, id: makeTab({ kind: 'page', path }).id }) }),
+    // 這個 agent 開著哪些頁面、目前分頁是哪一頁（不是頁面就 null）
+    of: (agentId) => {
+      const editor = editorOf(agentId);
+      const active = editor.tabs.find((tab) => tab.id === editor.activeId);
+      return { paths: pagePathsOf(agentId), active: active?.kind === 'page' ? active.path : null };
+    },
+    // 頁面清單或標題變了：側欄與分頁標題要重畫
+    refresh: () => {
+      touch();
+      if (openDocks.has(app().terminalState().shownAgentId)) render();
+    },
   };
 
   // ---- 讀資料 ----
@@ -2079,8 +2134,8 @@
       }
     })(),
   };
-  const toggleSide = () => {
-    sideState.isCollapsed = !sideState.isCollapsed;
+  const setSideCollapsed = (isCollapsed) => {
+    sideState.isCollapsed = isCollapsed;
     try {
       localStorage.setItem(SIDE_COLLAPSED_KEY, sideState.isCollapsed ? '1' : '0');
     } catch {
@@ -2103,6 +2158,7 @@
       if (panel) panel.style.display = 'none';
       dock.release(null);
       window.__paShellPanel?.place(null);
+      window.__paPages?.place(null);
       return;
     }
     // 切換淺色／深色主題後，圖譜線的顏色要重畫
@@ -2144,7 +2200,7 @@
         : baseRect.top + TOGGLE_EDGE_GAP;
     Object.assign(pills.container.style, { left: `${left}px`, top: `${top}px` });
     pills.pure.setAttribute('aria-pressed', String(!dockView));
-    pills.files.setAttribute('aria-pressed', String(dockView === 'files'));
+    pills.files.setAttribute('aria-pressed', String(dockView === 'files' || dockView === 'pages'));
     pills.git.setAttribute('aria-pressed', String(dockView === 'git'));
     // 面板開著時 refreshNow 也會更新 peeks，小標要跟著變（值沒變就不碰 DOM）
     updateToggleBadges({ toggle: pills.git, peek: peeks.get(shownAgentId) });
@@ -2162,6 +2218,7 @@
         if (Date.now() - (peek?.lastFetch ?? 0) >= pollInterval({ dir, polling: PEEK_MS, watched: WATCHED_POLL_MS })) peekStatus({ agentId: shownAgentId, dir });
       }
       if (panel) panel.style.display = 'none';
+      window.__paPages?.place(null);
       return;
     }
     const isNewAgent = view.agentId !== shownAgentId;
@@ -2191,6 +2248,10 @@
     const shellPanel = window.__paShellPanel;
     const placed = dock.layout({ xterm, panel: shownPanel, sideWidth: sideWidthOf(), isTerminalHidden, isViewCollapsed, stripHeight: shellPanel?.STRIP_HEIGHT ?? 0 });
     shellPanel?.place(placed && !isTerminalHidden ? { agentId: shownAgentId, xterm, dir: view.dir ?? shellDirOf(shownAgentId), strip: placed.strip } : null);
+    // 目前分頁是頁面：告訴 page-view.js 檢視區在哪裡，它把頁面蓋上去（排版寫完才讀位置）
+    const shownTab = activeTab();
+    const slotRect = shownTab?.kind === 'page' && !isViewCollapsed ? shownPanel.querySelector('.pa-git-pageslot').getBoundingClientRect() : null;
+    window.__paPages?.place(slotRect && slotRect.width > 0 && slotRect.height > 0 ? { agentId: shownAgentId, path: shownTab.path, rect: slotRect } : null);
     if (Date.now() - view.lastFetch >= pollInterval({ dir: view.dir, polling: REFRESH_MS, watched: WATCHED_POLL_MS })) refreshNow();
     const { graph } = view;
     const graphInterval = pollInterval({ dir: view.dir, polling: GRAPH_REFRESH_MS, watched: GRAPH_WATCHED_POLL_MS });
@@ -2254,7 +2315,7 @@
 
   // 同一個鍵 Ctrl+` 也是「切工作區」（page-view.js）：檔案、Git 開著時，滑鼠最後點在檔案／Git 面板、終端機、切換鈕上就切終端機；
   // 點在其他地方（工作區、辦公室…）才讓給工作區。從沒點過（__paLastClickIn 還沒載入或沒點過）當成在終端機這邊，維持以前的行為
-  const TERMINAL_CLICK_AREA = `#${PANEL_ID}, .xterm, #${PILLS_ID} > :not(#pa-pages-toggle)`;
+  const TERMINAL_CLICK_AREA = `#${PANEL_ID}, #pa-pages-dock, .xterm, #${PILLS_ID} > :not(#pa-pages-toggle)`;
   const isBackquoteForTerminal = () => {
     const agentId = app().terminalState().shownAgentId;
     if (!openDocks.has(agentId)) return false;
