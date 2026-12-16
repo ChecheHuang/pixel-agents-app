@@ -3,7 +3,7 @@
 //! 組裡的「目前分頁」就是 Claude 這次操作的分頁；網頁用 target=_blank／window.open 開新視窗時在同一組開新分頁。
 //! 瀏覽器視窗（label `popwin-browser`）：所有組的分頁都放在這一個視窗，上面一條工具列 `popbar-top`、最下面對話列 `popbar-chat`
 //! （都是 dist/browser-window.html）。分頁列把全部組的分頁排成一條，Claude 開的分頁標上它的名字；使用者點哪一頁就看哪一頁（SHOWN），
-//! 那一頁也變成它那一組的目前分頁。視窗沒開時，分頁搬回主視窗藏著（主視窗的「📁 檔案」面板也還能看），Claude 照樣在背景操作。
+//! 那一頁也變成它那一組的目前分頁。視窗沒開時，分頁搬回主視窗藏著（主視窗不顯示網頁），Claude 照樣在背景操作。
 //! 所有分頁共用小程式的 WebView2 資料夾，cookie 與登入狀態共通、重開也會留著。
 //!
 //! agent 操作：小程式在 127.0.0.1 開一個只收本機連線的控制埠，埠號與 token 寫進 app 資料夾的 browser-control.json，
@@ -125,7 +125,7 @@ struct Tabs {
 // 瀏覽器角色 id → 它的分頁
 static TABS: Mutex<Option<HashMap<u64, Tabs>>> = Mutex::new(None);
 static NEXT_TAB: AtomicU64 = AtomicU64::new(1);
-// 使用者現在正在看的分頁（組, 分頁），browser_place 記的；背景操作時不是它的才會被移到螢幕外
+// 使用者在瀏覽器視窗正在看的分頁（組, 分頁）；背景操作時不是它的才會被移到視窗外
 static SHOWN: Mutex<Option<(u64, u64)>> = Mutex::new(None);
 
 fn shown_tab() -> Option<(u64, u64)> {
@@ -163,7 +163,9 @@ const POP_BAR: &str = "popbar-top";
 const POP_CHAT: &str = "popbar-chat";
 // 每一組屬於誰的名字（空字串＝使用者自己的）：瀏覽器 id → 名字（主畫面的 browser.js 用 browser_pop_owner 告訴我們），分頁列與視窗標題用
 static POP_OWNERS: Mutex<Option<HashMap<u64, String>>> = Mutex::new(None);
-// 彈出視窗對話列「送給」選單的選項：瀏覽器 id → { list: [{ id, name }], preferred }
+// 每一組屬於的 Claude 的小頭像（data: URL 的 PNG，主畫面從頭像卡片的畫布截的）：瀏覽器 id → 圖
+static POP_AVATARS: Mutex<Option<HashMap<u64, String>>> = Mutex::new(None);
+// 瀏覽器視窗對話列「送給」選單的選項：瀏覽器 id → { list: [{ id, name }], preferred }
 static POP_TARGETS: Mutex<Option<HashMap<u64, Value>>> = Mutex::new(None);
 // 跟 dist/browser-window.html 一樣：上面工具列（分頁列 30 + 網址列 34），最下面對話列 44（可以收起來）
 const POP_BAR_HEIGHT: f64 = 64.0;
@@ -346,11 +348,15 @@ fn pop_title(owner: &str, page: &str) -> String {
     format!("【{owner}】{page} — 瀏覽器 — 小黑工作室")
 }
 
-/// 主畫面告訴我們這一組屬於誰（名字，空字串＝使用者自己的），以及對話列「送給」可以選哪些 Claude、預設哪一個
+/// 主畫面告訴我們這一組屬於誰（名字，空字串＝使用者自己的）、那個 Claude 的小頭像，以及對話列「送給」可以選哪些 Claude、預設哪一個
 #[tauri::command]
-pub async fn browser_pop_owner(app: AppHandle, id: u64, owner: String, targets: Value) {
+pub async fn browser_pop_owner(app: AppHandle, id: u64, owner: String, avatar: Option<String>, targets: Value) {
     if let Ok(mut owners) = POP_OWNERS.lock() {
         owners.get_or_insert_with(HashMap::new).insert(id, owner);
+    }
+    // 只收圖片的 data: URL（工具列會把它當 <img> 的來源）
+    if let (Ok(mut avatars), Some(avatar)) = (POP_AVATARS.lock(), avatar.filter(|url| url.starts_with("data:image/png;base64,"))) {
+        avatars.get_or_insert_with(HashMap::new).insert(id, avatar);
     }
     if let Ok(mut all) = POP_TARGETS.lock() {
         all.get_or_insert_with(HashMap::new).insert(id, targets);
@@ -379,7 +385,10 @@ fn eval_ui(app: &AppHandle, _id: u64, script: String) {
 /// agent 要使用者接手這個瀏覽器（foreground／browser_show）：只讓放著它的視窗在工作列閃一下，
 /// 不切畫面、不還原最小化、不搶任何焦點（使用者決定的：瀏覽器的任何操作都像在背景完成）；使用者有空再自己點過去
 fn reveal(app: &AppHandle, id: u64) {
-    let _ = id;
+    // 主畫面的 🌐 把這一頁算成「還沒看」：視窗關著時，使用者按 🌐 就直接看這一頁
+    if let Some(tab) = active_tab(id) {
+        eval_main(app, format!("window.__paBrowserAttention?.({id}, {tab})"));
+    }
     let Ok(window) = host_window(app) else { return };
     if let Err(e) = window.request_user_attention(Some(tauri::UserAttentionType::Informational)) {
         eprintln!("[browser] 工作列提示失敗：{e}");
@@ -673,20 +682,12 @@ pub fn browser_selection(app: AppHandle, webview: Webview<Wry>, id: u64, payload
     if !is_expected {
         return;
     }
-    // 瀏覽器視窗開著：交給視窗最下面的對話列（收起來的話先展開）
-    if let (true, Some(chat)) = (is_window_open(), pop_chat(&app)) {
-        set_chat_open(&app, true);
-        let _ = chat.set_focus();
-        let _ = chat.eval(format!("window.__paPopReceive?.({})", json!(payload)));
-        eval_pop_bars(&app, "window.__paPopModeReset?.()");
-        return;
-    }
-    // 選取是在網頁（子 webview）裡操作的，鍵盤焦點還在那邊；先把焦點還給主畫面，對話列才收得到接著打的字
-    let ui = main_webview(&app);
-    if let Some(ui) = ui {
-        let _ = ui.set_focus();
-        let _ = ui.eval(format!("window.__paBrowserSelect?.receive?.({id}, {})", json!(payload)));
-    }
+    // 交給瀏覽器視窗最下面的對話列（收起來的話先展開）；選取只能從瀏覽器視窗開始，視窗關掉了就不收
+    let Some(chat) = pop_chat(&app).filter(|_| is_window_open()) else { return };
+    set_chat_open(&app, true);
+    let _ = chat.set_focus();
+    let _ = chat.eval(format!("window.__paPopReceive?.({})", json!(payload)));
+    eval_pop_bars(&app, "window.__paPopModeReset?.()");
 }
 
 /// 這個瀏覽器目前畫面的 PNG（WebView2 原生截圖，Windows 才有）；框選的範圍由主畫面自己裁
@@ -885,50 +886,6 @@ fn tab_webview(app: &AppHandle, id: u64, tab: Option<u64>) -> Result<Webview<Wry
     }
 }
 
-/// 頁面（browser.js）告訴我們正在看哪個瀏覽器角色、終端機區域在哪；其他瀏覽器都藏起來。
-/// id 為 None 就全部藏起來。座標是邏輯像素。
-/// 這幾個指令都用 async：同步指令跑在主執行緒，在裡面建 webview 會在 Windows 卡死
-#[tauri::command]
-pub async fn browser_place(
-    app: AppHandle,
-    id: Option<u64>,
-    tab: Option<u64>,
-    x: f64,
-    y: f64,
-    width: f64,
-    height: f64,
-) -> Result<(), String> {
-    // 瀏覽器視窗開著時所有分頁都在那裡，主視窗不放、也不動「正在看的分頁」（畫面上那一塊顯示「在瀏覽器視窗」）
-    if is_window_open() {
-        return Ok(());
-    }
-    // 要看的分頁：給了而且還在就看那一個（不改 agent 操作的目前分頁），不然看目前分頁
-    let shown_webview = match id {
-        Some(id) => Some(tab_webview(&app, id, tab)?),
-        None => None,
-    };
-    let shown = shown_webview.as_ref().map(|webview| webview.label().to_string());
-    // 其他分頁、其他瀏覽器都藏起來（在別的視窗的不動）
-    app.webviews()
-        .into_iter()
-        .filter(|(label, _)| parse_label(label).is_some() && Some(label.as_str()) != shown.as_deref())
-        .try_for_each(|(_, webview)| webview.hide().map_err(|e| e.to_string()))?;
-    if let Ok(mut current) = SHOWN.lock() {
-        *current = shown.as_deref().and_then(parse_label);
-    }
-    let Some(webview) = shown_webview else {
-        return Ok(());
-    };
-    webview
-        .set_position(LogicalPosition::new(x, y))
-        .map_err(|e| e.to_string())?;
-    webview
-        .set_size(LogicalSize::new(width.max(HIDDEN_SIZE), height.max(HIDDEN_SIZE)))
-        .map_err(|e| e.to_string())?;
-    webview.show().map_err(|e| e.to_string())?;
-    Ok(())
-}
-
 #[tauri::command]
 pub async fn browser_navigate(app: AppHandle, id: u64, tab: Option<u64>, url: String) -> Result<String, String> {
     navigate_tab(&app, id, tab, &url)
@@ -944,11 +901,6 @@ pub async fn browser_history(app: AppHandle, id: u64, tab: Option<u64>, action: 
         _ => return Err(format!("不認得的動作：{action}")),
     };
     tab_webview(&app, id, tab)?.eval(script).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub fn browser_current_url(app: AppHandle, id: u64) -> Option<String> {
-    active_webview(&app, id)?.url().ok().map(|url| url.to_string())
 }
 
 /// 關掉整組分頁（彈出的視窗、錄影一起收掉）
@@ -1080,13 +1032,16 @@ pub async fn browser_popin(app: AppHandle, id: u64) -> Result<(), String> {
     close_window(&app)
 }
 
-/// 主畫面的 🌐 與瀏覽器視窗的 ＋：在使用者自己那一組開一個新分頁，打開瀏覽器視窗看它
+/// 主畫面的 🌐、瀏覽器視窗的 ＋、用內建瀏覽器開網址：在使用者自己那一組開一個新分頁（url 沒給開首頁），打開瀏覽器視窗看它
 #[tauri::command]
-pub async fn browser_window_new_tab(app: AppHandle) -> Result<(), String> {
+pub async fn browser_window_new_tab(app: AppHandle, url: Option<String>) -> Result<(), String> {
     let shown = match shared_group() {
-        Some(id) => (id, new_tab(&app, id, None)?),
+        Some(id) => (id, new_tab(&app, id, url.as_deref())?),
         None => {
             let id = create_browser(&app, None)?;
+            if let Some(url) = url.as_deref() {
+                navigate(&app, id, url)?;
+            }
             (id, active_tab(id).ok_or("開分頁失敗")?)
         }
     };
@@ -1116,7 +1071,9 @@ pub async fn browser_window_state(app: AppHandle) -> Value {
                     json!({ "tab": tab, "url": url, "title": title_of(id, tab) })
                 })
                 .collect();
-            json!({ "id": id, "agent": owner_of(id), "owner": pop_owner(id), "active": active_tab(id), "tabs": tabs })
+            let avatar = POP_AVATARS.lock().ok().and_then(|avatars| avatars.as_ref()?.get(&id).cloned());
+            // busy：Claude 最近幾秒在操作這一組（分頁列上它的頭像會閃）
+            json!({ "id": id, "agent": owner_of(id), "owner": pop_owner(id), "avatar": avatar, "busy": owner_of(id).is_some() && is_agent_active(id), "active": active_tab(id), "tabs": tabs })
         })
         .collect();
     json!({
@@ -1131,16 +1088,6 @@ pub async fn browser_window_state(app: AppHandle) -> Value {
 #[tauri::command]
 pub fn browser_pop_send(app: AppHandle, id: u64, payload: Value) {
     eval_main(&app, format!("window.__paBrowserSelect?.deliver?.({id}, {payload})"));
-}
-
-/// 現在在瀏覽器視窗裡的分頁組（頁面重新整理後問一次）：視窗開著就是全部
-#[tauri::command]
-pub fn browser_popped() -> Vec<u64> {
-    if is_window_open() {
-        group_ids()
-    } else {
-        Vec::new()
-    }
 }
 
 /// 瀏覽器工具列的錄影按鈕：開始
@@ -1162,27 +1109,6 @@ pub async fn browser_record_stop(app: AppHandle, id: u64) -> Result<String, Stri
     crate::recording::stop(&app, id)
 }
 
-/// 分頁列要的資料：[{ tab, url, title, active }]，由左到右
-#[tauri::command]
-pub async fn browser_tabs(app: AppHandle, id: u64) -> Result<Vec<Value>, String> {
-    // 還沒有分頁就先開第一個
-    browser(&app, id)?;
-    let active = active_tab(id);
-    Ok(tab_order(id)
-        .into_iter()
-        .map(|tab| {
-            let url = app.get_webview(&label_of(id, tab)).and_then(|w| w.url().ok()).map(|u| u.to_string()).unwrap_or_default();
-            json!({ "tab": tab, "url": url, "title": title_of(id, tab), "active": Some(tab) == active })
-        })
-        .collect())
-}
-
-/// 開新分頁並切過去：url 給了就開那個網址（像網址就開、不像就搜尋），沒給開首頁
-#[tauri::command]
-pub async fn browser_tab_new(app: AppHandle, id: u64, url: Option<String>) -> Result<u64, String> {
-    new_tab(&app, id, url.as_deref())
-}
-
 fn new_tab(app: &AppHandle, id: u64, url: Option<&str>) -> Result<u64, String> {
     // 這個瀏覽器還沒有任何分頁時，先確保有第一個
     let parsed = match url {
@@ -1190,12 +1116,6 @@ fn new_tab(app: &AppHandle, id: u64, url: Option<&str>) -> Result<u64, String> {
         None => None,
     };
     create_tab(app, id, parsed)
-}
-
-/// 切到某個分頁
-#[tauri::command]
-pub async fn browser_tab_switch(app: AppHandle, id: u64, tab: u64) -> Result<(), String> {
-    switch_tab(&app, id, tab)
 }
 
 fn switch_tab(app: &AppHandle, id: u64, tab: u64) -> Result<(), String> {

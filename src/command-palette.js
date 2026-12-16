@@ -14,8 +14,6 @@
   const ROOT_ID = 'pa-palette';
   const STYLE_ID = 'pa-palette-style';
   const IS_MAC = /Mac/.test(navigator.platform);
-  // 錄影目前只有 Windows 版
-  const IS_WINDOWS = /Win/.test(navigator.platform);
   const MOD = IS_MAC ? 'Cmd' : 'Ctrl';
   const PALETTE_KEY = `${MOD}+P`;
   const MAX_RESULTS = 60;
@@ -44,7 +42,7 @@
   const STATIC_COMMANDS = [
     { id: 'chat', group: '開新的', title: '新對話（不用選資料夾）', keywords: 'chat 聊天 💬', ...clickOf('#pa-chat-button') },
     { id: 'shell', group: '開新的', title: '開終端機（不跑 Claude）', keywords: 'shell bash powershell >_', ...clickOf('#pa-shell-button') },
-    { id: 'browser', group: '開新的', title: '在這個 session 開瀏覽器分頁', keywords: 'browser 網頁 chrome 分頁 🌐', ...clickOf('#pa-browser-button') },
+    { id: 'browser', group: '開新的', title: '打開瀏覽器視窗（開一個新分頁）', keywords: 'browser 網頁 chrome 分頁 🌐', isAvailable: () => Boolean(window.__paBrowserApi), run: () => window.__paBrowserApi.newTab().catch((error) => ui().notice({ title: '開不了瀏覽器', lines: [String(error)] })) },
     { id: 'bmad', group: '開新的', title: 'BMAD 角色（分析師、PM、架構師…）', keywords: 'bmad 角色 🎭 pm 架構', ...clickOf('#pa-bmad-button') },
     { id: 'new-window', group: '視窗', title: '開新視窗（同一批 agent）', keywords: 'window 多螢幕', shortcut: `${MOD}+Shift+N`, isAvailable: () => true, run: () => invoke('open_new_window').catch((error) => ui().notice({ title: '開不了新視窗', lines: [String(error)] })) },
     { id: 'inbox', group: '視窗', title: '收件匣（等你回答、全部 agent、LINE、Desktop 紀錄）', keywords: 'inbox 等待 總覽 agent 列表', ...clickOf('#pa-inbox') },
@@ -66,8 +64,6 @@
     { id: 'bmad-here', group: '這個 session', title: '叫 BMAD 角色進這段對話討論', keywords: 'bmad 圓桌 🎭', ...clickOf('#pa-bmad-ask') },
     { id: 'voice', group: '這個 session', title: '語音輸入', keywords: 'voice mic 麥克風 🎤 語音', shortcut: () => window.__paVoice?.label() ?? `${MOD}+Shift+M`, ...clickOf('#pa-voice-fab') },
     { id: 'handoff', group: '這個 session', title: '交接給另一個 agent…', keywords: 'handoff 交接 交給 🤝', isAvailable: () => terminalShown() && Boolean(window.__paAgentMenu), run: () => openAgentMenu() },
-    { id: 'annotate', group: '內建瀏覽器', title: '截圖標註（框一塊畫面送給 Claude）', keywords: 'screenshot 截圖 標註 ✂', shortcut: 'F1', ...clickOf('#pa-browser-bar .pa-browser-mode[data-mode="region"]') },
-    { id: 'record', group: '內建瀏覽器', title: '錄影開始／停止', keywords: 'record 錄影 mp4 ⏺', shortcut: 'F9', isAvailable: () => IS_WINDOWS && Boolean(visible('#pa-browser-bar')), run: () => window.__paRecordHotkey?.() },
     // 開發版專用（window.__PA_DEV_REPO 只有開發版有值）：驗收完換正式版、發版
     { id: 'dev-swap', group: '開發版', title: '換成新版（編譯後替換桌面正式版，session 不中斷）', keywords: 'swap quick 換版 新版 更新 正式版', isAvailable: () => Boolean(window.__PA_DEV_REPO), run: () => invoke('dev_quick_swap').then((log) => ui().notice({ title: '開始編譯新版', lines: ['編好後會自動開新版、關舊版，過程約幾分鐘。', `紀錄：${log}`] })).catch((error) => ui().notice({ title: '換版失敗', lines: [String(error)] })) },
     { id: 'dev-release', group: '開發版', title: '發版（開一個 Claude 跑 /release）', keywords: 'release 發布 發版 打包', isAvailable: () => Boolean(window.__PA_DEV_REPO && app()?.launchChatWith), run: () => app().launchChatWith({ path: window.__PA_DEV_REPO, name: '發版', message: '/release' }).catch((error) => ui().notice({ title: '開不了發版的 Claude', lines: [String(error?.message ?? error)] })) },

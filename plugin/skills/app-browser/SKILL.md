@@ -7,12 +7,12 @@ description: 操作小黑工作室的內建瀏覽器（保留使用者的登入�
 
 在小黑工作室裡，查網頁、「幫我查」、讀連結、操作網站都**先用這組工具**，不要用 connect-browser／chrome-devtools／Claude in Chrome（也不用先問使用者要不要用 Chrome）；只有使用者明說要用自己的 Chrome 才改用。
 
-每個 Claude session 有**自己的瀏覽器**，顯示在這個 session 右邊的工作區（不會在辦公室多一個角色）。所有瀏覽器共用 cookie，使用者登入過的網站會保持登入。工具不填 `browser` 就是用自己的瀏覽器；要用別的瀏覽器才填 `browser_list` 給的編號。
+每個 Claude session 有**自己的一組分頁**。所有分頁（使用者自己的、每個 Claude 的）都在同一個「瀏覽器視窗」裡，你開的分頁會標上你的名字；使用者按 🌐 打開那個視窗看。所有分頁共用 cookie，使用者登入過的網站會保持登入。工具不填 `browser` 就是用自己的那一組；你只能操作自己的分頁，不能動使用者或別的 session 的分頁。
 
 ## 流程
 
-1. `browser_open`：給網址或搜尋字，**不用填 browser**。會用這個 session 自己的瀏覽器（還沒有就自動開一個），等頁面載入完，並在 session 右邊的工作區打開。不用先 `browser_list`，也不用問使用者要用哪個瀏覽器。
-2. 使用者指定要用某個瀏覽器（例如「用瀏覽器 2」）才填 `browser` 編號；想保留目前頁面另開一頁時，填 `"new"` 會在自己的瀏覽器多開一個分頁。
+1. `browser_open`：給網址或搜尋字，**不用填 browser**。會用這個 session 自己的分頁（還沒有就自動開一組），等頁面載入完。不會自己跳出瀏覽器視窗：使用者想看會自己打開（🌐 上會顯示有新分頁）。不用先 `browser_list`，也不用問使用者要用哪個瀏覽器。
+2. 想保留目前頁面另開一頁時，`browser` 填 `"new"` 會在自己那一組多開一個分頁。
 3. **下載**：點到下載連結時，檔案會存到使用者的「下載」資料夾，操作結果會附「已下載：完整路徑」，直接用那個路徑讀檔。檔案大還沒下載完時，結果會說「下載中」，之後用 `browser_downloads` 查。
 4. `browser_read`：讀標題、網址、頁面文字，以及可操作元素的清單，每個元素有編號，例如 `[12] button 送出`。
 5. 用編號操作：`browser_click` 點連結、按鈕、分頁（編號清單沒有的元素，例如 div 加 onclick 做的按鈕，改填 `selector` 或 `text`）；`browser_type` 在輸入框填字，`submit: true` 會順便按 Enter。
@@ -22,9 +22,9 @@ description: 操作小黑工作室的內建瀏覽器（保留使用者的登入�
 9. **做不到才用 `browser_eval`**：在頁面裡執行 JS（`script` 是 async 函式本體，用 `return` 回傳值，可 `await`；例如用編輯器實例保留格式地改富文字欄位）。不會跳確認視窗，但每次執行的網址與完整腳本都會記進使用者的遙控紀錄，所以腳本寫短、一次把事情做完；不要讀或回傳密碼、token、cookie。優先用上面那些專用工具。
 9. **前景／背景**：預設所有操作在背景，不會切換使用者的畫面。瀏覽器的任何操作都不會搶使用者的焦點、不切畫面、不還原視窗（輸入與按鍵走 DevTools 事件，不是真的鍵盤滑鼠）。需要使用者接手（登入、驗證碼、確認）時用 `browser_show` 或 `foreground: true`：只會讓視窗在工作列閃一下，使用者有空才會過去，之後用 `browser_read`／`browser_screenshot` 確認他做完了沒。
 10. 每個瀏覽器可以有好幾個分頁（像 Chrome）；`browser_read`、`browser_click` 等都作用在「目前分頁」。`browser_new_tab` 開新分頁並切過去（想保留使用者正在看的頁面時用它，不要用 `browser_open` 覆蓋掉）；`browser_tabs` 列出分頁、給 `tab` 可以切換。**關分頁用 `browser_close_tab`**（`tabs` 填 `browser_tabs` 給的編號，可一次關好幾個；不能把分頁全關掉，至少留一個，任何一個編號不存在就整批不關）；`browser_eval` 的 `window.close()` 會被瀏覽器擋掉，關不了。自己為了查資料另開的分頁，用完就關掉，不要留給使用者收拾。
-11. 後續的 read／click／type 不填 browser 就是用自己的瀏覽器；同時操作兩個瀏覽器時每次都填。
+11. 後續的 read／click／type 不填 browser 就是用自己的分頁。
 12. **捲動與截圖**（截圖只有 Windows）：`browser_scroll` 捲頁面（`to: "bottom"`／`"top"`，或 `direction`＋`pixels`；懶載入的頁面要捲到底才會載入完整），回傳目前位置與是否到底。要確認顏色、形狀、版面等讀文字看不出來的畫面時用 `browser_screenshot`。預設截目前分頁的可視範圍，填 `selector`（CSS 選擇器）就只截那個元素，`full_page: true` 截整頁（最高 16000 像素）。回傳 PNG 的完整路徑，用 Read 工具讀它就看得到圖；背景分頁也截得到，不會搶使用者的畫面。
-13. **錄影**（只有 Windows）：使用者要你「把過程錄下來」時，先 `browser_open` 打開頁面，再 `browser_record_start`，照常操作（你的點擊會在畫面上畫紅圈），做完一定要 `browser_record_stop`。停止會回傳 MP4 的完整路徑（存在「下載」資料夾），把路徑告訴使用者。使用者也可以自己按網址列旁的 ⏺ 錄。
+13. **錄影**（只有 Windows）：使用者要你「把過程錄下來」時，先 `browser_open` 打開頁面，再 `browser_record_start`，照常操作（你的點擊會在畫面上畫紅圈），做完一定要 `browser_record_stop`。停止會回傳 MP4 的完整路徑（存在「下載」資料夾），把路徑告訴使用者。使用者也可以自己按瀏覽器視窗網址列旁的 ⏺ 錄。
 14. **像 DevTools 一樣除錯與操控**（Windows）：`browser_console` 讀主控台訊息（log／錯誤／例外／被處理的對話框），`browser_network` 讀網路請求（`failed_only` 只看失敗、`url_contains` 過濾），網頁出錯先看這兩個；`browser_hover` 滑鼠移上去（開下拉選單）、`browser_press_key` 按鍵（Enter、Escape、Control+A…）、`browser_drag` 拖曳；`browser_dialog` 設定 alert／confirm／prompt 怎麼處理（預設你在操作時 alert 接受、confirm 與 prompt 取消，要讓 confirm 通過先設 `mode: "accept"`，做完設回 `auto`）；`browser_upload` 上傳本機檔案（每次都會請使用者確認，因為等於把檔案交給網站）；`browser_emulate` 模擬手機／平板／指定大小（看完版面用 `reset: true` 還原）。
 
 **小黑工作室重新啟動後**，原本的瀏覽器與分頁都不在了（工具會回「沒有瀏覽器…」並說明）；不會自動重開，要重新 `browser_open`，元素編號也要重讀。

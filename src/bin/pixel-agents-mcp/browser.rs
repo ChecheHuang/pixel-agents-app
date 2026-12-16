@@ -74,14 +74,14 @@ pub fn definitions() -> Vec<Value> {
         json!({
             "name": "browser_list",
             "title": "列出內建瀏覽器",
-            "description": "列出小黑工作室裡的瀏覽器：編號、目前網址、綁在哪個 session。一般不用先呼叫：browser_open 不填 browser 就會用這個 session 自己的瀏覽器。",
+            "description": "列出小黑工作室裡的瀏覽器分頁組：編號、目前網址、屬於哪個 session（或使用者自己的）。一般不用先呼叫：browser_open 不填 browser 就會用這個 session 自己的分頁。",
             "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
             "annotations": { "readOnlyHint": true, "openWorldHint": false }
         }),
         json!({
             "name": "browser_open",
             "title": "內建瀏覽器開網址",
-            "description": "在小黑工作室的內建瀏覽器開網址（也可以給搜尋字，會用 Google 搜尋），等頁面載入完。預設在背景進行，不會切換使用者正在看的畫面；需要使用者看（登入、驗證碼、確認）時加 foreground: true 或之後呼叫 browser_show。瀏覽器共用使用者的登入狀態。不填 browser 就用這個 session 自己的瀏覽器（顯示在 session 右邊的工作區，沒有就自動開一個，不會在辦公室多一個角色）；數字＝改用那一個瀏覽器；\"new\"＝在自己的瀏覽器多開一個分頁。點到下載連結時，檔案會存到使用者的「下載」資料夾，操作結果會附上完整路徑。",
+            "description": "在小黑工作室的內建瀏覽器開網址（也可以給搜尋字，會用 Google 搜尋），等頁面載入完。預設在背景進行，不會切換使用者正在看的畫面；需要使用者看（登入、驗證碼、確認）時加 foreground: true 或之後呼叫 browser_show。瀏覽器共用使用者的登入狀態。不填 browser 就用這個 session 自己的分頁（沒有就自動開一組；所有分頁都在使用者的瀏覽器視窗裡，標上你的名字，不會自己跳出來）；\"new\"＝在自己那一組多開一個分頁。只能操作自己的分頁，不能動使用者或別的 session 的。點到下載連結時，檔案會存到使用者的「下載」資料夾，操作結果會附上完整路徑。",
             "inputSchema": {
                 "type": "object",
                 "properties": {

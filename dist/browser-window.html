@@ -18,7 +18,13 @@
       .tab[aria-selected="true"] { opacity: 1; background: #1e1e2e; border-color: #8b7bff; }
       .tab .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       /* Claude 開的分頁：前面一個名字小標籤，顏色依 agent 編號固定 */
-      .tab .owner { flex: none; max-width: 72px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 5px; border-radius: 3px; font-size: 11px; color: #fff; }
+      .tab .owner { flex: none; display: flex; align-items: center; gap: 3px; max-width: 90px; overflow: hidden; white-space: nowrap; padding: 0 5px 0 2px; border-radius: 3px; font-size: 11px; color: #fff; }
+      .tab .owner span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+      .tab .owner img { flex: none; width: 18px; height: 18px; object-fit: contain; image-rendering: pixelated; }
+      /* Claude 正在操作這一組：名字標籤閃動 */
+      .tab[data-busy="true"] .owner { animation: pa-busy 1s ease-in-out infinite alternate; }
+      @keyframes pa-busy { from { filter: brightness(1); } to { filter: brightness(1.6); box-shadow: 0 0 6px #ffffffaa; } }
+      @media (prefers-reduced-motion: reduce) { .tab[data-busy="true"] .owner { animation: none; outline: 1px solid #fff; } }
       .tab button, .new { width: 20px; min-width: 0; height: 20px; padding: 0; border: 0; background: transparent; font-size: 13px; }
       .new { align-self: center; flex: none; }
       .nav { height: 34px; box-sizing: border-box; display: flex; align-items: center; gap: 4px; padding: 3px 6px; }
@@ -123,7 +129,16 @@
             event.stopPropagation();
             invoke('browser_tab_close', { id: group.id, tab: tab.tab }).then(render).catch((error) => showNotice(`關不掉：${error}`));
           });
-          const owner = group.owner ? [Object.assign(document.createElement('span'), { className: 'owner', textContent: group.owner, style: `background: ${ownerColor(group.agent)}` })] : [];
+          if (group.busy) el.dataset.busy = 'true';
+          const owner = group.owner
+            ? [(() => {
+                const chip = Object.assign(document.createElement('span'), { className: 'owner', title: group.busy ? `${group.owner} 正在操作` : group.owner });
+                chip.style.background = ownerColor(group.agent);
+                if (group.avatar) chip.append(Object.assign(document.createElement('img'), { src: group.avatar, alt: '' }));
+                chip.append(Object.assign(document.createElement('span'), { textContent: group.owner }));
+                return chip;
+              })()]
+            : [];
           el.append(...owner, Object.assign(document.createElement('span'), { className: 'title', textContent: labelOf(tab) }), close);
           el.addEventListener('click', () => !isShown && invoke('browser_window_show', { id: group.id, tab: tab.tab }).then(render));
           // 中鍵關閉，跟 Chrome 一樣（mousedown 擋掉，免得進入自動捲動）
@@ -232,6 +247,14 @@
             invoke('browser_pop_annotating', { id, on: false }).catch(() => {});
           }
         };
+        // F1：截圖標註。焦點在網頁裡時由 Rust 轉進來（recording.rs 的 listen_hotkey），只處理正在看的那一組按的；焦點在工具列時直接收鍵盤
+        const annotateHotkey = () => id != null && invoke('browser_pop_annotate', { id }).catch((error) => showNotice(`無法開始截圖：${error}`));
+        window.__paAnnotateHotkey = (from = null) => isTop && from === id && annotateHotkey();
+        window.addEventListener('keydown', (event) => {
+          if (!isTop || event.key !== 'F1' || event.repeat) return;
+          event.preventDefault();
+          annotateHotkey();
+        });
         // 網頁裡選完（browser.rs 通知）：按鈕恢復
         window.__paPopModeReset = () => {
           state.mode = null;

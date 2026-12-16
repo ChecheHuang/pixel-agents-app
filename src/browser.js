@@ -1,12 +1,10 @@
-// 內建瀏覽器的頁面端（Rust 端見 browser.rs）：
-// - 只有一個瀏覽器、很多分頁；分頁依屬於哪個 Claude session 分組（browser_groups），每個 session 的 Claude 只操作自己那一組。
-//   分頁清單在「📁 檔案」面板的「🌐 瀏覽器」側欄（git.js），網頁開成檢視區的分頁；git.js 用 __paBrowserDock.slot() 告訴這裡該放哪一頁、放在哪
-// - 這裡負責：網址列（←→⟳🏠、網址、框選、↗ 彈出、⏺ 錄影）、把網頁（原生子 webview）放到位置上、浮層蓋住時先換成截圖、下載提示
-// - Rust 在分頁開關、換網址或標題時呼叫 __paBrowserTabsChanged，這裡重抓分組，請 git.js 重畫側欄、拿掉已經關掉的分頁
-// - 「>_」旁邊的「🌐」：在使用者自己的分頁開一頁，打開瀏覽器視窗（browser.rs 的 browser_window_new_tab；所有分頁都在那個視窗）
-// - 網址列旁的「⏺」錄影（Rust 端見 recording.rs，只有 Windows）：先倒數 3、2、1，錄影中變紅並計時，再按一次停止，存好跳提示；
-//   快捷鍵 F9（焦點在網頁裡時由 Rust 攔下轉過來）
-// - 網址列旁的「↗」打開瀏覽器視窗看這一頁（browser.rs 的 browser_popout）；視窗開著時所有分頁都在那裡，原位置改顯示「在瀏覽器視窗」與「收起」
+// 內建瀏覽器的主畫面端（Rust 端見 browser.rs，瀏覽器視窗的工具列是 dist/browser-window.html）：
+// - 只有一個瀏覽器視窗，所有分頁都在那裡：使用者自己的分頁一組，每個 Claude session 各一組（每個 Claude 只操作自己那一組）。
+//   主畫面不放網頁；視窗關著時分頁藏在主視窗裡，Claude 照樣在背景操作
+// - 「>_」旁邊的「🌐」：在使用者自己的分頁開一頁，打開瀏覽器視窗（browser_window_new_tab）。
+//   視窗關著時 Claude 開了新分頁、或請使用者接手（browser_show），🌐 右上角顯示數字；這時按 🌐 直接看最新的那一頁（打開視窗就清掉）
+// - 分組資料（browser_groups）：session 結束時收掉它那一組；把每組屬於誰的名字、「送給」選單送給視窗的分頁列（browser_pop_owner）
+// - 下載完成、錄影存好的提示（畫面最上方）
 (() => {
   if (location.hostname !== '127.0.0.1') return;
   const invoke = window.__TAURI_INTERNALS__?.invoke;
@@ -14,39 +12,24 @@
 
   const BUTTON_ID = 'pa-browser-button';
   const SHELL_BUTTON_ID = 'pa-shell-button';
-  const BAR_ID = 'pa-browser-bar';
-  const POPPED_ID = 'pa-browser-popped';
-  const ZOOM_KEY = 'pixel-agents-app:page-zoom';
-  // 跟 browser.rs 的 HOME_URL 一樣
-  const HOME_URL = 'https://www.google.com/';
-  // 網址列的高度；網頁放在它下面（分頁在檔案面板檢視區的分頁列）
-  const NAV_HEIGHT = 34;
   // 分頁的開關、切換、換網址或標題，Rust 都會主動通知（__paBrowserTabsChanged）；輪詢只是保底（例如網頁用 pushState 換網址）
   const TABS_POLL_MS = 5000;
-  const SYNC_MS = 150;
-  // 錄影只有 Windows 版（WebView2 才有畫面串流）
-  const CAN_RECORD = navigator.userAgent.includes('Windows');
-  const SECOND_MS = 1000;
-  // 按按鈕錄影前倒數幾秒（Claude 用工具開始錄不倒數）
-  const COUNTDOWN_FROM = 3;
-  const RECORD_HOTKEY = 'F9';
-  // 倒數數字拿掉後等一下再開始錄，影片第一張才不會拍到數字
-  const COUNTDOWN_CLEAR_MS = 150;
+  // 名字、「送給」選單很少變：一秒對一次，沒變不送
+  const OWNERS_SYNC_MS = 1000;
+  const BUTTON_TITLE = '打開瀏覽器視窗並開一個新分頁（所有分頁都在這個視窗，Claude 開的會標上它的名字；登入狀態共用並會保留）';
 
   const app = () => window.__pixelAgentsApp;
-
-  // 網頁是原生 webview，座標要用視窗的邏輯像素：CSS px × 整頁縮放
-  const pageZoom = () => Number(localStorage.getItem(ZOOM_KEY)) || 1;
+  const reportError = (prefix) => (error) => window.__paDownloadNotice?.({ path: '', success: false, kind: 'error', error: `${prefix}：${window.__paUi.friendlyError(error)}` });
 
   // ---- 分頁分組（Rust 的 browser_groups）----
-  // list：[{ id, owner, active, popped, tabs: [{ tab, url, title }] }]
-  const groups = { list: [], key: '', isLoading: false, isQueued: false, last: 0 };
-  const keyOfTab = ({ id, tab }) => `${id}:${tab}`;
+  // list：[{ id, owner, active, popped, tabs: [{ tab, url, title }] }]；popped＝瀏覽器視窗開著
+  const groups = { list: [], key: '', isLoading: false, isQueued: false };
   const groupOf = (id) => groups.list.find((group) => group.id === id) ?? null;
   const tabOf = ({ id, tab }) => groupOf(id)?.tabs.find((candidate) => candidate.tab === tab) ?? null;
   const ownedBy = (agentId) => groups.list.find((group) => group.owner === agentId)?.id ?? null;
   const tabLabel = (tab) => tab?.title || (() => { try { return new URL(tab?.url ?? '').hostname; } catch { return ''; } })() || '新分頁';
-  // 同時只抓一次；抓的途中又有變動就抓完再抓一次
+  const isWindowOpen = () => groups.list.some((group) => group.popped);
+
   // session 關掉後，它的分頁組跟著收掉。只收「看過它的 session 還在、後來不見了」的：程式剛開、session 還沒列出來時不誤收
   const seenOwners = new Set();
   const closeEndedGroups = (list) => {
@@ -56,10 +39,45 @@
       .filter((group) => group.owner != null && seenOwners.has(group.owner) && !alive.has(group.owner))
       .forEach((group) => invoke('browser_close', { id: group.id }).catch((error) => console.warn('收不掉結束的 session 的分頁', group.id, error)));
   };
+
+  // ---- 🌐 的數字：視窗關著時 Claude 開的、使用者還沒看過的分頁 ----
+  // keys：還沒看的分頁（組:分頁），依出現順序；按 🌐 時看最後一個
+  const unseen = { seen: new Set(), keys: [], isReady: false };
+  // Claude 開的分頁（組:分頁）
+  const claudeTabKeys = (list) => list.filter((group) => group.owner != null).flatMap((group) => group.tabs.map((tab) => `${group.id}:${tab.tab}`));
+  // 視窗開著時看得到的都算看過；關著時新出現的才算（純計算）
+  const unseenKeys = ({ keys, seen, isOpen }) => (isOpen ? [] : keys.filter((key) => !seen.has(key)));
+  const renderUnseen = () => {
+    const button = document.getElementById(BUTTON_ID);
+    if (!button) return;
+    const count = unseen.keys.length;
+    const text = count > 0 ? String(count) : '';
+    if (button.dataset.unseen !== text) button.dataset.unseen = text;
+    const title = count > 0 ? `Claude 有 ${count} 個分頁你還沒看（按一下打開瀏覽器視窗看最新的那一頁）` : BUTTON_TITLE;
+    if (button.title !== title) button.title = title;
+  };
+  const updateUnseen = (list) => {
+    const keys = claudeTabKeys(list);
+    const isOpen = list.some((group) => group.popped);
+    // 第一次抓到時已經在的不算新的（例如頁面重新整理）
+    if (!unseen.isReady) {
+      unseen.isReady = true;
+      keys.forEach((key) => unseen.seen.add(key));
+    }
+    unseen.keys = unseenKeys({ keys, seen: unseen.seen, isOpen });
+    if (isOpen) keys.forEach((key) => unseen.seen.add(key));
+    renderUnseen();
+  };
+  // Claude 請使用者接手某一頁（browser.rs 的 reveal）：視窗關著時也算還沒看
+  window.__paBrowserAttention = (id, tab) => {
+    unseen.seen.delete(`${id}:${tab}`);
+    updateUnseen(groups.list);
+  };
+
+  // 同時只抓一次；抓的途中又有變動就抓完再抓一次
   const refreshGroups = async () => {
     if (groups.isLoading) return void (groups.isQueued = true);
     groups.isLoading = true;
-    groups.last = Date.now();
     try {
       const list = await invoke('browser_groups').catch(() => null);
       if (!list) return;
@@ -68,11 +86,8 @@
       if (key === groups.key) return;
       groups.key = key;
       groups.list = list;
-      // 關掉的分頁：各 session 檢視區裡開著它的分頁也拿掉（Claude 在背景開的新分頁只列在側欄，不自動開，免得版面被撐開）
-      app().dockBrowser?.prune(new Set(list.flatMap((group) => group.tabs.map((tab) => keyOfTab({ id: group.id, tab: tab.tab })))));
-      app().dockBrowser?.refresh();
-      placed.key = '';
-      syncUrl();
+      updateUnseen(list);
+      syncOwners();
     } finally {
       groups.isLoading = false;
       if (groups.isQueued) {
@@ -82,402 +97,60 @@
     }
   };
 
-  const css = `
-    #${BUTTON_ID} {
-      width: 52px; height: 52px; display: flex; align-items: center; justify-content: center;
-      border: 2px solid var(--color-border, #4a4a6a); background: var(--color-btn-bg, #2a2a3e);
-      color: var(--color-text, #ffffffe6); font: inherit; font-size: 22px; cursor: pointer; user-select: none;
-    }
-    #${BUTTON_ID}:hover { background: var(--color-panel-hover, #3a3a52); }
-    #${BAR_ID} {
-      position: fixed; z-index: 55; height: ${NAV_HEIGHT}px; box-sizing: border-box; display: none; flex-direction: column;
-      background: var(--color-bg, #1e1e2e); border-bottom: 2px solid var(--color-border, #4a4a6a);
-      font-family: system-ui, sans-serif; font-size: 14px;
-    }
-    /* 全域的像素字型規則會直接套到每個元素上，只寫在外框不夠：網址、分頁標題要用看得清楚的字 */
-    #${BAR_ID} * { font-family: system-ui, "Microsoft JhengHei", "PingFang TC", sans-serif; }
-    #${BAR_ID} .pa-bt-nav { flex: none; height: ${NAV_HEIGHT}px; box-sizing: border-box; display: flex; align-items: center; gap: 4px; padding: 3px 6px; }
-    #${BAR_ID} button {
-      width: 28px; height: 26px; padding: 0; cursor: pointer; font-size: 15px; line-height: 1;
-      background: var(--color-btn-bg, #2a2a3e); color: var(--color-text, #ffffffe6);
-      border: 1px solid var(--color-border, #4a4a6a);
-    }
-    #${BAR_ID} button:hover { background: var(--color-panel-hover, #3a3a52); }
-    #${BAR_ID} .pa-bt-record { flex: none; color: #ff5a4f; }
-    #${BAR_ID} .pa-bt-record[data-state="recording"], #${BAR_ID} .pa-bt-record[data-state="saving"] {
-      width: auto; padding: 0 8px; font-size: 13px; font-variant-numeric: tabular-nums; color: #fff; background: #c62828; border-color: #ff5a4f;
-    }
-    #${BAR_ID} .pa-bt-record[data-state="saving"] { background: #7a3a3a; cursor: progress; }
-    #${BAR_ID} .pa-bt-record[data-state="countdown"] { width: auto; padding: 0 8px; font-size: 13px; color: #fff; background: #b26a00; border-color: #ffb74d; }
-    #${BAR_ID} input {
-      flex: 1; min-width: 0; height: 26px; box-sizing: border-box; padding: 0 8px; font: inherit;
-      background: var(--color-bg-dark, #181828); color: var(--color-text, #ffffffe6);
-      border: 1px solid var(--color-border, #4a4a6a); outline: none;
-    }
-    #${BAR_ID} input:focus { border-color: var(--color-accent-bright, #8b7bff); }
-    #${POPPED_ID} {
-      position: fixed; z-index: 55; box-sizing: border-box; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
-      background: var(--color-bg, #1e1e2e); color: var(--color-text, #ffffffe6); font: 14px system-ui, sans-serif; text-align: center; padding: 16px;
-    }
-    #${POPPED_ID} div { display: flex; gap: 8px; }
-    #${POPPED_ID} button {
-      padding: 6px 14px; cursor: pointer; font: inherit; background: var(--color-btn-bg, #2a2a3e); color: inherit;
-      border: 1px solid var(--color-border, #4a4a6a);
-    }
-    #${POPPED_ID} button:hover { background: var(--color-panel-hover, #3a3a52); }
-  `;
-
-  // 在瀏覽器視窗裡的分頁組（視窗開著時是全部；Rust 用 __paBrowserPopped 通知）
-  const popped = new Set();
-  window.__paBrowserPopped = (id, isPopped) => {
-    if (isPopped) popped.add(id);
-    else popped.delete(id);
-    popOwnerSent.delete(id);
-    placed.key = '';
-  };
-  const popOut = ({ id, x = null, y = null }) => invoke('browser_popout', { id, x, y }).catch((error) => window.__paDownloadNotice?.({ path: '', success: false, kind: 'error', error: `彈出視窗失敗：${window.__paUi.friendlyError(error)}` }));
-  // 原本放網頁的地方：說明在獨立視窗，可以切過去或放回來
-  const poppedNoteOf = () =>
-    document.getElementById(POPPED_ID) ??
-    (() => {
-      const note = document.createElement('div');
-      note.id = POPPED_ID;
-      // 文字依歸屬而不同，由 sync 用 poppedTextOf 填
-      const text = document.createElement('p');
-      const actions = document.createElement('div');
-      const show = Object.assign(document.createElement('button'), { type: 'button', textContent: '🪟 叫出瀏覽器視窗' });
-      show.addEventListener('click', () => note.dataset.id && popOut({ id: Number(note.dataset.id) }));
-      const back = Object.assign(document.createElement('button'), { type: 'button', textContent: '↙ 收起瀏覽器視窗' });
-      back.addEventListener('click', () => note.dataset.id && invoke('browser_popin', { id: Number(note.dataset.id) }));
-      actions.append(show, back);
-      note.append(text, actions);
-      document.body.append(note);
-      return note;
-    })();
-  // 瀏覽器視窗的分頁列與標題寫明分頁是哪個 Claude 的（使用者自己的不寫）
-  const popOwnerSent = new Map();
+  // ---- 送給瀏覽器視窗：每組屬於誰（空字串＝使用者自己的）、對話列「送給」的選項 ----
+  const ownersSent = new Map();
+  // 還沒取名的 agent 名字是空字串：也用「Agent N」，不然分頁列會把它當成使用者自己的分頁
   const ownerNameOf = (id) => {
     const owner = groupOf(id)?.owner ?? null;
-    // 還沒取名的 agent 名字是空字串：也用「Agent N」，不然分頁列會把它當成使用者自己的分頁
-    return owner == null ? null : app().agentNameOf?.(owner) || `Agent ${owner}`;
+    return owner == null ? '' : app().agentNameOf?.(owner) || `Agent ${owner}`;
   };
-  const poppedTextOf = () => '🪟 分頁都在瀏覽器視窗裡（Claude 開的分頁也在那裡）';
-  // 空字串＝使用者自己的分頁
-  const popOwnerOf = (id) => ownerNameOf(id) ?? '';
-  // 對話列「送給」的選項：所有 Claude session；預設是這個瀏覽器屬於的 session，沒有就是最近看過的 Claude
-  const popTargetsOf = (id) => ({
-    list: (window.__paBrowserSelect?.claudeAgents() ?? []).map((agentId) => ({ id: agentId, name: app().agentNameOf?.(agentId) ?? `Agent ${agentId}` })),
+  // 那個 Claude 的小頭像：從頭像卡片的畫布截一張小圖，每個 agent 只截一次（卡片在動畫，每次截都會不一樣，不能拿來比對）
+  const AVATAR_MAX_PX = 256;
+  const avatars = new Map();
+  const avatarOf = (id) => {
+    const agentId = groupOf(id)?.owner ?? null;
+    if (agentId == null) return null;
+    if (avatars.has(agentId)) return avatars.get(agentId);
+    const canvas = document.querySelector(`[data-pa-agent-id="${agentId}"] canvas`);
+    if (!canvas || canvas.width === 0 || canvas.width > AVATAR_MAX_PX || canvas.height > AVATAR_MAX_PX) return null;
+    const url = (() => {
+      try {
+        return canvas.toDataURL('image/png');
+      } catch {
+        return null;
+      }
+    })();
+    if (url) avatars.set(agentId, url);
+    return url;
+  };
+  // 「送給」：所有 Claude session；預設是這一組屬於的 session，沒有就是最近看過的 Claude
+  const targetsOf = (id) => ({
+    list: (window.__paBrowserSelect?.claudeAgents() ?? []).map((agentId) => ({ id: agentId, name: app().agentNameOf?.(agentId) || `Agent ${agentId}` })),
     preferred: groupOf(id)?.owner ?? window.__paBrowserSelect?.defaultTarget() ?? null,
   });
-  const syncPopOwners = () =>
-    popped.forEach((id) => {
-      const info = { owner: popOwnerOf(id), targets: popTargetsOf(id) };
+  // 視窗開著才送（名字只有視窗的分頁列用得到）
+  const syncOwners = () => {
+    if (!isWindowOpen()) return;
+    groups.list.forEach(({ id }) => {
+      const info = { owner: ownerNameOf(id), avatar: avatarOf(id), targets: targetsOf(id) };
       const key = JSON.stringify(info);
-      if (popOwnerSent.get(id) === key) return;
-      popOwnerSent.set(id, key);
-      invoke('browser_pop_owner', { id, ...info }).catch(() => popOwnerSent.delete(id));
-    });
-  const hidePoppedNote = () => {
-    const note = document.getElementById(POPPED_ID);
-    if (note) note.style.display = 'none';
-  };
-
-  // 錄影狀態：瀏覽器 id → { state: 'countdown', count, timer } | { state: 'recording' | 'saving', startedAt }；
-  // 倒數只在頁面這邊，錄影與存檔的變化由 Rust 呼叫 __paRecordingChanged
-  const recordings = new Map();
-  const formatElapsed = (ms) => {
-    const seconds = Math.floor(ms / SECOND_MS);
-    return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
-  };
-  const recordingView = (recording) => {
-    if (!recording) return { state: 'idle', text: '⏺', title: '錄影（F9；只錄網頁內容，存成 MP4 到「下載」）' };
-    if (recording.state === 'saving') return { state: 'saving', text: '⏳ 存檔中', title: '正在合成影片…' };
-    if (recording.state === 'countdown') return { state: 'countdown', text: recording.count > 0 ? `⏱ ${recording.count}` : '⏺ 開始', title: '倒數中，再按一次（或 F9）取消' };
-    return { state: 'recording', text: `⏹ ${formatElapsed(Date.now() - recording.startedAt)}`, title: '停止錄影並存檔（F9）' };
-  };
-  const renderRecordButton = () => {
-    const button = document.querySelector(`#${BAR_ID} .pa-bt-record`);
-    if (!button) return;
-    const view = recordingView(recordings.get(shown.id));
-    if (button.dataset.state !== view.state) button.dataset.state = view.state;
-    if (button.textContent !== view.text) button.textContent = view.text;
-    if (button.title !== view.title) button.title = view.title;
-  };
-  window.__paRecordingChanged = ({ id, state, elapsedMs }) => {
-    if (state === 'idle') recordings.delete(id);
-    else recordings.set(id, { state, startedAt: Date.now() - elapsedMs });
-    renderRecordButton();
-  };
-  // 切到某個瀏覽器時問一次它有沒有在錄（例如 Claude 在背景開始錄的）
-  const syncRecordingOf = async (id) => {
-    if (!CAN_RECORD) return;
-    const elapsedMs = await invoke('browser_record_status', { id }).catch(() => null);
-    if (elapsedMs == null) {
-      if (recordings.get(id)?.state === 'recording') recordings.delete(id);
-    } else if (recordings.get(id)?.state === 'countdown') {
-      clearTimeout(recordings.get(id).timer);
-      recordings.set(id, { state: 'recording', startedAt: Date.now() - elapsedMs });
-    } else if (!recordings.has(id)) {
-      recordings.set(id, { state: 'recording', startedAt: Date.now() - elapsedMs });
-    }
-    renderRecordButton();
-  };
-  const showCountdown = ({ id, count }) => invoke('browser_countdown', { id, count }).catch(() => {});
-  const cancelCountdown = (id) => {
-    clearTimeout(recordings.get(id)?.timer);
-    recordings.delete(id);
-    showCountdown({ id, count: 0 });
-    renderRecordButton();
-  };
-  const startRecording = (id) =>
-    invoke('browser_record_start', { id }).catch((error) => {
-      recordings.delete(id);
-      renderRecordButton();
-      window.__paDownloadNotice?.({ path: '', success: false, kind: 'recording', error: String(error) });
-    });
-  // 倒數 3、2、1：每秒換一次數字，數完拿掉數字再開始錄
-  const tick = ({ id, count }) => {
-    if (count === 0) {
-      showCountdown({ id, count: 0 });
-      recordings.set(id, { state: 'countdown', count: 0, timer: setTimeout(() => startRecording(id), COUNTDOWN_CLEAR_MS) });
-      return renderRecordButton();
-    }
-    showCountdown({ id, count });
-    recordings.set(id, { state: 'countdown', count, timer: setTimeout(() => tick({ id, count: count - 1 }), SECOND_MS) });
-    renderRecordButton();
-  };
-  const toggleRecording = () => {
-    const id = shown.id;
-    if (id == null) return;
-    const state = recordings.get(id)?.state;
-    if (state === 'saving') return;
-    if (state === 'countdown') return cancelCountdown(id);
-    // 存好或失敗的提示由 Rust 送（__paDownloadNotice），Claude 停止的也一樣
-    if (state === 'recording') return invoke('browser_record_stop', { id }).catch(() => {});
-    // 錄的是這一組的目前分頁：先切到正在看的那一頁
-    if (shown.tab != null && groupOf(id)?.active !== shown.tab) invoke('browser_tab_switch', { id, tab: shown.tab }).catch(() => {});
-    tick({ id, count: COUNTDOWN_FROM });
-  };
-  // F9：正在看某個瀏覽器時才有用
-  // 快捷鍵是哪個瀏覽器按的（id）：不是這裡在看的那個（例如彈出視窗裡按的）就不管
-  window.__paRecordHotkey = (id = null) => CAN_RECORD && shown.id != null && (id == null || id === shown.id) && toggleRecording();
-  if (CAN_RECORD) {
-    window.addEventListener(
-      'keydown',
-      (event) => {
-        if (event.key !== RECORD_HOTKEY || event.repeat || shown.id == null) return;
-        event.preventDefault();
-        event.stopPropagation();
-        toggleRecording();
-      },
-      true,
-    );
-  }
-
-  const barOf = () =>
-    document.getElementById(BAR_ID) ??
-    (() => {
-      const bar = document.createElement('div');
-      bar.id = BAR_ID;
-      const button = ({ text, title, onClick }) => {
-        const el = document.createElement('button');
-        el.type = 'button';
-        el.textContent = text;
-        el.title = title;
-        el.addEventListener('click', onClick);
-        return el;
-      };
-      const input = document.createElement('input');
-      input.placeholder = '輸入網址或要搜尋的字，按 Enter';
-      input.spellcheck = false;
-      input.addEventListener('keydown', async (event) => {
-        event.stopPropagation();
-        if (event.key !== 'Enter' || !input.value.trim() || shown.id == null) return;
-        input.value = await invoke('browser_navigate', { id: shown.id, tab: shown.tab, url: input.value });
-        input.blur();
-      });
-      input.addEventListener('focus', () => input.select());
-      const history = (action) => () => shown.id != null && invoke('browser_history', { id: shown.id, tab: shown.tab, action });
-      const nav = document.createElement('div');
-      nav.className = 'pa-bt-nav';
-      bar.append(nav);
-      nav.append(
-        button({ text: '←', title: '上一頁', onClick: history('back') }),
-        button({ text: '→', title: '下一頁', onClick: history('forward') }),
-        button({ text: '⟳', title: '重新整理', onClick: history('reload') }),
-        button({
-          text: '🏠',
-          title: '回首頁（Google，方便登入）',
-          onClick: () => shown.id != null && invoke('browser_navigate', { id: shown.id, tab: shown.tab, url: HOME_URL }),
-        }),
-        window.__paVoiceField?.withMic(input) ?? input,
-      );
-      // 框選／點元素的按鈕（browser-select.js）
-      window.__paBrowserSelect?.attach(nav);
-      nav.append(button({ text: '↗', title: '在瀏覽器視窗看這一頁（所有分頁都在那個視窗；可以拖到別的螢幕）', onClick: () => shown.id != null && popOut({ id: shown.id }) }));
-      if (CAN_RECORD) {
-        const record = button({ text: '⏺', title: '錄影（F9；只錄網頁內容，存成 MP4 到「下載」）', onClick: toggleRecording });
-        record.className = 'pa-bt-record';
-        nav.append(record);
-      }
-      document.body.append(bar);
-      return bar;
-    })();
-
-  // 正在看的那一組與分頁；換了網址列要換成那一頁的網址
-  const shown = { id: null, tab: null };
-  const syncUrl = () => {
-    const input = document.querySelector(`#${BAR_ID} input`);
-    if (!input || shown.id == null || document.activeElement === input) return;
-    const group = groupOf(shown.id);
-    const url = tabOf({ id: shown.id, tab: shown.tab ?? group?.active })?.url ?? '';
-    if (input.value !== url) input.value = url;
-  };
-
-  // 只在位置或顯示狀態變了才通知 Rust
-  const placed = { key: '' };
-  const place = (next) => {
-    const key = JSON.stringify(next);
-    if (key === placed.key) return;
-    placed.key = key;
-    invoke('browser_place', next).catch(() => {
-      placed.key = '';
-    });
-  };
-  const HIDE_ALL = { id: null, tab: null, x: 0, y: 0, width: 0, height: 0 };
-
-  // 網頁是原生視窗，永遠蓋在畫面最上面：外觀面板、選單、確認視窗這些浮在上面的東西會被它擋住。
-  // 有浮層跟網頁區域重疊時先把網頁藏起來，浮層關掉再放回來
-  const OVERLAY_SELECTOR = '#pa-term-bg-popover, #pa-desktop-confirm, #pa-bmad-popover, #pa-shell-popover, #pa-html-ask-pop, #pa-ask-me-pop, #pa-browser-ask-pop, [role="dialog"], [data-testid*="modal"], [role="menu"], [role="listbox"]';
-  // 浮層蓋住網頁時：先把網頁拍成一張圖放在原位（HTML 的圖片能被浮層蓋在上面），再藏起原生網頁；
-  // 看起來網頁還在、只是暫時不動。浮層關掉就換回真的網頁。拍照失敗（Mac 還沒支援）就只能先藏起來
-  // prefetch：使用者按下去的瞬間（浮層還沒開）先拍一張，浮層一出現就能立刻換上，網頁不會閃一下
-  const frozen = { image: null, url: null, isWanted: false, isPending: false, prefetch: null, lastPrefetch: 0 };
-  const PREFETCH_FRESH_MS = 2500;
-  const PREFETCH_GAP_MS = 1500;
-  const prefetchSnapshot = async () => {
-    const id = shown.id;
-    if (id == null || frozen.image || frozen.isPending) return;
-    try {
-      const png = new Uint8Array(await invoke('browser_capture', { id }));
-      frozen.prefetch = { id, png, at: Date.now() };
-    } catch {
-      frozen.prefetch = null;
-    }
-  };
-  const unfreeze = () => {
-    frozen.isWanted = false;
-    frozen.prefetch = null;
-    if (!frozen.image) return;
-    frozen.image.remove();
-    URL.revokeObjectURL(frozen.url);
-    Object.assign(frozen, { image: null, url: null });
-  };
-  const showFrozen = ({ png, area }) => {
-    frozen.url = URL.createObjectURL(new Blob([png], { type: 'image/png' }));
-    frozen.image = Object.assign(document.createElement('img'), { src: frozen.url });
-    Object.assign(frozen.image.style, { position: 'fixed', zIndex: 50, pointerEvents: 'none', left: `${area.left}px`, top: `${area.top}px`, width: `${area.right - area.left}px`, height: `${area.bottom - area.top}px` });
-    document.body.append(frozen.image);
-  };
-  const freeze = async ({ id, area }) => {
-    frozen.isWanted = true;
-    if (frozen.image || frozen.isPending) return;
-    // 有剛拍好的就直接用：換圖與藏網頁在同一個畫面更新裡完成，不會閃
-    const ready = frozen.prefetch && frozen.prefetch.id === id && Date.now() - frozen.prefetch.at < PREFETCH_FRESH_MS ? frozen.prefetch : null;
-    if (ready) {
-      showFrozen({ png: ready.png, area });
-      place(HIDE_ALL);
-      return;
-    }
-    frozen.isPending = true;
-    try {
-      const png = new Uint8Array(await invoke('browser_capture', { id }));
-      if (frozen.isWanted) showFrozen({ png, area });
-    } catch {
-      // 拍不到就只藏
-    } finally {
-      frozen.isPending = false;
-    }
-    if (frozen.isWanted) place(HIDE_ALL);
-  };
-  const isCoveredByOverlay = ({ left, top, right, bottom }) =>
-    [...document.querySelectorAll(OVERLAY_SELECTOR)].some((element) => {
-      const box = element.getBoundingClientRect();
-      return box.width > 0 && box.height > 0 && box.left < right && box.right > left && box.top < bottom && box.bottom > top;
-    });
-
-  // 現在要放哪一頁、放在哪：檔案面板檢視區的瀏覽器分頁（git.js 算好位置）
-  const displayTarget = () => (document.hidden ? null : window.__paBrowserDock?.slot() ?? null);
-
-  const sync = () => {
-    syncPopOwners();
-    // 保底：Rust 會主動通知，這只是偶爾對一次（例如網頁用 pushState 換網址）
-    if (Date.now() - groups.last >= TABS_POLL_MS) refreshGroups();
-    const target = displayTarget();
-    const bar = document.getElementById(BAR_ID);
-    if (target && popped.has(target.id)) {
-      Object.assign(shown, { id: null, tab: null });
-      if (bar) bar.style.display = 'none';
-      window.__paBrowserSelect?.layout(null);
-      const note = poppedNoteOf();
-      note.dataset.id = String(target.id);
-      note.querySelector('p').textContent = poppedTextOf(target.id);
-      const { rect } = target;
-      Object.assign(note.style, { display: 'flex', left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` });
-      if (placed.key) place(HIDE_ALL);
-      return;
-    }
-    hidePoppedNote();
-    if (!target) {
-      Object.assign(shown, { id: null, tab: null });
-      if (bar) bar.style.display = 'none';
-      window.__paBrowserSelect?.layout(null);
-      if (placed.key) place(HIDE_ALL);
-      return;
-    }
-    const { rect } = target;
-    const shownBar = barOf();
-    const barHeight = NAV_HEIGHT;
-    Object.assign(shownBar.style, {
-      display: 'flex',
-      left: `${rect.left}px`,
-      top: `${rect.top}px`,
-      width: `${rect.width}px`,
-    });
-    if (shown.id !== target.id || shown.tab !== target.tab) {
-      const isNewGroup = shown.id !== target.id;
-      Object.assign(shown, { id: target.id, tab: target.tab });
-      shownBar.querySelector('input').value = '';
-      syncUrl();
-      if (isNewGroup) syncRecordingOf(target.id);
-    }
-    renderRecordButton();
-    const zoom = pageZoom();
-    // 網頁下面留一條對話列給「送給 Claude」（browser-select.js）
-    const bottomHeight = window.__paBrowserSelect?.BOTTOM_HEIGHT ?? 0;
-    const webArea = { left: rect.left, top: rect.top + barHeight, right: rect.right, bottom: rect.bottom - bottomHeight };
-    window.__paBrowserSelect?.layout({ id: target.id, rect, webArea, targetAgent: target.claudeId });
-    if (isCoveredByOverlay(webArea)) return freeze({ id: target.id, area: webArea });
-    unfreeze();
-    place({
-      id: target.id,
-      tab: target.tab,
-      x: Math.round(rect.left * zoom),
-      y: Math.round((rect.top + barHeight) * zoom),
-      width: Math.round(rect.width * zoom),
-      height: Math.round(Math.max(0, rect.height - barHeight - bottomHeight) * zoom),
+      if (ownersSent.get(id) === key) return;
+      ownersSent.set(id, key);
+      invoke('browser_pop_owner', { id, ...info }).catch(() => ownersSent.delete(id));
     });
   };
 
-  // 在某個 session 開一個新分頁（還沒有自己的一組就開一組）並在它的檢視區開成分頁、切過去；owner 是 null 就開一組不屬於任何 session 的
-  const newTab = async ({ owner = null, url = null }) => {
+  // 打開瀏覽器視窗看某一組的目前分頁（已經開著就叫到前面）
+  const popOut = ({ id }) => invoke('browser_popout', { id, x: null, y: null }).catch(reportError('打不開瀏覽器視窗'));
+  // 開一個新分頁並打開瀏覽器視窗看它：owner 給了開在那個 session 那一組，沒給開在使用者自己那一組
+  const newTab = async ({ owner = null, url = null } = {}) => {
+    if (owner == null) return invoke('browser_window_new_tab', { url });
     const opened = await invoke('browser_tab_new_for', { owner, url });
-    await refreshGroups();
-    if (owner != null) app().dockBrowser?.open({ agentId: owner, id: opened.id, tab: opened.tab });
+    await popOut({ id: opened.id });
     return opened;
   };
 
-  // 內建瀏覽器下載完成（downloads.rs）、錄影存好（recording.rs）：畫面最上方置中提示（右下角會被網頁蓋住），可以在資料夾中顯示
+  // 內建瀏覽器下載完成（downloads.rs）、錄影存好（recording.rs）：畫面最上方置中提示，可以在資料夾中顯示
   const DOWNLOAD_TOAST_ID = 'pa-download-toast';
   const DOWNLOAD_TOAST_MS = 8000;
   const downloadToast = { timer: null };
@@ -517,16 +190,16 @@
     clearTimeout(downloadToast.timer);
     downloadToast.timer = setTimeout(() => (toast.hidden = true), DOWNLOAD_TOAST_MS);
   };
-  // 分頁有變（開、關、切換、換網址或標題、整組收掉）：重抓分組、網頁重新放
-  window.__paBrowserTabsChanged = () => {
-    placed.key = '';
+  // 分頁有變（開、關、切換、換網址或標題、整組收掉）、瀏覽器視窗開關（browser.rs）：重抓分組
+  window.__paBrowserTabsChanged = () => refreshGroups();
+  window.__paBrowserPopped = () => {
+    ownersSent.clear();
     refreshGroups();
   };
 
-  // 給檔案面板（git.js）、工作區相容層（page-view.js）、公開網址等：分組、開新分頁、關分頁、換主人
+  // 給其他腳本（page-view.js、share-panel.js、card-badges.js）：分組、開新分頁、關分頁、換主人
   window.__paBrowserApi = {
     groups: () => groups.list,
-    ids: () => groups.list.map((group) => group.id),
     groupOf,
     tabOf,
     tabLabel,
@@ -534,22 +207,37 @@
     ownerOf: (id) => groupOf(id)?.owner ?? null,
     newTab,
     closeTab: ({ id, tab }) => invoke('browser_tab_close', { id, tab }),
-    // 使用者選了這一頁：變成這一組的目前分頁（之後 Claude 也操作這一頁，跟以前在分頁列點一下一樣）
-    selectTab: ({ id, tab }) => groupOf(id)?.active !== tab && invoke('browser_tab_switch', { id, tab }).catch(() => {}),
     setOwner: ({ id, owner }) => invoke('browser_set_owner', { id, owner }).then(refreshGroups),
     popOut: (id) => popOut({ id }),
     refresh: refreshGroups,
   };
 
+  const css = `
+    #${BUTTON_ID} {
+      position: relative; width: 52px; height: 52px; display: flex; align-items: center; justify-content: center;
+      border: 2px solid var(--color-border, #4a4a6a); background: var(--color-btn-bg, #2a2a3e);
+      color: var(--color-text, #ffffffe6); font: inherit; font-size: 22px; cursor: pointer; user-select: none;
+    }
+    #${BUTTON_ID}:hover { background: var(--color-panel-hover, #3a3a52); }
+    /* Claude 開了還沒看的分頁：右上角數字 */
+    #${BUTTON_ID}:not([data-unseen=""])[data-unseen]::after {
+      content: attr(data-unseen); position: absolute; top: -6px; right: -6px; min-width: 18px; height: 18px; padding: 0 4px; box-sizing: border-box;
+      border-radius: 9px; background: #ffb020; color: #1e1e2e; font: 700 12px/18px system-ui, sans-serif; text-align: center;
+    }
+  `;
+
   const createButton = () => {
     const button = document.createElement('button');
     button.id = BUTTON_ID;
     button.type = 'button';
-    button.title = '打開瀏覽器視窗並開一個新分頁（所有分頁都在這個視窗，Claude 開的會標上它的名字；登入狀態共用並會保留）';
+    button.title = BUTTON_TITLE;
     button.setAttribute('aria-label', '內建瀏覽器');
     button.textContent = '🌐';
+    // 有 Claude 的分頁還沒看：直接看最新的那一頁；沒有才開一個新分頁
     button.addEventListener('click', () => {
-      invoke('browser_window_new_tab').catch((error) => window.__paDownloadNotice?.({ path: '', success: false, kind: 'error', error: `開不了分頁：${window.__paUi.friendlyError(error)}` }));
+      const latest = unseen.keys[unseen.keys.length - 1];
+      if (latest) return popOut({ id: Number(latest.split(':')[0]) });
+      newTab().catch(reportError('開不了分頁'));
     });
     return button;
   };
@@ -560,6 +248,7 @@
     if (!shellButton || shellButton.nextElementSibling?.id === BUTTON_ID) return;
     document.getElementById(BUTTON_ID)?.remove();
     shellButton.after(createButton());
+    renderUnseen();
   };
 
   const start = () => {
@@ -573,27 +262,11 @@
       requestAnimationFrame(() => {
         isScheduled.value = false;
         ensureButton();
-        if (shown.id != null) sync();
       });
     }).observe(document.body, { subtree: true, childList: true });
-    // 只有按到「可能打開浮層」的按鈕才預拍（網頁工具列與對話列自己的按鈕不算），而且兩次之間至少隔一段時間：
-    // 每點一下都截圖、壓 PNG、傳幾 MB 太浪費
-    document.addEventListener(
-      'pointerdown',
-      (event) => {
-        const target = event.target instanceof Element ? event.target : null;
-        const isTrigger = target?.closest('button, [role="button"], select, summary') && !target.closest(`#${BAR_ID}, #pa-browser-composer`);
-        if (!isTrigger || Date.now() - frozen.lastPrefetch < PREFETCH_GAP_MS) return;
-        frozen.lastPrefetch = Date.now();
-        prefetchSnapshot();
-      },
-      true,
-    );
-    window.__paEvery(sync, SYNC_MS);
-    invoke('browser_popped').then((ids) => ids.forEach((id) => popped.add(id))).catch(() => {});
+    window.__paEvery(refreshGroups, TABS_POLL_MS);
+    window.__paEvery(syncOwners, OWNERS_SYNC_MS);
     refreshGroups();
-    // 頁面重新整理前先把網頁藏起來，免得蓋在載入畫面上
-    window.addEventListener('pagehide', () => invoke('browser_place', HIDE_ALL));
     ensureButton();
   };
 

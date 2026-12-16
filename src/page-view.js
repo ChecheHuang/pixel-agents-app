@@ -453,17 +453,16 @@
   // 給 git.js（檔案面板）：放頁面、分頁標題、側欄的頁面清單
   window.__paPages = { place, titleOf, listElement };
 
-  // ---- 給其他腳本的相容層（以前的 session 工作區；瀏覽器現在是檔案面板的「🌐 瀏覽器」）----
+  // ---- 給其他腳本的相容層（以前的 session 工作區；瀏覽器現在是獨立的瀏覽器視窗）----
 
   const browserApi = () => window.__paBrowserApi ?? null;
-  // 這個 session 要看自己的瀏覽器（mode 'browser'）：開它那一組的目前分頁；還沒有就開一個新分頁。必要時切到那個 session
+  // 這個 session 要看自己的瀏覽器（mode 'browser'）：在瀏覽器視窗看它那一組的目前分頁；還沒有就幫它開一個新分頁。必要時切到那個 session
   const reveal = ({ agentId, mode }) => {
     if (shownAgentId() !== agentId) app().activateAgent?.(agentId);
     if (mode !== 'browser') return;
     const api = browserApi();
     const id = api?.ownedBy(agentId) ?? null;
-    const group = id == null ? null : api.groupOf(id);
-    if (group?.active != null) return app().dockBrowser?.open({ agentId, id, tab: group.active });
+    if (id != null) return api.popOut(id);
     api?.newTab({ owner: agentId }).catch((error) => showToast(`開不了瀏覽器：${error?.message ?? error}`));
   };
 

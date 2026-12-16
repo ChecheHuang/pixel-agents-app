@@ -5,13 +5,9 @@
     "popbar-*"
   ],
   "permissions": [
-    "allow-browser-tabs",
-    "allow-browser-tab-new",
-    "allow-browser-tab-switch",
     "allow-browser-tab-close",
     "allow-browser-navigate",
     "allow-browser-history",
-    "allow-browser-current-url",
     "allow-browser-popin",
     "allow-browser-window-new-tab",
     "allow-browser-window-show",

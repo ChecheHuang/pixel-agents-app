@@ -351,8 +351,8 @@ fn detach(app: &AppHandle, label: &str) {
     });
 }
 
-/// 焦點在網頁裡時按鍵不會到主畫面：用 WebView2 的快速鍵事件攔 F9（開始／停止錄影，browser.js 的 __paRecordHotkey）
-/// 與 F1（截圖標註，browser-select.js 的 __paAnnotateHotkey），轉給主畫面處理
+/// 焦點在網頁裡時按鍵不會到工具列：用 WebView2 的快速鍵事件攔 F9（開始／停止錄影）與 F1（截圖標註），
+/// 轉給瀏覽器視窗的工具列（dist/browser-window.html 的 __paRecordHotkey、__paAnnotateHotkey）處理
 #[cfg(windows)]
 pub fn listen_hotkey(webview: &Webview<Wry>) {
     use webview2_com::{

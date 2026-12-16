@@ -264,13 +264,11 @@
     row.querySelector('.pa-sd-primary')?.focus();
   };
 
-  // 用內建瀏覽器打開網址：開在正在看的 session 的分頁（檔案面板的「🌐 瀏覽器」）
+  // 用內建瀏覽器打開網址：在瀏覽器視窗開成使用者自己的分頁
   const openInBrowser = async (url) => {
     const browserApi = window.__paBrowserApi;
     if (!browserApi) throw new Error('沒有內建瀏覽器');
-    const agentId = app().terminalState?.().shownAgentId ?? null;
-    if (agentId == null) throw new Error('先切到一個 session 再開（瀏覽器分頁屬於某個 session）');
-    await browserApi.newTab({ owner: agentId, url });
+    await browserApi.newTab({ url });
   };
 
   // 登入提示條（畫面最上方）；code：GitHub 要輸入的代碼
