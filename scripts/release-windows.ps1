@@ -2,7 +2,7 @@
 # 建立 GitHub Release（上傳安裝檔）由 .claude/skills/release/SKILL.md 用 gh release create 做。
 #
 # 用法：pwsh.exe -File scripts/release-windows.ps1 [-Version 1.2.3]
-#   沒給 -Version 就把第二段加一（0.9.0 → 0.10.0）
+#   沒給 -Version 就把最後一段加一（0.9.0 → 0.9.1）；功能多的大改版自己指定，例如 -Version 0.10.0
 # 最後一行印出 RESULT {json}，給 skill 讀
 param([string]$Version)
 
@@ -15,7 +15,7 @@ $productName = '小黑工作室'
 
 function Get-NextVersion([string]$current) {
   $parts = $current.Split('.')
-  "$($parts[0]).$([int]$parts[1] + 1).0"
+  "$($parts[0]).$($parts[1]).$([int]$parts[2] + 1)"
 }
 
 # 效能紀錄（perf-snapshot.ps1 剛寫進去的）跟版本號一起 commit，其他改動要先 commit
