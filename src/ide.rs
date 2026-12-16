@@ -1,7 +1,7 @@
 //! 小黑工作室當 Claude Code 的「IDE」：在「📁 檔案」的檢視裡選程式碼，下面那個 Claude 就知道選了哪幾行（跟 VS Code 一樣）。
 //!
 //! 每個 agent 一條自己的連線，選取只送給檢視下面那個 Claude：
-//! 1. claude-shim 啟動 Claude 前，在 app 資料夾的 `ide/` 寫 `request-<shim pid>.json`（工作資料夾）
+//! 1. claude-shim（Mac 是 main.rs 的 CLAUDE_SHIM_SCRIPT，exec 之後 Claude 沿用 shim 的 pid）啟動 Claude 前，在 app 資料夾的 `ide/` 寫 `request-<shim pid>.json`（工作資料夾）
 //! 2. 這裡監看到後開一個本機 WebSocket 連接埠、寫 `~/.claude/ide/<port>.lock`，再回 `reply-<shim pid>.json`（port）
 //! 3. shim 帶 `CLAUDE_CODE_SSE_PORT=<port>` 啟動 Claude，Claude 一開就連過來（MCP over WebSocket）
 //! 4. 頁面選取變了呼叫 `ide_selection`：對話 ID → `~/.claude/sessions` 裡的 Claude 程序 → 往上找到 shim → 那條連線，送 `selection_changed`
@@ -9,7 +9,7 @@
 //!
 //! 協定照 VS Code 的 Claude Code 擴充套件（沒有公開文件，Claude 升版可能要跟著改）：
 //! 連線時帶 `x-claude-code-ide-authorization` 標頭＝lock 檔的 authToken；之後是 JSON-RPC 的 MCP。
-//! 我們不提供任何工具（開 diff、診斷），Claude 就照平常在終端機裡顯示。
+//! 只回「沒有 diff 分頁」「沒有診斷」，不提供開 diff 等工具，Claude 就照平常在終端機裡顯示。
 //! 設定面板可以關掉（`ide-bridge` 檔寫 0）：shim 就不來要連接埠，Claude 照舊自己找 VS Code。
 
 use std::{

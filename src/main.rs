@@ -689,6 +689,26 @@ if [ -f "$marker" ]; then
     exec "${SHELL:-/bin/zsh}" -l
   fi
 fi
+# IDE 連線（見 src/ide.rs，跟 Windows 的 claude-shim.rs 同一件事）：跟小黑工作室要一個連接埠，Claude 就把小黑工作室當 IDE，
+# 「📁 檔案」檢視選的程式碼它看得到。設定裡關掉（ide-bridge 寫 0）或 2 秒內沒回就照原樣啟動。
+# 用 $$ 當編號：下面 exec 之後 Claude 沿用同一個 pid，小黑工作室靠它把對話對到這條連線
+ide_dir="$app_dir/ide"
+if [ "$(cat "$app_dir/ide-bridge" 2>/dev/null)" != "0" ] && mkdir -p "$ide_dir" 2>/dev/null; then
+  cwd_json=$(pwd -P | sed 's/\\/\\\\/g; s/"/\\"/g')
+  printf '{"cwd":"%s"}' "$cwd_json" > "$ide_dir/request-$$.tmp" && mv "$ide_dir/request-$$.tmp" "$ide_dir/request-$$.json"
+  tries=0
+  while [ $tries -lt 40 ] && [ ! -f "$ide_dir/reply-$$.json" ]; do
+    sleep 0.05
+    tries=$((tries + 1))
+  done
+  if [ -f "$ide_dir/reply-$$.json" ]; then
+    port=$(sed -n 's/.*"port":\([0-9][0-9]*\).*/\1/p' "$ide_dir/reply-$$.json")
+    rm -f "$ide_dir/reply-$$.json"
+    [ -n "$port" ] && export CLAUDE_CODE_SSE_PORT="$port"
+  else
+    rm -f "$ide_dir/request-$$.json"
+  fi
+fi
 IFS=:
 for dir in $PATH; do
   { [ -z "$dir" ] || [ "$dir" = "$self_dir" ]; } && continue
