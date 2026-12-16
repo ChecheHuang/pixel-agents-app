@@ -20,6 +20,9 @@
   // 頭像欄有「+」時 <html> 上的記號；官方「+」那一組（launchGroup）上的記號（CSS 靠它們收起下方重複的按鈕）
   const HAS_AVATAR_ADD_ATTRIBUTE = 'data-pa-avatar-add';
   const LAUNCH_GROUP_ATTRIBUTE = 'data-pa-launch-group';
+  // 頭像卡片：agent-status.js 每 500ms 才把「Agent N」的 title 換成 data-pa-agent-id，
+  // 只認後者的話，剛開啟時要等那一輪才換版面（會先看到原本的版面），所以原始 title 也要認
+  const AVATAR_CARD = '[data-pa-agent-id], [title^="Agent "]';
   const CHAT_NAME = '對話';
   const POPOVER_ID = 'pa-shell-popover';
   // 「+」的 title 會被 zh-tw.js 翻成中文，兩種都要認
@@ -433,7 +436,7 @@
   // 頭像欄（pixel-agents 的元件）最後一張卡片下面放「+」和「💬」：新 agent 開出來，卡片往下長、這兩顆跟著往下推。
   // 還沒有任何 agent 時 pixel-agents 不畫這一欄，那時只有下方的「+」。React 加新卡片會接在我們後面，所以每次都檢查是不是最後兩個
   const ensureAvatarAddButton = () => {
-    const card = [...document.querySelectorAll('[data-pa-agent-id]')].find((el) => el.querySelector('canvas'));
+    const card = [...document.querySelectorAll(AVATAR_CARD)].find((el) => el.querySelector('canvas'));
     const column = card?.closest('.overflow-y-auto');
     const add = document.getElementById(AVATAR_ADD_ID);
     const chat = document.getElementById(AVATAR_CHAT_ID);

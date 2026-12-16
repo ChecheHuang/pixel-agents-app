@@ -1,5 +1,6 @@
 // 手機連線（同一個 Wi‑Fi，Rust 在 src/lan.rs）：
 // - 設定面板多一列「手機連線…」（settings-integration.js 呼叫 __paLan.settingsRow），指令面板也有；點開是開關＋QR Code
+// - 右上角「☰」左邊固定一顆 📱，直接打開同一個視窗；手機連線開著時亮起來
 // - snapshot：手機要看的 agent 清單（名字、狀態跟畫面上一樣），Rust 收到手機的請求時才來問，不定時跑
 // - folders／launch／closeAgent：手機開新 agent、關掉 agent（Rust 收到手機的請求時才呼叫）
 // - 視窗開著時每 2 秒問一次狀態，看手機綁定了沒（視窗關掉就停）
@@ -10,6 +11,12 @@
 
   const DIALOG_ID = 'pa-lan-dialog';
   const STYLE_ID = 'pa-lan-style';
+  const BUTTON_ID = 'pa-lan-button';
+  // 📱 貼在收件匣「☰」（inbox.js）左邊；☰ 本身每秒才對一次位置，這裡也每秒對一次就跟得上
+  const INBOX_ID = 'pa-inbox';
+  const PLACE_MS = 1000;
+  const GAP_PX = 8;
+  const EDGE_PX = 12;
 
   const app = () => window.__pixelAgentsApp;
   const ui = () => window.__paUi;
@@ -58,6 +65,20 @@
     #${DIALOG_ID} .pa-lan-url { font-size: var(--pa-font-size-small); color: var(--color-text-muted, #ffffff99); overflow-wrap: anywhere; user-select: text; }
     #${DIALOG_ID} .pa-lan-warning { padding: 8px 10px; line-height: 1.6; font-size: var(--pa-font-size-small); color: #ffd27a; background: color-mix(in srgb, #ffb020 14%, transparent); border-left: 3px solid #ffb020; }
     #${DIALOG_ID} .pa-lan-buttons { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+    /* 樣式與 z-index 跟收件匣「☰」一樣（在跳出視窗的遮罩底下） */
+    #${BUTTON_ID} {
+      position: fixed; z-index: 49; display: flex; align-items: center; gap: 4px; height: 28px; min-width: 28px; padding: 0 6px; box-sizing: border-box; cursor: pointer;
+      font-size: var(--pa-font-size-small); color: var(--color-text, #ffffffe6); background: var(--color-btn-bg, #2a2a3e); border: 1px solid var(--color-border, #4a4a6a);
+    }
+    #${BUTTON_ID}:hover { background: var(--color-panel-hover, #3a3a52); }
+    #${BUTTON_ID}:focus-visible { outline: 2px solid var(--color-accent-bright, #8b7bff); outline-offset: 1px; }
+    #${BUTTON_ID} .pa-lan-icon { opacity: .5; }
+    #${BUTTON_ID} .pa-lan-dot { display: none; width: 8px; height: 8px; border-radius: 50%; background: #ffb020; }
+    #${BUTTON_ID}[data-state="waiting"] .pa-lan-icon, #${BUTTON_ID}[data-state="paired"] .pa-lan-icon { opacity: 1; }
+    #${BUTTON_ID}[data-state="waiting"] .pa-lan-dot, #${BUTTON_ID}[data-state="paired"] .pa-lan-dot { display: block; }
+    #${BUTTON_ID}[data-state="paired"] .pa-lan-dot { background: #4ade80; }
+    #${BUTTON_ID}[data-state="waiting"] { border-color: #ffb020; }
+    #${BUTTON_ID}[data-state="paired"] { border-color: #4ade80; }
   `;
 
   const make = (tag, props = {}) => Object.assign(document.createElement(tag), props);
@@ -67,9 +88,19 @@
   const PAIRED_CLOSE_MS = 1200;
   // 設定面板那一列的尾巴：目前是未開、等手機、還是已綁定
   const statusText = (status) => (!status.isRunning ? '未開' : status.isPaired ? '已綁定手機' : '等手機掃描');
+  const stateOf = (status) => (!status.isRunning ? 'off' : status.isPaired ? 'paired' : 'waiting');
+  const showButtonState = (status) => {
+    const button = document.getElementById(BUTTON_ID);
+    const state = stateOf(status);
+    if (!button || button.dataset.state === state) return;
+    button.dataset.state = state;
+    button.title = `手機連線（同一個 Wi‑Fi）：${statusText(status)}`;
+  };
   const refreshRows = async () => {
     const status = await invoke('lan_status').catch(() => null);
-    if (status) document.querySelectorAll('[data-pa-lan]').forEach((row) => ui()?.setRowTail({ row, status: statusText(status) }));
+    if (!status) return;
+    document.querySelectorAll('[data-pa-lan]').forEach((row) => ui()?.setRowTail({ row, status: statusText(status) }));
+    showButtonState(status);
   };
   const close = () => {
     const dialog = document.getElementById(DIALOG_ID);
@@ -90,6 +121,7 @@
       if (!box.isConnected || box.dataset.isClosing === 'true') return clearInterval(timer);
       const status = await invoke('lan_status').catch(() => null);
       if (!status?.isRunning) return;
+      showButtonState(status);
       if (status.isPaired && !wasPaired) return closeBecausePaired(box);
       const key = JSON.stringify({ isRunning: status.isRunning, isPaired: status.isPaired, url: status.url, error: '' });
       if (key !== box.dataset.key) render({ box, status });
@@ -163,5 +195,28 @@
     return node;
   };
 
+  // 位置沒變就不寫樣式（每秒都會跑到這裡）
+  const placeButton = (button) => {
+    const rect = document.getElementById(INBOX_ID)?.getBoundingClientRect();
+    const wanted = rect?.width
+      ? { top: `${rect.top + (rect.height - button.offsetHeight) / 2}px`, left: `${rect.left - button.offsetWidth - GAP_PX}px`, right: '' }
+      : { top: `${EDGE_PX}px`, right: `${EDGE_PX}px`, left: '' };
+    Object.entries(wanted).filter(([key, value]) => button.style[key] !== value).forEach(([key, value]) => (button.style[key] = value));
+  };
+
+  const start = () => {
+    if (!document.getElementById(STYLE_ID)) document.head.append(make('style', { id: STYLE_ID, textContent: css }));
+    const button = make('button', { id: BUTTON_ID, type: 'button', title: '手機連線（同一個 Wi‑Fi）' });
+    button.setAttribute('aria-label', '手機連線');
+    button.append(make('span', { className: 'pa-lan-icon', textContent: '📱' }), make('span', { className: 'pa-lan-dot' }));
+    button.addEventListener('click', open);
+    document.body.append(button);
+    placeButton(button);
+    refreshRows();
+    window.__paEvery(() => placeButton(button), PLACE_MS);
+  };
+
   window.__paLan = { open, snapshot, settingsRow, folders, launch, closeAgent };
+  if (document.body) start();
+  else document.addEventListener('DOMContentLoaded', start, { once: true });
 })();
