@@ -691,7 +691,7 @@ if [ -f "$marker" ]; then
 fi
 # IDE 連線（見 src/ide.rs，跟 Windows 的 claude-shim.rs 同一件事）：跟小黑工作室要一個連接埠，Claude 就把小黑工作室當 IDE，
 # 「📁 檔案」檢視選的程式碼它看得到。設定裡關掉（ide-bridge 寫 0）或 2 秒內沒回就照原樣啟動。
-# 用 $$ 當編號：下面 exec 之後 Claude 沿用同一個 pid，小黑工作室靠它把對話對到這條連線
+# 用 $$ 當編號：Claude 是這個腳本的子程序，小黑工作室從 Claude 往上找到這個 pid，把對話對到這條連線
 ide_dir="$app_dir/ide"
 if [ "$(cat "$app_dir/ide-bridge" 2>/dev/null)" != "0" ] && mkdir -p "$ide_dir" 2>/dev/null; then
   cwd_json=$(pwd -P | sed 's/\\/\\\\/g; s/"/\\"/g')
@@ -715,7 +715,16 @@ for dir in $PATH; do
   if [ -f "$dir/claude" ] && [ -x "$dir/claude" ]; then
     unset IFS
     set -- --settings "$app_dir/claude-settings.json" --plugin-dir "$app_dir/plugin" "$@"
-    exec "$dir/claude" "$@"
+    # 不用 exec：Claude 結束（按兩次 Ctrl+C、/exit）後留在終端機，角色不會消失。
+    # Ctrl+C 會送給整個前景程序群組：這個腳本自己要接住（trap 的處理函式不會被子程序繼承，Claude 照常收到）
+    trap ':' INT
+    "$dir/claude" "$@"
+    trap - INT
+    # 在下面開的 shell 裡又打 claude：結束就回到那個 shell，不要一層層疊
+    [ -n "$PIXEL_AGENTS_SHIM_SHELL" ] && exit 0
+    export PIXEL_AGENTS_SHIM_SHELL=1
+    printf '\n── Claude 已結束，這裡是終端機。打 claude 可以重新開始，打 exit 關掉這個角色 ──\n\n'
+    exec "${SHELL:-/bin/zsh}" -l
   fi
 done
 echo "找不到 claude：請確認已安裝 Claude Code，且 claude 在 PATH 上" >&2

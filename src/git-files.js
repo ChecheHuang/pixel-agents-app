@@ -241,7 +241,7 @@
       } catch (error) {
         if (state.agentId !== agentId || state.query !== query) return;
         state.results = [];
-        showToast(`搜尋失敗：${error}`);
+        showToast(`搜尋失敗：${window.__paUi.friendlyError(error)}`);
       }
       touch();
       ctx.requestRender();

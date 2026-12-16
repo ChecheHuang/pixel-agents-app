@@ -170,7 +170,22 @@
     if (tail.textContent !== text) tail.textContent = text;
   };
 
-  window.__paUi = Object.freeze({ notice, confirm, ask, button, checkRow, setRowTail });
+  // 錯誤訊息給人看：Rust 那邊多半已經是中文，但有些是系統原文（「(os error 32)」、回收筒的英文說明）。
+  // 常見的幾種換成「發生什麼事＋可以怎麼做」，其他的拿掉錯誤碼尾巴照原文顯示
+  const ERROR_HINTS = [
+    { pattern: /0x80270027|os error 32|being used by another process|in use by another process|另一個程序正在使用/i, text: '檔案或資料夾正被別的程式使用（例如開著的 agent、終端機或編輯器），關掉之後再試一次' },
+    { pattern: /os error 5\b|access is denied|存取被拒/i, text: '沒有權限動這個檔案或資料夾（可能是唯讀，或被別的程式鎖住）' },
+    { pattern: /os error [23]\b|cannot find the (file|path)|系統找不到指定的/i, text: '找不到這個檔案或資料夾，可能已經被移走或刪掉了' },
+    { pattern: /os error 112\b|not enough space|磁碟空間不足/i, text: '磁碟空間不夠了' },
+  ];
+  const friendlyError = (error) => {
+    const raw = String(error?.message ?? error ?? '');
+    const hint = ERROR_HINTS.find(({ pattern }) => pattern.test(raw));
+    if (hint) return hint.text;
+    return raw.replace(/\s*\(os error \d+\)/g, '').trim() || '發生未知的錯誤';
+  };
+
+  window.__paUi = Object.freeze({ notice, confirm, ask, button, checkRow, setRowTail, friendlyError });
 
   // 擋掉瀏覽器內建的右鍵選單（上一頁、重新整理、列印、檢查）：按到「重新整理」整個介面會重載，開著的畫面狀態全沒了。
   // 掛在 window 的冒泡階段，各功能自己的右鍵選單（document 上、已經 preventDefault）先跑完才輪到這裡。

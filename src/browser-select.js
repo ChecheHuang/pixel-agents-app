@@ -112,7 +112,7 @@
       renderComposer();
       state.composer?.input.focus();
     } catch (error) {
-      toast(`截圖標註失敗：${error.message ?? error}`);
+      toast(`截圖標註失敗：${window.__paUi.friendlyError(error)}`);
     } finally {
       state.isAnnotating = false;
       refreshModeButtons();
@@ -264,7 +264,7 @@
       composer.input.value = '';
       renderComposer();
     } catch (error) {
-      toast(`送出失敗：${error.message ?? error}`);
+      toast(`送出失敗：${window.__paUi.friendlyError(error)}`);
     } finally {
       isSending = false;
     }
@@ -287,7 +287,7 @@
     try {
       await pasteToClaude({ agentId, message: composeMessage({ attachments, imagePaths, text }) });
     } catch (error) {
-      toast(`送出失敗：${error.message ?? error}`);
+      toast(`送出失敗：${window.__paUi.friendlyError(error)}`);
     }
   };
 

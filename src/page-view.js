@@ -254,7 +254,7 @@
     const state = stateOf(agentId);
     const browserId = bindingOf(agentId);
     const seed = { paths: state.paths, active: state.active, mode: state.mode, browser: browserId, isOwned: browserId != null && isOwnedBrowser(browserId), name: app().agentNameOf?.(agentId) ?? '' };
-    invoke('workspace_popout', { agent: agentId, seed }).catch((error) => showToast(`彈出視窗失敗：${error}`));
+    invoke('workspace_popout', { agent: agentId, seed }).catch((error) => showToast(`彈出視窗失敗：${window.__paUi.friendlyError(error)}`));
   };
   window.__paWorkspacePopped = (agentId, isPopped) => {
     if (isPopped) poppedAgents.add(agentId);
@@ -412,7 +412,7 @@
               sync();
               showToast('已移到資源回收筒');
             } catch (error) {
-              showToast(`刪除失敗：${error}`);
+              showToast(`刪除失敗：${window.__paUi.friendlyError(error)}`);
             }
           },
         },
@@ -1082,7 +1082,7 @@
       const saved = await invoke('save_page_download', { name, data });
       if (saved) showToast(`已儲存：${saved}`);
     } catch (error) {
-      showToast(`操作失敗：${error}`);
+      showToast(`操作失敗：${window.__paUi.friendlyError(error)}`);
     }
   };
 
@@ -1256,7 +1256,7 @@
       const count = picked.length + remarks.length;
       showToast(count > 1 ? `已把 ${count} 則標註送給 Claude` : '已把這則標註送給 Claude');
     } catch (error) {
-      showToast(`送出失敗：${error}`);
+      showToast(`送出失敗：${window.__paUi.friendlyError(error)}`);
     } finally {
       isSending = false;
     }
@@ -1280,7 +1280,7 @@
       touch();
       showToast('已送給 Claude');
     } catch (error) {
-      showToast(`送出失敗：${error}`);
+      showToast(`送出失敗：${window.__paUi.friendlyError(error)}`);
     } finally {
       isSending = false;
     }

@@ -191,7 +191,7 @@
         await removeDirectory(directory);
         closeMenu();
       } catch (error) {
-        menu.replaceChildren(Object.assign(document.createElement('div'), { className: 'pa-menu-note', textContent: `移除失敗：${error.message ?? error}` }));
+        menu.replaceChildren(Object.assign(document.createElement('div'), { className: 'pa-menu-note', textContent: `移除失敗：${window.__paUi.friendlyError(error)}` }));
       }
     });
     const worktree = Object.assign(document.createElement('button'), { type: 'button', textContent: '⎇ 在獨立分支開 Claude…', title: '開一個 git worktree：新 agent 在自己的資料夾、自己的分支上改，不會跟其他 agent 互相蓋掉' });

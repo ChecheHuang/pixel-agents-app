@@ -50,7 +50,7 @@
     refresh();
     row.addEventListener('click', async () => {
       showStatus('安裝中…');
-      const message = await invoke('install_claude_desktop_mcp').catch((error) => `安裝失敗：${error}`);
+      const message = await invoke('install_claude_desktop_mcp').catch((error) => `安裝失敗：${window.__paUi.friendlyError(error)}`);
       await refresh();
       window.__paUi.notice({ title: 'Claude Desktop 連線', lines: [message] });
     });
@@ -567,6 +567,13 @@
     .w-14.h-14.border-2.bg-accent::after { content: '✓'; font-size: 11px; line-height: 1; font-weight: 700; color: #fff; }
     [data-pa-filtered-out] { display: none !important; }
     [data-pa-grouped] { display: flex; flex-direction: column; }
+    /* 設定列的字：pixel-agents 的像素字型只有英文字，中文退回系統字，同一行「Claude Desktop」就比中文小一截、對不齊。
+       整列改用系統字型（中英同一套），字級取跟像素字看起來差不多大的 */
+    [data-pa-grouped] > button, [data-pa-grouped] > label, [data-pa-grouped] > div > button,
+    [data-pa-grouped] > button *, [data-pa-grouped] > label *, [data-pa-grouped] > div > button * {
+      font-family: var(--pa-font) !important;
+    }
+    [data-pa-grouped] > button, [data-pa-grouped] > label, [data-pa-grouped] > div > button { font-size: var(--pa-font-size-title) !important; }
     /* 標題列黏住時貼齊面板上緣：不然面板上內距（p-4＝4px）那一條縫會看到往上捲的字 */
     [data-pa-grouped] > .sticky { top: -4px; }
     [data-pa-collapsed] { display: none !important; }

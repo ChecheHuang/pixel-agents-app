@@ -292,6 +292,57 @@
     });
   };
 
+  // ---- 左側「依資料夾」：💬 對話收成一組，排在專案後面 ----
+  // 清單是 pixel-agents 的 React 元件，不能搬它的節點：容器改成 flex 直排，用 order 把對話排到專案後面，
+  // 再插一列自己的「💬 對話（N）」當開關，收起來時用 CSS 藏掉那些 section
+  const GROUP_ID = 'pa-chat-group';
+  const GROUP_ATTR = 'data-pa-chat-group';
+  const COLLAPSED_ATTR = 'data-pa-chats-collapsed';
+  const SECTION_ATTR = 'data-pa-chat-section';
+  const COLLAPSED_KEY = 'pa-chats-collapsed';
+  const FOLDER_HEAD = 'section > button[title][aria-expanded]';
+  const groupCss = `
+    [${GROUP_ATTR}] { display: flex !important; flex-direction: column; }
+    [${GROUP_ATTR}] > * { flex-shrink: 0; }
+    [${GROUP_ATTR}] > #${GROUP_ID} { order: 1; }
+    [${GROUP_ATTR}] > [${SECTION_ATTR}] { order: 2; margin-left: 18px; }
+    [${COLLAPSED_ATTR}] > [${SECTION_ATTR}] { display: none !important; }
+    #${GROUP_ID} button { width: 100%; }
+  `;
+  const isCollapsed = () => localStorage.getItem(COLLAPSED_KEY) !== '0';
+
+  const groupChatFolders = () => {
+    const heads = [...document.querySelectorAll(FOLDER_HEAD)];
+    const chatHeads = heads.filter((head) => chatsRootOf(head.title));
+    const header = document.getElementById(GROUP_ID);
+    if (chatHeads.length === 0) return header?.remove();
+    const box = chatHeads[0].parentElement.parentElement;
+    if (!box.hasAttribute(GROUP_ATTR)) box.setAttribute(GROUP_ATTR, '');
+    if (box.hasAttribute(COLLAPSED_ATTR) !== isCollapsed()) box.toggleAttribute(COLLAPSED_ATTR, isCollapsed());
+    chatHeads.forEach((head) => head.parentElement.hasAttribute(SECTION_ATTR) || head.parentElement.setAttribute(SECTION_ATTR, ''));
+    // 跟專案資料夾的標題列長得一樣：抄它的 class（沒有專案就用對話的）
+    const sample = heads.find((head) => !chatsRootOf(head.title)) ?? chatHeads[0];
+    const group = header ?? Object.assign(document.createElement('section'), { id: GROUP_ID });
+    if (group.parentElement !== box) {
+      group.className = sample.parentElement.className;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.addEventListener('click', () => {
+        localStorage.setItem(COLLAPSED_KEY, isCollapsed() ? '0' : '1');
+        groupChatFolders();
+      });
+      group.replaceChildren(button);
+      box.append(group);
+    }
+    const button = group.firstElementChild;
+    if (button.className !== sample.className) button.className = sample.className;
+    const text = `${isCollapsed() ? '▸' : '▾'} 💬 對話（${chatHeads.length}）`;
+    if (button.textContent !== text) button.textContent = text;
+    button.setAttribute('aria-expanded', String(!isCollapsed()));
+    // title 放在 section 上：按鈕帶 title 會被當成資料夾標題（FOLDER_HEAD），右鍵選單會把它當資料夾
+    group.title = isCollapsed() ? '展開「💬 新對話」開過的對話' : '收起對話';
+  };
+
   const start = () => {
     // 給 shell-terminal.js 的「▲」按鈕：打開以前的對話清單
     window.__paChatHistory = showRecent;
@@ -305,11 +356,12 @@
       requestAnimationFrame(() => {
         isHideScheduled = false;
         hideChatRows();
+        groupChatFolders();
       });
     }).observe(document.documentElement, { childList: true, subtree: true });
     // 給 browser.js：瀏覽器最後一個分頁關掉時關掉那個瀏覽器角色
     app().closeAgent = closeAgent;
-    document.head.append(Object.assign(document.createElement('style'), { textContent: `${css}\n    #${MOVE_PILL_ID} { height: 26px; padding: 0 10px; cursor: pointer; font: 13px system-ui, sans-serif; color: var(--color-text, #ffffffe6); opacity: .85; background: var(--color-btn-bg, #2a2a3e); border: 1px solid var(--color-border, #4a4a6a); }\n    #${MOVE_PILL_ID}:hover { opacity: 1; background: var(--color-panel-hover, #3a3a52); }` }));
+    document.head.append(Object.assign(document.createElement('style'), { textContent: `${css}\n${groupCss}\n    #${MOVE_PILL_ID} { height: 26px; padding: 0 10px; cursor: pointer; font: 13px system-ui, sans-serif; color: var(--color-text, #ffffffe6); opacity: .85; background: var(--color-btn-bg, #2a2a3e); border: 1px solid var(--color-border, #4a4a6a); }\n    #${MOVE_PILL_ID}:hover { opacity: 1; background: var(--color-panel-hover, #3a3a52); }` }));
     // 「💬」按右鍵：以前的對話
     document.addEventListener(
       'contextmenu',

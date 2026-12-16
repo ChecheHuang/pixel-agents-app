@@ -168,7 +168,7 @@
   const popOut = () =>
     invoke('workspace_home_popout', { seed: { selectedPath: ui.selectedPath, mode: ui.mode === 'browser' ? 'browser' : 'pages', browserId: hasBrowser() ? ui.browserId : null } }).catch((error) => {
       const status = document.querySelector(`#${VIEW_ID} .pa-wh-hint`);
-      if (status) status.textContent = `彈出視窗失敗：${error}`;
+      if (status) status.textContent = `彈出視窗失敗：${window.__paUi.friendlyError(error)}`;
     });
   const popIn = () => invoke('workspace_home_popin').catch(() => {});
 
@@ -258,7 +258,7 @@
                 if (ui.selectedPath === path) ui.selectedPath = null;
                 loadList();
               } catch (error) {
-                hint.textContent = `刪除失敗：${error}`;
+                hint.textContent = `刪除失敗：${window.__paUi.friendlyError(error)}`;
               }
             },
           },

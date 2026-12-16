@@ -124,7 +124,7 @@
     popOwnerSent.delete(id);
     placed.key = '';
   };
-  const popOut = ({ id, x = null, y = null }) => invoke('browser_popout', { id, x, y }).catch((error) => window.__paDownloadNotice?.({ path: '', success: false, kind: 'error', error: `彈出視窗失敗：${error}` }));
+  const popOut = ({ id, x = null, y = null }) => invoke('browser_popout', { id, x, y }).catch((error) => window.__paDownloadNotice?.({ path: '', success: false, kind: 'error', error: `彈出視窗失敗：${window.__paUi.friendlyError(error)}` }));
   // 原本放網頁的地方：說明在獨立視窗，可以切過去或放回來
   const poppedNoteOf = () =>
     document.getElementById(POPPED_ID) ??
@@ -597,7 +597,7 @@
     text.textContent = kind === 'error'
       ? `⚠ ${error}`
       : isRecording
-      ? success ? `🎬 已存錄影：${name}` : `⚠ 錄影失敗：${error ?? ''}`
+      ? success ? `🎬 已存錄影：${name}` : `⚠ 錄影失敗：${window.__paUi.friendlyError(error)}`
       : success ? `⬇ 已下載：${name}` : `⚠ 下載失敗：${name}`;
     text.title = path || error || '';
     const reveal = document.createElement('button');

@@ -10,6 +10,7 @@
 //!
 //! 「開終端機」：小程式在上一層資料夾留下 `shell-launch` 記號（寫入時的 Unix 秒數），15 秒內有效、用一次就刪，
 //! 這次就改開 shell（Git Bash 優先，沒有才用 PowerShell），不跑 claude。
+//! Claude 結束後（按兩次 Ctrl+C、/exit）接著開 shell，角色留著，可以再打 claude 重新開始。
 //! 記號內容是「秒數 browser」時是內建瀏覽器的角色：只印一行說明、一直等著，網頁由小程式疊在終端機位置上。
 //!
 //! IDE 連線：啟動 claude 前跟小黑工作室要一個連接埠（上一層資料夾的 ide/ 交換檔案，見 src/ide.rs），
@@ -105,6 +106,9 @@ mod windows_shim {
     const SHELL_LAUNCH_TTL_SECS: u64 = 15;
 
     const BROWSER_KIND: &str = "browser";
+    /// shim 開的 shell 帶這個環境變數
+    const IN_SHIM_SHELL_ENV: &str = "PIXEL_AGENTS_SHIM_SHELL";
+    const CLAUDE_EXITED_NOTE: &str = "\n── Claude 已結束，這裡是終端機。打 claude 可以重新開始，打 exit 關掉這個角色 ──\n";
 
     const IDE_ENABLED_FILE: &str = "ide-bridge";
     const IDE_EXCHANGE_DIR: &str = "ide";
@@ -182,9 +186,17 @@ mod windows_shim {
         }
     }
 
+    /// 開 shell。使用者的 bash 設定檔可能重排 PATH、把 shim 資料夾拿掉，打 claude 會跑到原本那支（少了中文設定與 IDE 連線），
+    /// 所以用 bash 的「環境變數匯出函式」定義 claude 指回這支 shim（函式比 PATH 優先）。PowerShell 照 PATH，shim 本來就在最前面
     fn run_shell() -> i32 {
         let (shell, args) = crate::shell_choice::find_shell();
-        match Command::new(&shell).args(&args).status() {
+        let mut command = Command::new(&shell);
+        command.args(&args).env(IN_SHIM_SHELL_ENV, "1");
+        if let Ok(own) = env::current_exe() {
+            let own = own.to_string_lossy().replace('\\', "/");
+            command.env("BASH_FUNC_claude%%", format!("() {{ \"{own}\" \"$@\"; }}"));
+        }
+        match command.status() {
             Ok(status) => status.code().unwrap_or(1),
             Err(e) => {
                 eprintln!("無法啟動 {}：{e}", shell.display());
@@ -256,12 +268,16 @@ mod windows_shim {
             command.env(IDE_PORT_ENV, port.to_string());
         }
 
-        match command.status() {
-            Ok(status) => status.code().unwrap_or(1),
-            Err(e) => {
-                eprintln!("無法啟動 {}：{e}", real.display());
-                EXIT_NOT_FOUND
-            }
+        if let Err(e) = command.status() {
+            eprintln!("無法啟動 {}：{e}", real.display());
+            return EXIT_NOT_FOUND;
         }
+        // 是在我們開的 shell 裡打 claude 開的：結束就回到那個 shell，不要一層層疊新的 shell
+        if env::var_os(IN_SHIM_SHELL_ENV).is_some() {
+            return 0;
+        }
+        // Claude 結束了（按兩次 Ctrl+C、/exit）：留在終端機，不讓整個角色消失
+        println!("{CLAUDE_EXITED_NOTE}");
+        run_shell()
     }
 }

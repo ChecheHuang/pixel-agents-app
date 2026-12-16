@@ -39,8 +39,17 @@
     });
   };
 
+  const MORE_CLASS = 'pa-row-more';
   const css = `
     ${ROW}[${HIDDEN_ATTR}], section[${HIDDEN_ATTR}] { display: none !important; }
+    ${ROW}, ${FOLDER_HEAD} { position: relative; }
+    .${MORE_CLASS} {
+      position: absolute; right: 4px; top: 50%; transform: translateY(-50%); padding: 0 6px; line-height: 1.4;
+      opacity: 0; cursor: pointer; color: var(--color-text, #fff);
+      background: var(--color-btn-bg, #2a2a3e); border: 1px solid var(--color-border, #4a4a6a);
+    }
+    ${ROW}:hover > .${MORE_CLASS}, ${FOLDER_HEAD}:hover > .${MORE_CLASS} { opacity: .9; }
+    .${MORE_CLASS}:hover { opacity: 1 !important; background: var(--color-panel-hover, #3a3a52); }
     #${MENU_ID} {
       position: fixed; z-index: 1000; min-width: 200px; max-width: 320px; padding: 6px 0; box-sizing: border-box;
       background: var(--color-bg, #1e1e2e); color: var(--color-text, #ffffffe6);
@@ -86,7 +95,7 @@
       hideDeletedRows();
       closeMenu();
     } catch (error) {
-      menu.replaceChildren(note(`刪除失敗：${error}`), menuItem({ text: '關閉', onClick: closeMenu }));
+      menu.replaceChildren(note(`刪除失敗：${window.__paUi.friendlyError(error)}`), menuItem({ text: '關閉', onClick: closeMenu }));
     }
   };
 
@@ -130,7 +139,7 @@
       hideDeletedRows();
       closeMenu();
     } catch (error) {
-      menu.replaceChildren(note(`刪除失敗：${error}`), menuItem({ text: '關閉', onClick: closeMenu }));
+      menu.replaceChildren(note(`刪除失敗：${window.__paUi.friendlyError(error)}`), menuItem({ text: '關閉', onClick: closeMenu }));
     }
   };
 
@@ -213,6 +222,29 @@
     openMenu({ conversation, x: event.clientX, y: event.clientY });
   };
 
+  // ---- 「⋯」：滑鼠移到列上才出現，點了跟按右鍵一樣（右鍵不好發現）----
+  // 滑鼠第一次移到那一列時才加（閒置時不掃 DOM）；列是 pixel-agents 的按鈕，被重畫掉就下次移過去再加
+  const addMoreButton = (event) => {
+    const row = event.target instanceof Element ? event.target.closest(`${ROW}, ${FOLDER_HEAD}`) : null;
+    if (!row || row.querySelector(`:scope > .${MORE_CLASS}`)) return;
+    const more = document.createElement('span');
+    more.className = MORE_CLASS;
+    more.textContent = '⋯';
+    more.title = '更多動作（也可以按右鍵）';
+    more.setAttribute('aria-hidden', 'true');
+    row.append(more);
+  };
+
+  // capture：要比列本身的點擊（開對話、展開資料夾）早攔下來
+  const onMoreClick = (event) => {
+    const more = event.target instanceof Element ? event.target.closest(`.${MORE_CLASS}`) : null;
+    if (!more) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const rect = more.getBoundingClientRect();
+    more.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: rect.left, clientY: rect.bottom }));
+  };
+
   const onPointerDown = (event) => {
     if (event.target instanceof Element && event.target.closest(`#${MENU_ID}`)) return;
     closeMenu();
@@ -223,6 +255,8 @@
     style.textContent = css;
     document.head.append(style);
     document.addEventListener('contextmenu', onContextMenu);
+    document.addEventListener('pointerover', addMoreButton);
+    document.addEventListener('click', onMoreClick, true);
     document.addEventListener('pointerdown', onPointerDown, true);
     document.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') closeMenu();

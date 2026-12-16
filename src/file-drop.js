@@ -306,7 +306,7 @@
       if (paths.length === 0) return showNotice({ xtermEl, message: '拖進來的內容不是檔案路徑' });
       pasteInto({ xtermEl, text: formatPaths(paths) });
     } catch (error) {
-      showNotice({ xtermEl, message: `拖放失敗：${error.message}` });
+      showNotice({ xtermEl, message: `拖放失敗：${window.__paUi.friendlyError(error)}` });
     }
   };
 
@@ -379,7 +379,7 @@
     try {
       launchFolders(await resolveFilePaths(files));
     } catch (error) {
-      showNotice({ xtermEl: null, message: `拖放失敗：${error.message}` });
+      showNotice({ xtermEl: null, message: `拖放失敗：${window.__paUi.friendlyError(error)}` });
     }
   };
 
