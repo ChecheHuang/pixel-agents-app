@@ -472,15 +472,61 @@ fn parse_blame(output: &str) -> Value {
     json!({ "commits": commits, "lines": lines })
 }
 
-/// 檔案每一行最後是誰、哪個 commit 改的（含還沒提交的修改）；path 相對於 dir。
+/// blame 的版本代號：暫存區
+const INDEX_REV: &str = ":";
+
+/// blame 要看的版本：HEAD、暫存區（":"），或 commit hash（可加一個 ^ 表示上一版）。擋掉其他字串，免得被當成 git 選項
+fn is_safe_blame_rev(rev: &str) -> bool {
+    let base = rev.strip_suffix('^').unwrap_or(rev);
+    rev == INDEX_REV || base == "HEAD" || ((4..=64).contains(&base.len()) && base.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// 暫存區版本的 blame：把暫存區的內容從標準輸入餵給 `git blame --contents -`，從 HEAD 往回追（暫存但還沒提交的行算「尚未提交」）
+fn blame_index(dir: &Path, path: &str) -> Result<String, String> {
+    use std::io::Write;
+    use std::process::Stdio;
+    let staged = run_git(dir, &["show", &format!("{INDEX_REV}{path}")])?;
+    if staged.code != Some(0) {
+        return Err(if staged.stderr.is_empty() { "讀不到暫存區的內容".to_string() } else { staged.stderr });
+    }
+    let mut child = git_command(dir)
+        .args(["blame", "--porcelain", "--contents", "-", "--", path])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("執行 git 失敗：{e}"))?;
+    let mut stdin = child.stdin.take().ok_or("無法寫入 git")?;
+    // 另開執行緒寫入：檔案大時 git 會邊讀邊輸出，同一條執行緒先寫完再讀會互相等住
+    let writer = std::thread::spawn(move || stdin.write_all(&staged.stdout));
+    let output = child.wait_with_output().map_err(|e| e.to_string())?;
+    let _ = writer.join();
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if stderr.is_empty() { "git blame 失敗".to_string() } else { stderr });
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// 檔案每一行最後是誰、哪個 commit 改的；path 相對於 dir。
+/// rev 沒給＝工作區（含還沒提交的修改）；其他見 is_safe_blame_rev（diff 檢視的左右兩側用）。
 /// 大檔案 blame 可能要一兩秒，放到 blocking 執行緒
 #[tauri::command]
-pub async fn git_blame(dir: String, path: String) -> Result<Value, String> {
+pub async fn git_blame(dir: String, path: String, rev: Option<String>) -> Result<Value, String> {
     if !is_safe_relative_path(&path) {
         return Err(format!("路徑不合法：{path}"));
     }
+    if let Some(rev) = rev.as_deref().filter(|rev| !is_safe_blame_rev(rev)) {
+        return Err(format!("版本不合法：{rev}"));
+    }
     tauri::async_runtime::spawn_blocking(move || {
-        run_git_ok(Path::new(&dir), &["blame", "--porcelain", "--", &path]).map(|output| parse_blame(&output))
+        let dir = Path::new(&dir);
+        let output = match rev.as_deref() {
+            None => run_git_ok(dir, &["blame", "--porcelain", "--", &path]),
+            Some(INDEX_REV) => blame_index(dir, &path),
+            Some(rev) => run_git_ok(dir, &["blame", "--porcelain", rev, "--", &path]),
+        }?;
+        Ok(parse_blame(&output))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -488,7 +534,17 @@ pub async fn git_blame(dir: String, path: String) -> Result<Value, String> {
 
 #[cfg(test)]
 mod blame_tests {
-    use super::parse_blame;
+    use super::{is_safe_blame_rev, parse_blame};
+
+    #[test]
+    fn blame_rev_accepts_only_known_shapes() {
+        for rev in ["HEAD", "HEAD^", ":", "4c0e490", "4c0e490^", &"a".repeat(40)] {
+            assert!(is_safe_blame_rev(rev), "{rev}");
+        }
+        for rev in ["", "--output=x", "abc", "4c0e490^^", "main", "4c0e490~1", ":src/a.rs"] {
+            assert!(!is_safe_blame_rev(rev), "{rev}");
+        }
+    }
 
     #[test]
     fn blame_maps_each_line_to_its_commit() {

@@ -645,13 +645,17 @@
 
     // ---- Blame：游標所在那一行的最後尾，淡淡顯示誰、多久前、哪個 commit 改的（像 VS Code／GitLens）----
 
-    const UNCOMMITTED_TEXT = '你，尚未提交的修改';
     // 一個檔案（含它目前的內容簽章）只問一次；問不到（沒追蹤、不是 git 專案）也記住，不重試
     const blame = { key: null, data: null, isLoading: false, isFailed: false };
-    const blameText = (entry) =>
-      entry.isUncommitted ? UNCOMMITTED_TEXT : `${entry.author}，${window.__paGitCalc.relativeTime({ time: entry.time, now: Math.floor(Date.now() / 1000) })} • ${entry.summary}`;
+    // 點到哪一行就框起來（像 VS Code 的目前行），blame 接在那行最後
     const showBlame = ({ code, range }) => {
       const lineEl = range && code.contains(range.startContainer) ? (range.startContainer.nodeType === Node.ELEMENT_NODE ? range.startContainer : range.startContainer.parentElement)?.closest('.pa-files-line') : null;
+      const current = code.querySelector('.pa-files-line.is-current');
+      // 選取移到別處（終端機、清單）時框留著，才看得出剛剛點在哪
+      if (lineEl && current !== lineEl) {
+        current?.classList.remove('is-current');
+        lineEl?.classList.add('is-current');
+      }
       const old = code.querySelector('.pa-files-blame');
       if (old && old.parentElement !== lineEl) old.remove();
       if (!lineEl || !state.file || old?.parentElement === lineEl) return;
@@ -678,15 +682,8 @@
       const index = Number(lineEl.querySelector('.pa-files-no')?.textContent) - 1;
       const entry = blame.data.commits[blame.data.lines[index]];
       if (!entry) return;
-      const date = new Date(entry.time * 1000).toLocaleString('zh-TW');
-      lineEl.append(
-        element({
-          tag: 'span',
-          className: 'pa-files-blame',
-          text: blameText(entry),
-          attributes: { title: entry.isUncommitted ? UNCOMMITTED_TEXT : `${entry.summary}\n${entry.author} · ${date}\n${entry.hash.slice(0, 8)}` },
-        }),
-      );
+      const { text, title } = window.__paGitCalc.blameLabel({ entry, now: Math.floor(Date.now() / 1000) });
+      lineEl.append(element({ tag: 'span', className: 'pa-files-blame', text, attributes: { title } }));
     };
 
     const reportSelection = () => {

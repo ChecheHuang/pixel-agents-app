@@ -374,12 +374,15 @@
     #${PANEL_ID} .pa-files-htmlframe { display: block; width: 100%; height: 100%; border: 0; background: #fff; }
     #${PANEL_ID} .pa-files-code { min-width: max-content; padding: 6px 0; }
     #${PANEL_ID} .pa-files-line { display: flex; }
+    /* 點過的那一行（像 VS Code 的目前行）：細框，不蓋掉 diff 的紅綠底色 */
+    #${PANEL_ID} .pa-files-line.is-current, #${PANEL_ID} .pa-git-cell.is-current { outline: 1px solid color-mix(in srgb, var(--color-text, #ffffffe6) 35%, transparent); outline-offset: -1px; }
     #${PANEL_ID} .pa-files-no {
       flex: none; width: 5ch; padding: 0 12px; text-align: right; user-select: none; position: sticky; left: 0;
       color: var(--color-text-muted, #ffffff80); background: var(--color-bg, #1e1e2e);
     }
     #${PANEL_ID} .pa-files-text { white-space: pre; padding-right: 24px; }
     /* 游標所在那行最後的 blame：淡色斜體，選取文字時不會選到它 */
+    #${PANEL_ID} .pa-git-blame { padding-left: 32px; font-style: italic; color: var(--color-text-muted, #ffffff66); opacity: 0.75; user-select: none; }
     #${PANEL_ID} .pa-files-blame { flex: none; padding-left: 32px; white-space: pre; font-style: italic; color: var(--color-text-muted, #ffffff66); opacity: 0.75; user-select: none; }
     #${PANEL_ID} .pa-files-notice { padding: 10px 16px; font-size: 13px; color: var(--color-text-muted, #ffffff80); background: var(--pa-git-pill); }
     #${PANEL_ID} .pa-files-imagebox {

@@ -151,6 +151,16 @@
     return unit ? `${Math.floor(elapsed / unit.seconds)} ${unit.label}前` : '剛剛';
   };
 
+  // 行尾 blame 的文字與滑鼠提示（檔案檢視、diff 共用）；entry 是 git_blame 回傳的 commits 之一，now 是秒
+  const UNCOMMITTED_BLAME = '你，尚未提交的修改';
+  const blameLabel = ({ entry, now }) =>
+    entry.isUncommitted
+      ? { text: UNCOMMITTED_BLAME, title: UNCOMMITTED_BLAME }
+      : {
+          text: `${entry.author}，${relativeTime({ time: entry.time, now })} • ${entry.summary}`,
+          title: `${entry.summary}\n${entry.author} · ${new Date(entry.time * 1000).toLocaleString('zh-TW')}\n${entry.hash.slice(0, 8)}`,
+        };
+
   window.__paGitCalc = {
     LETTER_LABELS,
     groupChanges,
@@ -169,5 +179,6 @@
     fileTree,
     formatDateTime,
     relativeTime,
+    blameLabel,
   };
 })();

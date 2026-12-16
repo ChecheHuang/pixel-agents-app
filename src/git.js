@@ -420,10 +420,53 @@
       return part;
     });
 
+  // ---- diff 的 blame：點一行就框起來，並在那行最後淡淡顯示誰、多久前、哪個 commit 改的（左邊看舊版本、右邊看新版本）----
+  // picked：點了哪個 diff（scope）的哪一側第幾行。cache：（版本、檔案、內容簽章）→ { data, isFailed }，同一份只問一次，
+  // 問不到（未追蹤、第一個 commit 沒有上一版）也記住不重試；換了 diff 就整個清掉
+  const diffBlame = { picked: null, cache: new Map() };
+  const pickDiffLine = ({ scope, side, no }) => {
+    if (diffBlame.picked?.scope !== scope) diffBlame.cache.clear();
+    diffBlame.picked = { scope, side, no };
+  };
+  // blame：{ path, signature, revs: { left, right } }；rev 是 git_blame 的版本，'worktree'＝工作區，null＝這一側不查
+  const showDiffBlame = ({ grid, scope, blame }) => {
+    const { picked } = diffBlame;
+    if (!blame || picked?.scope !== scope) return;
+    const cell = grid.querySelector(`.pa-git-cell[data-side="${picked.side}"][data-no="${picked.no}"]`);
+    if (!cell) return;
+    cell.classList.add('is-current');
+    const rev = blame.revs[picked.side];
+    if (rev == null) return;
+    const key = `${view.dir}|${rev}|${blame.path}|${blame.signature ?? ''}`;
+    const cached = diffBlame.cache.get(key);
+    if (!cached) {
+      diffBlame.cache.set(key, { data: null, isFailed: false });
+      invoke('git_blame', { dir: view.dir, path: blame.path, rev: rev === 'worktree' ? null : rev })
+        .then((data) => diffBlame.cache.get(key) && Object.assign(diffBlame.cache.get(key), { data }))
+        .catch(() => diffBlame.cache.get(key) && Object.assign(diffBlame.cache.get(key), { isFailed: true }))
+        .finally(() => {
+          touch();
+          render();
+        });
+      return;
+    }
+    const entry = cached.data?.commits[cached.data.lines[picked.no - 1]];
+    if (!entry) return;
+    const { text, title } = calc.blameLabel({ entry, now: Math.floor(Date.now() / 1000) });
+    cell.querySelector('.pa-git-code')?.append(element({ tag: 'span', className: 'pa-git-blame', text, attributes: { title } }));
+  };
+
+  // 變更 diff 左右兩側各是哪個版本（git_blame 的 rev）：未暫存＝暫存區 ↔ 工作區、已暫存＝HEAD ↔ 暫存區；
+  // 未追蹤的新檔案沒有歷史可查（只框起點的那行）
+  const CHANGE_BLAME_REVS = {
+    unstaged: { left: ':', right: 'worktree' },
+    staged: { left: 'HEAD', right: ':' },
+  };
+
   // 並排的 diff。diffView 是 Rust 整理好的內容（見 git/diffview.rs）：{ kind: 'empty' | 'raw' | 'rows', … }，null＝載入中。
   // scope 讓「隱藏行」的展開狀態在換檔案、重新整理後仍對得上；fetchFold({ id }) 向 Rust 要某一段隱藏行的內容。
-  // 回傳 { fragment, stats }：stats 是 { added, removed }，不是文字差異時是 null
-  const renderDiffView = ({ diffView, scope, fetchFold }) => {
+  // blame 見 showDiffBlame。回傳 { fragment, stats }：stats 是 { added, removed }，不是文字差異時是 null
+  const renderDiffView = ({ diffView, scope, fetchFold, blame }) => {
     const fragment = document.createDocumentFragment();
     if (diffView == null) {
       fragment.append(loadingBlock('載入中…'));
@@ -441,8 +484,8 @@
     const renderRow = (row) => {
       const rowEl = element({ tag: 'div', className: 'pa-git-row' });
       rowEl.append(
-        ...[row.left, row.right].map((side) => {
-          const cell = element({ tag: 'div', className: 'pa-git-cell', attributes: { 'data-kind': side?.kind ?? 'empty' } });
+        ...[['left', row.left], ['right', row.right]].map(([sideName, side]) => {
+          const cell = element({ tag: 'div', className: 'pa-git-cell', attributes: { 'data-kind': side?.kind ?? 'empty', 'data-side': sideName, ...(side ? { 'data-no': String(side.no) } : {}) } });
           if (side) {
             // 有上色結果就照片段畫（沒有的是舊格式或認不得的語法）
             const code = element({ tag: 'span', className: 'pa-git-code', text: side.tokens ? '' : side.text });
@@ -474,6 +517,16 @@
       });
       grid.append(button);
     });
+    grid.addEventListener('click', (event) => {
+      const cell = event.target.closest('.pa-git-cell[data-no]');
+      // 拖曳選取文字不算點一行
+      if (!cell || document.getSelection()?.isCollapsed === false) return;
+      pickDiffLine({ scope, side: cell.dataset.side, no: Number(cell.dataset.no) });
+      grid.querySelector('.pa-git-cell.is-current')?.classList.remove('is-current');
+      grid.querySelector('.pa-git-blame')?.remove();
+      showDiffBlame({ grid, scope, blame });
+    });
+    showDiffBlame({ grid, scope, blame });
     fragment.append(grid);
     // Rust 截斷過長的 diff 時會在最後一行加「… 內容太長」
     if (diffView.note) fragment.append(element({ tag: 'div', className: 'pa-git-note', text: diffView.note }));
@@ -501,12 +554,13 @@
     scroller.scrollTop += offsetOf(target) - NAV_MARGIN;
   };
 
-  // diff 上方的標題列：檔名、+N −M、上一處／下一處；沒有檔案時整條藏起來
-  const renderDiffHead = ({ headEl, path, stats, scroller }) => {
+  // diff 上方的標題列：檔名、+N −M、開啟檔案、上一處／下一處；沒有檔案時整條藏起來。isMissing＝檔案已不在工作區（刪除），不放開啟檔案
+  const renderDiffHead = ({ headEl, path, stats, scroller, isMissing = false }) => {
     headEl.hidden = path == null;
     if (path == null) return headEl.replaceChildren();
     const hasChanges = stats != null && stats.added + stats.removed > 0;
     const nav = element({ tag: 'span', className: 'pa-git-diffnav' });
+    if (!isMissing) nav.append(openFileButton(path));
     nav.append(
       iconButton({ text: '↑', title: '上一處變更', onClick: () => jumpChange({ scroller, direction: 'prev' }), isDisabled: !hasChanges }),
       iconButton({ text: '↓', title: '下一處變更', onClick: () => jumpChange({ scroller, direction: 'next' }), isDisabled: !hasChanges }),
@@ -789,9 +843,11 @@
       diffView: view.diffView,
       scope: `${kind}:${path}`,
       fetchFold: ({ id }) => invoke('git_diff_fold', { dir: view.dir, path, kind, palette: codePalette(), id }),
+      blame: { path, signature: view.diffSignature, revs: CHANGE_BLAME_REVS[kind] ?? { left: null, right: null } },
     });
     diffEl.replaceChildren(fragment);
-    renderDiffHead({ headEl, path, stats, scroller: diffEl });
+    const file = view.status ? groupChanges(view.status.changes).find((group) => group.kind === kind)?.files.find((candidate) => candidate.path === path) : null;
+    renderDiffHead({ headEl, path, stats, scroller: diffEl, isMissing: file != null && letterOf({ kind, file }) === 'D' });
   };
 
   // ---- 畫面：圖譜分頁 ----
@@ -1095,9 +1151,13 @@
       diffView,
       scope: `${hash}:${path}`,
       fetchFold: ({ id }) => invoke('git_commit_diff_fold', { dir: view.dir, hash, path, palette: codePalette(), id }),
+      // commit 內容不會變，不需要簽章
+      blame: { path, signature: null, revs: { left: `${hash}^`, right: hash } },
     });
     diffEl.replaceChildren(fragment);
-    renderDiffHead({ headEl: diffHead, path, stats, scroller: diffEl });
+    // 只有詳情正展開這個 commit 時才知道檔案狀態；其他情況照樣給按鈕，檔案不在時由檔案面板顯示原因
+    const file = view.graph.selectedHash === hash ? view.graph.files?.find((candidate) => candidate.path === path) : null;
+    renderDiffHead({ headEl: diffHead, path, stats, scroller: diffEl, isMissing: file?.status.startsWith('D') ?? false });
   };
 
   // ---- 面板骨架與重畫 ----
