@@ -130,6 +130,7 @@
     "allow-browser-tab-close",
     "allow-browser-popout",
     "allow-browser-popin",
+    "allow-browser-window-new-tab",
     "allow-browser-popped",
     "allow-browser-pop-owner",
     "allow-browser-record-start",

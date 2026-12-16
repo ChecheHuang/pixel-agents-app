@@ -3,10 +3,10 @@
 //   分頁清單在「📁 檔案」面板的「🌐 瀏覽器」側欄（git.js），網頁開成檢視區的分頁；git.js 用 __paBrowserDock.slot() 告訴這裡該放哪一頁、放在哪
 // - 這裡負責：網址列（←→⟳🏠、網址、框選、↗ 彈出、⏺ 錄影）、把網頁（原生子 webview）放到位置上、浮層蓋住時先換成截圖、下載提示
 // - Rust 在分頁開關、換網址或標題時呼叫 __paBrowserTabsChanged，這裡重抓分組，請 git.js 重畫側欄、拿掉已經關掉的分頁
-// - 「>_」旁邊的「🌐」：在目前 session 開一個新分頁
+// - 「>_」旁邊的「🌐」：在使用者自己的分頁開一頁，打開瀏覽器視窗（browser.rs 的 browser_window_new_tab；所有分頁都在那個視窗）
 // - 網址列旁的「⏺」錄影（Rust 端見 recording.rs，只有 Windows）：先倒數 3、2、1，錄影中變紅並計時，再按一次停止，存好跳提示；
 //   快捷鍵 F9（焦點在網頁裡時由 Rust 攔下轉過來）
-// - 網址列旁的「↗」或把分頁拖出主視窗，把那一組彈出成獨立視窗（browser.rs 的 browser_popout），原位置改顯示「在獨立視窗」與「放回」
+// - 網址列旁的「↗」打開瀏覽器視窗看這一頁（browser.rs 的 browser_popout）；視窗開著時所有分頁都在那裡，原位置改顯示「在瀏覽器視窗」與「收起」
 (() => {
   if (location.hostname !== '127.0.0.1') return;
   const invoke = window.__TAURI_INTERNALS__?.invoke;
@@ -127,7 +127,7 @@
     #${POPPED_ID} button:hover { background: var(--color-panel-hover, #3a3a52); }
   `;
 
-  // 彈出成獨立視窗的瀏覽器（Rust 用 __paBrowserPopped 通知）
+  // 在瀏覽器視窗裡的分頁組（視窗開著時是全部；Rust 用 __paBrowserPopped 通知）
   const popped = new Set();
   window.__paBrowserPopped = (id, isPopped) => {
     if (isPopped) popped.add(id);
@@ -145,28 +145,25 @@
       // 文字依歸屬而不同，由 sync 用 poppedTextOf 填
       const text = document.createElement('p');
       const actions = document.createElement('div');
-      const back = Object.assign(document.createElement('button'), { type: 'button', textContent: '↙ 放回這裡' });
+      const show = Object.assign(document.createElement('button'), { type: 'button', textContent: '🪟 叫出瀏覽器視窗' });
+      show.addEventListener('click', () => note.dataset.id && popOut({ id: Number(note.dataset.id) }));
+      const back = Object.assign(document.createElement('button'), { type: 'button', textContent: '↙ 收起瀏覽器視窗' });
       back.addEventListener('click', () => note.dataset.id && invoke('browser_popin', { id: Number(note.dataset.id) }));
-      actions.append(back);
+      actions.append(show, back);
       note.append(text, actions);
       document.body.append(note);
       return note;
     })();
-  // 彈出視窗的標題與工具列寫明屬於哪個 session（綁在某個 session 工作區的寫那個 session，其他是全局）
+  // 瀏覽器視窗的分頁列與標題寫明分頁是哪個 Claude 的（使用者自己的不寫）
   const popOwnerSent = new Map();
   const ownerNameOf = (id) => {
     const owner = groupOf(id)?.owner ?? null;
-    return owner == null ? null : app().agentNameOf?.(owner) ?? `Agent ${owner}`;
+    // 還沒取名的 agent 名字是空字串：也用「Agent N」，不然分頁列會把它當成使用者自己的分頁
+    return owner == null ? null : app().agentNameOf?.(owner) || `Agent ${owner}`;
   };
-  const poppedTextOf = (id) => {
-    const ownerName = ownerNameOf(id);
-    if (ownerName == null) return '🪟 這一組分頁在獨立視窗裡（所有 session 的 Claude 都會用它）';
-    return `🪟 這一組分頁在獨立視窗裡（屬於 ${ownerName}）`;
-  };
-  const popOwnerOf = (id) => {
-    const ownerName = ownerNameOf(id);
-    return ownerName ? `瀏覽器｜屬於 ${ownerName}` : '瀏覽器｜所有 session 共用';
-  };
+  const poppedTextOf = () => '🪟 分頁都在瀏覽器視窗裡（Claude 開的分頁也在那裡）';
+  // 空字串＝使用者自己的分頁
+  const popOwnerOf = (id) => ownerNameOf(id) ?? '';
   // 對話列「送給」的選項：所有 Claude session；預設是這個瀏覽器屬於的 session，沒有就是最近看過的 Claude
   const popTargetsOf = (id) => ({
     list: (window.__paBrowserSelect?.claudeAgents() ?? []).map((agentId) => ({ id: agentId, name: app().agentNameOf?.(agentId) ?? `Agent ${agentId}` })),
@@ -317,7 +314,7 @@
       );
       // 框選／點元素的按鈕（browser-select.js）
       window.__paBrowserSelect?.attach(nav);
-      nav.append(button({ text: '↗', title: '彈出成獨立視窗（可以拖到別的螢幕；歸屬不變）', onClick: () => shown.id != null && popOut({ id: shown.id }) }));
+      nav.append(button({ text: '↗', title: '在瀏覽器視窗看這一頁（所有分頁都在那個視窗；可以拖到別的螢幕）', onClick: () => shown.id != null && popOut({ id: shown.id }) }));
       if (CAN_RECORD) {
         const record = button({ text: '⏺', title: '錄影（F9；只錄網頁內容，存成 MP4 到「下載」）', onClick: toggleRecording });
         record.className = 'pa-bt-record';
@@ -548,13 +545,11 @@
     const button = document.createElement('button');
     button.id = BUTTON_ID;
     button.type = 'button';
-    button.title = '在這個 session 開一個瀏覽器分頁（開在「📁 檔案」的「🌐 瀏覽器」；登入狀態共用並會保留，Claude 也能操作）';
+    button.title = '打開瀏覽器視窗並開一個新分頁（所有分頁都在這個視窗，Claude 開的會標上它的名字；登入狀態共用並會保留）';
     button.setAttribute('aria-label', '內建瀏覽器');
     button.textContent = '🌐';
     button.addEventListener('click', () => {
-      const agentId = app().terminalState().shownAgentId;
-      if (agentId == null) return window.__paUi?.notice({ title: '先開一個 session', lines: ['瀏覽器分頁屬於某個 session：先切到一個 Claude，再按 🌐。'] });
-      newTab({ owner: agentId }).catch((error) => window.__paDownloadNotice?.({ path: '', success: false, kind: 'error', error: `開不了分頁：${window.__paUi.friendlyError(error)}` }));
+      invoke('browser_window_new_tab').catch((error) => window.__paDownloadNotice?.({ path: '', success: false, kind: 'error', error: `開不了分頁：${window.__paUi.friendlyError(error)}` }));
     });
     return button;
   };

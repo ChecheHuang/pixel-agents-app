@@ -3,7 +3,8 @@
   <head>
     <meta charset="utf-8" />
     <title>瀏覽器</title>
-    <!-- 彈出成獨立視窗的內建瀏覽器的工具列（browser.rs 的 browser_popout），網頁本身是中間的原生 webview。同一個檔案開兩份：
+    <!-- 內建瀏覽器視窗的工具列（browser.rs 的 open_window），網頁本身是中間的原生 webview。所有組（使用者自己的、每個 Claude 的）的分頁排成一條，
+         Claude 開的分頁前面標它的名字；點哪一頁就看哪一頁（browser_window_show）。同一個檔案開兩份：
          part=top 放最上面：分頁列＋網址列（高度＝POP_BAR_HEIGHT，30 + 34）；part=chat 放最下面：對話列（POP_CHAT_HEIGHT 44）。
          「💬」展開／收起對話列連同 ✂ 截圖標註（browser_pop_chat，預設收起，看起來像一般瀏覽器視窗）。
          ✂ 截圖標註：browser_pop_annotate 把 annotator.js 注入對話列並呼叫 __paPopAnnotate：先截圖，再請 browser.rs 把對話列撐滿網頁區域（browser_pop_annotating），
@@ -12,10 +13,12 @@
          錄影：跟主畫面網址列的 ⏺ 一樣先倒數 3、2、1；狀態由 recording.rs 送 __paRecordingChanged，F9 送 __paRecordHotkey(瀏覽器 id) -->
     <style>
       html, body { margin: 0; height: 100%; overflow: hidden; background: #1e1e2e; color: #ffffffe6; font: 13px system-ui, "Microsoft JhengHei", sans-serif; }
-      .tabs { height: 30px; box-sizing: border-box; display: flex; align-items: stretch; gap: 2px; padding: 4px 6px 0; background: #181828; overflow: hidden; }
+      .tabs { height: 30px; box-sizing: border-box; display: flex; align-items: stretch; gap: 2px; padding: 4px 6px 0; background: #181828; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
       .tab { flex: 0 1 200px; min-width: 60px; display: flex; align-items: center; gap: 4px; padding: 0 4px 0 10px; cursor: pointer; background: #2a2a3e; border: 1px solid #4a4a6a; border-bottom: 0; opacity: .75; }
       .tab[aria-selected="true"] { opacity: 1; background: #1e1e2e; border-color: #8b7bff; }
-      .tab span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .tab .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      /* Claude 開的分頁：前面一個名字小標籤，顏色依 agent 編號固定 */
+      .tab .owner { flex: none; max-width: 72px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 5px; border-radius: 3px; font-size: 11px; color: #fff; }
       .tab button, .new { width: 20px; min-width: 0; height: 20px; padding: 0; border: 0; background: transparent; font-size: 13px; }
       .new { align-self: center; flex: none; }
       .nav { height: 34px; box-sizing: border-box; display: flex; align-items: center; gap: 4px; padding: 3px 6px; }
@@ -57,7 +60,7 @@
       <button type="button" class="chat-toggle" aria-pressed="false" title="展開／收起對話列（框選、元素、送給 Claude）">💬</button>
       <span class="notice top-notice"></span>
       <span class="shared">🌐</span>
-      <button type="button" class="popin" title="放回小黑工作室的工作區（關掉這個視窗也一樣）">↙ 放回</button>
+      <button type="button" class="popin" title="關掉瀏覽器視窗（分頁都會留著，Claude 也照樣在背景操作；按小黑工作室的 🌐 再打開）">↙ 收起</button>
     </div>
     <div class="composer">
       <div class="chips"></div>
@@ -71,7 +74,9 @@
       (() => {
         const invoke = window.__TAURI_INTERNALS__.invoke;
         const params = new URLSearchParams(location.search);
-        const id = Number(params.get('id'));
+        // 使用者正在看的分頁（組, 分頁）：每次 render 從 browser_window_state 更新；各個動作都針對它
+        let id = null;
+        let shownTab = null;
         const isTop = params.get('part') !== 'chat';
         document.body.dataset.part = isTop ? 'top' : 'chat';
         // 跟 browser.rs 的 HOME_URL 一樣
@@ -93,7 +98,7 @@
         const notice = document.querySelector(isTop ? '.top-notice' : '.chat-notice');
         const recordButton = document.querySelector('.record');
         const targetSelect = document.querySelector('.target');
-        const state = { key: '', mode: null, attachments: [], recording: null, noticeTimer: null, isSending: false, isAnnotating: false };
+        const state = { key: '', targetsKey: '', mode: null, attachments: [], recording: null, noticeTimer: null, isSending: false, isAnnotating: false };
 
         const showNotice = (text) => {
           notice.textContent = text;
@@ -104,43 +109,80 @@
 
         // ---- 分頁列、網址列 ----
         const labelOf = (tab) => tab.title || (() => { try { return new URL(tab.url).hostname; } catch { return ''; } })() || '新分頁';
-        const tabElement = (tab) => {
+        // 同一個 Claude 的分頁用同一個顏色（依 agent 編號）
+        const OWNER_COLORS = ['#7a5af5', '#2e9e6a', '#c2742b', '#2f7fc1', '#b8437a', '#6f8a2a'];
+        const ownerColor = (agent) => OWNER_COLORS[Number(agent) % OWNER_COLORS.length];
+        const tabElement = ({ group, tab }) => {
           const el = document.createElement('div');
           el.className = 'tab';
-          el.setAttribute('aria-selected', String(tab.active));
-          el.title = tab.url;
+          const isShown = group.id === id && tab.tab === shownTab;
+          el.setAttribute('aria-selected', String(isShown));
+          el.title = group.owner ? `${group.owner} 的分頁\n${tab.url}` : tab.url;
           const close = Object.assign(document.createElement('button'), { type: 'button', textContent: '✕', title: '關閉這個分頁' });
           close.addEventListener('click', (event) => {
             event.stopPropagation();
-            invoke('browser_tab_close', { id, tab: tab.tab }).then(render);
+            invoke('browser_tab_close', { id: group.id, tab: tab.tab }).then(render).catch((error) => showNotice(`關不掉：${error}`));
           });
-          el.append(Object.assign(document.createElement('span'), { textContent: labelOf(tab) }), close);
-          el.addEventListener('click', () => !tab.active && invoke('browser_tab_switch', { id, tab: tab.tab }).then(render));
+          const owner = group.owner ? [Object.assign(document.createElement('span'), { className: 'owner', textContent: group.owner, style: `background: ${ownerColor(group.agent)}` })] : [];
+          el.append(...owner, Object.assign(document.createElement('span'), { className: 'title', textContent: labelOf(tab) }), close);
+          el.addEventListener('click', () => !isShown && invoke('browser_window_show', { id: group.id, tab: tab.tab }).then(render));
+          // 中鍵關閉，跟 Chrome 一樣（mousedown 擋掉，免得進入自動捲動）
+          el.addEventListener('mousedown', (event) => event.button === 1 && event.preventDefault());
+          el.addEventListener('auxclick', (event) => event.button === 1 && close.click());
           return el;
         };
+        // 「送給」選單：主畫面告訴 browser.rs 的（所有 Claude session，預設是這一頁屬於的 session）；使用者自己選過就不換掉
+        const picked = { value: null };
+        targetSelect.addEventListener('change', () => (picked.value = targetSelect.value));
+        const applyTargets = (targets) => {
+          const key = JSON.stringify(targets ?? null);
+          if (key === state.targetsKey) return;
+          state.targetsKey = key;
+          const list = targets?.list ?? [];
+          targetSelect.replaceChildren(
+            ...(list.length ? list.map(({ id: agentId, name }) => Object.assign(document.createElement('option'), { value: String(agentId), textContent: name })) : [Object.assign(document.createElement('option'), { value: '', textContent: '（沒有 Claude）' })]),
+          );
+          const keep = list.some(({ id: agentId }) => String(agentId) === picked.value);
+          targetSelect.value = keep ? picked.value : String(targets?.preferred ?? list[0]?.id ?? '');
+        };
         const render = async () => {
-          const tabs = await invoke('browser_tabs', { id }).catch(() => null);
-          if (!tabs) return;
-          const key = JSON.stringify(tabs.map((tab) => [tab.tab, tab.title, tab.url, tab.active]));
+          const view = await invoke('browser_window_state').catch(() => null);
+          if (!view) return;
+          const previousId = id;
+          id = view.shown?.id ?? null;
+          shownTab = view.shown?.tab ?? null;
+          if (isTop && id !== previousId && id != null) syncRecording();
+          applyTargets(view.targets);
+          if (!isTop) return;
+          const shownGroup = view.groups.find((group) => group.id === id);
+          const shared = document.querySelector('.shared');
+          const sharedText = shownGroup?.owner ? `🤖 ${shownGroup.owner} 的分頁` : '🌐 你的分頁';
+          if (shared.textContent !== sharedText) shared.textContent = sharedText;
+          shared.title = shownGroup?.owner ? '這一頁是這個 Claude 開的；你在這裡操作，它之後也會接著用這一頁' : '你自己的分頁（🌐 與 ＋ 開的都在這裡）';
+          const shownUrl = shownGroup?.tabs.find((tab) => tab.tab === shownTab)?.url ?? '';
+          if (document.activeElement !== address && address.value !== shownUrl) address.value = shownUrl;
+          const key = JSON.stringify([view.shown, view.groups]);
           if (key === state.key) return;
           state.key = key;
           const newButton = Object.assign(document.createElement('button'), { type: 'button', className: 'new', textContent: '＋', title: '開新分頁' });
-          newButton.addEventListener('click', () => invoke('browser_tab_new', { id }).then(() => address.focus()));
-          tabsRow.replaceChildren(...tabs.map(tabElement), newButton);
-          const active = tabs.find((tab) => tab.active);
-          if (active && document.activeElement !== address) address.value = active.url;
+          newButton.addEventListener('click', () => invoke('browser_window_new_tab').then(render).then(() => address.focus()).catch((error) => showNotice(`開不了分頁：${error}`)));
+          tabsRow.replaceChildren(...view.groups.flatMap((group) => group.tabs.map((tab) => tabElement({ group, tab }))), newButton);
+          tabsRow.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
         };
+        // browser.rs 在分頁或「送給」選單有變時呼叫
+        window.__paWindowRefresh = () => render();
         address.addEventListener('focus', () => address.select());
         address.addEventListener('keydown', async (event) => {
           if (event.key !== 'Enter' || !address.value.trim()) return;
-          address.value = await invoke('browser_navigate', { id, url: address.value });
+          if (id == null) return;
+          address.value = await invoke('browser_navigate', { id, tab: shownTab, url: address.value });
           address.blur();
         });
         document.querySelectorAll('[data-history]').forEach((button) =>
-          button.addEventListener('click', () => invoke('browser_history', { id, action: button.dataset.history })),
+          button.addEventListener('click', () => id != null && invoke('browser_history', { id, tab: shownTab, action: button.dataset.history })),
         );
-        document.querySelector('.home').addEventListener('click', () => invoke('browser_navigate', { id, url: HOME_URL }));
-        document.querySelector('.popin').addEventListener('click', () => invoke('browser_popin', { id }));
+        document.querySelector('.home').addEventListener('click', () => id != null && invoke('browser_navigate', { id, tab: shownTab, url: HOME_URL }));
+        document.querySelector('.popin').addEventListener('click', () => invoke('browser_popin', { id: id ?? 0 }));
 
         // ---- 框選／元素（跟主畫面的 browser-select.js 同一套） ----
         const refreshModeButtons = () =>
@@ -197,7 +239,7 @@
         };
         // 💬：展開／收起對話列連同框選、元素按鈕（browser.rs 排版，兩條工具列都會收到 __paPopChatOpen）
         const chatToggle = document.querySelector('.chat-toggle');
-        chatToggle.addEventListener('click', () => invoke('browser_pop_chat', { id, open: document.body.dataset.chatOpen !== 'true' }));
+        chatToggle.addEventListener('click', () => invoke('browser_pop_chat', { id: id ?? 0, open: document.body.dataset.chatOpen !== 'true' }));
         window.__paPopChatOpen = (isOpen) => {
           document.body.dataset.chatOpen = String(isOpen);
           chatToggle.setAttribute('aria-pressed', String(isOpen));
@@ -323,31 +365,21 @@
           showNotice(kind === 'recording' ? (success ? `🎬 已存錄影：${name}` : `⚠ 錄影失敗：${error ?? ''}`) : success ? `⬇ 已下載：${name}` : `⚠ 下載失敗：${name}`);
           notice.onclick = success && path ? () => invoke('download_reveal', { path }).catch(() => {}) : null;
         };
-        if (isTop) invoke('browser_record_status', { id })
-          .then((elapsedMs) => {
-            if (elapsedMs != null) state.recording = { state: 'recording', startedAt: Date.now() - elapsedMs };
-          })
-          .catch(() => {});
+        // 換看別組的分頁時，錄影按鈕要顯示那一組的錄影狀態（例如 Claude 在背景開始錄的）
+        function syncRecording() {
+          const asked = id;
+          invoke('browser_record_status', { id: asked })
+            .then((elapsedMs) => {
+              if (asked !== id) return;
+              state.recording = elapsedMs != null ? { state: 'recording', startedAt: Date.now() - elapsedMs } : null;
+              renderRecord();
+            })
+            .catch(() => {});
+        }
 
-        // 主畫面告訴我們這個瀏覽器屬於哪個 session（browser.rs 的 browser_pop_owner），視窗標題也會寫
-        // targets：「送給」選單的選項與預設（這個瀏覽器屬於的 session，沒有就是最近看過的 Claude）；使用者自己選過就不換掉
-        const picked = { value: null };
-        targetSelect.addEventListener('change', () => (picked.value = targetSelect.value));
-        window.__paPopOwner = (owner, targets) => {
-          const shared = document.querySelector('.shared');
-          shared.textContent = `🌐 ${owner}`;
-          // owner 是 browser.js 的 popOwnerOf 組的：「名字｜屬於 X」或「名字｜所有 session 共用」
-          shared.title = owner.includes('｜屬於 ') ? `${owner}。彈出不改歸屬，只有這個 session 的 Claude 會用它` : `${owner}。自己沒有瀏覽器的 session，Claude 沒指定時都用這個`;
-          const list = targets?.list ?? [];
-          targetSelect.replaceChildren(
-            ...(list.length ? list.map(({ id: agentId, name }) => Object.assign(document.createElement('option'), { value: String(agentId), textContent: name })) : [Object.assign(document.createElement('option'), { value: '', textContent: '（沒有 Claude）' })]),
-          );
-          const keep = list.some(({ id: agentId }) => String(agentId) === picked.value);
-          targetSelect.value = keep ? picked.value : String(targets?.preferred ?? list[0]?.id ?? '');
-        };
-        // 分頁列與錄影計時只有上面的工具列需要
+        // 分頁列與錄影計時只有上面的工具列需要定時更新；對話列只在 browser.rs 通知時（__paWindowRefresh）更新
+        render();
         if (isTop) {
-          render();
           setInterval(() => {
             render();
             renderRecord();

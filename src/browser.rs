@@ -1,7 +1,9 @@
 //! 內建瀏覽器：只有一個瀏覽器、很多分頁（像 Chrome），每個分頁一個子 webview（label `browser-<組>-<分頁編號>`）。
 //! 分頁依「屬於哪個 Claude session」分成好幾組（組編號由這裡自己發，不是辦公室裡的角色）：每個 session 的 Claude 只操作自己那一組，
 //! 組裡的「目前分頁」就是 Claude 這次操作的分頁；網頁用 target=_blank／window.open 開新視窗時在同一組開新分頁。
-//! 畫面上所有分頁都列在「📁 檔案」面板的「🌐 瀏覽器」側欄（git.js），開成檢視區的分頁；網頁疊在主視窗上，位置由 browser.js 對齊檢視區。
+//! 瀏覽器視窗（label `popwin-browser`）：所有組的分頁都放在這一個視窗，上面一條工具列 `popbar-top`、最下面對話列 `popbar-chat`
+//! （都是 dist/browser-window.html）。分頁列把全部組的分頁排成一條，Claude 開的分頁標上它的名字；使用者點哪一頁就看哪一頁（SHOWN），
+//! 那一頁也變成它那一組的目前分頁。視窗沒開時，分頁搬回主視窗藏著（主視窗的「📁 檔案」面板也還能看），Claude 照樣在背景操作。
 //! 所有分頁共用小程式的 WebView2 資料夾，cookie 與登入狀態共通、重開也會留著。
 //!
 //! agent 操作：小程式在 127.0.0.1 開一個只收本機連線的控制埠，埠號與 token 寫進 app 資料夾的 browser-control.json，
@@ -10,9 +12,8 @@
 //! 省 token 與加速：元素編號在多次讀取間維持不變（WeakMap），點擊／輸入完直接回「變化」（新增、消失的元素）而不是讓 agent 重讀整頁，
 //! browser_read 可選只要元素／只要主要內容／某個區塊與字數上限，另有 browser_find、browser_extract、browser_wait 與批次的 browser_do。
 //! 前景／背景：預設背景（不切換使用者的畫面、不搶焦點），網頁放在螢幕外保持運作；需要使用者看時用 foreground 參數或 browser_show。
-//! 彈出：工具列「↗」把一組分頁搬到它自己的視窗（label `popwin-<id>`，上面一條工具列 `popbar-<id>` 是 dist/browser-window.html），
-//! 可以拖到別的螢幕一直開著。彈出只換顯示位置、不改歸屬；不屬於任何 session 的彈出組才是「全局」的，自己沒有分頁的 session 沒指定時用它。
-//! 關掉那個視窗＝放回主視窗。
+//! 不屬於任何 session 的那一組是「使用者的分頁」（只有一組，🌐 與視窗的 ＋ 都開在這裡）；認不出是哪個 session 的 agent（外部 agent）用它。
+//! 小程式裡的 session 自己沒有分頁時，開一組自己的，不會去動使用者的分頁。關掉瀏覽器視窗＝分頁搬回主視窗藏著。
 
 use std::{
     collections::HashMap,
@@ -21,7 +22,7 @@ use std::{
     net::{TcpListener, TcpStream},
     path::Path,
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc, Condvar, Mutex,
     },
     time::Duration,
@@ -154,21 +155,23 @@ const AGENT_ACTIVE_WINDOW: Duration = Duration::from_secs(10);
 const OFFSCREEN: f64 = -20000.0;
 // 「沒有分頁就建第一個」要一次只讓一條執行緒做，不然同時有人量位置、有人讀分頁，會各建一個
 static FIRST_TAB: Mutex<()> = Mutex::new(());
-// 彈出成獨立視窗的瀏覽器（依彈出先後；最後彈出的是 agent 預設用的那個）
-static POPPED: Mutex<Vec<u64>> = Mutex::new(Vec::new());
-const POP_WINDOW_PREFIX: &str = "popwin-";
+// 瀏覽器視窗開著沒有（所有組的分頁都在它裡面）
+static WINDOW_OPEN: AtomicBool = AtomicBool::new(false);
+const BROWSER_WINDOW: &str = "popwin-browser";
 pub const POP_BAR_PREFIX: &str = "popbar-";
-// 彈出視窗標題要寫的「屬於誰」：瀏覽器 id → 瀏覽器名字與它屬於的 session（主畫面的 browser.js 用 browser_pop_owner 告訴我們）
+const POP_BAR: &str = "popbar-top";
+const POP_CHAT: &str = "popbar-chat";
+// 每一組屬於誰的名字（空字串＝使用者自己的）：瀏覽器 id → 名字（主畫面的 browser.js 用 browser_pop_owner 告訴我們），分頁列與視窗標題用
 static POP_OWNERS: Mutex<Option<HashMap<u64, String>>> = Mutex::new(None);
 // 彈出視窗對話列「送給」選單的選項：瀏覽器 id → { list: [{ id, name }], preferred }
 static POP_TARGETS: Mutex<Option<HashMap<u64, Value>>> = Mutex::new(None);
 // 跟 dist/browser-window.html 一樣：上面工具列（分頁列 30 + 網址列 34），最下面對話列 44（可以收起來）
 const POP_BAR_HEIGHT: f64 = 64.0;
 const POP_CHAT_HEIGHT: f64 = 44.0;
-// 對話列（連同框選）展開著的彈出視窗；預設收起來，看起來像一般瀏覽器視窗
-static POP_CHAT_OPEN: Mutex<Vec<u64>> = Mutex::new(Vec::new());
-// 正在截圖標註的彈出視窗：對話列（annotator.js 跑在裡面）暫時撐滿網頁區域，網頁先藏起來
-static POP_ANNOTATING: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+// 對話列（連同框選）展開著沒有；預設收起來，看起來像一般瀏覽器視窗
+static CHAT_OPEN: AtomicBool = AtomicBool::new(false);
+// 正在截圖標註：對話列（annotator.js 跑在裡面）暫時撐滿網頁區域，網頁先藏起來
+static ANNOTATING: AtomicBool = AtomicBool::new(false);
 const ANNOTATOR_SCRIPT: &str = include_str!("annotator.js");
 const POP_WIDTH: f64 = 1200.0;
 const POP_HEIGHT: f64 = 860.0;
@@ -226,17 +229,15 @@ fn browser_exists(id: u64) -> bool {
     active_tab(id).is_some()
 }
 
-fn is_popped(id: u64) -> bool {
-    POPPED.lock().map(|popped| popped.contains(&id)).unwrap_or(false)
+fn is_window_open() -> bool {
+    WINDOW_OPEN.load(Ordering::SeqCst)
 }
 
-/// 不在主視窗的分頁組（彈出成自己的視窗）：主視窗不放它，背景操作時也不把它移走
-fn is_elsewhere(_app: &AppHandle, id: u64) -> bool {
-    is_popped(id)
-}
-
-fn popped_ids() -> Vec<u64> {
-    POPPED.lock().map(|popped| popped.clone()).unwrap_or_default()
+/// 所有分頁組，依編號排
+fn group_ids() -> Vec<u64> {
+    let mut ids: Vec<u64> = with_tabs(|tabs| tabs.keys().copied().collect()).unwrap_or_default();
+    ids.sort_unstable();
+    ids
 }
 
 /// 這一組屬於哪個 session：回傳那個 session 的 agent 編號
@@ -244,54 +245,57 @@ fn bound_agent_of(id: u64) -> Option<u64> {
     owner_of(id)
 }
 
-/// 最後彈出、還在、沒綁給任何 session 的瀏覽器：自己沒有瀏覽器的 session 沒指定時共用它
-fn global_browser() -> Option<u64> {
-    popped_ids().into_iter().rev().find(|id| browser_exists(*id) && bound_agent_of(*id).is_none())
+/// 使用者自己的那一組（不屬於任何 session）；只會有一組，有好幾組時用最早的
+fn shared_group() -> Option<u64> {
+    let owners = OWNERS.lock().ok()?;
+    owners.as_ref()?.iter().filter(|(id, owner)| owner.is_none() && browser_exists(**id)).map(|(id, _)| *id).min()
 }
 
-/// 彈出視窗上方的工具列（dist/browser-window.html）
-fn pop_bar(app: &AppHandle, id: u64) -> Option<Webview<Wry>> {
-    app.get_webview(&format!("{POP_BAR_PREFIX}{id}"))
+/// 瀏覽器視窗上方的工具列（dist/browser-window.html）
+fn pop_bar(app: &AppHandle) -> Option<Webview<Wry>> {
+    app.get_webview(POP_BAR)
 }
 
-/// 彈出視窗最下面的對話列（同一個 html，part=chat）
-fn pop_chat(app: &AppHandle, id: u64) -> Option<Webview<Wry>> {
-    app.get_webview(&format!("{POP_BAR_PREFIX}{id}-chat"))
+/// 瀏覽器視窗最下面的對話列（同一個 html，part=chat）
+fn pop_chat(app: &AppHandle) -> Option<Webview<Wry>> {
+    app.get_webview(POP_CHAT)
 }
 
-fn is_chat_open(id: u64) -> bool {
-    POP_CHAT_OPEN.lock().map(|open| open.contains(&id)).unwrap_or(false)
+fn is_chat_open() -> bool {
+    CHAT_OPEN.load(Ordering::SeqCst)
 }
 
-fn is_pop_annotating(id: u64) -> bool {
-    POP_ANNOTATING.lock().map(|annotating| annotating.contains(&id)).unwrap_or(false)
+fn is_pop_annotating() -> bool {
+    ANNOTATING.load(Ordering::SeqCst)
 }
 
 /// 兩條工具列都送（它們各自只處理自己認得的函式）
-fn eval_pop_bars(app: &AppHandle, id: u64, script: &str) {
-    pop_bar(app, id).into_iter().chain(pop_chat(app, id)).for_each(|webview| {
+fn eval_pop_bars(app: &AppHandle, script: &str) {
+    pop_bar(app).into_iter().chain(pop_chat(app)).for_each(|webview| {
         let _ = webview.eval(script);
     });
 }
 
-fn set_chat_open(app: &AppHandle, id: u64, is_open: bool) {
-    if let Ok(mut open) = POP_CHAT_OPEN.lock() {
-        open.retain(|other| *other != id);
-        if is_open {
-            open.push(id);
-        }
-    }
-    layout_popped(app, id);
-    eval_pop_bars(app, id, &format!("window.__paPopChatOpen?.({is_open})"));
+/// 請工具列馬上重抓分頁與狀態（它也會每 0.5 秒自己抓一次）
+fn refresh_pop_bars(app: &AppHandle) {
+    eval_pop_bars(app, "window.__paWindowRefresh?.()");
+}
+
+fn set_chat_open(app: &AppHandle, is_open: bool) {
+    CHAT_OPEN.store(is_open, Ordering::SeqCst);
+    layout_window(app);
+    eval_pop_bars(app, &format!("window.__paPopChatOpen?.({is_open})"));
 }
 
 /// 彈出視窗工具列的「✂」：請對話列開始截圖標註（截圖、撐滿、標註都在對話列那邊做，見 dist/browser-window.html 的 __paPopAnnotate）
 #[tauri::command]
 pub async fn browser_pop_annotate(app: AppHandle, id: u64) -> Result<(), String> {
-    if !is_chat_open(id) {
-        set_chat_open(&app, id, true);
+    // 截的是 id 這一組（工具列傳來的、使用者正在看的那一組）；對話列只有一條
+    let _ = id;
+    if !is_chat_open() {
+        set_chat_open(&app, true);
     }
-    let chat = pop_chat(&app, id).ok_or("找不到彈出視窗的對話列")?;
+    let chat = pop_chat(&app).ok_or("找不到瀏覽器視窗的對話列")?;
     chat.eval(format!("{ANNOTATOR_SCRIPT}
 window.__paPopAnnotate?.();")).map_err(|e| e.to_string())
 }
@@ -299,19 +303,16 @@ window.__paPopAnnotate?.();")).map_err(|e| e.to_string())
 /// 標註開始／結束：開始時對話列撐滿網頁區域、網頁藏起來（原生網頁永遠蓋在最上面，不藏的話標註畫面會被擋住）
 #[tauri::command]
 pub async fn browser_pop_annotating(app: AppHandle, id: u64, on: bool) {
-    if let Ok(mut annotating) = POP_ANNOTATING.lock() {
-        annotating.retain(|other| *other != id);
-        if on {
-            annotating.push(id);
-        }
-    }
-    layout_popped(&app, id);
+    let _ = id;
+    ANNOTATING.store(on, Ordering::SeqCst);
+    layout_window(&app);
 }
 
 /// 彈出視窗工具列的「💬」：展開／收起最下面的對話列與框選按鈕
 #[tauri::command]
 pub async fn browser_pop_chat(app: AppHandle, id: u64, open: bool) {
-    set_chat_open(&app, id, open);
+    let _ = id;
+    set_chat_open(&app, open);
 }
 
 /// 主畫面與每個彈出視窗的工具列都送一份（錄影狀態、下載提示這類全部畫面都要知道的事）
@@ -334,16 +335,18 @@ fn pop_targets(id: u64) -> Value {
 }
 
 fn pop_owner(id: u64) -> String {
-    POP_OWNERS.lock().ok().and_then(|owners| owners.as_ref()?.get(&id).cloned()).unwrap_or_else(|| "瀏覽器".to_string())
+    POP_OWNERS.lock().ok().and_then(|owners| owners.as_ref()?.get(&id).cloned()).unwrap_or_default()
 }
 
-/// 彈出視窗的標題（純計算）：屬於誰放最前面，工作列上一眼看得出是哪個 session 的
+/// 瀏覽器視窗的標題（純計算）：正在看的是 Claude 的分頁時，誰的放最前面；使用者自己的分頁不標
 fn pop_title(owner: &str, page: &str) -> String {
-    format!("【{owner}】{page} — 小黑工作室")
+    if owner.is_empty() {
+        return format!("{page} — 瀏覽器 — 小黑工作室");
+    }
+    format!("【{owner}】{page} — 瀏覽器 — 小黑工作室")
 }
 
-/// 主畫面告訴我們這個彈出的瀏覽器叫什麼、屬於哪個 session（例如「瀏覽器 2｜屬於 demo-webapp」、「瀏覽器｜所有 session 共用」），
-/// 以及對話列「送給」可以選哪些 Claude、預設哪一個
+/// 主畫面告訴我們這一組屬於誰（名字，空字串＝使用者自己的），以及對話列「送給」可以選哪些 Claude、預設哪一個
 #[tauri::command]
 pub async fn browser_pop_owner(app: AppHandle, id: u64, owner: String, targets: Value) {
     if let Ok(mut owners) = POP_OWNERS.lock() {
@@ -352,22 +355,18 @@ pub async fn browser_pop_owner(app: AppHandle, id: u64, owner: String, targets: 
     if let Ok(mut all) = POP_TARGETS.lock() {
         all.get_or_insert_with(HashMap::new).insert(id, targets);
     }
-    layout_popped(&app, id);
-    eval_pop_bars(&app, id, &pop_info_script(id));
+    layout_window(&app);
+    refresh_pop_bars(&app);
 }
 
-fn pop_info_script(id: u64) -> String {
-    format!("window.__paPopOwner?.({}, {})", json!(pop_owner(id)), pop_targets(id))
+fn browser_window(app: &AppHandle) -> Option<Window<Wry>> {
+    app.get_window(BROWSER_WINDOW)
 }
 
-fn pop_window(app: &AppHandle, id: u64) -> Option<Window<Wry>> {
-    app.get_window(&format!("{POP_WINDOW_PREFIX}{id}"))
-}
-
-/// 分頁要放在哪個視窗：彈出的放它自己的視窗，其他放主視窗
-fn host_window(app: &AppHandle, id: u64) -> Result<Window<Wry>, String> {
-    let popped = if is_popped(id) { pop_window(app, id) } else { None };
-    popped
+/// 分頁要放在哪個視窗：瀏覽器視窗開著就放那裡（所有組都是），不然放主視窗
+fn host_window(app: &AppHandle) -> Result<Window<Wry>, String> {
+    let window = if is_window_open() { browser_window(app) } else { None };
+    window
         .or_else(|| app.get_window(MAIN_WINDOW))
         .ok_or_else(|| "找不到主視窗".to_string())
 }
@@ -380,50 +379,113 @@ fn eval_ui(app: &AppHandle, _id: u64, script: String) {
 /// agent 要使用者接手這個瀏覽器（foreground／browser_show）：只讓放著它的視窗在工作列閃一下，
 /// 不切畫面、不還原最小化、不搶任何焦點（使用者決定的：瀏覽器的任何操作都像在背景完成）；使用者有空再自己點過去
 fn reveal(app: &AppHandle, id: u64) {
-    let Ok(window) = host_window(app, id) else { return };
+    let _ = id;
+    let Ok(window) = host_window(app) else { return };
     if let Err(e) = window.request_user_attention(Some(tauri::UserAttentionType::Informational)) {
         eprintln!("[browser] 工作列提示失敗：{e}");
     }
 }
 
-/// 彈出視窗的排版：上面工具列，下面是目前分頁，其他分頁藏起來
-fn layout_popped(app: &AppHandle, id: u64) {
-    let Some(window) = pop_window(app, id) else { return };
+/// 瀏覽器視窗裡每一個分頁該怎麼放
+#[derive(Debug, PartialEq, Clone, Copy)]
+enum Placement {
+    // 使用者正在看的：放在工具列下面
+    Content,
+    // agent 正在背景操作、使用者沒在看的：放在視窗外面繼續跑（藏起來的網頁有些動作不會完成）
+    Offscreen,
+    Hidden,
+}
+
+/// 一個分頁（組, 分頁）怎麼放（純計算）：working 是 agent 正在操作的各組目前分頁
+fn placement_of(tab: (u64, u64), shown: Option<(u64, u64)>, working: &[(u64, u64)]) -> Placement {
+    if shown == Some(tab) {
+        return Placement::Content;
+    }
+    if working.contains(&tab) {
+        return Placement::Offscreen;
+    }
+    Placement::Hidden
+}
+
+/// 使用者正在看的分頁不在了（關掉了）：改看同一組的目前分頁，那一組也沒了就看使用者自己那一組，再沒有就看第一組（純計算）
+fn fallback_shown(shown: Option<(u64, u64)>, groups: &[(u64, Vec<u64>, u64)], shared: Option<u64>) -> Option<(u64, u64)> {
+    let has = |(id, tab): (u64, u64)| groups.iter().any(|(group, tabs, _)| *group == id && tabs.contains(&tab));
+    if let Some(current) = shown.filter(|current| has(*current)) {
+        return Some(current);
+    }
+    let active_of = |id: u64| groups.iter().find(|(group, _, _)| *group == id).map(|(group, _, active)| (*group, *active));
+    shown
+        .and_then(|(id, _)| active_of(id))
+        .or_else(|| shared.and_then(active_of))
+        .or_else(|| groups.first().map(|(group, _, active)| (*group, *active)))
+}
+
+/// agent 正在操作（最近 AWAKE_IDLE 內動過）的各組目前分頁
+fn working_tabs() -> Vec<(u64, u64)> {
+    let awake: Vec<u64> = AWAKE.lock().ok().and_then(|awake| Some(awake.as_ref()?.keys().copied().collect())).unwrap_or_default();
+    awake.into_iter().filter_map(|id| Some((id, active_tab(id)?))).collect()
+}
+
+/// 瀏覽器視窗的排版：上面工具列，中間是使用者正在看的分頁，agent 在背景操作的放視窗外，其他藏起來
+fn layout_window(app: &AppHandle) {
+    let Some(window) = browser_window(app).filter(|_| is_window_open()) else { return };
     let (Ok(size), Ok(scale)) = (window.inner_size(), window.scale_factor()) else { return };
     let size = size.to_logical::<f64>(scale);
-    if let Some(bar) = pop_bar(app, id) {
+    let groups: Vec<(u64, Vec<u64>, u64)> = group_ids().into_iter().filter_map(|id| Some((id, tab_order(id), active_tab(id)?))).collect();
+    let shown = fallback_shown(shown_tab(), &groups, shared_group());
+    if let Ok(mut current) = SHOWN.lock() {
+        *current = shown;
+    }
+    if let Some(bar) = pop_bar(app) {
         let _ = bar.set_position(LogicalPosition::new(0.0, 0.0));
         let _ = bar.set_size(LogicalSize::new(size.width, POP_BAR_HEIGHT));
     }
-    let chat_height = if is_chat_open(id) { POP_CHAT_HEIGHT } else { 0.0 };
-    let is_annotating = is_pop_annotating(id);
-    if let Some(chat) = pop_chat(app, id) {
+    let is_annotating = is_pop_annotating();
+    let chat_height = if is_chat_open() { POP_CHAT_HEIGHT } else { 0.0 };
+    if let Some(chat) = pop_chat(app) {
         // 標註時對話列撐滿工具列以下（上面是截圖、最下面還是原本的對話列）
         let top = if is_annotating { POP_BAR_HEIGHT } else { (size.height - POP_CHAT_HEIGHT).max(0.0) };
         let _ = chat.set_position(LogicalPosition::new(0.0, top));
         let _ = chat.set_size(LogicalSize::new(size.width, (size.height - top).max(POP_CHAT_HEIGHT)));
         let _ = if chat_height > 0.0 || is_annotating { chat.show() } else { chat.hide() };
     }
-    let active = active_tab(id);
-    for tab in tab_order(id) {
-        let Some(webview) = app.get_webview(&label_of(id, tab)) else { continue };
-        if Some(tab) != active || is_annotating {
-            let _ = webview.hide();
-            continue;
+    let working = working_tabs();
+    for (id, tabs, _) in &groups {
+        for tab in tabs {
+            let Some(webview) = app.get_webview(&label_of(*id, *tab)) else { continue };
+            // 標註時網頁先藏起來（原生網頁永遠蓋在最上面）
+            let placement = match placement_of((*id, *tab), shown, &working) {
+                Placement::Content if is_annotating => Placement::Hidden,
+                other => other,
+            };
+            match placement {
+                Placement::Content => {
+                    let _ = webview.set_position(LogicalPosition::new(0.0, POP_BAR_HEIGHT));
+                    let _ = webview.set_size(LogicalSize::new(size.width.max(HIDDEN_SIZE), (size.height - POP_BAR_HEIGHT - chat_height).max(HIDDEN_SIZE)));
+                    let _ = webview.show();
+                }
+                Placement::Offscreen => {
+                    let _ = webview.set_position(LogicalPosition::new(OFFSCREEN, OFFSCREEN));
+                    let _ = webview.set_size(LogicalSize::new(BACKGROUND_WIDTH, BACKGROUND_HEIGHT));
+                    let _ = webview.show();
+                }
+                Placement::Hidden => {
+                    let _ = webview.hide();
+                }
+            }
         }
-        let _ = webview.set_position(LogicalPosition::new(0.0, POP_BAR_HEIGHT));
-        let _ = webview.set_size(LogicalSize::new(size.width.max(HIDDEN_SIZE), (size.height - POP_BAR_HEIGHT - chat_height).max(HIDDEN_SIZE)));
-        let _ = webview.show();
     }
-    let page = active.map(|tab| title_of(id, tab)).filter(|t| !t.is_empty()).unwrap_or_else(|| "新分頁".to_string());
-    let _ = window.set_title(&pop_title(&pop_owner(id), &page));
+    let page = shown.map(|(id, tab)| title_of(id, tab)).filter(|t| !t.is_empty()).unwrap_or_else(|| "新分頁".to_string());
+    let owner = shown.map(|(id, _)| pop_owner(id)).unwrap_or_default();
+    let _ = window.set_title(&pop_title(&owner, &page));
 }
 
 /// 分頁有變（開、關、切換、換網址或標題）：請頁面重畫分頁列，並重新放一次網頁
 fn notify_tabs(app: &AppHandle, id: u64) {
     eval_ui(app, id, format!("window.__paBrowserTabsChanged?.({id})"));
-    if is_popped(id) {
-        layout_popped(app, id);
+    if is_window_open() {
+        layout_window(app);
+        refresh_pop_bars(app);
     }
     // 在錄影的話，錄影跟著換到新的目前分頁
     crate::recording::follow(app, id, active_webview(app, id));
@@ -479,7 +541,7 @@ fn is_web_navigation(url: &tauri::Url) -> bool {
 
 /// 在這個瀏覽器角色開一個新分頁（藏著），並設成目前分頁；url 沒給就開首頁。回傳分頁編號
 fn create_tab(app: &AppHandle, id: u64, url: Option<tauri::Url>) -> Result<u64, String> {
-    let window = host_window(app, id)?;
+    let window = host_window(app)?;
     let tab = NEXT_TAB.fetch_add(1, Ordering::SeqCst);
     let url = match url {
         Some(url) => url,
@@ -611,12 +673,12 @@ pub fn browser_selection(app: AppHandle, webview: Webview<Wry>, id: u64, payload
     if !is_expected {
         return;
     }
-    // 彈出的瀏覽器：交給它自己視窗最下面的對話列（收起來的話先展開）
-    if let (true, Some(chat)) = (is_popped(id), pop_chat(&app, id)) {
-        set_chat_open(&app, id, true);
+    // 瀏覽器視窗開著：交給視窗最下面的對話列（收起來的話先展開）
+    if let (true, Some(chat)) = (is_window_open(), pop_chat(&app)) {
+        set_chat_open(&app, true);
         let _ = chat.set_focus();
         let _ = chat.eval(format!("window.__paPopReceive?.({})", json!(payload)));
-        eval_pop_bars(&app, id, "window.__paPopModeReset?.()");
+        eval_pop_bars(&app, "window.__paPopModeReset?.()");
         return;
     }
     // 選取是在網頁（子 webview）裡操作的，鍵盤焦點還在那邊；先把焦點還給主畫面，對話列才收得到接著打的字
@@ -836,8 +898,10 @@ pub async fn browser_place(
     width: f64,
     height: f64,
 ) -> Result<(), String> {
-    // 彈出的分頁組在別的視窗，主視窗不放它（畫面上那一塊顯示「在獨立視窗」）
-    let id = id.filter(|id| !is_elsewhere(&app, *id));
+    // 瀏覽器視窗開著時所有分頁都在那裡，主視窗不放、也不動「正在看的分頁」（畫面上那一塊顯示「在瀏覽器視窗」）
+    if is_window_open() {
+        return Ok(());
+    }
     // 要看的分頁：給了而且還在就看那一個（不改 agent 操作的目前分頁），不然看目前分頁
     let shown_webview = match id {
         Some(id) => Some(tab_webview(&app, id, tab)?),
@@ -847,7 +911,7 @@ pub async fn browser_place(
     // 其他分頁、其他瀏覽器都藏起來（在別的視窗的不動）
     app.webviews()
         .into_iter()
-        .filter(|(label, _)| parse_label(label).is_some_and(|(other, _)| !is_elsewhere(&app, other)) && Some(label.as_str()) != shown.as_deref())
+        .filter(|(label, _)| parse_label(label).is_some() && Some(label.as_str()) != shown.as_deref())
         .try_for_each(|(_, webview)| webview.hide().map_err(|e| e.to_string()))?;
     if let Ok(mut current) = SHOWN.lock() {
         *current = shown.as_deref().and_then(parse_label);
@@ -901,12 +965,6 @@ fn close_group(app: &AppHandle, id: u64) -> Result<(), String> {
         }
     }
     crate::recording::stop_in_background(&app, id);
-    if let Ok(mut popped) = POPPED.lock() {
-        popped.retain(|other| *other != id);
-    }
-    if let Some(window) = pop_window(&app, id) {
-        let _ = window.destroy();
-    }
     if let Ok(mut owners) = OWNERS.lock() {
         owners.get_or_insert_with(HashMap::new).remove(&id);
     }
@@ -916,102 +974,157 @@ fn close_group(app: &AppHandle, id: u64) -> Result<(), String> {
         Some(webview) => webview.close().map_err(|e| e.to_string()),
         None => Ok(()),
     });
-    // 畫面上的分頁清單要拿掉這一組
-    eval_ui(&app, id, format!("window.__paBrowserTabsChanged?.({id})"));
+    // 畫面上的分頁清單要拿掉這一組；瀏覽器視窗改看別的分頁
+    notify_tabs(&app, id);
     closed
 }
 
-/// 工具列「↗」或把分頁拖出主視窗：把這個瀏覽器搬到它自己的視窗；已經彈出就把那個視窗叫到前面。
+/// 主畫面工具列「↗」：打開瀏覽器視窗並看這一組的目前分頁；已經開著就把它叫到前面。
 /// x、y 是放開滑鼠的螢幕位置（邏輯像素），視窗開在那裡
 #[tauri::command]
 pub async fn browser_popout(app: AppHandle, id: u64, x: Option<f64>, y: Option<f64>) -> Result<(), String> {
-    if let Some(window) = pop_window(&app, id) {
+    let shown = active_tab(id).map(|tab| (id, tab));
+    open_window(&app, shown, x.zip(y))
+}
+
+/// 打開瀏覽器視窗（已經開著就叫到前面），show 給了就看那一頁
+fn open_window(app: &AppHandle, show: Option<(u64, u64)>, at: Option<(f64, f64)>) -> Result<(), String> {
+    if show.is_some() {
+        if let Ok(mut current) = SHOWN.lock() {
+            *current = show;
+        }
+    }
+    if let Some(window) = browser_window(app).filter(|_| is_window_open()) {
+        layout_window(app);
+        refresh_pop_bars(app);
         let _ = window.unminimize();
         return window.set_focus().map_err(|e| e.to_string());
     }
-    browser(&app, id)?;
-    let builder = tauri::window::WindowBuilder::new(&app, format!("{POP_WINDOW_PREFIX}{id}"))
+    let builder = tauri::window::WindowBuilder::new(app, BROWSER_WINDOW)
         .title("瀏覽器 — 小黑工作室")
         .inner_size(POP_WIDTH, POP_HEIGHT);
     // 拖出來的：視窗左上角放在滑鼠稍微左上一點，看起來像把分頁拎出來
-    let builder = match (x, y) {
-        (Some(x), Some(y)) => builder.position(x - POP_GRAB_OFFSET, y - POP_GRAB_OFFSET),
-        _ => builder,
+    let builder = match at {
+        Some((x, y)) => builder.position(x - POP_GRAB_OFFSET, y - POP_GRAB_OFFSET),
+        None => builder,
     };
-    let window = builder
-        .build()
-        .map_err(|e| format!("開視窗失敗：{e}"))?;
+    let window = builder.build().map_err(|e| format!("開視窗失敗：{e}"))?;
     // Windows 沒有選單列（跟主視窗一樣拿掉 build_menu 的空選單）
     #[cfg(not(target_os = "macos"))]
     let _ = window.remove_menu();
-    // 工具列載入完才收得到「屬於誰」與對話列開關：載入完補送一次
-    let bar_of = |label: String, part: &str| {
-        WebviewBuilder::new(label, WebviewUrl::App(format!("browser-window.html?id={id}&part={part}").into())).on_page_load(move |webview, payload| {
+    // 工具列載入完才收得到對話列開關：載入完補送一次
+    let bar_of = |label: &str, part: &str| {
+        WebviewBuilder::new(label, WebviewUrl::App(format!("browser-window.html?part={part}").into())).on_page_load(|webview, payload| {
             if payload.event() == PageLoadEvent::Finished {
-                let _ = webview.eval(pop_info_script(id));
-                let _ = webview.eval(format!("window.__paPopChatOpen?.({})", is_chat_open(id)));
+                let _ = webview.eval(format!("window.__paPopChatOpen?.({})", is_chat_open()));
             }
         })
     };
     window
-        .add_child(bar_of(format!("{POP_BAR_PREFIX}{id}"), "top"), LogicalPosition::new(0.0, 0.0), LogicalSize::new(POP_WIDTH, POP_BAR_HEIGHT))
+        .add_child(bar_of(POP_BAR, "top"), LogicalPosition::new(0.0, 0.0), LogicalSize::new(POP_WIDTH, POP_BAR_HEIGHT))
         .map_err(|e| format!("開視窗失敗：{e}"))?;
     window
-        .add_child(bar_of(format!("{POP_BAR_PREFIX}{id}-chat"), "chat"), LogicalPosition::new(0.0, POP_HEIGHT - POP_CHAT_HEIGHT), LogicalSize::new(POP_WIDTH, POP_CHAT_HEIGHT))
+        .add_child(bar_of(POP_CHAT, "chat"), LogicalPosition::new(0.0, POP_HEIGHT - POP_CHAT_HEIGHT), LogicalSize::new(POP_WIDTH, POP_CHAT_HEIGHT))
         .map_err(|e| format!("開視窗失敗：{e}"))?;
-    if let Ok(mut popped) = POPPED.lock() {
-        popped.retain(|other| *other != id);
-        popped.push(id);
-    }
-    if let Ok(mut current) = SHOWN.lock() {
-        if current.is_some_and(|(shown, _)| shown == id) {
-            *current = None;
-        }
-    }
-    tab_order(id)
+    WINDOW_OPEN.store(true, Ordering::SeqCst);
+    // 全部組的分頁搬進來（之後新開的分頁會直接開在這裡，見 host_window）
+    group_ids()
         .into_iter()
-        .filter_map(|tab| app.get_webview(&label_of(id, tab)))
+        .flat_map(|id| tab_order(id).into_iter().map(move |tab| label_of(id, tab)))
+        .filter_map(|label| app.get_webview(&label))
         .try_for_each(|webview| webview.reparent(&window).map_err(|e| e.to_string()))?;
-    layout_popped(&app, id);
+    layout_window(app);
     let for_events = app.clone();
     window.on_window_event(move |event| match event {
-        WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => layout_popped(&for_events, id),
-        // 關掉視窗＝放回主視窗（在別的執行緒做：搬 webview 要等主執行緒處理）
+        WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => layout_window(&for_events),
+        // 關掉視窗＝分頁搬回主視窗藏著（在別的執行緒做：搬 webview 要等主執行緒處理）
         WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
             let app = for_events.clone();
             std::thread::spawn(move || {
-                let _ = pop_in(&app, id);
+                let _ = close_window(&app);
             });
         }
         _ => {}
     });
-    eval_main(&app, format!("window.__paBrowserPopped?.({id}, true)"));
+    group_ids().into_iter().for_each(|id| eval_main(app, format!("window.__paBrowserPopped?.({id}, true)")));
     Ok(())
 }
 
-/// 把彈出的瀏覽器放回主視窗（藏著，等頁面放到工作區）
-fn pop_in(app: &AppHandle, id: u64) -> Result<(), String> {
-    if let Ok(mut popped) = POPPED.lock() {
-        popped.retain(|other| *other != id);
+/// 關掉瀏覽器視窗：分頁搬回主視窗藏著（agent 照樣在背景操作）
+fn close_window(app: &AppHandle) -> Result<(), String> {
+    WINDOW_OPEN.store(false, Ordering::SeqCst);
+    ANNOTATING.store(false, Ordering::SeqCst);
+    if let Ok(mut current) = SHOWN.lock() {
+        *current = None;
     }
     let main = app.get_window(MAIN_WINDOW).ok_or("找不到主視窗")?;
-    tab_order(id).into_iter().filter_map(|tab| app.get_webview(&label_of(id, tab))).for_each(|webview| {
+    group_ids().into_iter().flat_map(|id| tab_order(id).into_iter().map(move |tab| label_of(id, tab))).filter_map(|label| app.get_webview(&label)).for_each(|webview| {
         let _ = webview.reparent(&main);
         let _ = webview.hide();
     });
-    if let Some(window) = pop_window(app, id) {
+    if let Some(window) = browser_window(app) {
         let _ = window.destroy();
     }
-    eval_main(app, format!("window.__paBrowserPopped?.({id}, false)"));
-    notify_tabs(app, id);
+    group_ids().into_iter().for_each(|id| {
+        eval_main(app, format!("window.__paBrowserPopped?.({id}, false)"));
+        notify_tabs(app, id);
+    });
     Ok(())
 }
 
-/// 彈出視窗的「↙ 放回」
+/// 瀏覽器視窗的「↙ 放回」與主畫面的「放回這裡」：關掉瀏覽器視窗
 #[tauri::command]
 pub async fn browser_popin(app: AppHandle, id: u64) -> Result<(), String> {
-    pop_in(&app, id)
+    let _ = id;
+    close_window(&app)
+}
+
+/// 主畫面的 🌐 與瀏覽器視窗的 ＋：在使用者自己那一組開一個新分頁，打開瀏覽器視窗看它
+#[tauri::command]
+pub async fn browser_window_new_tab(app: AppHandle) -> Result<(), String> {
+    let shown = match shared_group() {
+        Some(id) => (id, new_tab(&app, id, None)?),
+        None => {
+            let id = create_browser(&app, None)?;
+            (id, active_tab(id).ok_or("開分頁失敗")?)
+        }
+    };
+    open_window(&app, Some(shown), None)
+}
+
+/// 瀏覽器視窗的分頁列點了某一頁：看那一頁，它也變成那一組的目前分頁（Claude 之後操作這一頁，跟主畫面點分頁一樣）
+#[tauri::command]
+pub async fn browser_window_show(app: AppHandle, id: u64, tab: u64) -> Result<(), String> {
+    if let Ok(mut current) = SHOWN.lock() {
+        *current = Some((id, tab));
+    }
+    switch_tab(&app, id, tab)
+}
+
+/// 瀏覽器視窗工具列要的資料：正在看哪一頁、對話列開著沒、所有組的分頁（屬於誰的名字）、「送給」選單
+#[tauri::command]
+pub async fn browser_window_state(app: AppHandle) -> Value {
+    let shown = shown_tab().filter(|_| is_window_open());
+    let groups: Vec<Value> = group_ids()
+        .into_iter()
+        .map(|id| {
+            let tabs: Vec<Value> = tab_order(id)
+                .into_iter()
+                .map(|tab| {
+                    let url = app.get_webview(&label_of(id, tab)).and_then(|w| w.url().ok()).map(|u| u.to_string()).unwrap_or_default();
+                    json!({ "tab": tab, "url": url, "title": title_of(id, tab) })
+                })
+                .collect();
+            json!({ "id": id, "agent": owner_of(id), "owner": pop_owner(id), "active": active_tab(id), "tabs": tabs })
+        })
+        .collect();
+    json!({
+        "shown": shown.map(|(id, tab)| json!({ "id": id, "tab": tab })),
+        "chatOpen": is_chat_open(),
+        "groups": groups,
+        "targets": shown.map(|(id, _)| pop_targets(id)).unwrap_or(Value::Null),
+    })
 }
 
 /// 彈出視窗的對話列按「送出」：選取（截圖已存成檔）與打的字交給主畫面組成訊息、貼給 Claude（browser-select.js 的 deliver）
@@ -1020,10 +1133,14 @@ pub fn browser_pop_send(app: AppHandle, id: u64, payload: Value) {
     eval_main(&app, format!("window.__paBrowserSelect?.deliver?.({id}, {payload})"));
 }
 
-/// 現在彈出的瀏覽器（頁面重新整理後問一次）
+/// 現在在瀏覽器視窗裡的分頁組（頁面重新整理後問一次）：視窗開著就是全部
 #[tauri::command]
 pub fn browser_popped() -> Vec<u64> {
-    popped_ids()
+    if is_window_open() {
+        group_ids()
+    } else {
+        Vec::new()
+    }
 }
 
 /// 瀏覽器工具列的錄影按鈕：開始
@@ -1114,7 +1231,7 @@ pub async fn browser_tab_close(app: AppHandle, id: u64, tab: u64) -> Result<(), 
         webview.close().map_err(|e| e.to_string())?;
     }
     if remaining.is_none() {
-        // 最後一個分頁關掉：整組收掉（彈出的視窗、錄影也一起）
+        // 最後一個分頁關掉：整組收掉（錄影也一起）
         return close_group(&app, id);
     }
     notify_tabs(&app, id);
@@ -1218,15 +1335,18 @@ fn create_browser(app: &AppHandle, owner: Option<u64>) -> Result<u64, String> {
         owners.get_or_insert_with(HashMap::new).insert(id, owner);
     }
     browser(app, id)?;
+    // 瀏覽器視窗開著時新開的組也在視窗裡：主畫面要知道，才會把「屬於誰」送給視窗的分頁列
+    if is_window_open() {
+        eval_main(app, format!("window.__paBrowserPopped?.({id}, true)"));
+    }
     Ok(id)
 }
 
 /// 畫面的分頁清單：[{ id, owner, active, popped, tabs: [{ tab, url, title }] }]，依組編號排
 #[tauri::command]
 pub async fn browser_groups(app: AppHandle) -> Vec<Value> {
-    let mut ids: Vec<u64> = with_tabs(|tabs| tabs.keys().copied().collect()).unwrap_or_default();
-    ids.sort_unstable();
-    ids.into_iter()
+    group_ids()
+        .into_iter()
         .map(|id| {
             let tabs: Vec<Value> = tab_order(id)
                 .into_iter()
@@ -1235,15 +1355,18 @@ pub async fn browser_groups(app: AppHandle) -> Vec<Value> {
                     json!({ "tab": tab, "url": url, "title": title_of(id, tab) })
                 })
                 .collect();
-            json!({ "id": id, "owner": owner_of(id), "active": active_tab(id), "popped": is_popped(id), "tabs": tabs })
+            json!({ "id": id, "owner": owner_of(id), "active": active_tab(id), "popped": is_window_open(), "tabs": tabs })
         })
         .collect()
 }
 
-/// 使用者在畫面上開新分頁：開在這個 session（owner）的那一組，還沒有就開一組新的。url 沒給開首頁。回傳 { id, tab }
+/// 使用者在畫面上開新分頁：開在這個 session（owner）的那一組，owner 沒給就是使用者自己那一組；還沒有就開一組新的。url 沒給開首頁。回傳 { id, tab }
 #[tauri::command]
 pub async fn browser_tab_new_for(app: AppHandle, owner: Option<u64>, url: Option<String>) -> Result<Value, String> {
-    let existing = owner.and_then(owned_by);
+    let existing = match owner {
+        Some(agent) => owned_by(agent),
+        None => shared_group(),
+    };
     let id = match existing {
         Some(id) => id,
         None => create_browser(&app, owner)?,
@@ -1855,8 +1978,13 @@ fn wake(app: &AppHandle, id: u64) {
     }
     // 卡片上的「瀏覽器使用中」徽章：不管有沒有在看都通知
     eval_main(app, format!("window.__paBrowserBusy?.({id})"));
-    let is_shown = is_active_shown(id) || is_elsewhere(app, id);
-    if is_shown {
+    if is_active_shown(id) {
+        return;
+    }
+    if is_window_open() {
+        // 瀏覽器視窗開著：交給視窗排版（這一組的目前分頁會放到視窗外面繼續跑）
+        let _ = browser(app, id);
+        layout_window(app);
         return;
     }
     if let Ok(webview) = browser(app, id) {
@@ -1876,7 +2004,7 @@ static SUSPENDED: Mutex<Option<std::collections::HashSet<String>>> = Mutex::new(
 fn visible_tab_labels() -> std::collections::HashSet<String> {
     let awake: Vec<u64> = AWAKE.lock().ok().and_then(|awake| Some(awake.as_ref()?.keys().copied().collect())).unwrap_or_default();
     let shown = shown_tab().map(|(id, tab)| label_of(id, tab));
-    awake.into_iter().chain(popped_ids()).filter_map(|id| Some(label_of(id, active_tab(id)?))).chain(shown).collect()
+    awake.into_iter().filter_map(|id| Some(label_of(id, active_tab(id)?))).chain(shown).collect()
 }
 
 /// 哪些分頁該暫停了：沒在顯示超過 SUSPEND_AFTER、而且還沒暫停過的。順便更新「從什麼時候開始沒在顯示」的紀錄
@@ -1939,7 +2067,7 @@ fn rest_idle(app: &AppHandle) {
     let idle: Vec<u64> = AWAKE
         .lock()
         .ok()
-        .and_then(|awake| Some(awake.as_ref()?.iter().filter(|(id, at)| !is_active_shown(**id) && !is_elsewhere(app, **id) && at.elapsed() > AWAKE_IDLE).map(|(id, _)| *id).collect()))
+        .and_then(|awake| Some(awake.as_ref()?.iter().filter(|(id, at)| !is_active_shown(**id) && at.elapsed() > AWAKE_IDLE).map(|(id, _)| *id).collect()))
         .unwrap_or_default();
     for id in idle {
         if let Some(webview) = active_webview(app, id) {
@@ -1962,14 +2090,11 @@ fn list(app: &AppHandle) -> Result<String, String> {
         .map(|(id, webview)| {
             let url = webview.url().map(|url| url.to_string()).unwrap_or_default();
             let mark = if Some(*id) == last { "（上次用的）" } else { "" };
-            let bound = bound_agent_of(*id);
-            let popped = match (is_popped(*id), bound) {
-                (false, _) => "",
-                (true, Some(_)) => "（獨立視窗）",
-                (true, None) => "（獨立視窗、所有 session 共用）",
+            let owner = match bound_agent_of(*id) {
+                Some(agent) => format!("（屬於 agent {agent} 的 session）"),
+                None => "（使用者自己的分頁）".to_string(),
             };
-            let owner = bound.map(|agent| format!("（屬於 agent {agent} 的 session）")).unwrap_or_default();
-            format!("- 瀏覽器 {id}{mark}{popped}{owner}：{url}")
+            format!("- 瀏覽器 {id}{mark}{owner}：{url}")
         })
         .collect();
     Ok(format!("目前的瀏覽器（browser 參數填數字）：\n{}", lines.join("\n")))
@@ -2037,10 +2162,11 @@ fn wait_for_session(app: &AppHandle, session: &str, cwd: Option<&str>) -> Option
 }
 
 /// 呼叫的 session 在畫面上時：用它自己那一組分頁（沒有才用彈出的全局那組），都沒有就幫它開一組
-fn session_target(app: &AppHandle, args: &Value, allow_new: bool, global: Option<u64>) -> Option<Result<Target, String>> {
+fn session_target(app: &AppHandle, args: &Value, allow_new: bool) -> Option<Result<Target, String>> {
     let session = caller_session(args)?;
     let info = wait_for_session(app, &session, args.get("__session_cwd").and_then(Value::as_str))?;
-    let own = owned_by(info.agent).or(global);
+    // 只用自己那一組；沒有就開一組自己的，不去動使用者的分頁
+    let own = owned_by(info.agent);
     let wants_new = args.get("browser").and_then(Value::as_str) == Some("new");
     Some(match (own, wants_new, allow_new) {
         (Some(id), true, true) => Ok(Target::NewTab(id)),
@@ -2067,14 +2193,8 @@ fn target_of(app: &AppHandle, args: &Value, allow_new: bool) -> Result<Target, S
             Err(format!("沒有瀏覽器 {id}。{RESTART_HINT}\n{}", list(app)?))
         };
     }
-    // 沒綁的彈出瀏覽器是全局的：session 自己的瀏覽器優先，沒有才用它（要開新的瀏覽器仍可填 "new"）
-    let wants_new = value.and_then(Value::as_str) == Some("new");
-    let global = global_browser().filter(|_| !wants_new);
-    if let Some(target) = session_target(app, args, allow_new, global) {
+    if let Some(target) = session_target(app, args, allow_new) {
         return target;
-    }
-    if let Some(id) = global {
-        return Ok(Target::Existing(id));
     }
     if value.and_then(Value::as_str) == Some("new") {
         return if allow_new { Ok(Target::New) } else { Err("只有 browser_open 可以開新的瀏覽器".to_string()) };
@@ -2123,7 +2243,21 @@ fn open(app: &AppHandle, args: &Value) -> Result<String, String> {
     let target = target_of(app, args, true)?;
     let id = match target {
         Target::Existing(id) | Target::NewTab(id) => id,
-        Target::New => create_browser(app, None)?,
+        // 認不出 session 時開的新瀏覽器：使用者自己那一組只有一組，已經有就在裡面開新分頁
+        Target::New => match shared_group() {
+            Some(id) => {
+                use_browser(id);
+                wake(app, id);
+                let before = load_count(id);
+                new_tab(app, id, Some(url))?;
+                let loaded = wait_for_load(id, before);
+                return Ok(format!(
+                    "瀏覽器 {id}（使用者自己的分頁）{}：{url}。用 browser_read 讀內容。",
+                    if loaded { "開了新分頁" } else { "開了新分頁，但 30 秒內沒等到載入完成" }
+                ));
+            }
+            None => create_browser(app, None)?,
+        },
         Target::NewFor(agent) => create_browser(app, Some(agent))?,
     };
     use_browser(id);
@@ -2343,6 +2477,35 @@ pub fn start_control_server(app: AppHandle, app_dir: &Path) -> Result<(), String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn placement_shows_viewed_tab_keeps_working_tabs_running_offscreen() {
+        let working = [(2, 5)];
+        assert_eq!(placement_of((1, 1), Some((1, 1)), &working), Placement::Content);
+        assert_eq!(placement_of((2, 5), Some((1, 1)), &working), Placement::Offscreen);
+        assert_eq!(placement_of((2, 6), Some((1, 1)), &working), Placement::Hidden);
+        // 使用者正在看的就是 agent 在操作的：放在畫面上就好
+        assert_eq!(placement_of((2, 5), Some((2, 5)), &working), Placement::Content);
+    }
+
+    #[test]
+    fn fallback_shown_keeps_existing_tab_then_group_then_shared_then_first() {
+        let groups = vec![(1, vec![1, 2], 2), (3, vec![7], 7)];
+        assert_eq!(fallback_shown(Some((1, 1)), &groups, Some(3)), Some((1, 1)));
+        // 那一頁關了：改看同一組的目前分頁
+        assert_eq!(fallback_shown(Some((1, 9)), &groups, Some(3)), Some((1, 2)));
+        // 那一組整個沒了：看使用者自己那一組
+        assert_eq!(fallback_shown(Some((5, 1)), &groups, Some(3)), Some((3, 7)));
+        // 沒有使用者自己的組：看第一組
+        assert_eq!(fallback_shown(None, &groups, None), Some((1, 2)));
+        assert_eq!(fallback_shown(None, &[], None), None);
+    }
+
+    #[test]
+    fn window_title_marks_claude_owner_only() {
+        assert_eq!(pop_title("", "Google"), "Google — 瀏覽器 — 小黑工作室");
+        assert_eq!(pop_title("雪板", "表單"), "【雪板】表單 — 瀏覽器 — 小黑工作室");
+    }
 
     #[test]
     fn close_plan_keeps_active_when_it_survives() {
