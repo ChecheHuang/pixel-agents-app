@@ -85,6 +85,10 @@ libc = "0.2"
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
 
+# 開發版也最佳化第三方套件（語法上色的 fancy-regex 未最佳化時慢二十倍，開檔要等好幾秒）；自己的程式碼照舊可除錯
+[profile.dev.package."*"]
+opt-level = 3
+
 [profile.release]
 strip = true
 lto = true

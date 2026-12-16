@@ -107,13 +107,23 @@ pub fn warm_up() {
     }
 }
 
+/// 找不到語法時的語法名稱
+pub const PLAIN_TEXT: &str = "純文字";
+
 /// 回傳（語法名稱，每一行的片段）。找不到語法就是「純文字」，每行一個沒有顏色的片段
 pub fn highlight(text: &str, file_name: &str, palette: Palette) -> (String, Vec<Vec<Token>>) {
     let first_line = text.lines().next().unwrap_or_default();
     let Some(syntax) = syntax_of(file_name, first_line) else {
-        return ("純文字".to_string(), LinesWithEndings::from(text).map(plain_line).collect());
+        return without_colors(text, file_name);
     };
     (syntax.name.clone(), highlight_lines(syntax, text, palette))
+}
+
+/// 跟 highlight 同樣的行數與語法名稱，但不上色（每行一個沒有顏色的片段）：大檔案先顯示，顏色晚點再補
+pub fn without_colors(text: &str, file_name: &str) -> (String, Vec<Vec<Token>>) {
+    let first_line = text.lines().next().unwrap_or_default();
+    let language = syntax_of(file_name, first_line).map_or_else(|| PLAIN_TEXT.to_string(), |syntax| syntax.name.clone());
+    (language, LinesWithEndings::from(text).map(plain_line).collect())
 }
 
 /// 程式碼區塊（Markdown 的 ```rust、```js 這種）依語言標記上色，標記不分大小寫、可以是語言名或副檔名。
@@ -157,6 +167,15 @@ mod tests {
 
     fn colored_texts(line: &[Token]) -> Vec<&str> {
         line.iter().filter(|token| token.color.is_some()).map(|token| token.text.as_str()).collect()
+    }
+
+    #[test]
+    fn without_colors_keeps_language_and_line_count() {
+        let text = "fn main() {\n    println!(\"hi\");\n}\n";
+        let (language, lines) = without_colors(text, "main.rs");
+        assert_eq!(language, "Rust");
+        assert_eq!(lines.len(), highlight(text, "main.rs", Palette::Dark).1.len());
+        assert!(lines.iter().flatten().all(|token| token.color.is_none()));
     }
 
     #[test]

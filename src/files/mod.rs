@@ -23,6 +23,9 @@ use std::process::Stdio;
 const MAX_ENTRIES: usize = 5000;
 /// 文字檔最多讀多少；超過的只顯示前面並提示
 const MAX_TEXT_BYTES: usize = 1_000_000;
+/// 超過這麼多行的文字檔先回沒上色的內容讓畫面馬上出來，顏色由 files_highlight 補上
+/// （上色是逐行解析，正式版兩千多行的 JS 約要半秒）
+const HIGHLIGHT_LATER_LINES: usize = 400;
 /// Markdown 轉 HTML 的上限（太大的 md 只看原始碼）
 const MAX_MARKDOWN_BYTES: usize = 500_000;
 /// 圖片最大多少（轉成 base64 傳進頁面）
@@ -357,7 +360,8 @@ fn markdown_image_loader(dir: &str) -> impl FnMut(&str) -> Option<String> + '_ {
 }
 
 /// 讀一個檔案給畫面顯示，回傳 { kind, name, size, … }：
-/// - `kind: "text"`：lines（每行是 [文字, 顏色或 null, 樣式位元] 的片段）、language、lineCount、truncated；
+/// - `kind: "text"`：lines（每行是 [文字, 顏色或 null, 樣式位元] 的片段）、language、lineCount、truncated、
+///   highlightPending（大檔案先不上色，見 files_highlight）；
 ///   Markdown 檔另外附 html（已清理過，可安全放進頁面）
 /// - `kind: "image"`：mime、data（base64）；`kind: "docx"`：html（已清理過，可安全放進頁面）；
 ///   `kind: "binary"`：size、extension（讀不了的 Word 檔也是它，note 說明原因）
@@ -370,9 +374,7 @@ pub async fn files_read(dir: String, path: String, palette: String, known: Optio
         return Err("這是資料夾".to_string());
     }
     let size = metadata.len();
-    // 簽章＝大小＋修改時間：前端帶上次的來，檔案沒動就只回 unchanged，不必重讀、重新上色
-    let modified = metadata.modified().ok().and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis());
-    let signature = format!("{size}-{modified}");
+    let signature = signature_of(&metadata);
     if known.as_deref() == Some(signature.as_str()) {
         return Ok(json!({ "unchanged": true }));
     }
@@ -391,18 +393,14 @@ pub async fn files_read(dir: String, path: String, palette: String, known: Optio
     if extension_of(&name) == "docx" {
         return read_docx(&target, OfficeFile { name, size, signature }).await;
     }
-    let mut bytes = Vec::new();
-    std::fs::File::open(&target)
-        .and_then(|file| file.take(MAX_TEXT_BYTES as u64 + 1).read_to_end(&mut bytes))
-        .map_err(|e| format!("無法讀取：{e}"))?;
-    let is_truncated = bytes.len() > MAX_TEXT_BYTES;
-    bytes.truncate(MAX_TEXT_BYTES);
+    let (bytes, is_truncated) = read_text_bytes(&target)?;
     if !looks_like_text(&bytes) {
         return Ok(json!({ "kind": "binary", "name": name, "size": size, "extension": extension_of(&name), "signature": signature }));
     }
     let text = text_of(&bytes);
     let palette = highlight::Palette::from_name(&palette);
-    let (language, lines) = highlight::highlight(&text, &name, palette);
+    let is_highlight_later = text.lines().count() > HIGHLIGHT_LATER_LINES;
+    let (language, lines) = if is_highlight_later { highlight::without_colors(&text, &name) } else { highlight::highlight(&text, &name, palette) };
     let rendered: Vec<Value> = lines
         .iter()
         .map(|line| highlight::line_json(line))
@@ -420,7 +418,45 @@ pub async fn files_read(dir: String, path: String, palette: String, known: Optio
         "lines": rendered,
         "html": html,
         "signature": signature,
+        // true：lines 還沒上色，前端接著呼叫 files_highlight 拿有顏色的版本
+        "highlightPending": is_highlight_later && language != highlight::PLAIN_TEXT,
     }))
+}
+
+/// 簽章＝大小＋修改時間：前端帶上次的來，檔案沒動就只回 unchanged，不必重讀、重新上色
+fn signature_of(metadata: &std::fs::Metadata) -> String {
+    let modified = metadata.modified().ok().and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis());
+    format!("{}-{modified}", metadata.len())
+}
+
+/// 讀文字檔的前 MAX_TEXT_BYTES 位元組；回傳（內容，是否被截斷）
+fn read_text_bytes(target: &Path) -> Result<(Vec<u8>, bool), String> {
+    let mut bytes = Vec::new();
+    std::fs::File::open(target)
+        .and_then(|file| file.take(MAX_TEXT_BYTES as u64 + 1).read_to_end(&mut bytes))
+        .map_err(|e| format!("無法讀取：{e}"))?;
+    let is_truncated = bytes.len() > MAX_TEXT_BYTES;
+    bytes.truncate(MAX_TEXT_BYTES);
+    Ok((bytes, is_truncated))
+}
+
+/// files_read 回了 highlightPending 的大檔案：上色後的 lines（格式同 files_read）。
+/// signature 是 files_read 給的；檔案在這之間改過就回 { stale: true }（前端會重新讀檔）。上色要幾百毫秒，放到 blocking 執行緒
+#[tauri::command]
+pub async fn files_highlight(dir: String, path: String, palette: String, signature: String) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (_, target) = resolve(&dir, &path)?;
+        let metadata = std::fs::metadata(&target).map_err(|e| e.to_string())?;
+        if signature_of(&metadata) != signature {
+            return Ok(json!({ "stale": true }));
+        }
+        let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let (bytes, _) = read_text_bytes(&target)?;
+        let (_, lines) = highlight::highlight(&text_of(&bytes), &name, highlight::Palette::from_name(&palette));
+        Ok(json!({ "lines": lines.iter().map(|line| highlight::line_json(line)).collect::<Vec<Value>>() }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// 路徑的相似度：檔名完全一樣＞檔名開頭＞檔名包含＞路徑包含＞依序出現的子序列；沒對上回 None。分數越小越前面

@@ -147,9 +147,28 @@
         if (state.agentId !== agentId || state.selectedPath !== path) return;
         if (file.unchanged) return;
         Object.assign(state, { file: { ...file, path }, fileSignature: file.signature, filePalette: palette, fileError: null });
+        if (file.highlightPending) highlightFile({ path, signature: file.signature, palette });
       } catch (error) {
         if (state.agentId !== agentId || state.selectedPath !== path) return;
         Object.assign(state, { file: null, fileSignature: null, fileError: String(error) });
+      }
+      touch();
+      ctx.requestRender();
+    };
+
+    // 大檔案 files_read 先回沒上色的內容讓畫面馬上出來，這裡再補上顏色。
+    // 等的期間換了檔案、配色或檔案被改過就不套用（被改過的會由檔案監看重新讀）
+    const highlightFile = async ({ path, signature, palette }) => {
+      const { agentId, dir } = state;
+      const isStillShown = () => state.agentId === agentId && state.file?.path === path && state.fileSignature === signature && state.filePalette === palette;
+      try {
+        const result = await invoke('files_highlight', { dir, path, palette, signature });
+        if (result.stale || !isStillShown()) return;
+        state.file = { ...state.file, lines: result.lines, highlightPending: false };
+      } catch (error) {
+        // 上色失敗不影響閱讀：維持沒顏色的內容，只提示一下
+        if (isStillShown()) showToast(`語法上色失敗：${String(error)}`);
+        return;
       }
       touch();
       ctx.requestRender();

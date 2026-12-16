@@ -164,6 +164,7 @@
     "allow-files-list",
     "allow-files-list-many",
     "allow-files-read",
+    "allow-files-highlight",
     "allow-files-search",
     "allow-files-watch",
     "allow-phone-camera-pending",
