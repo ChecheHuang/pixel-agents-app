@@ -15,7 +15,7 @@
   const menu = window.__paGitMenu;
   if (!invoke || !calc || !menu || !window.__paGitStyle || !window.__paGitFiles || !window.__paGitDock || !window.__paDockDrag) return;
   const { LETTER_LABELS, groupChanges, letterOf, splitPath, followSelection } = calc;
-  const { parseRefs, relativeTime } = calc;
+  const { parseRefs, relativeTime, fileTree, formatDateTime } = calc;
 
   const TOGGLE_ID = 'pa-git-toggle';
   const FILES_TOGGLE_ID = 'pa-files-toggle';
@@ -46,7 +46,6 @@
   const COMMITS_WIDTH = 460;
   const MAX_SAVED_SIDE_WIDTH = 700;
   const MIN_PANE_HEIGHT = 56;
-  const MIN_DIFF_HEIGHT = 120;
   // 圖譜欄（分支線）預設最寬多少；線很多的 repo 不能讓它把訊息欄擠沒了，需要看更多可以拖曳欄位標題上的分隔線
   const GRAPH_DEFAULT_MAX_WIDTH = 140;
   const MIN_GRAPH_WIDTH = 24;
@@ -122,7 +121,7 @@
     }
   };
   // null＝用預設的比例（見樣式）；拖過之後才變成固定的像素
-  const sizes = { listWidth: LIST_WIDTH, commitsWidth: COMMITS_WIDTH, filesHeight: null, graphWidth: null, authorWidth: null, ...readSizes() };
+  const sizes = { listWidth: LIST_WIDTH, commitsWidth: COMMITS_WIDTH, graphWidth: null, authorWidth: null, ...readSizes() };
   // 舊版（側欄與右邊並排、各佔一半）存下來的寬度會讓終端機沒空間，超過上限的還原成預設
   [['listWidth', LIST_WIDTH], ['commitsWidth', COMMITS_WIDTH]].forEach(([key, fallback]) => {
     if (!(sizes[key] <= MAX_SAVED_SIDE_WIDTH)) sizes[key] = fallback;
@@ -184,7 +183,9 @@
     files: null,
     selectedFile: null,
     diffView: null,
-    message: null,
+    // 展開詳情：作者／提交者 email、完整訊息（git_commit_info）；收起來的資料夾
+    info: null,
+    collapsedDirs: new Set(),
   });
 
   // 目前正在看的 agent 的資料；isDirty 表示畫面要重畫
@@ -497,7 +498,7 @@
   };
 
   // diff 上方的標題列：檔名、+N −M、上一處／下一處；沒有檔案時整條藏起來
-  const renderDiffHead = ({ headEl, path, stats, scroller }) => {
+  const renderDiffHead = ({ headEl, path, stats, scroller, onClose = null }) => {
     headEl.hidden = path == null;
     if (path == null) return headEl.replaceChildren();
     const hasChanges = stats != null && stats.added + stats.removed > 0;
@@ -513,6 +514,7 @@
         element({ tag: 'span', className: 'pa-git-stat-del', text: `−${stats.removed}` }),
       );
     }
+    if (onClose) nav.append(iconButton({ text: '✕', title: '關閉 diff', onClick: onClose }));
     headEl.replaceChildren(...renderFileLabel({ path }), stat, nav);
   };
 
@@ -818,38 +820,165 @@
     return svg;
   };
 
+  // 分支／標籤：前面一格跟線條同色、放種類圖示，後面是名稱（照 VS Code Git Graph）
+  const BADGE_ICONS = { head: '⎇', branch: '⎇', remote: '☁', tag: '🏷', other: '◆' };
+  const renderBadge = ({ name, kind, lane }) => {
+    const badge = element({ tag: 'span', className: 'pa-git-badge', attributes: { 'data-kind': kind, title: name } });
+    badge.style.setProperty('--pa-lane', laneColor(lane));
+    badge.append(element({ tag: 'span', className: 'pa-git-badge-icon', text: BADGE_ICONS[kind] ?? BADGE_ICONS.other }), element({ tag: 'span', className: 'pa-git-badge-name', text: name }));
+    return badge;
+  };
+
   const renderCommitRow = ({ commit, row }) => {
     const badges = parseRefs(commit.refs);
     const isSelected = view.graph.selectedHash === commit.hash;
     const rowEl = element({
       tag: 'div',
       className: 'pa-git-commit-row',
-      attributes: { role: 'option', 'aria-selected': String(isSelected), title: `${commit.subject}\n${commit.author}` },
+      attributes: { role: 'option', 'aria-selected': String(isSelected), 'aria-expanded': String(isSelected), title: `${commit.subject}\n${commit.author}` },
     });
-    rowEl.addEventListener('click', () => selectCommit(commit.hash));
+    // 再點一次同一個 commit：收起詳情
+    rowEl.addEventListener('click', () => selectCommit(isSelected ? null : commit.hash));
     rowEl.addEventListener('contextmenu', (event) => {
       event.preventDefault();
       openCommitMenu({ event, commit });
     });
     const subject = element({ tag: 'span', className: 'pa-git-subject' });
     subject.append(
-      ...badges.map(({ name, kind }) => element({ tag: 'span', className: 'pa-git-badge', text: name, attributes: { 'data-kind': kind } })),
+      ...badges.map(({ name, kind }) => renderBadge({ name, kind, lane: row.index })),
       element({ tag: 'span', className: 'pa-git-subject-text', text: commit.subject }),
     );
     rowEl.append(
       renderGraphCell({ row, width: view.graph.width, isHead: badges.some(({ kind }) => kind === 'head') }),
       subject,
+      element({
+        tag: 'span',
+        className: 'pa-git-meta pa-git-time',
+        text: formatDateTime(commit.time),
+        attributes: { title: relativeTime({ time: commit.time, now: Math.floor(Date.now() / 1000) }) },
+      }),
       element({ tag: 'span', className: 'pa-git-meta pa-git-author', text: commit.author }),
-      element({ tag: 'span', className: 'pa-git-meta pa-git-time', text: relativeTime({ time: commit.time, now: Math.floor(Date.now() / 1000) }) }),
-      element({ tag: 'span', className: 'pa-git-meta pa-git-hash pa-git-hashcol', text: commit.hash.slice(0, 7) }),
+      element({ tag: 'span', className: 'pa-git-meta pa-git-hash pa-git-hashcol', text: commit.hash.slice(0, 8) }),
     );
     return rowEl;
+  };
+
+  // ---- 點開的 commit：在那一列下面展開詳情（左邊資訊、右邊檔案樹），照 VS Code Git Graph ----
+
+  const person = ({ name, email }) => {
+    const span = element({ tag: 'span' });
+    span.append(document.createTextNode(`${name} `), element({ tag: 'span', className: 'pa-git-cdetail-email', text: `<${email}>` }));
+    return span;
+  };
+
+  const renderCommitInfo = (commit) => {
+    const { info } = view.graph;
+    const line = ({ label, value }) => {
+      const row = element({ tag: 'div', className: 'pa-git-cdetail-line' });
+      row.append(element({ tag: 'b', text: `${label}: ` }), value);
+      return row;
+    };
+    const hash = element({ tag: 'span' });
+    hash.append(document.createTextNode(commit.hash), iconButton({ text: '⧉', title: '複製完整 hash', onClick: () => copyToClipboard({ text: commit.hash, label: 'hash' }) }));
+    const parents = element({ tag: 'span' });
+    commit.parents.forEach((parent, index) => {
+      const link = element({ tag: 'button', className: 'pa-git-cdetail-link', text: parent, attributes: { type: 'button', title: '跳到這個 commit' } });
+      link.addEventListener('click', (event) => {
+        event.stopPropagation();
+        view.reveal = '.pa-git-commits';
+        selectCommit(parent);
+      });
+      parents.append(...(index > 0 ? [document.createTextNode(', ')] : []), link);
+    });
+    const time = info?.time ?? commit.time;
+    const date = new Date(time * 1000).toLocaleString('zh-TW', { dateStyle: 'full', timeStyle: 'medium' });
+    const box = element({ tag: 'div', className: 'pa-git-cdetail-info' });
+    box.append(
+      line({ label: 'Commit', value: hash }),
+      ...(commit.parents.length ? [line({ label: 'Parents', value: parents })] : []),
+      line({ label: 'Author', value: info ? person({ name: info.authorName, email: info.authorEmail }) : document.createTextNode(commit.author) }),
+      ...(info ? [line({ label: 'Committer', value: person({ name: info.committerName, email: info.committerEmail }) })] : []),
+      line({ label: 'Date', value: document.createTextNode(date) }),
+      element({ tag: 'pre', className: 'pa-git-cdetail-message', text: info?.message ?? commit.subject }),
+    );
+    return box;
+  };
+
+  const renderCommitFiles = () => {
+    const { graph } = view;
+    const box = element({ tag: 'div', className: 'pa-git-detail-files pa-git-cdetail-files', attributes: { tabindex: '0', role: 'listbox' } });
+    box.addEventListener('keydown', onCommitFilesKey);
+    if (graph.files == null) return box.replaceChildren(loadingBlock('讀取中…')) ?? box;
+    if (graph.files.length === 0) return box.replaceChildren(element({ tag: 'div', className: 'pa-git-empty', text: '這個 commit 沒有檔案變更' })) ?? box;
+    const rows = fileTree({ files: graph.files, collapsed: graph.collapsedDirs }).map((item) => {
+      const indent = `${8 + item.depth * 16}px`;
+      if (item.kind === 'dir') {
+        const dirRow = element({ tag: 'div', className: 'pa-git-tree-dir', attributes: { title: item.key } });
+        dirRow.style.paddingLeft = indent;
+        dirRow.append(element({ tag: 'span', className: 'pa-git-tree-chevron', text: item.isCollapsed ? '▸' : '▾' }), element({ tag: 'span', className: 'pa-git-tree-name', text: item.name }));
+        dirRow.addEventListener('click', (event) => {
+          event.stopPropagation();
+          if (graph.collapsedDirs.has(item.key)) graph.collapsedDirs.delete(item.key);
+          else graph.collapsedDirs.add(item.key);
+          touch();
+          render();
+        });
+        return dirRow;
+      }
+      const { file } = item;
+      const letter = file.status.slice(0, 1);
+      const fileRow = element({
+        tag: 'div',
+        className: 'pa-git-file pa-git-tree-file',
+        attributes: { role: 'option', title: file.path, 'aria-selected': String(graph.selectedFile === file.path), 'data-letter': letter },
+      });
+      fileRow.style.paddingLeft = indent;
+      fileRow.addEventListener('click', (event) => {
+        event.stopPropagation();
+        selectCommitFile(file.path);
+      });
+      drag.attach(fileRow, () => dragEntryOf(file.path));
+      fileRow.addEventListener('contextmenu', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        openFileMenu({ event, path: file.path, isMissing: letter === 'D', leading: [openInFilesItem({ path: file.path, isMissing: letter === 'D' })] });
+      });
+      const counts = element({ tag: 'span', className: 'pa-git-tree-counts' });
+      if (file.added != null) {
+        counts.append(
+          document.createTextNode('('),
+          element({ tag: 'span', className: 'pa-git-stat-add', text: `+${file.added}` }),
+          document.createTextNode(' | '),
+          element({ tag: 'span', className: 'pa-git-stat-del', text: `-${file.removed}` }),
+          document.createTextNode(')'),
+        );
+      }
+      fileRow.append(
+        element({ tag: 'span', className: 'pa-git-tree-name', text: item.name }),
+        counts,
+        element({ tag: 'span', className: 'pa-git-letter', text: letter, attributes: { 'data-letter': letter } }),
+      );
+      return fileRow;
+    });
+    box.replaceChildren(...rows);
+    return box;
+  };
+
+  const renderCommitDetail = (commit) => {
+    const detail = element({ tag: 'div', className: 'pa-git-cdetail' });
+    // 點詳情裡面不要觸發列的點擊（收起）
+    detail.addEventListener('click', (event) => event.stopPropagation());
+    const close = iconButton({ text: '✕', title: '收起詳情', onClick: () => selectCommit(null) });
+    close.classList.add('pa-git-cdetail-close');
+    detail.append(renderCommitInfo(commit), renderCommitFiles(), close);
+    return detail;
   };
 
   const renderGraph = (panel) => {
     const { graph } = view;
     panel.querySelector('.pa-git-commits-pane').style.setProperty(GRAPH_WIDTH_VAR, `${graphColumnWidth()}px`);
     const commits = panel.querySelector('.pa-git-commits');
+    const selected = graph.commits.find((commit) => commit.hash === graph.selectedHash);
     if (graph.error) {
       commits.replaceChildren(
         errorBlock({
@@ -865,57 +994,21 @@
     } else if (graph.commits.length === 0) {
       commits.replaceChildren(graph.isLoading || graph.lastFetch === 0 ? loadingBlock('讀取中…') : element({ tag: 'div', className: 'pa-git-empty', text: '還沒有任何 commit' }));
     } else {
-      const rows = graph.commits.map((commit, index) => renderCommitRow({ commit, row: graph.rows[index] }));
+      const rows = graph.commits.flatMap((commit, index) => {
+        const rowEl = renderCommitRow({ commit, row: graph.rows[index] });
+        return commit === selected ? [rowEl, renderCommitDetail(commit)] : [rowEl];
+      });
       const more = element({ tag: 'button', className: 'pa-git-more', attributes: { type: 'button' } });
       more.append(...(graph.isLoading ? [element({ tag: 'span', className: 'pa-git-spinner' }), document.createTextNode('載入中…')] : [document.createTextNode('載入更多')]));
       more.addEventListener('click', () => loadGraph({ mode: 'more' }));
       commits.replaceChildren(...rows, ...(graph.hasMore ? [more] : []));
     }
-    const selected = graph.commits.find((commit) => commit.hash === graph.selectedHash);
-    const head = panel.querySelector('.pa-git-detail-head');
-    const files = panel.querySelector('.pa-git-detail-files');
+    // 右邊只放 diff：點了檔案才打開（沒開時 sync 把檢視收起來，終端機佔滿右邊）
+    const isDiffOpen = Boolean(selected && graph.selectedFile);
     const diffEl = panel.querySelector('.pa-git-detail-diff');
     const diffHead = panel.querySelector('.pa-git-detail-diffhead');
-    if (!selected) {
-      head.replaceChildren(element({ tag: 'div', className: 'pa-git-empty', text: '左邊選一個 commit，就會顯示它改了哪些檔案' }));
-      files.replaceChildren();
+    if (!isDiffOpen) {
       diffEl.replaceChildren();
-      return renderDiffHead({ headEl: diffHead, path: null, stats: null, scroller: diffEl });
-    }
-    // 完整訊息：第一行是標題，其餘是內文（還沒讀回來之前先用清單裡的標題）
-    const [title, ...bodyLines] = (graph.message ?? selected.subject).split('\n');
-    const body = bodyLines.join('\n').trim();
-    const meta = element({ tag: 'div', className: 'pa-git-detail-meta' });
-    meta.append(
-      element({ tag: 'span', className: 'pa-git-meta pa-git-hash', text: selected.hash.slice(0, 7), attributes: { title: selected.hash } }),
-      iconButton({ text: '⧉', title: '複製完整 hash', onClick: () => copyToClipboard({ text: selected.hash, label: 'hash' }) }),
-      element({ tag: 'span', className: 'pa-git-meta', text: `${selected.author} · ${relativeTime({ time: selected.time, now: Math.floor(Date.now() / 1000) })}` }),
-    );
-    head.replaceChildren(
-      element({ tag: 'div', className: 'pa-git-detail-title', text: title }),
-      meta,
-      ...(body ? [element({ tag: 'pre', className: 'pa-git-detail-body', text: body })] : []),
-    );
-    files.replaceChildren(
-      ...(graph.files ?? []).map(({ status, path }) => {
-        const letter = status.slice(0, 1);
-        const row = element({
-          tag: 'div',
-          className: 'pa-git-file',
-          attributes: { role: 'option', title: path, 'aria-selected': String(graph.selectedFile === path) },
-        });
-        row.addEventListener('click', () => selectCommitFile(path));
-        drag.attach(row, () => dragEntryOf(path));
-        row.addEventListener('contextmenu', (event) => {
-          event.preventDefault();
-          openFileMenu({ event, path, isMissing: letter === 'D', leading: [openInFilesItem({ path, isMissing: letter === 'D' })] });
-        });
-        row.append(...renderFileLabel({ path }), element({ tag: 'span', className: 'pa-git-letter', text: letter, attributes: { 'data-letter': letter } }));
-        return row;
-      }),
-    );
-    if (!graph.selectedFile) {
-      diffEl.replaceChildren(element({ tag: 'div', className: 'pa-git-empty', text: graph.files ? '這個 commit 沒有檔案變更' : '載入中…' }));
       return renderDiffHead({ headEl: diffHead, path: null, stats: null, scroller: diffEl });
     }
     const { hash } = selected;
@@ -926,7 +1019,7 @@
       fetchFold: ({ id }) => invoke('git_commit_diff_fold', { dir: view.dir, hash, path, palette: codePalette(), id }),
     });
     diffEl.replaceChildren(fragment);
-    renderDiffHead({ headEl: diffHead, path: graph.selectedFile, stats, scroller: diffEl });
+    renderDiffHead({ headEl: diffHead, path, stats, scroller: diffEl, onClose: () => selectCommitFile(null) });
   };
 
   // ---- 面板骨架與重畫 ----
@@ -1075,12 +1168,14 @@
       const headGraph = element({ tag: 'div', className: 'pa-git-head-graph' });
       const applyGraphWidth = () => commitsPane.style.setProperty(GRAPH_WIDTH_VAR, `${graphColumnWidth()}px`);
       const applyAuthorWidth = () => commitsPane.style.setProperty(AUTHOR_WIDTH_VAR, `${sizes.authorWidth ?? AUTHOR_DEFAULT_WIDTH}px`);
-      const headAuthor = element({ tag: 'span', className: 'pa-git-meta pa-git-author pa-git-head-author', text: '作者' });
-      // 線在作者欄左邊：往左拖＝作者欄變寬、訊息欄變窄
+      const headAuthor = element({ tag: 'span', className: 'pa-git-meta pa-git-author', text: '作者' });
+      const headTime = element({ tag: 'span', className: 'pa-git-meta pa-git-time pa-git-head-author', text: '日期' });
+      // 線在訊息欄右邊（日期欄左邊）：日期欄固定寬，往左拖＝作者欄變寬、訊息欄變窄
       const authorHandle = createSplitter({
         axis: 'x',
         onMove: (event) => {
-          sizes.authorWidth = clamp({ value: headAuthor.getBoundingClientRect().right - event.clientX - META_GAP / 2, min: MIN_AUTHOR_WIDTH, max: MAX_AUTHOR_WIDTH });
+          const dateWidth = headTime.getBoundingClientRect().width + META_GAP;
+          sizes.authorWidth = clamp({ value: headAuthor.getBoundingClientRect().right - event.clientX - dateWidth - META_GAP / 2, min: MIN_AUTHOR_WIDTH, max: MAX_AUTHOR_WIDTH });
           applyAuthorWidth();
         },
         onReset: () => {
@@ -1089,7 +1184,7 @@
         },
       });
       authorHandle.classList.add('pa-git-colhandle', 'pa-git-colhandle-left');
-      headAuthor.append(authorHandle);
+      headTime.append(authorHandle);
       const colHandle = createSplitter({
         axis: 'x',
         onMove: (event) => {
@@ -1110,8 +1205,8 @@
       head.append(
         headGraph,
         element({ tag: 'span', className: 'pa-git-subject', text: '訊息' }),
+        headTime,
         headAuthor,
-        element({ tag: 'span', className: 'pa-git-meta pa-git-time', text: '時間' }),
         element({ tag: 'span', className: 'pa-git-meta pa-git-hashcol', text: '代碼' }),
       );
       commitsPane.append(head, commits);
@@ -1122,34 +1217,11 @@
         if (commits.scrollTop + commits.clientHeight >= commits.scrollHeight - LOAD_MORE_DISTANCE) loadGraph({ mode: 'more' });
       });
       const detail = element({ tag: 'div', className: 'pa-git-detail' });
-      const files = element({ tag: 'div', className: 'pa-git-detail-files', attributes: { tabindex: '0', role: 'listbox' } });
-      files.addEventListener('keydown', onCommitFilesKey);
       const applyCommitsWidth = () => {
-        commitsPane.style.flex = 'none';
         commitsPane.style.width = `${sizes.commitsWidth ?? COMMITS_WIDTH}px`;
       };
-      const applyFilesHeight = () => {
-        files.style.height = sizes.filesHeight == null ? '' : `${sizes.filesHeight}px`;
-        files.style.maxHeight = sizes.filesHeight == null ? '' : `calc(100% - ${MIN_DIFF_HEIGHT}px)`;
-      };
       applyCommitsWidth();
-      applyFilesHeight();
       detail.append(
-        element({ tag: 'div', className: 'pa-git-detail-head' }),
-        files,
-        createSplitter({
-          axis: 'y',
-          onMove: (event) => {
-            const filesTop = files.getBoundingClientRect().top;
-            const detailBottom = detail.getBoundingClientRect().bottom;
-            sizes.filesHeight = clamp({ value: event.clientY - filesTop, min: MIN_PANE_HEIGHT, max: detailBottom - filesTop - MIN_DIFF_HEIGHT });
-            applyFilesHeight();
-          },
-          onReset: () => {
-            sizes.filesHeight = null;
-            applyFilesHeight();
-          },
-        }),
         (() => {
           const pane = element({ tag: 'div', className: 'pa-git-pane' });
           pane.append(
@@ -1159,9 +1231,7 @@
           return pane;
         })(),
       );
-      graphBody.append(
-        commitsPane,
-        createSplitter({
+      const graphSplitter = createSplitter({
           axis: 'x',
           onMove: (event) => {
             const rect = graphBody.getBoundingClientRect();
@@ -1172,9 +1242,8 @@
             sizes.commitsWidth = COMMITS_WIDTH;
             applyCommitsWidth();
           },
-        }),
-        detail,
-      );
+        });
+      graphBody.append(commitsPane, graphSplitter, detail);
 
       filesRef.tab = window.__paGitFiles.create({
         invoke,
@@ -1222,8 +1291,12 @@
     if (!view.isDirty) return;
     view.isDirty = false;
     const panel = panelOf();
-    const scrollables = ['.pa-git-list', '.pa-git-changes-diff', '.pa-git-commits', '.pa-git-detail-files', '.pa-git-detail-diff'].map((selector) => panel.querySelector(selector));
-    const scrolls = scrollables.map((el) => ({ top: el.scrollTop, left: el.scrollLeft }));
+    // 詳情的兩欄每次重畫都是新節點：先記住捲動位置，畫完再接回去（沒展開時是 null）
+    const scrollables = ['.pa-git-list', '.pa-git-changes-diff', '.pa-git-commits', '.pa-git-detail-files', '.pa-git-cdetail-info', '.pa-git-detail-diff'];
+    const scrolls = scrollables.map((selector) => {
+      const el = panel.querySelector(selector);
+      return el ? { top: el.scrollTop, left: el.scrollLeft } : null;
+    });
     panel.querySelector('.pa-git-branch').textContent = view.status ? `⎇ ${view.status.branch}` : '';
     const stashes = view.status?.stashes ?? 0;
     const stashTag = panel.querySelector('.pa-git-stash');
@@ -1246,7 +1319,9 @@
     if (isFiles) renderFiles();
     else if (view.tab === 'changes') renderChanges(panel);
     else renderGraph(panel);
-    scrollables.forEach((el, index) => {
+    scrollables.forEach((selector, index) => {
+      const el = panel.querySelector(selector);
+      if (!el || !scrolls[index]) return;
       el.scrollTop = scrolls[index].top;
       el.scrollLeft = scrolls[index].left;
     });
@@ -1383,11 +1458,14 @@
     }
   };
 
+  // path 是 null：關掉右邊的 diff
   const selectCommitFile = async (path) => {
-    revealView();
     Object.assign(view.graph, { selectedFile: path, diffView: null });
     touch();
-    render();
+    // sync 會重畫並重新排版：diff 開關會讓右上的檢視展開或收起
+    sync();
+    if (path == null) return;
+    revealView();
     await loadCommitDiff();
   };
 
@@ -1406,35 +1484,36 @@
     render();
   };
 
+  // hash 是 null：收起詳情。點開 commit 不自動開 diff（跟 VS Code Git Graph 一樣），點了檔案才開
   const selectCommit = async (hash) => {
     const { graph, agentId, dir } = view;
-    revealView();
-    Object.assign(graph, { selectedHash: hash, files: null, selectedFile: null, diffView: null, message: null });
+    const isSameCommit = graph.selectedHash === hash;
+    Object.assign(graph, { selectedHash: hash, files: null, selectedFile: null, diffView: null, info: null });
+    if (!isSameCommit) graph.collapsedDirs = new Set();
     touch();
-    render();
-    // 完整訊息與檔案清單各自讀，誰先回來誰先顯示
-    invoke('git_commit_message', { dir, hash })
-      .then((message) => {
-        if (view.agentId !== agentId || graph.selectedHash !== hash) return;
-        graph.message = message;
+    sync();
+    if (hash == null) return;
+    const isCurrent = () => view.agentId === agentId && graph.selectedHash === hash;
+    // 詳情與檔案清單各自讀，誰先回來誰先顯示
+    invoke('git_commit_info', { dir, hash })
+      .then((info) => {
+        if (!isCurrent()) return;
+        graph.info = info;
         touch();
         render();
       })
-      // 讀不到完整訊息就維持顯示標題，只提示一下，不影響其他部分
-      .catch((error) => showToast(`讀不到完整訊息：${error}`));
+      // 讀不到就維持顯示清單上的作者與標題，只提示一下
+      .catch((error) => showToast(`讀不到 commit 詳情：${window.__paUi.friendlyError(error)}`));
     try {
       const files = await invoke('git_commit_files', { dir, hash });
-      if (view.agentId !== agentId || graph.selectedHash !== hash) return;
+      if (!isCurrent()) return;
       graph.files = files;
-      touch();
-      render();
-      if (files.length > 0) selectCommitFile(files[0].path);
     } catch (error) {
       graph.files = [];
-      graph.diffView = { kind: 'raw', text: String(error) };
-      touch();
-      render();
+      showToast(`讀不到檔案清單：${window.__paUi.friendlyError(error)}`);
     }
+    touch();
+    render();
   };
 
   // ---- 複製、右鍵選單、在編輯器開啟 ----
@@ -1635,16 +1714,20 @@
       view.reveal = '.pa-git-commits';
       return selectCommit(commits[index].hash);
     }
+    // Enter：跳到展開詳情的檔案樹，用上下鍵選檔案
     if (event.key === 'Enter') {
       consume(event);
-      document.querySelector(`#${PANEL_ID} .pa-git-detail-diff`)?.focus();
+      document.querySelector(`#${PANEL_ID} .pa-git-cdetail-files`)?.focus();
     }
   };
 
   // commit 的檔案清單：↑↓ 選檔案
   const onCommitFilesKey = (event) => {
-    const { files, selectedFile } = view.graph;
-    if (!files?.length) return;
+    const { graph } = view;
+    if (!graph.files?.length) return;
+    // 上下鍵照畫面上的樹狀順序走（收起來的資料夾裡的檔案跳過）
+    const files = fileTree({ files: graph.files, collapsed: graph.collapsedDirs }).filter((item) => item.kind === 'file').map((item) => item.file);
+    const { selectedFile } = graph;
     // Enter：把選到的檔案開在「📁 檔案」面板（開的是工作區目前的檔案；這個 commit 刪掉的檔案已經不在，不開）
     if (event.key === 'Enter' && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey) {
       const file = files.find((candidate) => candidate.path === selectedFile);
@@ -1888,10 +1971,13 @@
     // 終端機面板（shell-panel.js）：終端機上方一排分頁，第一個是 Claude，其他是自己開的 shell；終端機被收起來時不顯示
     const isTerminalHidden = hiddenTerminals.has(shownAgentId);
     // 檢視收合的 CSS 屬性要跟排版同一個地方寫：render() 只有 isDirty 才跑，這裡每次 sync 都會走到，兩邊才不會錯開（錯開會疊在一起）
-    const isViewCollapsed = collapsedViews.has(shownAgentId);
+    // 圖譜沒開 diff 時右上沒東西可看：檢視收起來，終端機佔滿右邊；點了檔案才把 diff 拉出來（收合鈕的狀態不受影響）
+    const isGraphIdle = view.dock === 'git' && view.tab === 'graph' && !view.graph.selectedFile;
+    const isViewCollapsed = collapsedViews.has(shownAgentId) || isGraphIdle;
     if (shownPanel.dataset.viewCollapsed !== String(isViewCollapsed)) shownPanel.dataset.viewCollapsed = String(isViewCollapsed);
     const viewToggle = shownPanel.querySelector('.pa-git-viewtoggle');
-    if (viewToggle.getAttribute('aria-pressed') !== String(isViewCollapsed)) viewToggle.setAttribute('aria-pressed', String(isViewCollapsed));
+    const isToggled = collapsedViews.has(shownAgentId);
+    if (viewToggle.getAttribute('aria-pressed') !== String(isToggled)) viewToggle.setAttribute('aria-pressed', String(isToggled));
     const shellPanel = window.__paShellPanel;
     const placed = dock.layout({ xterm, panel: shownPanel, sideWidth: sideWidthOf(), isTerminalHidden, isViewCollapsed, stripHeight: shellPanel?.STRIP_HEIGHT ?? 0 });
     shellPanel?.place(placed && !isTerminalHidden ? { agentId: shownAgentId, xterm, dir: view.dir ?? shellDirOf(shownAgentId), strip: placed.strip } : null);

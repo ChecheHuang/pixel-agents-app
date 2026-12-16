@@ -353,7 +353,21 @@ pub async fn git_commit_message(dir: String, hash: String) -> Result<String, Str
     run_git_ok(&root, &["show", "-s", "--format=%B", &hash]).map(|message| message.trim().to_string())
 }
 
-/// 這個 commit 改了哪些檔案：[{ status, path }]
+/// numstat -z（--no-renames）：「新增\t刪除\t路徑\0」；二進位檔的數字是「-」，回 None（純計算）
+fn parse_numstat(output: &str) -> std::collections::HashMap<String, (Option<u64>, Option<u64>)> {
+    output
+        .split('\0')
+        .filter_map(|entry| {
+            let mut fields = entry.trim_start_matches('\n').splitn(3, '\t');
+            let added = fields.next()?.parse().ok();
+            let removed = fields.next()?.parse().ok();
+            let path = fields.next().filter(|path| !path.is_empty())?;
+            Some((path.to_string(), (added, removed)))
+        })
+        .collect()
+}
+
+/// 這個 commit 改了哪些檔案：[{ status, path, added, removed }]（二進位檔的 added／removed 是 null）
 #[tauri::command]
 pub async fn git_commit_files(dir: String, hash: String) -> Result<Value, String> {
     if !is_commit_hash(&hash) {
@@ -362,11 +376,69 @@ pub async fn git_commit_files(dir: String, hash: String) -> Result<Value, String
     let root = repo_root(&dir)?;
     let args: Vec<&str> = SHOW_BASE.iter().copied().chain(["--first-parent", "--name-status", "-z", &hash]).collect();
     let output = run_git_ok(&root, &args)?;
+    let stat_args: Vec<&str> = SHOW_BASE.iter().copied().chain(["--first-parent", "--numstat", "-z", &hash]).collect();
+    // 讀不到行數不影響清單，只是不顯示 +N｜-N
+    let stats = run_git_ok(&root, &stat_args).map(|text| parse_numstat(&text)).unwrap_or_default();
     let files: Vec<Value> = parse_name_status(&output)
         .into_iter()
-        .map(|(status, path)| json!({ "status": status, "path": path }))
+        .map(|(status, path)| {
+            let (added, removed) = stats.get(&path).copied().unwrap_or((None, None));
+            json!({ "status": status, "path": path, "added": added, "removed": removed })
+        })
         .collect();
     Ok(json!(files))
+}
+
+const INFO_FORMAT: &str = "--format=%an%x1f%ae%x1f%cn%x1f%ce%x1f%at%x1f%B";
+
+/// 展開 commit 詳情用（純計算）：作者、提交者（名字＋email）、作者時間、完整訊息
+fn parse_commit_info(output: &str) -> Option<Value> {
+    let fields: Vec<&str> = output.splitn(6, LOG_FIELD_SEP).collect();
+    let [author_name, author_email, committer_name, committer_email, time, message] = fields[..] else {
+        return None;
+    };
+    Some(json!({
+        "authorName": author_name,
+        "authorEmail": author_email,
+        "committerName": committer_name,
+        "committerEmail": committer_email,
+        "time": time.trim().parse::<i64>().unwrap_or(0),
+        "message": message.trim(),
+    }))
+}
+
+/// 圖譜點開 commit 時的詳情
+#[tauri::command]
+pub async fn git_commit_info(dir: String, hash: String) -> Result<Value, String> {
+    if !is_commit_hash(&hash) {
+        return Err(format!("commit 格式不對：{hash}"));
+    }
+    let root = repo_root(&dir)?;
+    let output = run_git_ok(&root, &["show", "-s", INFO_FORMAT, &hash])?;
+    parse_commit_info(&output).ok_or_else(|| "讀不懂 commit 資訊".to_string())
+}
+
+#[cfg(test)]
+mod commit_detail_tests {
+    use super::{parse_commit_info, parse_numstat};
+
+    #[test]
+    fn numstat_counts_lines_and_marks_binary_files() {
+        let stats = parse_numstat("3\t1\tsrc/a.rs\0-\t-\timg.png\0\n0\t5\tdocs/b c.md\0");
+        assert_eq!(stats["src/a.rs"], (Some(3), Some(1)));
+        assert_eq!(stats["img.png"], (None, None));
+        assert_eq!(stats["docs/b c.md"], (Some(0), Some(5)));
+    }
+
+    #[test]
+    fn commit_info_keeps_the_whole_message() {
+        let info = parse_commit_info("Ann\x1fann@x.io\x1fBob\x1fbob@x.io\x1f1700000000\x1ffeat: a\n\nbody\x1fwith sep\n").unwrap();
+        assert_eq!(info["authorEmail"], "ann@x.io");
+        assert_eq!(info["committerName"], "Bob");
+        assert_eq!(info["time"], 1700000000);
+        assert_eq!(info["message"], "feat: a\n\nbody\x1fwith sep");
+        assert!(parse_commit_info("broken").is_none());
+    }
 }
 
 /// 讀 commit 裡單一檔案的 diff 原文（整個檔案當 context）

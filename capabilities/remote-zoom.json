@@ -150,6 +150,7 @@
     "allow-git-diff",
     "allow-git-log",
     "allow-git-commit-files",
+    "allow-git-commit-info",
     "allow-git-commit-diff",
     "allow-git-diff-fold",
     "allow-git-commit-diff-fold",

@@ -59,7 +59,46 @@
       return { name: name.replace(/^refs\//, ''), kind: 'other' };
     });
 
+  // commit 詳情的檔案樹：files（[{ path, ... }]）→ 依顯示順序排好的列。
+  // 只有一個子資料夾、本身沒有檔案的資料夾合併成一列（apps / M901_New），跟 VS Code Git Graph 一樣；
+  // collapsed 是收起來的資料夾 key（完整路徑），它底下的列不列出
+  const fileTree = ({ files, collapsed }) => {
+    const root = { dirs: new Map(), files: [] };
+    files.forEach((file) => {
+      const parts = file.path.split('/');
+      const folder = parts.slice(0, -1).reduce((node, name) => {
+        if (!node.dirs.has(name)) node.dirs.set(name, { dirs: new Map(), files: [] });
+        return node.dirs.get(name);
+      }, root);
+      folder.files.push({ file, name: parts.at(-1) });
+    });
+    const byName = (a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' });
+    const walk = ({ node, depth, prefix }) =>
+      [...node.dirs.keys()].sort(byName).flatMap((name) => {
+        // 一路往下合併只有單一子資料夾的鏈
+        const merge = ({ names, current }) =>
+          current.files.length === 0 && current.dirs.size === 1
+            ? merge({ names: [...names, [...current.dirs.keys()][0]], current: [...current.dirs.values()][0] })
+            : { names, current };
+        const { names, current } = merge({ names: [name], current: node.dirs.get(name) });
+        const key = [prefix, ...names].filter(Boolean).join('/');
+        const isCollapsed = collapsed.has(key);
+        const row = { kind: 'dir', key, name: names.join(' / '), depth, isCollapsed };
+        return isCollapsed ? [row] : [row, ...walk({ node: current, depth: depth + 1, prefix: key })];
+      }).concat(
+        [...node.files].sort((a, b) => byName(a.name, b.name)).map(({ file, name }) => ({ kind: 'file', key: file.path, name, depth, file })),
+      );
+    return walk({ node: root, depth: 0, prefix: '' });
+  };
+
   // ---- 時間 ----
+
+  // 圖譜的日期欄：2026-12-16 13:54（本地時間）
+  const formatDateTime = (unixSeconds) => {
+    const date = new Date(unixSeconds * 1000);
+    const pad = (value) => String(value).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  };
 
   const RELATIVE_UNITS = [
     { seconds: 365 * 24 * 3600, label: '年' },
@@ -84,6 +123,8 @@
     followSelection,
     isFolderPath,
     parseRefs,
+    fileTree,
+    formatDateTime,
     relativeTime,
   };
 })();
