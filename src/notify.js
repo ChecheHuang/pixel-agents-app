@@ -59,8 +59,11 @@
     const now = Date.now();
     const waiting = app().waitingAgents();
     const isNew = ({ agentId }) => !lastSeenAt.has(agentId);
-    const fresh = isFirstScan.value ? [] : waiting.filter(isNew).filter(({ agentId }) => !isWatching(agentId));
+    const added = isFirstScan.value ? [] : waiting.filter(isNew);
+    const fresh = added.filter(({ agentId }) => !isWatching(agentId));
     isFirstScan.value = false;
+    // 手機通知自己判斷人在不在電腦前（Rust 看鍵盤滑鼠），不看這裡「有沒有在看這個 agent」
+    added.forEach((entry) => window.__paPhonePush?.waiting(entry));
     waiting.forEach(({ agentId }) => lastSeenAt.set(agentId, now));
     [...lastSeenAt].filter(([, seenAt]) => now - seenAt > GRACE_MS).forEach(([agentId]) => lastSeenAt.delete(agentId));
     fresh.forEach(notify);

@@ -115,6 +115,72 @@ pub fn read_last_reply(session_id: &str) -> Option<String> {
     last_reply(&read_tail(&find_transcript(session_id)?)?)
 }
 
+/// 提醒氣泡裡的細節最多顯示幾個字
+const DETAIL_MAX_CHARS: usize = 80;
+/// 工具呼叫的參數裡，依序挑第一個有字串的當「重點」
+const TOOL_KEY_PARAMS: [&str; 7] = ["command", "file_path", "path", "pattern", "url", "description", "prompt"];
+
+/// 壓成單行並截短（純計算）：換行與連續空白變成一個空格，超過上限加「…」
+#[allow(dead_code)] // 只有小程式的氣泡用；pixel-agents-mcp 也引入這個檔案
+fn clipped_line(text: &str, max_chars: usize) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= max_chars {
+        return line;
+    }
+    format!("{}…", line.chars().take(max_chars).collect::<String>())
+}
+
+/// 一個工具呼叫的白話描述：AskUserQuestion 是第一題的問題文字，其他是「工具名：重點參數」
+#[allow(dead_code)]
+fn describe_tool_use(block: &Value) -> Option<String> {
+    let name = block["name"].as_str()?;
+    if name == "AskUserQuestion" {
+        return block["input"]["questions"][0]["question"].as_str().map(|question| clipped_line(question, DETAIL_MAX_CHARS));
+    }
+    let key_param = TOOL_KEY_PARAMS.iter().find_map(|key| block["input"][*key].as_str());
+    Some(match key_param {
+        Some(param) => clipped_line(&format!("{name}：{param}"), DETAIL_MAX_CHARS),
+        None => name.to_owned(),
+    })
+}
+
+/// 紀錄裡最後一個「還沒有結果」的工具呼叫的描述：agent 正在等你回答或核准的就是它。
+/// 子代理的紀錄不算；從尾端讀時第一行可能被截斷，解析失敗的行略過
+#[allow(dead_code)]
+pub fn pending_tool_detail(jsonl: &str) -> Option<String> {
+    let entries: Vec<Value> = jsonl.lines().filter_map(|line| serde_json::from_str(line).ok()).filter(|entry: &Value| entry["isSidechain"] != true).collect();
+    let answered: std::collections::HashSet<&str> = entries
+        .iter()
+        .filter(|entry| entry["type"] == "user")
+        .filter_map(|entry| entry["message"]["content"].as_array())
+        .flatten()
+        .filter(|block| block["type"] == "tool_result")
+        .filter_map(|block| block["tool_use_id"].as_str())
+        .collect();
+    entries
+        .iter()
+        .rev()
+        .filter(|entry| entry["type"] == "assistant")
+        .filter_map(|entry| entry["message"]["content"].as_array())
+        .flat_map(|blocks| blocks.iter().rev())
+        .filter(|block| block["type"] == "tool_use")
+        .find(|block| block["id"].as_str().is_some_and(|id| !answered.contains(id)))
+        .and_then(describe_tool_use)
+}
+
+/// 提醒氣泡的細節：做完了 → 最後回覆的開頭；問問題、等核准 → 正在等的那個工具呼叫。讀不到回 None
+#[allow(dead_code)]
+pub fn read_detail(session_id: Option<&str>, folder: Option<&str>, kind: &str) -> Option<String> {
+    // pixel-agents 有時不給 sessionId（agent 不在「+」選單的專案清單）：退回用資料夾找最新的對話紀錄
+    let session = session_id.map(str::to_owned).or_else(|| newest_session_in(folder?))?;
+    let tail = read_tail(&find_transcript(&session)?)?;
+    match kind {
+        "done" => last_reply(&tail).map(|reply| clipped_line(&reply, DETAIL_MAX_CHARS)),
+        "question" | "permission" => pending_tool_detail(&tail),
+        _ => None,
+    }
+}
+
 /// 交出成果時要送的內容：優先用對話紀錄的最後一則回覆，拿不到才退回終端機最後幾行
 pub fn latest_result(agent: &Agent, office: &Office, terminal_lines: usize) -> Result<String, String> {
     if let Some(reply) = session_of(agent, office).as_deref().and_then(read_last_reply) {
@@ -130,6 +196,44 @@ mod tests {
 
     fn line(value: Value) -> String {
         value.to_string()
+    }
+
+    fn tool_use(id: &str, name: &str, input: Value) -> String {
+        line(json!({ "type": "assistant", "message": { "content": [{ "type": "tool_use", "id": id, "name": name, "input": input }] } }))
+    }
+
+    fn tool_result(id: &str) -> String {
+        line(json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": id, "content": "ok" }] } }))
+    }
+
+    #[test]
+    fn clipped_line_flattens_and_truncates() {
+        assert_eq!(clipped_line("第一行\n  第二行", 80), "第一行 第二行");
+        assert_eq!(clipped_line("一二三四五六", 3), "一二三…");
+    }
+
+    #[test]
+    fn pending_detail_is_the_question_text() {
+        let jsonl = [tool_use("t1", "AskUserQuestion", json!({ "questions": [{ "question": "你喜歡紅色還是藍色？" }] }))].join("\n");
+        assert_eq!(pending_tool_detail(&jsonl).as_deref(), Some("你喜歡紅色還是藍色？"));
+    }
+
+    #[test]
+    fn pending_detail_names_the_tool_and_its_key_param() {
+        let jsonl = [tool_use("t1", "Bash", json!({ "command": "npm install", "description": "裝套件" }))].join("\n");
+        assert_eq!(pending_tool_detail(&jsonl).as_deref(), Some("Bash：npm install"));
+    }
+
+    #[test]
+    fn answered_tools_are_not_pending() {
+        let jsonl = [tool_use("t1", "Bash", json!({ "command": "ls" })), tool_result("t1")].join("\n");
+        assert_eq!(pending_tool_detail(&jsonl), None);
+    }
+
+    #[test]
+    fn newest_unanswered_tool_wins() {
+        let jsonl = [tool_use("t1", "Read", json!({ "file_path": "a.rs" })), tool_use("t2", "Edit", json!({ "file_path": "b.rs" })), tool_result("t1")].join("\n");
+        assert_eq!(pending_tool_detail(&jsonl).as_deref(), Some("Edit：b.rs"));
     }
 
     #[test]

@@ -37,6 +37,7 @@ const START_TIMEOUT: Duration = Duration::from_secs(5);
 // 錄影快捷鍵 F9 的虛擬鍵碼
 #[cfg(windows)]
 const VK_F9: u32 = 0x78;
+const VK_F1: u32 = 0x70;
 
 enum Message {
     Frame { data: String, at: Duration },
@@ -350,7 +351,8 @@ fn detach(app: &AppHandle, label: &str) {
     });
 }
 
-/// 焦點在網頁裡時按鍵不會到主畫面：用 WebView2 的快速鍵事件攔 F9，轉給主畫面（browser.js 的 __paRecordHotkey）處理開始／停止
+/// 焦點在網頁裡時按鍵不會到主畫面：用 WebView2 的快速鍵事件攔 F9（開始／停止錄影，browser.js 的 __paRecordHotkey）
+/// 與 F1（截圖標註，browser-select.js 的 __paAnnotateHotkey），轉給主畫面處理
 #[cfg(windows)]
 pub fn listen_hotkey(webview: &Webview<Wry>) {
     use webview2_com::{
@@ -369,7 +371,12 @@ pub fn listen_hotkey(webview: &Webview<Wry>) {
                 args.KeyEventKind(&mut kind)?;
                 args.VirtualKey(&mut key)?;
             }
-            if key != VK_F9 || kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN {
+            let handler_name = match key {
+                VK_F9 => "__paRecordHotkey",
+                VK_F1 => "__paAnnotateHotkey",
+                _ => return Ok(()),
+            };
+            if kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN {
                 return Ok(());
             }
             let mut status = COREWEBVIEW2_PHYSICAL_KEY_STATUS::default();
@@ -379,7 +386,7 @@ pub fn listen_hotkey(webview: &Webview<Wry>) {
             }
             // 按住不放的連發不算
             if !status.WasKeyDown.as_bool() {
-                notify_page(&app, format!("window.__paRecordHotkey?.({id})"));
+                notify_page(&app, format!("window.{handler_name}?.({id})"));
             }
             Ok(())
         }));

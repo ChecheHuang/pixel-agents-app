@@ -84,10 +84,34 @@
   // 徽章：有對話框就在工作列圖示掛最要緊的那一種（等核准 > 問問題 > 做完了），都沒有就拿掉。
   // 泡泡：新出現的對話框、而且視窗不在前景時，在螢幕右下角跳一下；「做完了」另外發系統通知、閃工作列
   // （問問題、等核准的系統通知由 notify.js 發）。啟動時已經在的不跳，避免重開程式就一直跳
+  const keyOf = ({ agentId, kind }) => `${agentId}:${kind}`;
   const BADGE_ORDER = ['permission', 'question', 'done'];
   const BUBBLE_KINDS = new Set(['question', 'permission', 'done']);
   const BUBBLE_TEXT = { question: '❓ 我有問題想問你！', permission: '❗ 需要你核准一下！', done: '✅ 我做完了！點我看看' };
-  const attention = { badge: undefined, seen: new Set(), isFirst: true };
+  const attention = { badge: undefined, tip: undefined, seen: new Set(), isFirst: true };
+  // 工作列圖示的提示（接在視窗標題後面，滑過去會看到）：最要緊的那一個＋共幾個
+  const TIP_TEXT = { permission: '❗ {name} 在等你核准', question: '❓ {name} 在問你', done: '✅ {name} 做完了' };
+  const TIP_DETAIL_MAX = 30;
+  // 細節（做完了：回覆開頭；問問題、等核准：問題文字或要執行的工具）：從對話紀錄讀，每個提示只讀到一次就記下來；
+  // 提示剛出現時紀錄可能還沒寫進去，所以讀不到的隔一陣子再試，試幾次就放棄，不一直讀檔
+  const DETAIL_KINDS = new Set(['done', 'question', 'permission']);
+  const DETAIL_RETRY_MS = 2000;
+  const DETAIL_MAX_TRIES = 5;
+  const details = new Map();
+  const detailOf = (callout) => {
+    const key = keyOf(callout);
+    const entry = details.get(key) ?? { text: '', at: 0, tries: 0, isLoading: false };
+    details.set(key, entry);
+    const sessionId = app().sessionOf?.(callout.agentId) ?? null;
+    const folder = app().directoryNameOf?.(callout.agentId) ?? null;
+    const isWaiting = entry.isLoading || Date.now() - entry.at < DETAIL_RETRY_MS;
+    if (entry.text || isWaiting || entry.tries >= DETAIL_MAX_TRIES || !(sessionId || folder) || !DETAIL_KINDS.has(callout.kind)) return entry.text;
+    Object.assign(entry, { isLoading: true, at: Date.now(), tries: entry.tries + 1 });
+    callInvoke('agent_detail', { sessionId, folder, kind: callout.kind })
+      .then((text) => { entry.text = text ?? ''; }, () => {})
+      .finally(() => { entry.isLoading = false; });
+    return entry.text;
+  };
   // 設定面板的兩個勾選（settings-integration.js）：工作列徽章、右下角泡泡，預設都開；記在 localStorage
   const ATTENTION_KEYS = { badge: 'pixel-agents-app:attention-badge', bubble: 'pixel-agents-app:attention-bubble' };
   const readSetting = (key) => {
@@ -115,7 +139,6 @@
     setBubble: (isOn) => saveSetting({ name: 'bubble', isOn }),
   };
   const callInvoke = (command, args) => window.__TAURI_INTERNALS__?.invoke(command, args) ?? Promise.reject(new Error('沒有 Tauri'));
-  const keyOf = ({ agentId, kind }) => `${agentId}:${kind}`;
   // 提醒氣泡：畫在這個視窗的右下角，不另開視窗（獨立的置頂視窗會蓋到別的軟體）。已經有就換成新的內容；幾秒後自己收起來
   const BUBBLE_STYLE_ID = 'pa-attention-bubble-style';
   const BUBBLE_ID = 'pa-attention-bubble';
@@ -137,27 +160,32 @@
         border: 3px double #e8c04a; font: 15px "Segoe UI Variable Text", "Segoe UI", "Microsoft JhengHei UI", sans-serif;
       }
       #${BUBBLE_ID}:hover { background: #24244a; }
+      /* 頁面的像素字型規則會直接套到每個元素上，連子元素一起指定，英文與數字才跟中文一樣好讀 */
+      #${BUBBLE_ID}, #${BUBBLE_ID} * { font-family: var(--pa-font, "Segoe UI", "Microsoft JhengHei UI", sans-serif); }
       #${BUBBLE_ID} .pa-bubble-text { flex: 1; min-width: 0; }
       #${BUBBLE_ID} .pa-bubble-name { font-size: 12px; color: #e8c04a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       #${BUBBLE_ID} .pa-bubble-message { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      #${BUBBLE_ID} .pa-bubble-detail { margin-top: 2px; font-size: 13px; color: #ffffffd0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+      #${BUBBLE_ID} .pa-bubble-detail:empty { display: none; }
       #${BUBBLE_ID} .pa-bubble-close { flex: none; width: 26px; height: 26px; padding: 0; cursor: pointer; color: #ffffffb0; background: transparent; border: 0; font: inherit; }
       #${BUBBLE_ID} .pa-bubble-close:hover { color: #fff; }
     `;
     document.head.append(style);
   };
-  const showBubble = ({ agentId, name, message }) => {
+  const showBubble = ({ agentId, kind, name, message, detail }) => {
     installBubbleStyle();
     closeBubble();
     const make = (className, text) => Object.assign(document.createElement('div'), { className, textContent: text });
     const text = Object.assign(document.createElement('div'), { className: 'pa-bubble-text' });
     // 名字、內容一律當文字放進去，不經過 HTML
-    text.append(make('pa-bubble-name', String(name ?? '')), make('pa-bubble-message', String(message ?? '')));
+    text.append(make('pa-bubble-name', String(name ?? '')), make('pa-bubble-message', String(message ?? '')), make('pa-bubble-detail', String(detail ?? '')));
     const close = Object.assign(document.createElement('button'), { type: 'button', className: 'pa-bubble-close', textContent: '✕', title: '關掉' });
     close.addEventListener('click', (event) => {
       event.stopPropagation();
       closeBubble();
     });
     const bubble = Object.assign(document.createElement('div'), { id: BUBBLE_ID, title: '點一下切過去' });
+    bubble.dataset.key = keyOf({ agentId, kind });
     bubble.addEventListener('click', () => {
       closeBubble();
       window.__paAttentionOpen?.(agentId);
@@ -166,21 +194,43 @@
     document.body.append(bubble);
     bubbleTimer.id = setTimeout(closeBubble, BUBBLE_SHOW_MS);
   };
+  // 沒取名的 agent 名字是空字串，所以用 || 不用 ??
+  const nameOf = (agentId) => app().agentNameOf?.(agentId) || `Agent ${agentId}`;
+  // 工作列圖示的提示文字（純計算）：最要緊的那一個，多於一個時加「（共 N 個）」，有細節就接在後面
+  const tipOf = ({ callouts, detailFor }) => {
+    const pending = BADGE_ORDER.flatMap((kind) => callouts.filter((callout) => callout.kind === kind));
+    const top = pending[0];
+    if (!top) return null;
+    const detail = detailFor(top);
+    const count = pending.length > 1 ? `（共 ${pending.length} 個）` : '';
+    const clipped = detail.length > TIP_DETAIL_MAX ? `${detail.slice(0, TIP_DETAIL_MAX)}…` : detail;
+    return `${TIP_TEXT[top.kind].replace('{name}', nameOf(top.agentId))}${count}${clipped ? `：${clipped}` : ''}`;
+  };
+  // 右下角氣泡還開著時，細節讀到了就補上去（氣泡出現時通常還沒讀到）
+  const fillBubbleDetail = () => {
+    const bubble = document.getElementById(BUBBLE_ID);
+    const detail = details.get(bubble?.dataset.key)?.text ?? '';
+    const element = bubble?.querySelector('.pa-bubble-detail');
+    if (element && element.textContent !== detail) element.textContent = detail;
+  };
   const syncAttention = (callouts) => {
     const kinds = new Set(callouts.map(({ kind }) => kind));
     const badge = settings.badge ? BADGE_ORDER.find((kind) => kinds.has(kind)) ?? null : null;
-    if (badge !== attention.badge) {
-      attention.badge = badge;
-      callInvoke('attention_badge', { kind: badge }).catch((error) => console.warn('工作列徽章失敗', error));
+    const tip = settings.badge ? tipOf({ callouts, detailFor: detailOf }) : null;
+    if (badge !== attention.badge || tip !== attention.tip) {
+      Object.assign(attention, { badge, tip });
+      callInvoke('attention_badge', { kind: badge, tip }).catch((error) => console.warn('工作列徽章失敗', error));
     }
+    callouts.forEach(detailOf);
+    fillBubbleDetail();
     const alerting = callouts.filter(({ kind }) => BUBBLE_KINDS.has(kind));
     const fresh = attention.isFirst ? [] : alerting.filter((callout) => !attention.seen.has(keyOf(callout)));
     attention.isFirst = false;
     attention.seen = new Set(alerting.map(keyOf));
     if (document.hasFocus()) return;
     fresh.forEach(({ agentId, kind }) => {
-      const name = app().agentNameOf?.(agentId) ?? `Agent ${agentId}`;
-      if (settings.bubble) showBubble({ agentId, name, message: BUBBLE_TEXT[kind] });
+      const name = nameOf(agentId);
+      if (settings.bubble) showBubble({ agentId, kind, name, message: BUBBLE_TEXT[kind], detail: detailOf({ agentId, kind }) });
       if (kind === 'done') callInvoke('notify_agent', { agentId, title: `${name}做完了`, body: '回到小黑工作室看看' }).catch((error) => console.warn('系統通知失敗', error));
     });
   };
@@ -193,7 +243,9 @@
     } catch (error) {
       // 叫不出來：帶出主視窗（可能是從工作列的泡泡點進來的，主視窗不在前面）切到它的卡片，並說明為什麼（不然看起來像點了沒反應）
       await callInvoke('attention_show_main', { agentId }).catch(() => app().activateAgent?.(agentId));
-      window.__paUi?.notice({ title: '叫不出它所在的視窗', lines: [String(error?.message ?? error)] });
+      // 卡在這裡多半是它已經結束了：直接給「從辦公室拿掉」，不用再去找右鍵選單
+      const isRemoving = await window.__paUi?.confirm({ title: '叫不出它所在的視窗', lines: [String(error?.message ?? error)], okText: '從辦公室拿掉', cancelText: '知道了' });
+      if (isRemoving) window.__paExternalAgents?.remove(agentId);
     }
   };
   // 卡片、小人被點到的外部 agent 也一樣叫出它所在的視窗（agent-status.js、agent-control.js 用）
@@ -266,6 +318,7 @@
     syncAttention(callouts);
     // 提示已經消失（回答了、看過了）的就忘掉，下次再出現才會重新顯示
     const activeKeys = new Set(callouts.map(keyOf));
+    [...details.keys()].filter((key) => !activeKeys.has(key)).forEach((key) => details.delete(key));
     [...dismissed].filter((key) => !activeKeys.has(key)).forEach((key) => dismissed.delete(key));
     const withCards = callouts
       .map((callout) => ({ ...callout, card: cardElementOf(callout.agentId) }))
@@ -292,7 +345,13 @@
       const bubble = bubbleFor({ layer, agentId });
       bubble.dataset.kind = kind;
       const text = bubble.querySelector('.pa-callout-text');
-      if (text.textContent !== MESSAGES[kind]) text.textContent = MESSAGES[kind];
+      const detail = detailOf({ agentId, kind });
+      const label = `${MESSAGES[kind]}\n${detail}`;
+      if (text.dataset.label !== label) {
+        text.dataset.label = label;
+        const detailLine = Object.assign(document.createElement('span'), { className: 'pa-callout-detail', textContent: detail });
+        text.replaceChildren(document.createTextNode(MESSAGES[kind]), ...(detail ? [detailLine] : []));
+      }
       // 只有小程式開的（有終端機、讀得到成果）agent 做完才能交接
       const canHandOff = kind === 'done' && app().terminalState().agentIds.includes(agentId);
       const handoffButton = bubble.querySelector('.pa-callout-act');
@@ -312,6 +371,7 @@
       animation: pa-callout-pop .18s steps(3) both;
     }
     #${LAYER_ID} .pa-callout:hover { background: #262b66; }
+    #${LAYER_ID} .pa-callout, #${LAYER_ID} .pa-callout * { font-family: var(--pa-font, system-ui, "Microsoft JhengHei", sans-serif); }
     #${LAYER_ID} .pa-callout[data-kind="done"] { border-color: #b6f5c4; }
     #${LAYER_ID} .pa-callout[data-kind="question"] { border-color: #ffe08a; }
     #${LAYER_ID} .pa-callout[data-kind="permission"] { border-color: #ffb3a8; }
@@ -327,6 +387,7 @@
     #${LAYER_ID} .pa-callout-dot[data-kind="question"] { background: #ffe08a; }
     #${LAYER_ID} .pa-callout-dot[data-kind="permission"] { background: #ffb3a8; }
     #${LAYER_ID} .pa-callout-dot[data-kind="feedback"] { background: #c9b8ff; }
+    #${LAYER_ID} .pa-callout-detail { display: block; margin-top: 2px; font-size: 12px; opacity: .85; white-space: normal; overflow-wrap: anywhere; }
     #${LAYER_ID} .pa-callout-act { padding: 0 6px; font-size: 12px; border: 1px solid #fff8; }
     #${LAYER_ID} .pa-callout-act:hover { background: #3a4090; }
     #${LAYER_ID} .pa-callout-next { font-size: 10px; animation: pa-callout-blink 1s steps(2) infinite; }

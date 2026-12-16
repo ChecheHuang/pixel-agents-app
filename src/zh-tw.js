@@ -31,7 +31,7 @@
 
     // 設定
     'Watch All Sessions': '監看所有工作階段',
-    'Instant Detection (Hooks)': '即時偵測（Hooks）',
+    'Instant Detection (Hooks)': '即時偵測 agent 狀態',
     'Always Show Labels': '一律顯示名稱',
     'Show Areas': '顯示區域',
     'Show Start Directory': '顯示啟動目錄',
@@ -147,7 +147,7 @@
     'You can turn this off at any time from Settings → Usage Bars.': '隨時可以在「設定 → 用量條」關閉。',
     'Claude Code will send those events - including tool names and tool inputs - to a Pixel Agents server on this machine. Everything stays local - the server listens only on 127.0.0.1 - unless you explicitly start it with --host to expose it on your network.':
       'Claude Code 會把這些事件（包含工具名稱與工具輸入）傳給這台電腦上的 Pixel Agents server。資料都留在本機：server 只監聽 127.0.0.1，除非你特地用 --host 啟動、開放到網路上。',
-    'You can remove the hooks at any time from Settings → Instant Detection (Hooks).': '隨時可以在「設定 → 即時偵測（Hooks）」移除這些 hooks。',
+    'You can remove the hooks at any time from Settings → Instant Detection (Hooks).': '隨時可以在「設定 → 即時偵測 agent 狀態」移除這些 hooks。',
     'For more info, visit': '詳細資訊請見',
     'Track your usage': '追蹤你的用量',
 

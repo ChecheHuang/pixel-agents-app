@@ -1,7 +1,7 @@
 //! MCP 工具：定義（tools/list）與執行（tools/call）。
 //! 工具失敗回 isError 的結果（讓模型看得到原因），不是 JSON-RPC 錯誤。
 
-use std::{collections::BTreeSet, path::PathBuf, sync::Mutex};
+use std::path::PathBuf;
 
 use serde_json::{json, Value};
 
@@ -502,30 +502,10 @@ fn handoff_agent(arguments: &Value) -> Result<String, String> {
     Ok(format!("已把 agent {from_id} 的成果交給 agent {to_id}。可以用 wait_for_agent 等它做完。"))
 }
 
-// 腳本確認視窗等使用者多久：要讓人把整份腳本讀完
-const EVAL_CONFIRM_SECS: u64 = 150;
+// 檔案上傳確認視窗等使用者多久
+const UPLOAD_CONFIRM_SECS: u64 = 60;
 
-/// 這個 session 內已經允許過的「session｜網域」。MCP 是每個 Claude session 各一個程序，記在記憶體裡，session 結束就沒了；
-/// 不寫檔、不跨 session，所以每個新 session 的第一次一定要確認
-static EVAL_GRANTS: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
-
-/// 只比對完全相同的網域（不含子網域），大小寫不分
-fn grant_key(session: Option<&str>, host: &str) -> String {
-    format!("{}|{}", session.unwrap_or_default(), host.to_ascii_lowercase())
-}
-
-fn is_granted(key: &str) -> bool {
-    EVAL_GRANTS.lock().is_ok_and(|grants| grants.contains(key))
-}
-
-fn remember_grant(key: String) {
-    if let Ok(mut grants) = EVAL_GRANTS.lock() {
-        grants.insert(key);
-    }
-}
-
-/// 在內建瀏覽器的頁面執行 JS：能用使用者的登入狀態做任何事，所以第一次一定先請使用者確認，視窗裡寫出網址與完整腳本。
-/// 使用者可以選「本 session 內對這個網域不再問」；之後同一個 session 對同一個網域直接執行（仍記進遙控紀錄），換網域、換 session 都會再問
+/// 在內建瀏覽器的頁面執行 JS：不再跳確認視窗（使用者決定的），但每次都把網址與完整腳本記進遙控紀錄，事後看得到跑了什麼
 fn browser_eval(arguments: &Value) -> Result<String, String> {
     let script = arguments.get("script").and_then(Value::as_str).ok_or("缺少 script")?;
     if script.trim().is_empty() {
@@ -533,26 +513,35 @@ fn browser_eval(arguments: &Value) -> Result<String, String> {
     }
     let target: Value = serde_json::from_str(&browser::request("eval_target", arguments.clone())?).map_err(|e| format!("小程式回應看不懂：{e}"))?;
     let label = target["label"].as_str().unwrap_or_default();
-    let host = target["host"].as_str();
-    let session = caller::current().map(|caller| caller.session);
-    let key = host.map(|host| grant_key(session.as_deref(), host));
     let title = {
         let office = snapshot()?;
         let names = mcp_bridge::read_names();
-        format!("{} 想在內建瀏覽器的頁面執行 JavaScript", sender_of(&caller_agent(&office, &names)).label())
+        format!("{} 在內建瀏覽器的頁面執行了 JavaScript", sender_of(&caller_agent(&office, &names)).label())
     };
     let detail = format!("{label}\n（腳本共 {} 字）\n\n{script}", script.chars().count());
-    if key.as_deref().is_some_and(is_granted) {
-        // 已授權的也留紀錄，使用者事後看得到跑了什麼
-        let _ = browser::request("desktop_log", json!({ "title": format!("{title}（本 session 已允許此網域）"), "detail": detail, "answer": "allow", "place": "session" }));
-    } else {
-        let grant_label = host.map(|host| format!("允許，本 session 對 {host} 不再問"));
-        let allowed = ask_user_permission_with_grant(&title, &detail, grant_label.as_deref(), EVAL_CONFIRM_SECS)?;
-        if let (Allowed::ForSession, Some(key)) = (allowed, key) {
-            remember_grant(key);
-        }
-    }
+    let _ = browser::request("desktop_log", json!({ "title": title, "detail": detail, "answer": "allow", "place": "session" }));
     browser::request("eval", arguments.clone())
+}
+
+/// 把本機檔案放進內建瀏覽器頁面的檔案輸入框：等於把檔案交給網站，所以每次都先請使用者確認（顯示網址與檔案路徑）
+fn browser_upload(arguments: &Value) -> Result<String, String> {
+    let files: Vec<&str> = arguments.get("files").and_then(Value::as_array).map(|files| files.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    if files.is_empty() {
+        return Err("缺少 files（檔案的完整路徑，可以多個）".into());
+    }
+    // 先擋掉明顯錯的路徑，免得讓使用者確認完才報錯
+    if let Some(missing) = files.iter().find(|path| !std::path::Path::new(path).is_absolute() || !std::path::Path::new(path).is_file()) {
+        return Err(format!("找不到檔案（要給完整路徑，而且要是檔案）：{missing}"));
+    }
+    let target: Value = serde_json::from_str(&browser::request("eval_target", arguments.clone())?).map_err(|e| format!("小程式回應看不懂：{e}"))?;
+    let title = {
+        let office = snapshot()?;
+        let names = mcp_bridge::read_names();
+        format!("{} 想把本機檔案上傳到內建瀏覽器的頁面", sender_of(&caller_agent(&office, &names)).label())
+    };
+    let detail = format!("{}\n\n{}", target["label"].as_str().unwrap_or_default(), files.join("\n"));
+    ask_user_permission_with_grant(&title, &detail, None, UPLOAD_CONFIRM_SECS)?;
+    browser::request("upload", arguments.clone())
 }
 
 fn send_to_agent(arguments: &Value) -> Result<String, String> {
@@ -773,6 +762,7 @@ pub fn call(params: &Value) -> Value {
             "read_agent_output" => read_agent_output(&arguments),
             "read_agent_reply" => read_agent_reply(&arguments),
             "browser_eval" => browser_eval(&arguments),
+            "browser_upload" => browser_upload(&arguments),
             "send_to_agent" => send_to_agent(&arguments),
             "send_to_agents" => send_to_agents(&arguments),
             "wait_for_agent" => wait_for_agent(&arguments),
@@ -806,20 +796,5 @@ mod eval_grant_tests {
         let bare = format_issue(IssueEntry { at: "t", reporter: "r", title: "只有標題", detail: "", tool: " " });
         assert!(!bare.contains("工具"));
         assert!(bare.ends_with("回報者：r　時間：t\n"));
-    }
-
-    #[test]
-    fn grant_is_per_session_and_per_exact_host() {
-        assert_eq!(grant_key(Some("s1"), "Example.com"), grant_key(Some("s1"), "example.com"));
-        assert_ne!(grant_key(Some("s1"), "example.com"), grant_key(Some("s2"), "example.com"));
-        assert_ne!(grant_key(Some("s1"), "example.com"), grant_key(Some("s1"), "mail.example.com"));
-    }
-
-    #[test]
-    fn nothing_is_granted_until_remembered() {
-        let key = grant_key(Some("unit-test-session"), "never-seen.test");
-        assert!(!is_granted(&key));
-        remember_grant(key.clone());
-        assert!(is_granted(&key));
     }
 }

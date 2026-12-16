@@ -7,6 +7,7 @@ mod claude_sessions;
 mod desktop_ops;
 mod downloads;
 mod browser;
+mod browser_devtools;
 mod conversations;
 #[cfg(windows)]
 mod embedded_helpers;
@@ -42,6 +43,8 @@ mod line;
 // 手機連線：同一個 Wi‑Fi 的手機掃 QR Code 看 agent 狀態、回答問題（設定 → 手機連線）
 mod lan;
 mod lan_camera;
+mod update_check;
+mod phone_push;
 mod lan_tls;
 mod port_proxy;
 mod instances;
@@ -1213,11 +1216,18 @@ fn main() {
             line::line_inbox,
             line::line_inbox_remove,
             desktop_ops::agent_last_reply,
+            desktop_ops::agent_detail,
             git::worktree::worktree_create,
             git::worktree::worktree_info,
             git::worktree::worktree_merge,
             git::worktree::worktree_remove,
             git::worktree::worktree_discard,
+            phone_push::phone_push_config,
+            phone_push::phone_push_save,
+            phone_push::phone_push_send,
+            phone_push::phone_push_test,
+            update_check::check_update,
+            update_check::open_update_page,
             lan::lan_status,
             lan::lan_start,
             lan::lan_stop,
@@ -1326,6 +1336,8 @@ fn main() {
                     .initialization_script(include_str!("page-zoom.js"))
                     .initialization_script(include_str!("worktree.js"))
                     .initialization_script(include_str!("lan.js"))
+                    .initialization_script(include_str!("update-check.js"))
+                    .initialization_script(include_str!("phone-push.js"))
                     .initialization_script(include_str!("phone-camera.js"))
                     .initialization_script(include_str!("window-title.js"))
                     .initialization_script(include_str!("command-palette.js"));

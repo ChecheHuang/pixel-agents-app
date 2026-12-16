@@ -119,7 +119,10 @@
   };
 
   const teardown = () => {
-    live.pc?.close();
+    // 先清掉 live.pc 再關：關閉引發的狀態事件看到 live.pc 已經不是自己，就不會又回頭呼叫 stop
+    const { pc } = live;
+    live.pc = null;
+    pc?.close();
     window.removeEventListener('resize', keepPanelInView);
     document.getElementById(PANEL_ID)?.remove();
     Object.assign(live, { pc: null, video: null, note: null, status: null });
@@ -145,7 +148,7 @@
       pc.addEventListener('icegatheringstatechange', onChange);
     });
 
-  const STATE_TEXT = { connected: '✅ 已連線，即時顯示中', disconnected: '⚠️ 連線不穩…', failed: '❌ 連線中斷（手機斷線、或被防火牆擋住）', closed: '連線已關閉' };
+  const STATE_TEXT = { connected: '✅ 已連線，即時顯示中', disconnected: '⚠️ 連線不穩…' };
 
   // 接下手機的 offer：建立連線、回 answer。連線建立後影片直接從手機傳進 <video>
   const receive = async ({ session, sdp }) => {
@@ -155,7 +158,13 @@
     pc.addEventListener('track', (event) => {
       if (live.pc === pc && live.video) live.video.srcObject = event.streams[0] ?? new MediaStream([event.track]);
     });
-    pc.addEventListener('connectionstatechange', () => live.pc === pc && setStatus(STATE_TEXT[pc.connectionState] ?? '連線中…'));
+    // 連線真的斷了（手機關網頁、斷網、相機被收走）就收掉小窗；「連線不穩」（disconnected）可能自己恢復，只顯示文字。
+    // 這邊收掉也通知 Rust 結束這次取景，手機那邊如果還活著就會跟著收掉相機
+    pc.addEventListener('connectionstatechange', () => {
+      if (live.pc !== pc) return;
+      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') return void stop();
+      setStatus(STATE_TEXT[pc.connectionState] ?? '連線中…');
+    });
     await pc.setRemoteDescription({ type: 'offer', sdp });
     await pc.setLocalDescription(await pc.createAnswer());
     await waitIceComplete(pc);

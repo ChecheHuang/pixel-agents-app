@@ -68,7 +68,7 @@
     { id: 'bmad-here', group: '這個 session', title: '叫 BMAD 角色進這段對話討論', keywords: 'bmad 圓桌 🎭', ...clickOf('#pa-bmad-ask') },
     { id: 'voice', group: '這個 session', title: '語音輸入', keywords: 'voice mic 麥克風 🎤 語音', shortcut: () => window.__paVoice?.label() ?? `${MOD}+Shift+M`, ...clickOf('#pa-voice-fab') },
     { id: 'handoff', group: '這個 session', title: '交接給另一個 agent…', keywords: 'handoff 交接 交給 🤝', isAvailable: () => terminalShown() && Boolean(window.__paAgentMenu), run: () => openAgentMenu() },
-    { id: 'annotate', group: '內建瀏覽器', title: '截圖標註（框一塊畫面送給 Claude）', keywords: 'screenshot 截圖 標註 ✂', ...clickOf('#pa-browser-bar .pa-browser-mode[data-mode="region"]') },
+    { id: 'annotate', group: '內建瀏覽器', title: '截圖標註（框一塊畫面送給 Claude）', keywords: 'screenshot 截圖 標註 ✂', shortcut: 'F1', ...clickOf('#pa-browser-bar .pa-browser-mode[data-mode="region"]') },
     { id: 'record', group: '內建瀏覽器', title: '錄影開始／停止', keywords: 'record 錄影 mp4 ⏺', shortcut: 'F9', isAvailable: () => IS_WINDOWS && Boolean(visible('#pa-browser-bar')), run: () => window.__paRecordHotkey?.() },
     // 開發版專用（window.__PA_DEV_REPO 只有開發版有值）：驗收完換正式版、發版
     { id: 'dev-swap', group: '開發版', title: '換成新版（編譯後替換桌面正式版，session 不中斷）', keywords: 'swap quick 換版 新版 更新 正式版', isAvailable: () => Boolean(window.__PA_DEV_REPO), run: () => invoke('dev_quick_swap').then((log) => ui().notice({ title: '開始編譯新版', lines: ['編好後會自動開新版、關舊版，過程約幾分鐘。', `紀錄：${log}`] })).catch((error) => ui().notice({ title: '換版失敗', lines: [String(error)] })) },

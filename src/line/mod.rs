@@ -827,3 +827,15 @@ pub fn handle_control(app: &AppHandle, op: &str, args: &Value) -> Result<String,
     }
     result
 }
+
+/// 推一則文字給綁定的本人（手機通知 phone_push.rs 用）。還沒存金鑰或還沒綁定本人就回說明
+pub(crate) fn push_to_owner(text: &str) -> Result<(), String> {
+    let secrets = store::read_secrets()?.ok_or("還沒設定 LINE 遙控的金鑰")?;
+    let owner = store::read_config().owner.ok_or("還沒綁定 LINE（到「LINE 遙控」綁定本人）")?;
+    api::push(api::Push { token: &secrets.access_token, to: &owner, text })
+}
+
+/// LINE 能不能用來推通知：有金鑰、也綁定了本人
+pub(crate) fn can_push() -> bool {
+    store::secrets_presence() == (true, true) && store::read_config().owner.is_some()
+}

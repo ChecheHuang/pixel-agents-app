@@ -63,14 +63,34 @@
   const make = (tag, props = {}) => Object.assign(document.createElement(tag), props);
 
   const PAIR_CHECK_MS = 2000;
-  const close = () => document.getElementById(DIALOG_ID)?.remove();
+  // 綁定成功後讓使用者看到「已連上」這一下再關
+  const PAIRED_CLOSE_MS = 1200;
+  // 設定面板那一列的尾巴：目前是未開、等手機、還是已綁定
+  const statusText = (status) => (!status.isRunning ? '未開' : status.isPaired ? '已綁定手機' : '等手機掃描');
+  const refreshRows = async () => {
+    const status = await invoke('lan_status').catch(() => null);
+    if (status) document.querySelectorAll('[data-pa-lan]').forEach((row) => ui()?.setRowTail({ row, status: statusText(status) }));
+  };
+  const close = () => {
+    const dialog = document.getElementById(DIALOG_ID);
+    dialog?.remove();
+    if (dialog) refreshRows();
+  };
+
+  // 打開視窗時手機還沒綁定、之後綁定成功：顯示「已連上」一下就自己關掉（打開時就已經綁定的，是來看狀態或關連線的，不關）
+  const closeBecausePaired = (box) => {
+    box.dataset.isClosing = 'true';
+    box.replaceChildren(make('h3', { textContent: '📱 手機連線（同一個 Wi‑Fi）' }), make('p', { textContent: '✅ 手機已連上' }));
+    setTimeout(() => box.isConnected && close(), PAIRED_CLOSE_MS);
+  };
 
   // 視窗開著才問（等手機掃描、看綁定了沒）；狀態沒變就不重畫，免得按鈕焦點跳掉
-  const watchPairing = (box) => {
+  const watchPairing = ({ box, wasPaired }) => {
     const timer = setInterval(async () => {
-      if (!box.isConnected) return clearInterval(timer);
+      if (!box.isConnected || box.dataset.isClosing === 'true') return clearInterval(timer);
       const status = await invoke('lan_status').catch(() => null);
       if (!status?.isRunning) return;
+      if (status.isPaired && !wasPaired) return closeBecausePaired(box);
       const key = JSON.stringify({ isRunning: status.isRunning, isPaired: status.isPaired, url: status.url, error: '' });
       if (key !== box.dataset.key) render({ box, status });
     }, PAIR_CHECK_MS);
@@ -120,13 +140,16 @@
     backdrop.addEventListener('mousedown', (event) => event.target === backdrop && close());
     backdrop.addEventListener('keydown', (event) => event.key === 'Escape' && (event.stopPropagation(), close()));
     document.body.append(backdrop);
+    let wasPaired = false;
     try {
-      render({ box, status: await invoke('lan_status') });
+      const status = await invoke('lan_status');
+      wasPaired = Boolean(status.isPaired);
+      render({ box, status });
     } catch (error) {
       render({ box, status: { isRunning: false }, error: errorText(error) });
     }
     box.querySelector('button')?.focus();
-    watchPairing(box);
+    watchPairing({ box, wasPaired });
   };
 
   // 設定面板的一列（樣式複製面板裡既有的列，同 settings-integration.js）
@@ -136,6 +159,7 @@
     node.title = '同一個 Wi‑Fi 的手機掃 QR Code，就能看 agent 狀態、回答問題、核准權限';
     node.append(make('span', { textContent: '手機連線（同一個 Wi‑Fi）…' }));
     node.addEventListener('click', open);
+    refreshRows();
     return node;
   };
 

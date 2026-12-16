@@ -189,6 +189,16 @@ pub async fn agent_last_reply(session_id: String) -> Option<String> {
         .flatten()
 }
 
+/// 提醒氣泡的細節（做完了：最後回覆的開頭；問問題、等核准：正在等的那個問題或工具）。
+/// 頁面只在提醒出現時問一次，讀不到（紀錄還沒寫進去等）回 None，由頁面稍後再試
+#[tauri::command]
+pub async fn agent_detail(session_id: Option<String>, folder: Option<String>, kind: String) -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || crate::transcript::read_detail(session_id.as_deref(), folder.as_deref(), &kind))
+        .await
+        .ok()
+        .flatten()
+}
+
 #[cfg(test)]
 mod tests {
     use super::answer_of;

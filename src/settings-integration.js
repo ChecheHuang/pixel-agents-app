@@ -8,14 +8,15 @@
 
   const ROW_ATTRIBUTE = 'data-pa-install-mcp';
   const ANCHOR_TEXT = '匯出格局';
-  const LABEL = '安裝到 Claude Desktop';
-  const STATE_LABELS = {
-    ok: '已連線 ✓（點一下重新安裝）',
-    stale: '路徑過期（點一下更新，之後要重開 Desktop）',
-    'not-installed': '尚未連線（點一下安裝）',
-    'no-desktop': '沒找到 Claude Desktop',
+  const LABEL = '連到 Claude Desktop';
+  // 狀態放列尾，動作說明放滑鼠提示
+  const STATE_TAILS = { ok: '已連線', stale: '路徑過期', 'not-installed': '尚未連線', 'no-desktop': '沒找到 Claude Desktop' };
+  const STATE_HINTS = {
+    ok: '點一下重新安裝。',
+    stale: '路徑過期了：點一下更新，之後要重開 Claude Desktop。',
+    'not-installed': '點一下安裝。',
+    'no-desktop': '這台電腦沒找到 Claude Desktop。',
   };
-  const labelOf = (state) => (STATE_LABELS[state] ? `Claude Desktop：${STATE_LABELS[state]}` : LABEL);
   const HTML_ROW_ATTRIBUTE = 'data-pa-html-proactive';
   const VOICE_ROW_ATTRIBUTE = 'data-pa-voice-hotkey';
   const TEMPLATE_ROW_ATTRIBUTE = 'data-pa-html-template';
@@ -33,11 +34,22 @@
     const label = document.createElement('span');
     label.textContent = LABEL;
     row.append(label);
-    const refresh = () => invoke('claude_desktop_status').then((status) => { label.textContent = labelOf(status.state); }, () => {});
+    const baseTitle = '把這個小程式的 MCP server 登記到 Claude Desktop，讓 Claude Desktop 也能操作小黑工作室。';
+    row.title = baseTitle;
+    const showStatus = (status) => {
+      window.__paUi.setRowTail({ row, status });
+    };
+    const refresh = () =>
+      invoke('claude_desktop_status').then(
+        (status) => {
+          showStatus(STATE_TAILS[status.state] ?? '');
+          row.title = `${baseTitle}${STATE_HINTS[status.state] ?? ''}`;
+        },
+        () => {},
+      );
     refresh();
-    row.title = '把這個小程式的 MCP server 登記到 Claude Desktop，讓 Claude Desktop 也能操作小黑工作室';
     row.addEventListener('click', async () => {
-      label.textContent = '安裝中…';
+      showStatus('安裝中…');
       const message = await invoke('install_claude_desktop_mcp').catch((error) => `安裝失敗：${error}`);
       await refresh();
       window.__paUi.notice({ title: 'Claude Desktop 連線', lines: [message] });
@@ -97,8 +109,8 @@
     createCheckRow({
       template,
       attribute: 'data-pa-advisor-mode',
-      label: '省額度模式（Sonnet 做事＋Opus 顧問）',
-      title: '勾：之後新開的 Claude 主模型用 Sonnet，遇到難題才請教 Opus，比較省額度（需要 Claude Code v2.1.260 以上）。不勾：沿用你自己 ~/.claude 的模型設定。已經開著的 agent 不受影響',
+      label: '省額度模式',
+      title: '勾：之後新開的 Claude 用 Sonnet 做事，遇到難題才請教 Opus（顧問），比較省額度（需要 Claude Code v2.1.260 以上）。不勾：沿用你自己 ~/.claude 的模型設定。已經開著的 agent 不受影響',
       read: () => invoke('advisor_mode'),
       write: (enabled) => invoke('set_advisor_mode', { enabled }),
     });
@@ -108,7 +120,7 @@
     createCheckRow({
       template,
       attribute: 'data-pa-coding-style',
-      label: '套用寫程式風格',
+      label: '套用寫程式風格規則',
       title: '勾：Claude 寫或改程式碼前會先讀內建的寫程式風格（函數式思維、不可變性、具名參數、簡單優先、改完列出完整路徑）。專案自己的規範優先。只影響之後新開的 agent',
       read: () => invoke('coding_style'),
       write: (enabled) => invoke('set_coding_style', { enabled }),
@@ -193,7 +205,7 @@
     createCheckRow({
       template,
       attribute: 'data-pa-desktop-notify',
-      label: 'Claude Desktop 確認也發通知',
+      label: 'Claude Desktop 要確認時，也發桌面通知',
       title: '勾：小黑工作室不在前面時，Claude Desktop 想送字或開 agent 會跳系統通知；Windows 可以直接在通知上按「允許／拒絕」，Mac 只提醒你回來按',
       read: async () => (await invoke('desktop_confirm_settings')).notify,
       write: (enabled) => saveDesktopConfirm({ notify: enabled }),
@@ -202,7 +214,7 @@
     createCheckRow({
       template,
       attribute: 'data-pa-desktop-elicit',
-      label: '在 Claude Desktop 對話裡確認',
+      label: '直接在 Claude Desktop 對話裡回答確認',
       title: '勾：先在 Claude Desktop 的對話裡跳確認表單（要勾「允許」並送出），不用切回小黑工作室。Claude Desktop 不支援或 60 秒沒顯示時，自動改回在小黑工作室確認。注意：這樣核准就由 Claude Desktop 的畫面負責',
       read: async () => (await invoke('desktop_confirm_settings')).inDesktop,
       write: (enabled) => saveDesktopConfirm({ inDesktop: enabled }),
@@ -342,6 +354,35 @@
     true,
   );
 
+  // 「略過權限確認」會讓 Claude 做事前不再問：打開（關→開）前先跳確認；關掉不用確認。
+  // 捕獲階段攔在 React 之前；使用者確認後自己補一次點擊（用旗標放行，免得又被攔下來）
+  const BYPASS_LABEL = '略過權限確認';
+  const bypass = { isConfirmed: false };
+  document.addEventListener(
+    'click',
+    (event) => {
+      const row = event.target.closest?.('button');
+      if (bypass.isConfirmed || !row || nativeLabelOf(row) !== BYPASS_LABEL || row.querySelector('.bg-accent')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      window.__paUi
+        .confirm({
+          title: '要略過權限確認嗎？',
+          lines: ['打開後，Claude 執行指令、改檔案前不會再問你。'],
+          warning: '它做的事不能事後反悔，只在你信任的資料夾使用。',
+          okText: '打開',
+          cancelText: '不要',
+        })
+        .then((isOk) => {
+          if (!isOk) return;
+          bypass.isConfirmed = true;
+          row.click();
+          bypass.isConfirmed = false;
+        });
+    },
+    true,
+  );
+
   // 語音快捷鍵列：點一下進入「等你按新組合」，按下去就存起來（Esc 取消、Backspace 清掉）
   const createVoiceKeyRow = (template) => {
     const row = template.cloneNode(false);
@@ -369,17 +410,128 @@
   const FILTERED_ATTRIBUTE = 'data-pa-filtered-out';
   const rowText = (row) => [row.textContent, row.title, ...[...row.querySelectorAll('input')].map((input) => input.placeholder)].join(' ').toLowerCase();
   const isRowMatch = ({ text, query }) => query.trim().toLowerCase().split(/\s+/).filter(Boolean).every((word) => text.includes(word));
-  const applySearch = ({ panel, query }) =>
+
+  // 分區：面板一長串列太長，依用途分成幾區加標題。列是 React 畫的，不搬動節點（重畫時會出錯），
+  // 改成把面板變成直向 flex，用 CSS order 排序；標題是自己插進去的節點。
+  // 每區 keys 的順序就是區內順序；key 是我們自己列的 data-pa-* 屬性，或原生列的文字；沒列進來的新列歸到「工具與整合」最後
+  const GROUP_ATTRIBUTE = 'data-pa-group';
+  const HEADING_ATTRIBUTE = 'data-pa-group-heading';
+  const GROUP_ORDER_STEP = 100;
+  const COLLAPSED_ATTRIBUTE = 'data-pa-collapsed';
+  const COLLAPSED_KEY = 'pixel-agents-app:settings-collapsed';
+  // 預設只展開常用的兩區（外觀與版面、通知與連線）；展開／收合記在 localStorage
+  const DEFAULT_COLLAPSED_GROUPS = [2, 3, 4];
+  const GROUPS = [
+    {
+      title: '外觀與版面',
+      keys: ['匯出格局', '匯入格局', '新增', '一律顯示名稱', '顯示區域', '顯示啟動目錄', '音樂播放器', 'data-pa-toolbar-row', 'data-pa-power-save', 'data-pa-smooth', 'data-pa-dock-bg-row'],
+    },
+    {
+      title: '通知與連線',
+      keys: ['音效通知', 'data-pa-line', 'data-pa-lan', 'data-pa-phone-push', 'data-pa-attention-badge', 'data-pa-attention-bubble', 'data-pa-desktop-notify', 'data-pa-desktop-elicit'],
+    },
+    {
+      title: 'Agent 與對話',
+      keys: ['監看所有工作階段', '即時偵測 agent 狀態', '用量條', 'data-pa-advisor-mode', 'data-pa-coding-style', 'data-pa-html-proactive', 'data-pa-html-template', 'data-pa-html-template-clear', 'data-pa-voice-hotkey'],
+    },
+    { title: '工具與整合', keys: ['data-pa-new-window', 'data-pa-install-mcp', 'data-pa-record-system', 'data-pa-record-mic', 'data-pa-update'] },
+    // 會讓 Claude 不問就動手的開關放最底下，避免夾在外觀選項裡被誤點
+    { title: '進階', keys: ['除錯檢視', '略過權限確認'] },
+  ];
+  const DEFAULT_GROUP_INDEX = 3;
+  const readCollapsedGroups = () => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? 'null');
+      return new Set(Array.isArray(saved) ? saved : DEFAULT_COLLAPSED_GROUPS);
+    } catch {
+      return new Set(DEFAULT_COLLAPSED_GROUPS);
+    }
+  };
+  const collapsed = { groups: readCollapsedGroups() };
+  const toggleGroup = ({ panel, group }) => {
+    const next = new Set(collapsed.groups);
+    if (!next.delete(group)) next.add(group);
+    collapsed.groups = next;
+    try {
+      localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...next]));
+    } catch {
+      // 存不了就這次有效，下次開回預設
+    }
+    refreshCollapse(panel);
+  };
+  const isSearching = (panel) => Boolean(panel.querySelector(`:scope > [${SEARCH_ATTRIBUTE}] input`)?.value.trim());
+  // 收合的區把列藏起來；搜尋中一律展開，才找得到收起來的設定
+  const refreshCollapse = (panel) => {
+    const isFiltering = isSearching(panel);
+    [...panel.children].filter((row) => row.hasAttribute(GROUP_ATTRIBUTE)).forEach((row) => row.toggleAttribute(COLLAPSED_ATTRIBUTE, !isFiltering && collapsed.groups.has(Number(row.getAttribute(GROUP_ATTRIBUTE)))));
+    panel.querySelectorAll(`:scope > [${HEADING_ATTRIBUTE}]`).forEach((heading) => {
+      const group = Number(heading.getAttribute(HEADING_ATTRIBUTE));
+      const text = `${collapsed.groups.has(group) && !isFiltering ? '▸' : '▾'} ${GROUPS[group].title}`;
+      if (heading.textContent !== text) heading.textContent = text;
+      setIfChanged({ node: heading, name: 'aria-expanded', value: String(!collapsed.groups.has(group) || isFiltering) });
+    });
+  };
+  const isChrome = (row) => row.hasAttribute(SEARCH_ATTRIBUTE) || row.hasAttribute(HEADING_ATTRIBUTE) || row.classList.contains('sticky') || row.tagName === 'INPUT';
+  const nativeLabelOf = (row) => (row.firstElementChild?.textContent || row.textContent).trim().replace(/\s*[x✓]$/, '').trim();
+  // 這一列在哪一區、區內第幾個
+  const placeOf = (row) => {
+    const keys = [...row.getAttributeNames().filter((name) => name.startsWith('data-pa-')), nativeLabelOf(row)];
+    const found = GROUPS.flatMap(({ keys: groupKeys }, group) => groupKeys.map((key, position) => ({ key, group, position }))).find(({ key }) => keys.includes(key));
+    return found ?? { group: DEFAULT_GROUP_INDEX, position: GROUPS[DEFAULT_GROUP_INDEX].keys.length };
+  };
+  const setIfChanged = ({ node, name, value }) => {
+    if (node.getAttribute(name) !== value) node.setAttribute(name, value);
+  };
+  const setOrder = ({ node, order }) => {
+    if (node.style.order !== String(order)) node.style.order = String(order);
+  };
+  const ensureHeading = ({ panel, group }) => {
+    const existing = panel.querySelector(`:scope > [${HEADING_ATTRIBUTE}="${group}"]`);
+    if (existing) return existing;
+    const heading = Object.assign(document.createElement('div'), { textContent: GROUPS[group].title, tabIndex: 0 });
+    heading.setAttribute(HEADING_ATTRIBUTE, String(group));
+    heading.setAttribute('role', 'button');
+    heading.addEventListener('click', () => toggleGroup({ panel, group }));
+    heading.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      toggleGroup({ panel, group });
+    });
+    panel.append(heading);
+    return heading;
+  };
+  const applyGroups = (panel) => {
+    setIfChanged({ node: panel, name: 'data-pa-grouped', value: 'true' });
+    [...panel.children].filter((row) => !isChrome(row)).forEach((row) => {
+      const { group, position } = placeOf(row);
+      setIfChanged({ node: row, name: GROUP_ATTRIBUTE, value: String(group) });
+      setOrder({ node: row, order: (group + 1) * GROUP_ORDER_STEP + position });
+    });
+    GROUPS.forEach((_, group) => setOrder({ node: ensureHeading({ panel, group }), order: (group + 1) * GROUP_ORDER_STEP - 1 }));
+    refreshCollapse(panel);
+  };
+  // 搜尋把某一區的列全藏起來時，標題也藏起來
+  const updateHeadings = (panel) =>
+    panel.querySelectorAll(`:scope > [${HEADING_ATTRIBUTE}]`).forEach((heading) => {
+      const group = heading.getAttribute(HEADING_ATTRIBUTE);
+      const hasVisibleRow = [...panel.querySelectorAll(`:scope > [${GROUP_ATTRIBUTE}="${group}"]`)].some((row) => !row.hasAttribute(FILTERED_ATTRIBUTE));
+      heading.toggleAttribute(FILTERED_ATTRIBUTE, !hasVisibleRow);
+    });
+  const applySearch = ({ panel, query }) => {
     [...panel.children]
-      .filter((row) => !row.hasAttribute(SEARCH_ATTRIBUTE) && !row.classList.contains('sticky') && row.tagName !== 'INPUT')
+      .filter((row) => !isChrome(row))
       .forEach((row) => row.toggleAttribute(FILTERED_ATTRIBUTE, !isRowMatch({ text: rowText(row), query })));
+    updateHeadings(panel);
+    refreshCollapse(panel);
+  };
   const ensureSearch = (panel) => {
     if (panel.querySelector(`:scope > [${SEARCH_ATTRIBUTE}]`)) return;
     const header = panel.querySelector(':scope > .sticky');
     const box = document.createElement('div');
     box.setAttribute(SEARCH_ATTRIBUTE, 'true');
-    // 標題列是 sticky，搜尋框黏在它正下方，捲動時一直看得到
-    box.style.top = `${header?.offsetHeight ?? 0}px`;
+    // 標題列是 sticky，搜尋框黏在它正下方，捲動時一直看得到。
+    // sticky 的位置從面板內距（padding）內側算起，標題列要往上貼齊面板邊緣（見 CHECK_STYLE），所以搜尋框也要少算一個內距
+    box.style.top = `${(header?.offsetHeight ?? 0) - parseFloat(getComputedStyle(panel).paddingTop)}px`;
     const input = Object.assign(document.createElement('input'), { type: 'search', placeholder: '搜尋設定（例如：錄影、通知、省電）' });
     input.setAttribute('aria-label', '搜尋設定');
     input.addEventListener('input', () => applySearch({ panel, query: input.value }));
@@ -390,10 +542,12 @@
   const ensureRow = () => {
     const template = anchorRow();
     if (template?.parentElement) ensureSearch(template.parentElement);
-    if (!template || template.parentElement?.querySelector(`[${ROW_ATTRIBUTE}]`)) return;
+    if (template?.parentElement?.querySelector(`[${ROW_ATTRIBUTE}]`)) return applyGroups(template.parentElement);
+    if (!template) return;
     // 放在面板所有列的最後面
-    template.parentElement.append(createNewWindowRow(template), createRow(template), ...(window.__paLine ? [window.__paLine.settingsRow(template)] : []), ...(window.__paLan ? [window.__paLan.settingsRow(template)] : []), createHtmlRow(template), createAdvisorRow(template), createCodingStyleRow(template), createTemplateRow(template), createClearTemplateRow(template), createVoiceKeyRow(template), ...(window.__paToolbar ? createToolbarRows(template) : []), createPowerRow(template), createSmoothRow(template), createDockBackgroundRow(template), createDesktopNotifyRow(template), createDesktopElicitRow(template), ...(IS_WINDOWS ? [createAttentionBadgeRow(template)] : []), createAttentionBubbleRow(template), ...(IS_WINDOWS ? [createRecordSystemRow(template), createRecordMicRow(template)] : []));
+    template.parentElement.append(createNewWindowRow(template), createRow(template), ...(window.__paLine ? [window.__paLine.settingsRow(template)] : []), ...(window.__paLan ? [window.__paLan.settingsRow(template)] : []), ...(window.__paPhonePush ? [window.__paPhonePush.settingsRow(template)] : []), ...(window.__paUpdate ? [window.__paUpdate.settingsRow(template)] : []), createHtmlRow(template), createAdvisorRow(template), createCodingStyleRow(template), createTemplateRow(template), createClearTemplateRow(template), createVoiceKeyRow(template), ...(window.__paToolbar ? createToolbarRows(template) : []), createPowerRow(template), createSmoothRow(template), createDockBackgroundRow(template), createDesktopNotifyRow(template), createDesktopElicitRow(template), ...(IS_WINDOWS ? [createAttentionBadgeRow(template)] : []), createAttentionBubbleRow(template), ...(IS_WINDOWS ? [createRecordSystemRow(template), createRecordMicRow(template)] : []));
     if (window.__paToolbar) arrangeToolbarRows(template.parentElement);
+    applyGroups(template.parentElement);
   };
 
   // 原生勾選方塊打勾時寫的是「x」（pixel-agents 畫的，改不到它的程式）：把字藏起來，改用 ::after 畫勾勾；自己加的勾選列用同一組 class，一起套
@@ -401,6 +555,16 @@
     .w-14.h-14.border-2.bg-accent { font-size: 0 !important; padding: 0 !important; }
     .w-14.h-14.border-2.bg-accent::after { content: '✓'; font-size: 11px; line-height: 1; font-weight: 700; color: #fff; }
     [data-pa-filtered-out] { display: none !important; }
+    [data-pa-grouped] { display: flex; flex-direction: column; }
+    /* 標題列黏住時貼齊面板上緣：不然面板上內距（p-4＝4px）那一條縫會看到往上捲的字 */
+    [data-pa-grouped] > .sticky { top: -4px; }
+    [data-pa-collapsed] { display: none !important; }
+    [data-pa-group-heading]:hover { color: var(--color-text, #ffffffe6); }
+    [data-pa-group-heading]:focus-visible { outline: 2px solid var(--color-accent-bright, #8b7bff); outline-offset: -2px; }
+    [data-pa-group-heading] {
+      cursor: pointer; user-select: none; padding: 12px 10px 4px; font-family: var(--pa-font) !important; font-size: var(--pa-font-size-small) !important; letter-spacing: .04em;
+      color: var(--color-text-muted, #ffffff99); border-bottom: 1px solid var(--color-border, #4a4a6a);
+    }
     [data-pa-toolbar-controls] { display: flex; align-items: center; gap: 4px; }
     [data-pa-toolbar-move] { padding: 0 5px; cursor: pointer; font-size: 12px; line-height: 1; opacity: .75; }
     [data-pa-toolbar-move]:hover { opacity: 1; }

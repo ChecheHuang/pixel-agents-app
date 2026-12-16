@@ -2,6 +2,8 @@
 // - 取名字（原本右鍵的功能）
 // - 從辦公室拿掉：用 pixel-agents 的「關閉 agent」，它會記住不再自動加回來；對話紀錄不會刪，還能從「最近」接著聊
 // - 清掉所有已結束的外部 agent：Claude 程序已經不在的（Rust 端 claude_sessions.rs 讀 ~/.claude/sessions 判斷）
+// - 自動清：已結束的外部 agent（判斷同上）連續兩次檢查都結束，就自動拿掉；用資料夾名稱猜的也算，猜錯的代價是
+//   那個 agent 被 pixel-agents 記成「不再加回來」，要從「最近」重新接回
 // agent-status.js 的卡片右鍵遇到外部 agent 會改叫這裡的 window.__paExternalAgentMenu。
 (() => {
   if (location.hostname !== '127.0.0.1') return;
@@ -68,6 +70,22 @@
       .map(({ agentId }) => agentId);
   };
 
+  // 自動清掉已結束的外部 agent（判斷跟右鍵的「清掉已結束」同一套）。視窗看不到時不查（__paEvery）；連續兩次都結束才拿掉，避開剛啟動、session 檔還沒寫好的瞬間；同時只查一次
+  const AUTO_CLEAN_MS = 30_000;
+  const autoClean = { previouslyEnded: new Set(), isChecking: false };
+  const cleanEndedAgents = async () => {
+    if (autoClean.isChecking) return;
+    autoClean.isChecking = true;
+    try {
+      const ended = await endedExternalAgents();
+      const confirmed = ended.filter((agentId) => autoClean.previouslyEnded.has(agentId));
+      autoClean.previouslyEnded = new Set(ended);
+      confirmed.forEach(closeAgent);
+    } finally {
+      autoClean.isChecking = false;
+    }
+  };
+
   const closeMenu = () => document.getElementById(MENU_ID)?.remove();
 
   const menuItem = ({ text, title = '', isDisabled = false, onClick }) => {
@@ -109,6 +127,8 @@
   };
 
   window.__paExternalAgentMenu = (request) => openMenu(request).catch(() => {});
+  // 給其他腳本（card-callout.js 叫不出外部視窗時）直接拿掉一個外部 agent
+  window.__paExternalAgents = { remove: closeAgent };
 
   const start = () => {
     const style = document.createElement('style');
@@ -122,6 +142,7 @@
       true,
     );
     document.addEventListener('keydown', (event) => event.key === 'Escape' && closeMenu());
+    window.__paEvery(cleanEndedAgents, AUTO_CLEAN_MS);
   };
 
   if (document.body) start();

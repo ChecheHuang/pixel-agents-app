@@ -426,6 +426,8 @@
     #pa-browser-toast[hidden] { display: none; }
   `;
 
+  // F1：焦點在網頁裡時由 Rust 轉進來（recording.rs 的 listen_hotkey）；不是這裡在看的瀏覽器按的就不管
+  window.__paAnnotateHotkey = (id = null) => (id == null || id === state.browserId) && void annotate();
   window.__paBrowserSelect = { BOTTOM_HEIGHT, attach, layout, receive, deliver, claudeAgents, defaultTarget: () => targetId() };
 
   const start = () => {

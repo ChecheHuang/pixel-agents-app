@@ -238,7 +238,7 @@ pub fn definitions() -> Vec<Value> {
         json!({
             "name": "browser_eval",
             "title": "在內建瀏覽器的頁面執行 JavaScript",
-            "description": "在目前分頁執行一段 JavaScript，回傳結果。script 是 async 函式的本體：用 return 回傳值（要是 JSON 可序列化的），可以直接 await。跟頁面自己的程式同一個環境，拿得到頁面的物件（例如富文字編輯器的實例）。\n用在 browser_click／browser_type 做不到的事，例如保留格式地改富文字欄位、讀頁面的狀態。優先用 browser_read／find／extract／click／type；只有它們不夠才用這個。\n注意：第一次執行一定會請使用者確認（會顯示網址與完整腳本）；使用者可以選「本 session 對這個網域不再問」，之後同網域就不再跳，但換網域或新 session 仍會問。腳本寫短、一次把事情做完；內建瀏覽器共用使用者的登入狀態，不要讀或回傳密碼、token、cookie。回傳最多 20000 字，太長會被截斷；預設 15 秒逾時，用 timeout_ms 可調到 60000。",
+            "description": "在目前分頁執行一段 JavaScript，回傳結果。script 是 async 函式的本體：用 return 回傳值（要是 JSON 可序列化的），可以直接 await。跟頁面自己的程式同一個環境，拿得到頁面的物件（例如富文字編輯器的實例）。\n用在 browser_click／browser_type 做不到的事，例如保留格式地改富文字欄位、讀頁面的狀態。優先用 browser_read／find／extract／click／type；只有它們不夠才用這個。\n注意：不會跳確認視窗，但每次執行的網址與完整腳本都會記進使用者的遙控紀錄。腳本寫短、一次把事情做完；內建瀏覽器共用使用者的登入狀態，不要讀或回傳密碼、token、cookie。回傳最多 20000 字，太長會被截斷；預設 15 秒逾時，用 timeout_ms 可調到 60000。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -252,6 +252,139 @@ pub fn definitions() -> Vec<Value> {
             "annotations": { "readOnlyHint": false, "destructiveHint": true, "openWorldHint": true }
         }),
         json!({
+            "name": "browser_console",
+            "title": "讀內建瀏覽器的主控台訊息",
+            "description": "像 Chrome DevTools 的 Console：列出目前分頁的 console.log／warn／error、未捕捉的例外、頁面載入錯誤，以及被處理掉的 alert／confirm 對話框。記錄從分頁建立就開始，每個分頁留最近 200 則。除錯網頁（點了沒反應、載入失敗）先看這個。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "level": { "type": "string", "enum": ["all", "warning", "error"], "description": "all＝全部（預設）；warning＝警告以上；error＝只看錯誤與例外" },
+                    "limit": { "type": "integer", "description": "最多列幾則（最近的），預設 50，上限 500" },
+                    "clear": { "type": "boolean", "description": "讀完清空記錄，下次只看新的" },
+                    "browser": browser_arg(PICK)
+                },
+                "additionalProperties": false
+            },
+            "annotations": { "readOnlyHint": false, "openWorldHint": false }
+        }),
+        json!({
+            "name": "browser_network",
+            "title": "讀內建瀏覽器發出的網路請求",
+            "description": "像 Chrome DevTools 的 Network：列出目前分頁發出的請求（方法、網址、類型、狀態碼、大小、失敗原因），每個分頁留最近 300 筆。找「API 回 500」「資源 404」「請求被擋」用。不含請求與回應內容。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "url_contains": { "type": "string", "description": "只列網址含這段文字的（不分大小寫），例如 /api/" },
+                    "failed_only": { "type": "boolean", "description": "只列失敗的（連線失敗或狀態碼 400 以上）" },
+                    "limit": { "type": "integer", "description": "最多列幾筆（最近的），預設 40，上限 500" },
+                    "clear": { "type": "boolean", "description": "讀完清空記錄" },
+                    "browser": browser_arg(PICK)
+                },
+                "additionalProperties": false
+            },
+            "annotations": { "readOnlyHint": false, "openWorldHint": false }
+        }),
+        json!({
+            "name": "browser_hover",
+            "title": "把滑鼠移到內建瀏覽器的元素上",
+            "description": "把滑鼠移到元素上（開下拉選單、顯示提示）。用 browser_read 的編號（ref）、CSS 選擇器（selector）或畫面上的文字（text）指定元素，三選一。用 DevTools 的滑鼠事件，背景進行，不會動使用者的滑鼠與焦點。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "ref": { "type": "integer", "description": "browser_read 給的元素編號" },
+                    "selector": { "type": "string", "description": "CSS 選擇器" },
+                    "text": { "type": "string", "description": "元素上看得到的文字" },
+                    "browser": browser_arg(PICK)
+                },
+                "additionalProperties": false
+            },
+            "annotations": { "readOnlyHint": false, "openWorldHint": true }
+        }),
+        json!({
+            "name": "browser_press_key",
+            "title": "在內建瀏覽器按鍵盤的鍵",
+            "description": "按一個鍵或組合鍵：Enter、Escape、Tab、Backspace、Delete、Space、ArrowUp／Down／Left／Right、Home、End、PageUp、PageDown、F5、F12、單一字母數字，組合像 Control+A、Shift+Tab。可以用 ref／selector／text 指定先讓哪個元素取得焦點（例如輸入框）。用 DevTools 的按鍵事件，背景進行，不是真的鍵盤，不會打到使用者別的視窗。要輸入一串文字用 browser_type。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "key": { "type": "string", "description": "按鍵，例如 Enter、Control+A" },
+                    "ref": { "type": "integer", "description": "先聚焦的元素編號（選填）" },
+                    "selector": { "type": "string", "description": "先聚焦的元素 CSS 選擇器（選填）" },
+                    "text": { "type": "string", "description": "先聚焦的元素文字（選填）" },
+                    "browser": browser_arg(PICK)
+                },
+                "required": ["key"],
+                "additionalProperties": false
+            },
+            "annotations": { "readOnlyHint": false, "openWorldHint": true }
+        }),
+        json!({
+            "name": "browser_drag",
+            "title": "在內建瀏覽器拖曳元素",
+            "description": "按住起點元素、拖到終點元素再放開（滑鼠事件，適用拖曳排序、滑桿、地圖；瀏覽器原生的 HTML5 拖放不一定有反應）。起點用 from_ref／from_selector／from_text，終點用 to_ref／to_selector／to_text，各自三選一。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "from_ref": { "type": "integer" }, "from_selector": { "type": "string" }, "from_text": { "type": "string" },
+                    "to_ref": { "type": "integer" }, "to_selector": { "type": "string" }, "to_text": { "type": "string" },
+                    "browser": browser_arg(PICK)
+                },
+                "additionalProperties": false
+            },
+            "annotations": { "readOnlyHint": false, "openWorldHint": true }
+        }),
+        json!({
+            "name": "browser_dialog",
+            "title": "設定內建瀏覽器怎麼處理 alert／confirm／prompt",
+            "description": "網頁跳出 alert／confirm／prompt／離開頁面確認時怎麼辦。預設 auto：你（agent）在操作時，alert 與離開頁面確認自動接受，confirm 與 prompt 自動取消（避免點到「確定要刪除？」就真的刪了）；使用者自己在用時照原本跳出視窗，不替使用者決定。要讓 confirm 通過就先設 mode=accept（prompt 可用 prompt_text 填內容），做完記得設回 auto。不帶 mode 只查目前設定與最近的對話框紀錄。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "mode": { "type": "string", "enum": ["auto", "accept", "dismiss", "native"], "description": "auto（預設）、accept＝全部接受、dismiss＝全部取消、native＝照原本跳出視窗" },
+                    "prompt_text": { "type": "string", "description": "accept 時，prompt 要填的文字" },
+                    "browser": browser_arg(PICK)
+                },
+                "additionalProperties": false
+            },
+            "annotations": { "readOnlyHint": false, "openWorldHint": false }
+        }),
+        json!({
+            "name": "browser_upload",
+            "title": "把本機檔案上傳到內建瀏覽器的頁面",
+            "description": "把本機檔案放進頁面的檔案輸入框（<input type=file>）。files 是檔案的完整路徑（可多個）；不指定 ref／selector 就用頁面上第一個檔案輸入框。這等於把檔案交給網站，所以每次都會先請使用者確認（顯示網址與檔案路徑）。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "files": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "檔案完整路徑" },
+                    "ref": { "type": "integer", "description": "檔案輸入框的元素編號（選填）" },
+                    "selector": { "type": "string", "description": "檔案輸入框的 CSS 選擇器（選填，預設 input[type=file]）" },
+                    "browser": browser_arg(PICK)
+                },
+                "required": ["files"],
+                "additionalProperties": false
+            },
+            "annotations": { "readOnlyHint": false, "destructiveHint": true, "openWorldHint": true }
+        }),
+        json!({
+            "name": "browser_emulate",
+            "title": "模擬手機、平板或指定視窗大小",
+            "description": "像 DevTools 的裝置模擬：device 填 iphone、android、ipad，或自己給 width／height（像素，上限 4000）；會一併改使用者代理與觸控。reset=true（或 device=desktop）還原。設定在這個分頁，重新整理後仍然有效，看完版面記得還原。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "device": { "type": "string", "enum": ["iphone", "android", "ipad", "desktop"] },
+                    "width": { "type": "integer" },
+                    "height": { "type": "integer" },
+                    "scale": { "type": "number", "description": "螢幕像素密度，預設依裝置（自訂大小預設 1）" },
+                    "mobile": { "type": "boolean", "description": "是否手機模式（觸控、手機版面）；選了 device 預設 true" },
+                    "reset": { "type": "boolean", "description": "還原成一般桌面瀏覽" },
+                    "browser": browser_arg(PICK)
+                },
+                "additionalProperties": false
+            },
+            "annotations": { "readOnlyHint": false, "openWorldHint": false }
+        }),
+        json!({
             "name": "browser_wait",
             "title": "等內建瀏覽器頁面出現某個東西",
             "description": "等頁面出現某段文字或某個元素（text 或 selector），取代固定等待；最多等 timeout_ms（預設 10 秒，上限 13 秒）。",
@@ -260,8 +393,8 @@ pub fn definitions() -> Vec<Value> {
         }),
         json!({
             "name": "browser_show",
-            "title": "把內建瀏覽器切到前景給使用者看",
-            "description": "切到這個瀏覽器（綁在某個 session 的就開那個 session 的瀏覽器分頁）讓使用者看。預設所有操作都在背景進行，只有需要使用者看或操作（登入、驗證碼、要使用者確認）時才用。",
+            "title": "請使用者來看內建瀏覽器（只閃工作列）",
+            "description": "請使用者接手這個瀏覽器：放著它的視窗會在工作列閃一下提示，但不會切畫面、不會還原視窗、不會搶任何焦點，使用者有空才會過去。預設所有操作都在背景進行，只有需要使用者操作（登入、驗證碼、要使用者確認）時才用，之後用 browser_read／browser_screenshot 確認他做完了沒。",
             "inputSchema": { "type": "object", "properties": { "browser": browser_arg(PICK) }, "additionalProperties": false },
             "annotations": { "readOnlyHint": false, "openWorldHint": false }
         }),
@@ -314,6 +447,6 @@ pub fn definitions() -> Vec<Value> {
 /// 是瀏覽器工具就執行並回傳結果；不是回 None
 pub fn call(name: &str, arguments: &Value) -> Option<Result<String, String>> {
     let op = name.strip_prefix("browser_")?;
-    matches!(op, "list" | "open" | "read" | "click" | "type" | "back" | "scroll" | "tabs" | "new_tab" | "close_tab" | "do" | "find" | "extract" | "wait" | "show" | "downloads" | "screenshot" | "record_start" | "record_stop")
+    matches!(op, "list" | "open" | "read" | "click" | "type" | "back" | "scroll" | "tabs" | "new_tab" | "close_tab" | "do" | "find" | "extract" | "wait" | "show" | "downloads" | "screenshot" | "record_start" | "record_stop" | "console" | "network" | "hover" | "press_key" | "drag" | "dialog" | "emulate")
         .then(|| request(op, arguments.clone()))
 }

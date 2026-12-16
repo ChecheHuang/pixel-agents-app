@@ -26,12 +26,22 @@ fn badge_label(kind: &str) -> Option<&'static str> {
     }
 }
 
-/// 工作列／Dock 圖示的徽章；kind 是 None（或不認得）就拿掉。Windows 掛小圖示，macOS 掛文字，其他平台不做事
+/// 視窗標題（純計算）：有提示就接在原本標題後面。滑到工作列圖示上顯示的縮圖標題就是它，不用點進去就看得到誰在等你
+fn title_with_tip(base: &str, tip: Option<&str>) -> String {
+    match tip.map(str::trim).filter(|tip| !tip.is_empty()) {
+        Some(tip) => format!("{base} · {tip}"),
+        None => base.to_owned(),
+    }
+}
+
+/// 工作列／Dock 圖示的徽章；kind 是 None（或不認得）就拿掉。Windows 掛小圖示，macOS 掛文字，其他平台不做事。
+/// tip 有字時一併接在視窗標題後面（滑過工作列圖示會看到），None 就恢復原本標題
 #[tauri::command]
-pub fn attention_badge(app: AppHandle, kind: Option<String>) -> Result<(), String> {
+pub fn attention_badge(app: AppHandle, kind: Option<String>, tip: Option<String>) -> Result<(), String> {
     let Some(window) = app.get_webview_window(crate::MAIN_WINDOW) else {
         return Ok(());
     };
+    window.set_title(&title_with_tip(crate::MAIN_WINDOW_TITLE, tip.as_deref())).map_err(|e| e.to_string())?;
     #[cfg(windows)]
     {
         let icon = match kind.as_deref().and_then(badge_bytes) {
@@ -64,6 +74,13 @@ pub fn attention_show_main(app: AppHandle, agent_id: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tip_is_appended_to_the_title() {
+        assert_eq!(title_with_tip("小黑工作室", Some("❓ Agent 14 在問你")), "小黑工作室 · ❓ Agent 14 在問你");
+        assert_eq!(title_with_tip("小黑工作室", Some("  ")), "小黑工作室");
+        assert_eq!(title_with_tip("小黑工作室", None), "小黑工作室");
+    }
 
     #[test]
     fn badge_kinds() {

@@ -1,6 +1,6 @@
 ---
 name: app-browser
-description: 操作小黑工作室的內建瀏覽器（保留使用者的登入狀態）：開網頁、讀內容、點擊、輸入。使用時機：使用者說「用內建瀏覽器」、「在小程式的瀏覽器開」、「幫我看這個網頁」、「幫我查」、「讀這個連結」、「登入後的頁面」、「幫我填這個表單」，或要看的頁面需要使用者已登入的帳號。工具是 pixel-agents MCP 的 browser_list、browser_open、browser_read、browser_click、browser_type、browser_back、browser_tabs、browser_new_tab、browser_close_tab、browser_scroll、browser_do、browser_find、browser_extract、browser_wait、browser_eval、browser_show、browser_downloads、browser_screenshot。
+description: 操作小黑工作室的內建瀏覽器（保留使用者的登入狀態）：開網頁、讀內容、點擊、輸入。使用時機：使用者說「用內建瀏覽器」、「在小程式的瀏覽器開」、「幫我看這個網頁」、「幫我查」、「讀這個連結」、「登入後的頁面」、「幫我填這個表單」，或要看的頁面需要使用者已登入的帳號。工具是 pixel-agents MCP 的 browser_list、browser_open、browser_read、browser_click、browser_type、browser_back、browser_tabs、browser_new_tab、browser_close_tab、browser_scroll、browser_do、browser_find、browser_extract、browser_wait、browser_eval、browser_show、browser_downloads、browser_screenshot、browser_console、browser_network、browser_hover、browser_press_key、browser_drag、browser_dialog、browser_upload、browser_emulate。
 ---
 
 # 內建瀏覽器
@@ -19,12 +19,13 @@ description: 操作小黑工作室的內建瀏覽器（保留使用者的登入�
 6. 點擊或送出後頁面會變，元素編號也會重排。下一個動作前一定要再 `browser_read` 一次，不要沿用舊編號。
 7. `browser_back`：回上一頁。
 8. **省 token、加快**：元素編號在同一頁內不會變，`browser_click`／`browser_type` 做完直接回「變化」（新增、消失的元素），不用每次都整頁重讀。需要讀頁面時優先用小的：`browser_find` 用文字找元素、`browser_extract` 抽表格或清單、`browser_read` 加 `mode: "elements"`／`"content"`、`selector`、`max_chars`。連續幾個動作（填表單、搜尋）用 `browser_do` 一次做完；等頁面用 `browser_wait` 不要自己猜時間。
-9. **做不到才用 `browser_eval`**：在頁面裡執行 JS（`script` 是 async 函式本體，用 `return` 回傳值，可 `await`；例如用編輯器實例保留格式地改富文字欄位）。第一次執行會請使用者確認並顯示完整腳本（使用者可選「本 session 對這個網域不再問」，換網域或新 session 仍會問），所以腳本寫短、一次把事情做完；不要讀或回傳密碼、token、cookie。優先用上面那些專用工具，它們不用確認。
-9. **前景／背景**：預設所有操作在背景，不會切換使用者的畫面。只有需要使用者看或操作（登入、驗證碼、確認）時，才用 `browser_show` 或 `browser_open`／`browser_new_tab` 的 `foreground: true`。
+9. **做不到才用 `browser_eval`**：在頁面裡執行 JS（`script` 是 async 函式本體，用 `return` 回傳值，可 `await`；例如用編輯器實例保留格式地改富文字欄位）。不會跳確認視窗，但每次執行的網址與完整腳本都會記進使用者的遙控紀錄，所以腳本寫短、一次把事情做完；不要讀或回傳密碼、token、cookie。優先用上面那些專用工具。
+9. **前景／背景**：預設所有操作在背景，不會切換使用者的畫面。瀏覽器的任何操作都不會搶使用者的焦點、不切畫面、不還原視窗（輸入與按鍵走 DevTools 事件，不是真的鍵盤滑鼠）。需要使用者接手（登入、驗證碼、確認）時用 `browser_show` 或 `foreground: true`：只會讓視窗在工作列閃一下，使用者有空才會過去，之後用 `browser_read`／`browser_screenshot` 確認他做完了沒。
 10. 每個瀏覽器可以有好幾個分頁（像 Chrome）；`browser_read`、`browser_click` 等都作用在「目前分頁」。`browser_new_tab` 開新分頁並切過去（想保留使用者正在看的頁面時用它，不要用 `browser_open` 覆蓋掉）；`browser_tabs` 列出分頁、給 `tab` 可以切換。**關分頁用 `browser_close_tab`**（`tabs` 填 `browser_tabs` 給的編號，可一次關好幾個；不能把分頁全關掉，至少留一個，任何一個編號不存在就整批不關）；`browser_eval` 的 `window.close()` 會被瀏覽器擋掉，關不了。自己為了查資料另開的分頁，用完就關掉，不要留給使用者收拾。
 11. 後續的 read／click／type 不填 browser 就是用自己的瀏覽器；同時操作兩個瀏覽器時每次都填。
 12. **捲動與截圖**（截圖只有 Windows）：`browser_scroll` 捲頁面（`to: "bottom"`／`"top"`，或 `direction`＋`pixels`；懶載入的頁面要捲到底才會載入完整），回傳目前位置與是否到底。要確認顏色、形狀、版面等讀文字看不出來的畫面時用 `browser_screenshot`。預設截目前分頁的可視範圍，填 `selector`（CSS 選擇器）就只截那個元素，`full_page: true` 截整頁（最高 16000 像素）。回傳 PNG 的完整路徑，用 Read 工具讀它就看得到圖；背景分頁也截得到，不會搶使用者的畫面。
 13. **錄影**（只有 Windows）：使用者要你「把過程錄下來」時，先 `browser_open` 打開頁面，再 `browser_record_start`，照常操作（你的點擊會在畫面上畫紅圈），做完一定要 `browser_record_stop`。停止會回傳 MP4 的完整路徑（存在「下載」資料夾），把路徑告訴使用者。使用者也可以自己按網址列旁的 ⏺ 錄。
+14. **像 DevTools 一樣除錯與操控**（Windows）：`browser_console` 讀主控台訊息（log／錯誤／例外／被處理的對話框），`browser_network` 讀網路請求（`failed_only` 只看失敗、`url_contains` 過濾），網頁出錯先看這兩個；`browser_hover` 滑鼠移上去（開下拉選單）、`browser_press_key` 按鍵（Enter、Escape、Control+A…）、`browser_drag` 拖曳；`browser_dialog` 設定 alert／confirm／prompt 怎麼處理（預設你在操作時 alert 接受、confirm 與 prompt 取消，要讓 confirm 通過先設 `mode: "accept"`，做完設回 `auto`）；`browser_upload` 上傳本機檔案（每次都會請使用者確認，因為等於把檔案交給網站）；`browser_emulate` 模擬手機／平板／指定大小（看完版面用 `reset: true` 還原）。
 
 **小黑工作室重新啟動後**，原本的瀏覽器與分頁都不在了（工具會回「沒有瀏覽器…」並說明）；不會自動重開，要重新 `browser_open`，元素編號也要重讀。
 

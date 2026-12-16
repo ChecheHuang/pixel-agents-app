@@ -18,6 +18,8 @@ tar = "0.4"
 tauri = { version = "2", features = ["unstable"] }
 # preserve_order：改 Claude Desktop 設定檔時保留原本的 key 順序
 serde_json = { version = "1", features = ["preserve_order"] }
+# 手機通知（phone_push.rs）：設定檔與前端傳來的事件用 derive 讀寫（tauri 本來就帶 serde，不增加編譯量）
+serde = { version = "1", features = ["derive"] }
 # pixel-agents-mcp：連本機 pixel-agents server 的 WebSocket、把終端機畫面排版成純文字
 tungstenite = "0.30"
 vt100 = "0.18"
@@ -62,7 +64,7 @@ time = "0.3"
 webview2-com = "0.39"
 windows-core = "0.62"
 # 瀏覽器框選截圖：WebView2 原生截圖要用的記憶體串流（版本跟 webview2-com 用的一致）
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Diagnostics_ToolHelp", "Win32_System_SystemInformation", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Diagnostics_ToolHelp", "Win32_System_SystemInformation", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 win32job = "2"
 # 系統通知：要能收到點擊（tauri-plugin-notification 桌面版沒有點擊回呼）
 tauri-winrt-notification = "0.8"

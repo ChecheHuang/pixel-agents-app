@@ -116,10 +116,19 @@
   // 對話框開著時才有的狀態；關掉就丟掉
   const dialog = { node: null, timer: null, lastKey: '', busy: '', devtunnel: null, login: null, inputs: null };
 
+  // 設定面板那一列的尾巴：沒設定金鑰、已設定但沒開、開著還沒綁定、開著且已綁定
+  const statusText = (status) => (!status.hasSecrets ? '未設定' : !status.isEnabled ? '已關閉' : status.isBound ? '已開啟' : '待綁定');
+  const refreshRows = async () => {
+    const status = await invoke('line_status').catch(() => null);
+    if (status) document.querySelectorAll('[data-pa-line]').forEach((row) => window.__paUi?.setRowTail({ row, status: statusText(status) }));
+  };
+
   const closeDialog = () => {
     clearInterval(dialog.timer);
+    const wasOpen = Boolean(dialog.node);
     dialog.node?.remove();
     Object.assign(dialog, { node: null, timer: null, lastKey: '', busy: '', login: null, inputs: null });
+    if (wasOpen) refreshRows();
   };
 
   // 在內建瀏覽器開連結：瀏覽器疊在頁面上面，先把設定視窗收起來，設定好再從設定面板打開
@@ -406,6 +415,7 @@
     node.title = '用手機 LINE 傳訊息給小黑工作室裡的 Claude';
     node.append(Object.assign(document.createElement('span'), { textContent: 'LINE 遙控…' }));
     node.addEventListener('click', openDialog);
+    refreshRows();
     return node;
   };
 

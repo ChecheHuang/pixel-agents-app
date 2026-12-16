@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-phone-push-save"
+description = "Enables the phone_push_save command without any pre-configured scope."
+commands.allow = ["phone_push_save"]
+
+[[permission]]
+identifier = "deny-phone-push-save"
+description = "Denies the phone_push_save command without any pre-configured scope."
+commands.deny = ["phone_push_save"]

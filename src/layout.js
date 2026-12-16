@@ -19,6 +19,10 @@
     .${LEFT_CLASS} > :nth-child(2) { order: 2; }
     .${LEFT_CLASS} > :nth-child(3) { order: 1; margin-left: 0 !important; }
     .${LEFT_CLASS} > :nth-child(4) { order: 3; }
+    /* 左側欄（對話清單）：頁面預設的像素字型沒有中文，中文退回系統字型、英文與數字卻還是像素字，混在一起特別小；
+       改成跟指令面板、Git 面板一樣的好讀系統字型（--pa-font 在 ui-kit.js）。只動側欄，辦公室畫面維持像素風 */
+    .${LEFT_CLASS} > :nth-child(1),
+    .${LEFT_CLASS} > :nth-child(1) * { font-family: var(--pa-font) !important; }
     .${FULL_CLASS} > :nth-child(1),
     .${FULL_CLASS} > :nth-child(2) {
       flex: 0 0 0 !important;
@@ -45,11 +49,14 @@
     }
   `;
 
-  // 回傳整列版面的根節點：把手 → 面板內層 → 面板 → 面板外框 → 根
+  // 回傳整列版面的根節點：把手 → 面板內層 → 面板 → 面板外框 → 根。
+  // 沒有任何終端機 agent（例如全是外部 agent）時沒有終端機面板、也就沒有把手，改從頭像列往上找，不然頭像列會留在右邊
   const findLayoutRoot = () => {
     const handle = document.querySelector(RESIZE_HANDLE);
     const panelOuter = handle?.parentElement?.parentElement?.parentElement;
-    return panelOuter?.parentElement ?? null;
+    if (panelOuter?.parentElement) return panelOuter.parentElement;
+    const card = [...document.querySelectorAll('[data-pa-agent-id]')].find((el) => el.querySelector('canvas'));
+    return card?.closest('.z-30.shrink-0')?.parentElement ?? null;
   };
 
   const isTerminalOpen = () => {

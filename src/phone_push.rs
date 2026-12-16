@@ -1,0 +1,237 @@
+//! 手機通知：agent 做完一輪、或停下來等你回答／核准時，推到手機（LINE 與 ntfy 兩個管道，可同時開）。
+//! 頁面（phone-push.js）偵測到事件、合併短時間內的幾則後呼叫 phone_push_send；這裡決定要不要推（開關、人在不在電腦前）並送出。
+//! 設定存在小程式資料夾的 phone-push.json。ntfy 的主題名稱就是密碼，預設自動產生一組猜不到的。
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{path::PathBuf, time::Duration};
+
+const CONFIG_FILE: &str = "phone-push.json";
+const NTFY_URL: &str = "https://ntfy.sh/";
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+const TOPIC_MAX_LENGTH: usize = 64;
+const TOPIC_RANDOM_BYTES: usize = 10;
+/// 這段時間內有鍵盤滑鼠操作，就當作人在電腦前（跟著設定「電腦前有操作就不推」才用）
+const ACTIVE_WITHIN_SECS: u64 = 120;
+const NOTIFY_TITLE: &str = "小黑工作室";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Config {
+    pub is_line_on: bool,
+    pub is_ntfy_on: bool,
+    pub ntfy_topic: String,
+    pub on_done: bool,
+    pub on_waiting: bool,
+    pub skip_when_active: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self { is_line_on: false, is_ntfy_on: false, ntfy_topic: String::new(), on_done: true, on_waiting: true, skip_when_active: true }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Kind {
+    Done,
+    Question,
+    Permission,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Item {
+    pub name: String,
+    pub kind: Kind,
+}
+
+/// ntfy 的主題只收英數、底線、減號（網址的一部分）
+fn is_valid_topic(topic: &str) -> bool {
+    !topic.is_empty() && topic.len() <= TOPIC_MAX_LENGTH && topic.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+fn is_wanted(kind: Kind, config: &Config) -> bool {
+    match kind {
+        Kind::Done => config.on_done,
+        Kind::Question | Kind::Permission => config.on_waiting,
+    }
+}
+
+fn line_of(Item { name, kind }: &Item) -> String {
+    let what = match kind {
+        Kind::Done => "做完了",
+        Kind::Question => "在問你問題",
+        Kind::Permission => "在等你核准權限",
+    };
+    format!("• {name} {what}")
+}
+
+/// 同一個 agent 同時有「做完」和「在等你」時只留「在等你」（那才是它現在需要你的事）；依設定濾掉不要的種類。
+/// 回 None 代表沒有要推的
+fn message_of(items: &[Item], config: &Config) -> Option<String> {
+    let wanted: Vec<&Item> = items.iter().filter(|item| is_wanted(item.kind, config)).collect();
+    let is_superseded = |item: &Item| item.kind == Kind::Done && wanted.iter().any(|other| other.name == item.name && other.kind != Kind::Done);
+    let lines: Vec<String> = wanted.iter().copied().filter(|item| !is_superseded(item)).map(line_of).collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+fn config_path() -> Option<PathBuf> {
+    Some(crate::mcp_bridge::app_dir()?.join(CONFIG_FILE))
+}
+
+fn read_config() -> Config {
+    config_path().and_then(|path| std::fs::read_to_string(path).ok()).and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+}
+
+fn write_config(config: &Config) -> Result<(), String> {
+    let path = config_path().ok_or("找不到小程式資料夾")?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("建不了小程式資料夾：{e}"))?;
+    }
+    let temp = path.with_extension("json.tmp");
+    std::fs::write(&temp, serde_json::to_string_pretty(config).map_err(|e| e.to_string())?).map_err(|e| format!("存不了手機通知設定：{e}"))?;
+    std::fs::rename(&temp, &path).map_err(|e| format!("存不了手機通知設定：{e}"))
+}
+
+fn random_topic() -> Result<String, String> {
+    let mut random = [0u8; TOPIC_RANDOM_BYTES];
+    getrandom::fill(&mut random).map_err(|e| format!("產生不了主題名稱：{e}"))?;
+    let hex: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
+    Ok(format!("pixel-agents-{hex}"))
+}
+
+/// 距離上次鍵盤滑鼠操作幾秒；系統問不到（非 Windows）回 None
+#[cfg(windows)]
+fn seconds_since_input() -> Option<u64> {
+    use windows::Win32::{System::SystemInformation::GetTickCount, UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO}};
+    let mut info = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    // SAFETY: info 是區域變數，cbSize 已填好
+    unsafe { GetLastInputInfo(&mut info) }.as_bool().then(|| {
+        // GetTickCount 約 49 天會繞回 0，用 wrapping_sub 算差距
+        let elapsed_ms = unsafe { GetTickCount() }.wrapping_sub(info.dwTime);
+        u64::from(elapsed_ms) / 1000
+    })
+}
+
+#[cfg(not(windows))]
+fn seconds_since_input() -> Option<u64> {
+    None
+}
+
+fn is_user_at_computer() -> bool {
+    seconds_since_input().is_some_and(|seconds| seconds < ACTIVE_WITHIN_SECS)
+}
+
+fn send_ntfy(topic: &str, message: &str) -> Result<(), String> {
+    let tls = ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).build();
+    let agent: ureq::Agent = ureq::Agent::config_builder().tls_config(tls).timeout_global(Some(REQUEST_TIMEOUT)).build().into();
+    // 用 JSON 發佈：標題與內文有中文，放在 HTTP 標頭會被擋
+    let body = json!({ "topic": topic, "title": NOTIFY_TITLE, "message": message }).to_string();
+    agent.post(NTFY_URL).header("Content-Type", "application/json").send(body).map(|_| ()).map_err(|e| format!("ntfy 沒送出去：{e}"))
+}
+
+/// 照設定送到每個開著的管道；每個管道各自回結果，一個失敗不影響另一個
+fn deliver(message: &str, config: &Config) -> Vec<String> {
+    let line = config.is_line_on.then(|| ("LINE", crate::line::push_to_owner(&format!("{NOTIFY_TITLE}\n{message}"))));
+    let ntfy = config.is_ntfy_on.then(|| ("ntfy", if is_valid_topic(&config.ntfy_topic) { send_ntfy(&config.ntfy_topic, message) } else { Err("ntfy 主題名稱不對".into()) }));
+    [line, ntfy].into_iter().flatten().filter_map(|(channel, result)| result.err().map(|error| format!("{channel}：{error}"))).collect()
+}
+
+#[tauri::command]
+pub async fn phone_push_config() -> Result<Value, String> {
+    let config = read_config();
+    Ok(json!({ "config": config, "isLineReady": crate::line::can_push() }))
+}
+
+#[tauri::command]
+pub async fn phone_push_save(config: Config) -> Result<Config, String> {
+    // 開 ntfy 但還沒有主題：自動產生一組猜不到的；使用者自己改的要符合格式
+    let ntfy_topic = if config.ntfy_topic.trim().is_empty() && config.is_ntfy_on { random_topic()? } else { config.ntfy_topic.trim().to_string() };
+    if !ntfy_topic.is_empty() && !is_valid_topic(&ntfy_topic) {
+        return Err("ntfy 主題名稱只能用英文、數字、底線和減號（最多 64 字）".into());
+    }
+    let saved = Config { ntfy_topic, ..config };
+    write_config(&saved)?;
+    Ok(saved)
+}
+
+/// 頁面合併好的一批事件。回送失敗的說明（空陣列＝沒事或不需要送）
+#[tauri::command]
+pub async fn phone_push_send(items: Vec<Item>) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let config = read_config();
+        if config.skip_when_active && is_user_at_computer() {
+            return Vec::new();
+        }
+        message_of(&items, &config).map_or_else(Vec::new, |message| deliver(&message, &config))
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// 設定視窗的「傳測試通知」：不看開關種類、也不管人在不在電腦前
+#[tauri::command]
+pub async fn phone_push_test() -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let config = read_config();
+        if !config.is_line_on && !config.is_ntfy_on {
+            return vec!["還沒開任何管道".to_string()];
+        }
+        deliver("• 這是一則測試通知", &config)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(name: &str, kind: Kind) -> Item {
+        Item { name: name.to_string(), kind }
+    }
+
+    #[test]
+    fn topic_accepts_url_safe_names_only() {
+        assert!(is_valid_topic("pixel-agents_01"));
+        for bad in ["", "有中文", "a b", "a/b", &"x".repeat(65)] {
+            assert!(!is_valid_topic(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn message_lists_each_agent_once() {
+        let items = [item("甲", Kind::Done), item("乙", Kind::Question)];
+        assert_eq!(message_of(&items, &Config::default()), Some("• 甲 做完了\n• 乙 在問你問題".to_string()));
+    }
+
+    #[test]
+    fn waiting_replaces_done_for_the_same_agent() {
+        let items = [item("甲", Kind::Done), item("甲", Kind::Permission)];
+        assert_eq!(message_of(&items, &Config::default()), Some("• 甲 在等你核准權限".to_string()));
+    }
+
+    #[test]
+    fn respects_which_kinds_are_wanted() {
+        let items = [item("甲", Kind::Done), item("乙", Kind::Question)];
+        let only_done = Config { on_waiting: false, ..Config::default() };
+        assert_eq!(message_of(&items, &only_done), Some("• 甲 做完了".to_string()));
+        let nothing = Config { on_done: false, on_waiting: false, ..Config::default() };
+        assert_eq!(message_of(&items, &nothing), None);
+        assert_eq!(message_of(&[], &Config::default()), None);
+    }
+
+    #[test]
+    fn done_is_kept_when_waiting_is_turned_off() {
+        let items = [item("甲", Kind::Done), item("甲", Kind::Question)];
+        let only_done = Config { on_waiting: false, ..Config::default() };
+        assert_eq!(message_of(&items, &only_done), Some("• 甲 做完了".to_string()));
+    }
+
+    #[test]
+    fn missing_fields_in_the_file_fall_back_to_defaults() {
+        let config: Config = serde_json::from_str(r#"{"isNtfyOn":true}"#).unwrap();
+        assert!(config.is_ntfy_on && config.on_done && config.on_waiting && config.skip_when_active && !config.is_line_on);
+    }
+}

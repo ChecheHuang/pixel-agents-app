@@ -47,6 +47,7 @@
       font-size: 11px; color: #fff; border: 2px solid #ffffff80;
     }
     .pa-ui-check[aria-checked="true"] .pa-ui-check-box { background: var(--color-accent, #5b4bd5); }
+    .pa-ui-row-tail { margin-left: auto; padding-left: 12px; white-space: nowrap; opacity: .6; font-size: var(--pa-font-size-small); }
     .pa-ui-check:focus-visible { outline: 2px solid var(--color-accent-bright, #8b7bff); outline-offset: 1px; }
   `;
 
@@ -161,7 +162,15 @@
     return row;
   };
 
-  window.__paUi = Object.freeze({ notice, confirm, ask, button, checkRow });
+  // 設定面板列尾的小字：狀態文字加「›」（點了會開視窗的列用，讓人分得出跟勾選列、直接動作列的差別）。沒變就不寫
+  const setRowTail = ({ row, status = '' }) => {
+    installStyle();
+    const tail = row.querySelector('.pa-ui-row-tail') ?? row.appendChild(make({ tag: 'span', className: 'pa-ui-row-tail' }));
+    const text = status ? `${status}　›` : '›';
+    if (tail.textContent !== text) tail.textContent = text;
+  };
+
+  window.__paUi = Object.freeze({ notice, confirm, ask, button, checkRow, setRowTail });
   // 字型變數（--pa-font）其他腳本的樣式一開始就在用，不能等到第一次開彈窗才裝
   if (document.head) installStyle();
   else document.addEventListener('DOMContentLoaded', installStyle, { once: true });

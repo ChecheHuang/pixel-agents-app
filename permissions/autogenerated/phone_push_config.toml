@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-phone-push-config"
+description = "Enables the phone_push_config command without any pre-configured scope."
+commands.allow = ["phone_push_config"]
+
+[[permission]]
+identifier = "deny-phone-push-config"
+description = "Denies the phone_push_config command without any pre-configured scope."
+commands.deny = ["phone_push_config"]

@@ -136,6 +136,9 @@ static SHOWN: Mutex<Option<u64>> = Mutex::new(None);
 // 背景操作中的瀏覽器 → 最後一次操作的時間；閒置一陣子就收回去（藏起來，不佔資源）
 static AWAKE: Mutex<Option<HashMap<u64, std::time::Instant>>> = Mutex::new(None);
 const AWAKE_IDLE: Duration = Duration::from_secs(90);
+// 最近這麼久內 agent 操作過的瀏覽器，才算「agent 正在用」：這段時間內跳出的對話框由 browser_dialog 的設定處理，
+// 其他時候（使用者自己在用）照原本跳出視窗
+const AGENT_ACTIVE_WINDOW: Duration = Duration::from_secs(10);
 const OFFSCREEN: f64 = -20000.0;
 // 「沒有分頁就建第一個」要一次只讓一條執行緒做，不然同時有人量位置、有人讀分頁，會各建一個
 static FIRST_TAB: Mutex<()> = Mutex::new(());
@@ -165,7 +168,7 @@ fn label_of(id: u64, tab: u64) -> String {
     format!("{LABEL_PREFIX}{id}-{tab}")
 }
 
-fn parse_label(label: &str) -> Option<(u64, u64)> {
+pub(crate) fn parse_label(label: &str) -> Option<(u64, u64)> {
     let (id, tab) = label.strip_prefix(LABEL_PREFIX)?.split_once('-')?;
     Some((id.parse().ok()?, tab.parse().ok()?))
 }
@@ -193,8 +196,18 @@ fn title_of(id: u64, tab: u64) -> String {
 }
 
 /// 這個瀏覽器角色的目前分頁的 webview；沒有這個瀏覽器就 None（不會建新的）
-fn active_webview(app: &AppHandle, id: u64) -> Option<Webview<Wry>> {
+pub(crate) fn active_webview(app: &AppHandle, id: u64) -> Option<Webview<Wry>> {
     app.get_webview(&label_of(id, active_tab(id)?))
+}
+
+/// 這個瀏覽器角色目前分頁的 webview label
+pub(crate) fn active_label(id: u64) -> Option<String> {
+    Some(label_of(id, active_tab(id)?))
+}
+
+/// agent 最近有沒有在操作這個瀏覽器（見 wake 記的時間）
+pub(crate) fn is_agent_active(id: u64) -> bool {
+    AWAKE.lock().ok().and_then(|awake| awake.as_ref()?.get(&id).map(|at| at.elapsed() < AGENT_ACTIVE_WINDOW)).unwrap_or(false)
 }
 
 fn browser_exists(id: u64) -> bool {
@@ -400,15 +413,12 @@ fn eval_ui(app: &AppHandle, id: u64, script: String) {
     eval_main(app, script);
 }
 
-/// 要讓使用者看這個瀏覽器（agent 用 foreground／browser_show）：放在工作區視窗的就叫那個視窗到前面並切到瀏覽器分頁
+/// agent 要使用者接手這個瀏覽器（foreground／browser_show）：只讓放著它的視窗在工作列閃一下，
+/// 不切畫面、不還原最小化、不搶任何焦點（使用者決定的：瀏覽器的任何操作都像在背景完成）；使用者有空再自己點過去
 fn reveal(app: &AppHandle, id: u64) {
-    match ws_host(app, id).and_then(|label| app.get_webview_window(&label)) {
-        Some(window) => {
-            let _ = window.unminimize();
-            let _ = window.set_focus();
-            let _ = window.eval(format!("window.__paWorkspace?.present?.({id})"));
-        }
-        None => eval_main(app, format!("window.__paBrowserReveal?.({id})")),
+    let Ok(window) = host_window(app, id) else { return };
+    if let Err(e) = window.request_user_attention(Some(tauri::UserAttentionType::Informational)) {
+        eprintln!("[browser] 工作列提示失敗：{e}");
     }
 }
 
@@ -551,6 +561,7 @@ fn create_tab(app: &AppHandle, id: u64, url: Option<tauri::Url>) -> Result<u64, 
     webview.hide().map_err(|e| e.to_string())?;
     #[cfg(windows)]
     enable_autofill(&webview);
+    crate::browser_devtools::attach(&webview);
     crate::recording::listen_hotkey(&webview);
     with_tabs(|tabs| {
         let entry = tabs.entry(id).or_insert_with(|| Tabs { order: Vec::new(), active: tab });
@@ -1204,6 +1215,7 @@ fn close_tabs(app: &AppHandle, id: u64, requested: &[u64]) -> Result<String, Str
     })
     .ok_or("讀不到分頁資料")??;
     requested.iter().filter_map(|&tab| app.get_webview(&label_of(id, tab))).for_each(|webview| {
+        crate::browser_devtools::forget(webview.label());
         let _ = webview.close();
     });
     notify_tabs(app, id);
@@ -1257,7 +1269,7 @@ fn request_and_wait<T>(
 }
 
 /// 在網頁裡執行一段 async 函式本體，等它 return 的值（JSON 字串）
-fn run_script(app: &AppHandle, id: u64, body: &str) -> Result<String, String> {
+pub(crate) fn run_script(app: &AppHandle, id: u64, body: &str) -> Result<String, String> {
     run_in(&browser(app, id)?, body, SCRIPT_TIMEOUT)
 }
 
@@ -1470,7 +1482,7 @@ return { found: true, waitedMs: Date.now() - start };
 // 動作之間讓頁面反應的時間（以前固定等 0.6 秒，現在 0.3 秒；換頁另外等載入）
 const SETTLE_WAIT: Duration = Duration::from_millis(300);
 
-fn script_with_refs(body: &str) -> String {
+pub(crate) fn script_with_refs(body: &str) -> String {
     format!("{REF_PRELUDE}\n{body}").replace("__MAX_ELEMENTS__", &MAX_ELEMENTS.to_string())
 }
 
@@ -1483,7 +1495,7 @@ fn element_script(reference: u64, action: &str) -> String {
 }
 
 /// 動作做完要回給 agent 的內容：新網址與標題，加上元素的「變化」（不是整頁）
-fn after_action(app: &AppHandle, id: u64, did: &str) -> Result<String, String> {
+pub(crate) fn after_action(app: &AppHandle, id: u64, did: &str) -> Result<String, String> {
     std::thread::sleep(SETTLE_WAIT);
     let raw = run_script(app, id, &script_with_refs(DIFF_BODY))?;
     let page: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
@@ -1510,7 +1522,7 @@ fn mark_click(app: &AppHandle, id: u64, reference: u64) {
 
 // browser_click 用 selector 或 text 找元素（編號清單漏掉的非標準可點元素，例如 div 加 onclick）。
 // text：可見元素裡文字（或 aria-label、value）最貼近的；先找文字完全相同的，再找包含的，都挑最內層，點它最近的可點祖先（或 cursor:pointer 的元素）
-const CLICK_BY_BODY: &str = r#"
+pub(crate) const RESOLVE_BY_BODY: &str = r#"
 const SEL = __SELECTOR__, TEXT = __TEXT__;
 const textOf = (e) => (e.getAttribute('aria-label') || e.innerText || e.value || '').replace(/\s+/g, ' ').trim();
 let el = null, matched = 1;
@@ -1528,6 +1540,8 @@ if (SEL) {
   matched = (pool.length ? pool : innermost).length;
   el = picked.closest(SELECTOR) ?? (() => { for (let e = picked; e && e !== document.body; e = e.parentElement) if (getComputedStyle(e).cursor === 'pointer') return e; return picked; })();
 }
+"#;
+const CLICK_BY_TAIL: &str = r#"
 el.scrollIntoView({ block: 'center' });
 el.focus?.(); el.click();
 return { what: el.tagName.toLowerCase() + ' ' + clean(textOf(el)), matched };
@@ -1535,7 +1549,7 @@ return { what: el.tagName.toLowerCase() + ' ' + clean(textOf(el)), matched };
 
 /// 用 selector 或 text 點元素；符合好幾個時點第一個並說明
 fn click_by(app: &AppHandle, id: u64, selector: Option<&str>, text: Option<&str>) -> Result<String, String> {
-    let body = CLICK_BY_BODY
+    let body = format!("{RESOLVE_BY_BODY}{CLICK_BY_TAIL}")
         .replace("__SELECTOR__", &json!(selector.unwrap_or("")).to_string())
         .replace("__TEXT__", &json!(text.unwrap_or("")).to_string());
     let raw = run_script(app, id, &script_with_refs(&body))?;
@@ -2203,7 +2217,7 @@ fn arg_u64(args: &Value, key: &str) -> Result<u64, String> {
     args.get(key).and_then(Value::as_u64).ok_or_else(|| format!("缺少 {key}"))
 }
 
-fn arg_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
+pub(crate) fn arg_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
     args.get(key).and_then(Value::as_str).ok_or_else(|| format!("缺少 {key}"))
 }
 
@@ -2241,7 +2255,7 @@ fn dispatch(app: &AppHandle, op: &str, args: &Value) -> Result<String, String> {
             if args.get("foreground").and_then(Value::as_bool).unwrap_or(false) {
                 reveal(app, id);
             }
-            Ok(format!("瀏覽器 {id} 已開新分頁 {tab} 並切過去。用 browser_read 讀內容。"))
+            Ok(format!("瀏覽器 {id} 已開新分頁 {tab}（目前分頁已切過去，使用者看的畫面不變）。用 browser_read 讀內容。"))
         }
         "close_tab" => {
             let id = existing(app, args)?;
@@ -2264,8 +2278,16 @@ fn dispatch(app: &AppHandle, op: &str, args: &Value) -> Result<String, String> {
         "show" => {
             let id = existing(app, args)?;
             reveal(app, id);
-            Ok(format!("已切到瀏覽器 {id} 讓使用者看。需要使用者操作（登入、驗證碼、確認）時用。"))
+            Ok(format!("已讓瀏覽器 {id} 所在的視窗在工作列閃爍提示使用者；不會切畫面也不會搶焦點，使用者有空才會過去。需要使用者操作（登入、驗證碼、確認）時用，之後用 browser_read 或 browser_screenshot 確認他做完了沒。"))
         }
+        "console" => crate::browser_devtools::console(existing(app, args)?, args),
+        "network" => crate::browser_devtools::network(existing(app, args)?, args),
+        "hover" => crate::browser_devtools::hover(app, existing(app, args)?, args),
+        "press_key" => crate::browser_devtools::press_key(app, existing(app, args)?, args),
+        "drag" => crate::browser_devtools::drag(app, existing(app, args)?, args),
+        "dialog" => crate::browser_devtools::dialog(existing(app, args)?, args),
+        "upload" => crate::browser_devtools::upload(app, existing(app, args)?, args),
+        "emulate" => crate::browser_devtools::emulate(app, existing(app, args)?, args),
         "click" => click_args(app, existing(app, args)?, args),
         "scroll" => scroll(app, existing(app, args)?, args),
         "type" => type_text(
