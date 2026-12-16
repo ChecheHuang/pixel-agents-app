@@ -19,6 +19,7 @@
     "allow-ide-bridge-enabled",
     "allow-set-ide-bridge",
     "allow-ide-selection",
+    "allow-ide-status",
     "allow-pages-list",
     "allow-pages-find-projects",
     "allow-workspace-popout",

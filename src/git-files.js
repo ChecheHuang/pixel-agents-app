@@ -501,6 +501,10 @@
       const head = viewer.querySelector('.pa-files-head');
       const body = viewer.querySelector('.pa-files-body');
       const { file } = state;
+      // 畫完不是程式碼（圖片、預覽、沒開檔案）：IDE 提示收起來（下面有好幾個提早 return，畫完再看）
+      queueMicrotask(() => {
+        if (!viewer.querySelector('.pa-files-code')) showIdeHint(null);
+      });
       // 記下 HTML 預覽捲到哪裡，重畫後接回去
       const oldFrame = body.querySelector('.pa-files-htmlframe');
       if (oldFrame?.contentWindow) state.htmlScroll = { path: oldFrame.title, x: oldFrame.contentWindow.scrollX, y: oldFrame.contentWindow.scrollY };
@@ -599,13 +603,49 @@
       return /^[A-Za-z]:/.test(root) ? joined.replaceAll('/', '\\') : joined;
     };
 
+    // ---- Claude 看不到選取時，在檢視上方說原因（Rust 端 ide_status）----
+
+    const IDE_STATUS_MS = 3000;
+    const IDE_HINTS = {
+      missing: '💡 這個 agent 還沒連到小黑工作室，在這裡選的程式碼 Claude 看不到。剛開的等幾秒；之前就開著的要重開 agent。',
+      ambiguous: '💡 這個資料夾開了好幾個 agent：先跟這個 Claude 說一句話，選取才知道要送給誰。',
+    };
+    const ideStatus = { lastAt: 0, isRunning: false, dismissed: new Set() };
+    const ideHint = element({ tag: 'div', className: 'pa-files-ide-hint', attributes: { hidden: '' } });
+    const ideHintText = element({ tag: 'span' });
+    const ideHintClose = element({ tag: 'button', className: 'pa-git-link', text: '✕', attributes: { type: 'button', title: '這個 agent 不再提示', 'aria-label': '關閉提示' } });
+    ideHint.append(ideHintText, ideHintClose);
+    ideHintClose.addEventListener('click', () => {
+      ideStatus.dismissed.add(state.agentId);
+      ideHint.hidden = true;
+    });
+    const showIdeHint = (status) => {
+      const text = ideStatus.dismissed.has(state.agentId) ? null : IDE_HINTS[status];
+      if (ideHintText.textContent !== (text ?? '')) ideHintText.textContent = text ?? '';
+      if (ideHint.hidden !== !text) ideHint.hidden = !text;
+    };
+    // 節流＋同時只查一次；外部 agent（VS Code 開的）本來就連不到，不提示
+    const checkIdeStatus = ({ session }) => {
+      const now = Date.now();
+      if (ideStatus.isRunning || now - ideStatus.lastAt < IDE_STATUS_MS) return;
+      if (window.__pixelAgentsApp.isExternalAgent?.(state.agentId)) return showIdeHint(null);
+      ideStatus.isRunning = true;
+      ideStatus.lastAt = now;
+      invoke('ide_status', { session, dir: state.dir })
+        .then(showIdeHint, () => showIdeHint(null))
+        .finally(() => {
+          ideStatus.isRunning = false;
+        });
+    };
+
     const reportSelection = () => {
       selectionReport.timer = null;
       const code = viewer.querySelector('.pa-files-code');
       const { file } = state;
       // 對話 ID：新開的 agent 第一次對話前還沒有，Rust 會改用工作資料夾找
       const session = window.__pixelAgentsApp.sessionOf?.(state.agentId) ?? null;
-      if (!code || !file?.lines || !state.dir || !code.isConnected) return;
+      if (!code || !file?.lines || !state.dir || !code.isConnected) return showIdeHint(null);
+      checkIdeStatus({ session });
       const sourceLines = file.lines.map((tokens) => tokens.map(([content]) => content).join(''));
       const selection = document.getSelection();
       const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
@@ -640,7 +680,7 @@
     const searchInput = element({ tag: 'input', className: 'pa-files-search', attributes: { type: 'search', placeholder: '依檔名搜尋…', spellcheck: 'false', 'aria-label': '依檔名搜尋' } });
     const tree = element({ tag: 'div', className: 'pa-files-tree', attributes: { tabindex: '0', role: 'listbox' } });
     const viewer = element({ tag: 'div', className: 'pa-files-viewer' });
-    viewer.append(element({ tag: 'div', className: 'pa-git-diffhead pa-files-head', attributes: { hidden: '' } }), element({ tag: 'div', className: 'pa-files-body pa-git-diff', attributes: { tabindex: '0' } }));
+    viewer.append(element({ tag: 'div', className: 'pa-git-diffhead pa-files-head', attributes: { hidden: '' } }), ideHint, element({ tag: 'div', className: 'pa-files-body pa-git-diff', attributes: { tabindex: '0' } }));
     const left = element({ tag: 'div', className: 'pa-git-left pa-files-left' });
     left.append(element({ tag: 'div', className: 'pa-files-searchbox' }), tree);
     left.firstChild.append(searchInput);

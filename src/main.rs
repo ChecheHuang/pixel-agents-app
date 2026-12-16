@@ -1150,6 +1150,7 @@ fn main() {
             ide::ide_bridge_enabled,
             ide::set_ide_bridge,
             ide::ide_selection,
+            ide::ide_status,
             bmad::bmad_scan,
             bmad::bmad_install,
             bmad::bmad_setup,

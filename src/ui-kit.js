@@ -171,6 +171,17 @@
   };
 
   window.__paUi = Object.freeze({ notice, confirm, ask, button, checkRow, setRowTail });
+
+  // 擋掉瀏覽器內建的右鍵選單（上一頁、重新整理、列印、檢查）：按到「重新整理」整個介面會重載，開著的畫面狀態全沒了。
+  // 掛在 window 的冒泡階段，各功能自己的右鍵選單（document 上、已經 preventDefault）先跑完才輪到這裡。
+  // 留給內建選單的：輸入框（貼上）、有選取文字（複製）
+  const keepsNativeMenu = (target) =>
+    target instanceof Element && Boolean(target.closest('input, textarea, [contenteditable=""], [contenteditable="true"]'));
+  window.addEventListener('contextmenu', (event) => {
+    if (event.defaultPrevented || keepsNativeMenu(event.target)) return;
+    if (String(window.getSelection?.() ?? '').trim()) return;
+    event.preventDefault();
+  });
   // 字型變數（--pa-font）其他腳本的樣式一開始就在用，不能等到第一次開彈窗才裝
   if (document.head) installStyle();
   else document.addEventListener('DOMContentLoaded', installStyle, { once: true });

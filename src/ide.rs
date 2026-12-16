@@ -490,20 +490,63 @@ pub fn shutdown() {
     }
 }
 
-/// 頁面的選取變了：送給這個 agent 的 Claude。session 是對話 ID（新開的 agent 第一次對話前還沒有），dir 是它的工作資料夾。
-/// 找不到連線（關掉了這個功能、外部 agent、Claude 還沒連上）就什麼都不做
+/// 這個 agent 對到哪條連線。session 是對話 ID（新開的 agent 第一次對話前還沒有），dir 是它的工作資料夾
+fn find_bridge(session: Option<String>, dir: &str) -> Result<Lookup, String> {
+    let bridges: Vec<(u32, String)> = BRIDGES.lock().map_err(|e| e.to_string())?.iter().map(|(pid, bridge)| (*pid, bridge.cwd.clone())).collect();
+    let shims: Vec<u32> = bridges.iter().map(|(pid, _)| *pid).collect();
+    let by_session = match session.filter(|_| !bridges.is_empty()) {
+        None => BySession::Unknown,
+        Some(session) => {
+            let sessions = claude_sessions::session_files();
+            match shim_of_session(&session, &sessions, &claude_sessions::parent_pids(), &shims) {
+                Some(pid) => BySession::Shim(pid),
+                // 找得到這個 Claude、它上面卻沒有連線：開功能前就開著的舊 agent。不能退回用資料夾找，會送給同資料夾的別人
+                None if sessions.iter().any(|(_, info)| info["sessionId"].as_str() == Some(session.as_str())) => BySession::NoBridge,
+                None => BySession::Unknown,
+            }
+        }
+    };
+    Ok(lookup_of(by_session, dir, &bridges))
+}
+
+/// 用對話 ID 找的結果
+#[derive(Debug, PartialEq)]
+enum BySession {
+    Shim(u32),
+    /// 這個 Claude 在跑，但不是從有連線的 shim 開的
+    NoBridge,
+    /// 沒有對話 ID，或 session 檔還沒寫：改用資料夾找
+    Unknown,
+}
+
+#[derive(Debug, PartialEq)]
+enum Lookup {
+    Found(u32),
+    /// 同一個資料夾有好幾條連線，又還沒有對話 ID 可以分
+    Ambiguous,
+    Missing,
+}
+
+/// 用對話 ID 找到的優先；沒有就用資料夾找（只有一條才算）（純計算）
+fn lookup_of(by_session: BySession, dir: &str, bridges: &[(u32, String)]) -> Lookup {
+    match by_session {
+        BySession::Shim(pid) => return Lookup::Found(pid),
+        BySession::NoBridge => return Lookup::Missing,
+        BySession::Unknown => {}
+    }
+    let in_dir = bridges.iter().filter(|(_, cwd)| is_same_dir(cwd, dir)).count();
+    match in_dir {
+        0 => Lookup::Missing,
+        1 => shim_of_dir(dir, bridges).map_or(Lookup::Missing, Lookup::Found),
+        _ => Lookup::Ambiguous,
+    }
+}
+
+/// 頁面的選取變了：送給這個 agent 的 Claude。找不到連線（關掉了這個功能、外部 agent、Claude 還沒連上）就什麼都不做
 #[tauri::command]
 pub async fn ide_selection(session: Option<String>, dir: String, selection: Selection) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let bridges: Vec<(u32, String)> = BRIDGES.lock().map_err(|e| e.to_string())?.iter().map(|(pid, bridge)| (*pid, bridge.cwd.clone())).collect();
-        if bridges.is_empty() {
-            return Ok(());
-        }
-        let shims: Vec<u32> = bridges.iter().map(|(pid, _)| *pid).collect();
-        let by_session = session.and_then(|session| {
-            shim_of_session(&session, &claude_sessions::session_files(), &claude_sessions::parent_pids(), &shims)
-        });
-        let Some(shim_pid) = by_session.or_else(|| shim_of_dir(&dir, &bridges)) else {
+        let Lookup::Found(shim_pid) = find_bridge(session, &dir)? else {
             return Ok(());
         };
         let message = selection_message(&selection);
@@ -515,6 +558,31 @@ pub async fn ide_selection(session: Option<String>, dir: String, selection: Sele
             bridge.last_selection = Some(message);
         }
         Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// 檢視上方的提示用：off（設定關掉）、connected（Claude 連著）、ambiguous（同資料夾好幾個 agent，還沒對話分不出來）、
+/// missing（這個 agent 沒有連線：開功能之前就開著的舊 agent，或 Claude 還沒連上）
+#[tauri::command]
+pub async fn ide_status(session: Option<String>, dir: String) -> Result<&'static str, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if !is_enabled() {
+            return Ok("off");
+        }
+        Ok(match find_bridge(session, &dir)? {
+            Lookup::Found(shim_pid) => {
+                let is_connected = BRIDGES.lock().map_err(|e| e.to_string())?.get(&shim_pid).is_some_and(|bridge| !bridge.clients.is_empty());
+                if is_connected {
+                    "connected"
+                } else {
+                    "missing"
+                }
+            }
+            Lookup::Ambiguous => "ambiguous",
+            Lookup::Missing => "missing",
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -591,6 +659,17 @@ mod tests {
         // 兩個 agent 開在同一個資料夾：分不出來就不送
         assert_eq!(shim_of_dir(r"C:\work\web", &bridges), None);
         assert_eq!(shim_of_dir(r"C:\other", &bridges), None);
+    }
+
+    #[test]
+    fn lookup_prefers_the_session_then_a_unique_folder() {
+        let bridges = vec![(1, "C:/a".to_string()), (2, "C:/b".to_string()), (3, "C:/b".to_string())];
+        assert_eq!(lookup_of(BySession::Shim(3), "C:/b", &bridges), Lookup::Found(3));
+        assert_eq!(lookup_of(BySession::Unknown, "C:/a", &bridges), Lookup::Found(1));
+        assert_eq!(lookup_of(BySession::Unknown, "C:/b", &bridges), Lookup::Ambiguous);
+        assert_eq!(lookup_of(BySession::Unknown, "C:/c", &bridges), Lookup::Missing);
+        // 舊 agent：資料夾裡只有別人的連線，也不能送給別人
+        assert_eq!(lookup_of(BySession::NoBridge, "C:/a", &bridges), Lookup::Missing);
     }
 
     #[test]

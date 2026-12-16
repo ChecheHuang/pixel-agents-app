@@ -307,6 +307,9 @@
     #${PANEL_ID} .pa-files-toggle { margin-left: auto; display: flex; gap: 4px; }
     #${PANEL_ID} .pa-files-head > .pa-git-link:last-child { margin-left: 8px; }
     #${PANEL_ID} .pa-files-body { flex: 1; min-height: 0; overflow: auto; }
+    #${PANEL_ID} .pa-files-ide-hint { display: flex; align-items: flex-start; gap: 8px; padding: 4px 10px; font-size: 12px; line-height: 1.5; color: var(--color-text, #fff); background: var(--color-panel, #2d2f3d); border-bottom: 1px solid var(--color-border, #4a4a6a); }
+    #${PANEL_ID} .pa-files-ide-hint[hidden] { display: none; }
+    #${PANEL_ID} .pa-files-ide-hint > span { flex: 1; min-width: 0; }
     /* HTML 預覽：iframe 填滿檢視區（網頁自己捲動），底色用白色，免得深色主題下透明的網頁看不清 */
     #${PANEL_ID} .pa-files-body:has(> .pa-files-htmlframe) { overflow: hidden; }
     #${PANEL_ID} .pa-files-htmlframe { display: block; width: 100%; height: 100%; border: 0; background: #fff; }
