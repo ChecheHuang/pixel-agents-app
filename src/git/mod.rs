@@ -418,6 +418,94 @@ pub async fn git_commit_info(dir: String, hash: String) -> Result<Value, String>
     parse_commit_info(&output).ok_or_else(|| "讀不懂 commit 資訊".to_string())
 }
 
+/// 還沒提交的行在 blame 裡的 hash
+const UNCOMMITTED_HASH: &str = "0000000000000000000000000000000000000000";
+
+/// git blame --porcelain → { commits: [{ hash, author, time, summary, isUncommitted }], lines: [commits 的索引] }（純計算）。
+/// 每行先有一行「hash 原行號 新行號 [行數]」，同一個 commit 第一次出現時接著 author、summary…，最後是 Tab 開頭的內容
+fn parse_blame(output: &str) -> Value {
+    struct Entry {
+        hash: String,
+        author: String,
+        time: i64,
+        summary: String,
+    }
+    let mut commits: Vec<Entry> = Vec::new();
+    let mut lines: Vec<usize> = Vec::new();
+    let mut current: Option<usize> = None;
+    for line in output.lines() {
+        if line.starts_with('\t') {
+            if let Some(index) = current {
+                lines.push(index);
+            }
+            continue;
+        }
+        let (key, value) = line.split_once(' ').unwrap_or((line, ""));
+        if key.len() == 40 && key.chars().all(|c| c.is_ascii_hexdigit()) {
+            let index = commits.iter().position(|entry| entry.hash == key).unwrap_or_else(|| {
+                commits.push(Entry { hash: key.to_string(), author: String::new(), time: 0, summary: String::new() });
+                commits.len() - 1
+            });
+            current = Some(index);
+            continue;
+        }
+        let Some(entry) = current.map(|index| &mut commits[index]) else { continue };
+        match key {
+            "author" => entry.author = value.to_string(),
+            "author-time" => entry.time = value.parse().unwrap_or(0),
+            "summary" => entry.summary = value.to_string(),
+            _ => {}
+        }
+    }
+    let commits: Vec<Value> = commits
+        .iter()
+        .map(|entry| {
+            json!({
+                "hash": entry.hash,
+                "author": entry.author,
+                "time": entry.time,
+                "summary": entry.summary,
+                "isUncommitted": entry.hash == UNCOMMITTED_HASH,
+            })
+        })
+        .collect();
+    json!({ "commits": commits, "lines": lines })
+}
+
+/// 檔案每一行最後是誰、哪個 commit 改的（含還沒提交的修改）；path 相對於 dir。
+/// 大檔案 blame 可能要一兩秒，放到 blocking 執行緒
+#[tauri::command]
+pub async fn git_blame(dir: String, path: String) -> Result<Value, String> {
+    if !is_safe_relative_path(&path) {
+        return Err(format!("路徑不合法：{path}"));
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        run_git_ok(Path::new(&dir), &["blame", "--porcelain", "--", &path]).map(|output| parse_blame(&output))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod blame_tests {
+    use super::parse_blame;
+
+    #[test]
+    fn blame_maps_each_line_to_its_commit() {
+        let a = "a".repeat(40);
+        let zero = "0".repeat(40);
+        let output = format!(
+            "{a} 1 1 2\nauthor Ann\nauthor-time 1700000000\nsummary feat: x\nfilename f.rs\n\tline one\n{a} 2 2\n\tline two\n{zero} 3 3 1\nauthor Not Committed Yet\nauthor-time 1800000000\nsummary Version of f.rs from f.rs\nfilename f.rs\n\tnew line\n"
+        );
+        let blame = parse_blame(&output);
+        assert_eq!(blame["lines"], serde_json::json!([0, 0, 1]));
+        assert_eq!(blame["commits"][0]["author"], "Ann");
+        assert_eq!(blame["commits"][0]["summary"], "feat: x");
+        assert_eq!(blame["commits"][0]["isUncommitted"], false);
+        assert_eq!(blame["commits"][1]["isUncommitted"], true);
+    }
+}
+
 #[cfg(test)]
 mod commit_detail_tests {
     use super::{parse_commit_info, parse_numstat};
@@ -575,6 +663,27 @@ pub async fn git_checkout(dir: String, target: String) -> Result<String, String>
         return Ok(output.stderr);
     }
     Err(if output.stderr.is_empty() { "切換失敗".to_string() } else { output.stderr })
+}
+
+/// 本機分支改名（git branch -m）；遠端分支不動，它的追蹤設定 git 會跟著搬到新名字
+#[tauri::command]
+pub async fn git_rename_branch(dir: String, from: String, to: String) -> Result<(), String> {
+    if !is_safe_ref(&from) || !is_safe_ref(&to) {
+        return Err(format!("分支名稱只能用英數字和 / . _ -，也不能以 - 開頭：{to}"));
+    }
+    let root = repo_root(&dir)?;
+    let is_local = run_git(&root, &["show-ref", "--verify", "--quiet", &format!("refs/heads/{from}")]).is_ok_and(|output| output.code == Some(0));
+    if !is_local {
+        return Err(format!("「{from}」不是本機分支，不能改名"));
+    }
+    let output = run_git(&root, &["branch", "-m", &from, &to])?;
+    if output.code == Some(0) {
+        return Ok(());
+    }
+    if output.stderr.contains("already exists") {
+        return Err(format!("已經有叫「{to}」的分支了，換個名字"));
+    }
+    Err(if output.stderr.is_empty() { "改名失敗".to_string() } else { output.stderr.trim().to_string() })
 }
 
 /// 加進暫存區（含新檔案與刪除）

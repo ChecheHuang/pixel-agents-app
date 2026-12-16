@@ -28,22 +28,60 @@
     return cut < 0 ? { name: path, dir: '' } : { name: path.slice(cut + 1), dir: path.slice(0, cut) };
   };
 
-  // 還沒追蹤的整個資料夾 git 只列「dir/」一筆，沒有 diff 可看：不能選、自動選取時也跳過
+  // 還沒追蹤的整個資料夾 git 只列「dir/」一筆，沒有 diff 可看：不能選
   const isFolderPath = (path) => path.endsWith('/');
-  const firstSelection = (groups) => {
-    const group = groups.find((candidate) => candidate.files.some((file) => !isFolderPath(file.path)));
-    return group ? { kind: group.kind, path: group.files.find((file) => !isFolderPath(file.path)).path } : null;
-  };
   const isStillListed = ({ groups, selected }) =>
     selected != null &&
     groups.some((group) => group.kind === selected.kind && group.files.some((file) => file.path === selected.path));
 
-  // 重新讀到狀態後要選哪一個：還在同一組就維持；檔案移到別組（暫存／取消暫存後）就跟著它過去；都找不到才選第一個
+  // 重新讀到狀態後要選哪一個：還在同一組就維持；檔案移到別組（暫存／取消暫存後）就跟著它過去；
+  // 都找不到（已經提交或還原）就是 null：分頁留著，顯示「沒有變更」，不會自己跳去別的檔案
   const followSelection = ({ groups, selected }) => {
     if (isStillListed({ groups, selected })) return selected;
     const moved = selected && groups.find((group) => group.files.some((file) => file.path === selected.path));
-    return moved ? { kind: moved.kind, path: selected.path } : firstSelection(groups);
+    return moved ? { kind: moved.kind, path: selected.path } : null;
   };
+
+  // ---- 檢視區的分頁（像 VS Code 的編輯器分頁）----
+  // editor = { tabs: [{ id, kind: 'graph'|'file'|'change'|'commit', path?, group?, hash?, isPreview }], activeId }
+
+  const GRAPH_TAB = { id: 'graph', kind: 'graph', isPreview: false };
+  const tabIdOf = ({ kind, path, group, hash }) =>
+    kind === 'graph' ? 'graph' : kind === 'change' ? `change:${group}:${path}` : kind === 'commit' ? `commit:${hash}:${path}` : `file:${path}`;
+  const makeTab = ({ kind, path = null, group = null, hash = null }) => ({ id: tabIdOf({ kind, path, group, hash }), kind, path, group, hash, isPreview: kind !== 'graph' });
+  const pinned = (tab) => ({ ...tab, isPreview: false });
+
+  // 開分頁：已經開著就切過去（isPinned 時順便固定）；預覽開法會取代原本的預覽分頁（同一個位置），沒有預覽分頁才加在目前分頁右邊
+  const openTab = ({ editor, tab, isPinned }) => {
+    const existing = editor.tabs.find((candidate) => candidate.id === tab.id);
+    if (existing) {
+      const tabs = isPinned ? editor.tabs.map((candidate) => (candidate.id === tab.id ? pinned(candidate) : candidate)) : editor.tabs;
+      return { tabs, activeId: tab.id };
+    }
+    const next = isPinned ? pinned(tab) : tab;
+    const previewIndex = next.isPreview ? editor.tabs.findIndex((candidate) => candidate.isPreview) : -1;
+    if (previewIndex >= 0) return { tabs: editor.tabs.map((candidate, index) => (index === previewIndex ? next : candidate)), activeId: next.id };
+    const activeIndex = editor.tabs.findIndex((candidate) => candidate.id === editor.activeId);
+    const at = activeIndex < 0 ? editor.tabs.length : activeIndex + 1;
+    return { tabs: [...editor.tabs.slice(0, at), next, ...editor.tabs.slice(at)], activeId: next.id };
+  };
+
+  // 關分頁：關的是目前分頁就切到右邊那個，沒有就左邊
+  const closeTab = ({ editor, id }) => {
+    const index = editor.tabs.findIndex((candidate) => candidate.id === id);
+    if (index < 0) return editor;
+    const tabs = editor.tabs.filter((candidate) => candidate.id !== id);
+    if (editor.activeId !== id) return { tabs, activeId: editor.activeId };
+    return { tabs, activeId: (tabs[index] ?? tabs[index - 1])?.id ?? null };
+  };
+
+  const pinTab = ({ editor, id }) => ({ ...editor, tabs: editor.tabs.map((candidate) => (candidate.id === id ? pinned(candidate) : candidate)) });
+
+  // 變更的檔案移到別組（暫存後）：分頁跟著換成新的那組，位置不變
+  const retargetTab = ({ editor, id, tab }) => ({
+    tabs: editor.tabs.map((candidate) => (candidate.id === id ? { ...tab, isPreview: candidate.isPreview } : candidate)),
+    activeId: editor.activeId === id ? tab.id : editor.activeId,
+  });
 
   // ---- Git Graph ----
 
@@ -118,10 +156,15 @@
     groupChanges,
     letterOf,
     splitPath,
-    firstSelection,
     isStillListed,
     followSelection,
     isFolderPath,
+    GRAPH_TAB,
+    makeTab,
+    openTab,
+    closeTab,
+    pinTab,
+    retargetTab,
     parseRefs,
     fileTree,
     formatDateTime,

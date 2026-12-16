@@ -1220,6 +1220,8 @@ fn main() {
             git::git_log,
             git::git_commit_files,
             git::git_commit_info,
+            git::git_blame,
+            git::git_rename_branch,
             git::git_commit_diff,
             git::git_diff_fold,
             git::git_commit_diff_fold,

@@ -2,7 +2,7 @@
 // 掛在 window.__paGitStyle.build。顏色盡量用主題變數（--color-*）；自己上色的地方用 --pa-git-* 變數，
 // 並在淺色主題（<html data-pa-light="true">，見 theme.js）換一套對比夠的顏色。
 (() => {
-  const build = ({ TOGGLE_ID, PANEL_ID, MENU_CLASS, MIN_PANE_WIDTH, MIN_PANE_HEIGHT, ROW_HEIGHT, GRAPH_WIDTH_VAR, AUTHOR_WIDTH_VAR, HEADER_HEIGHT, UI_FONT, MONO_FONT }) => `
+  const build = ({ TOGGLE_ID, PANEL_ID, MENU_CLASS, MIN_PANE_WIDTH, ROW_HEIGHT, GRAPH_WIDTH_VAR, AUTHOR_WIDTH_VAR, HEADER_HEIGHT, UI_FONT, MONO_FONT }) => `
     /* 終端機右上角的兩顆按鈕（停靠區收起時） */
     #pa-dock-pills { position: fixed; z-index: 50; display: none; gap: 6px; }
     #${TOGGLE_ID}, #pa-files-toggle, #pa-pure-toggle, #pa-pages-toggle, #pa-shell-toggle {
@@ -162,7 +162,28 @@
     #${PANEL_ID} .pa-git-empty { padding: 16px; color: var(--color-text-muted, #ffffff80); }
     #${PANEL_ID} .pa-git-error { padding: 16px; color: var(--color-status-error, #ff6b6b); white-space: pre-wrap; }
     /* 圖譜 */
-    #${PANEL_ID} .pa-git-commits-pane { flex: 1.3; min-width: ${MIN_PANE_WIDTH}px; max-width: calc(100% - ${MIN_PANE_WIDTH}px); display: flex; flex-direction: column; }
+    /* 檢視區：上面一排分頁（像 VS Code 的編輯器分頁），下面是目前分頁的內容 */
+    #${PANEL_ID} .pa-git-editor { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+    #${PANEL_ID} .pa-git-edtabs {
+      flex: none; display: flex; height: 32px; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin;
+      border-bottom: 1px solid var(--pa-git-line); background: color-mix(in srgb, var(--color-bg-dark, #000) 35%, transparent);
+    }
+    #${PANEL_ID} .pa-git-edtab {
+      flex: none; display: flex; align-items: center; gap: 6px; max-width: 240px; padding: 0 6px 0 12px; cursor: pointer; font-size: 13px;
+      color: var(--color-text-muted, #ffffff99); border-right: 1px solid var(--pa-git-line); border-top: 2px solid transparent; user-select: none;
+    }
+    #${PANEL_ID} .pa-git-edtab:hover { background: var(--color-panel-hover, #ffffff14); }
+    #${PANEL_ID} .pa-git-edtab[aria-selected="true"] { color: var(--color-text, #ffffffe6); background: var(--color-bg, #1e1e2e); border-top-color: var(--color-accent-bright, #8b7bff); }
+    /* 預覽分頁：斜體，下次點別的檔案會被取代；雙擊固定 */
+    #${PANEL_ID} .pa-git-edtab[data-preview="true"] .pa-git-edtab-name { font-style: italic; }
+    #${PANEL_ID} .pa-git-edtab-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #${PANEL_ID} .pa-git-edtab-icon { flex: none; color: var(--pa-git-info); }
+    #${PANEL_ID} .pa-git-edtab-note { flex: none; font-size: 11px; color: var(--color-text-muted, #ffffff80); }
+    #${PANEL_ID} .pa-git-edtab-close { flex: none; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 4px; background: none; color: inherit; cursor: pointer; visibility: hidden; }
+    #${PANEL_ID} .pa-git-edtab:hover .pa-git-edtab-close, #${PANEL_ID} .pa-git-edtab[aria-selected="true"] .pa-git-edtab-close { visibility: visible; }
+    #${PANEL_ID} .pa-git-edtab-close:hover { background: var(--color-panel-hover, #ffffff24); }
+    #${PANEL_ID} .pa-git-edempty { flex: 1; display: flex; align-items: center; justify-content: center; }
+    #${PANEL_ID} .pa-git-commits-pane { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
     /* 清單變窄時先把作者、時間欄收起來，把空間留給 commit 訊息 */
     #${PANEL_ID} .pa-git-commits-pane { container-type: inline-size; }
     /* 太窄時依序藏作者、時間（標題那格的 display 被拖曳線的樣式蓋過，要 !important 才會一起藏，不然標題在、內容不見） */
@@ -170,9 +191,9 @@
     @container (max-width: 460px) { #${PANEL_ID} .pa-git-time { display: none !important; } }
     /* 清單窄的時候，展開詳情改成上下疊：上面資訊、下面檔案樹 */
     @container (max-width: 760px) {
-      #${PANEL_ID} .pa-git-cdetail { flex-direction: column; height: auto; padding-left: 12px; }
-      #${PANEL_ID} .pa-git-cdetail-info { flex: none; max-height: 200px; border-right: 0; border-bottom: 1px solid var(--pa-git-line); }
-      #${PANEL_ID} .pa-git-cdetail-files { flex: none; max-height: 240px; }
+      #${PANEL_ID} .pa-git-cdetail { flex-direction: column; height: 440px; padding-left: 12px; }
+      #${PANEL_ID} .pa-git-cdetail-info { flex: 1 1 0; min-height: 0; border-right: 0; border-bottom: 1px solid var(--pa-git-line); }
+      #${PANEL_ID} .pa-git-cdetail-files { flex: 1 1 0; min-height: 0; }
     }
     #${PANEL_ID} .pa-git-commits { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; }
     /* 欄位標題：跟每一列同樣的欄位寬度，圖譜欄右邊那條線可以左右拖曳 */
@@ -210,7 +231,6 @@
     #${PANEL_ID} .pa-git-time { width: 112px; }
     #${PANEL_ID} .pa-git-hashcol { width: 64px; }
     #${PANEL_ID} .pa-git-more { width: 100%; height: 32px; cursor: pointer; background: transparent; border: 0; color: var(--color-text-muted, #ffffff80); }
-    #${PANEL_ID} .pa-git-detail { flex: 1.7; min-width: ${MIN_PANE_WIDTH}px; display: flex; flex-direction: column; }
     /* 點開的 commit：那一列下面展開，左邊資訊、右邊檔案樹，各自捲動 */
     #${PANEL_ID} .pa-git-cdetail {
       position: relative; display: flex; height: 260px; cursor: default;
@@ -226,6 +246,9 @@
     #${PANEL_ID} .pa-git-cdetail-message { margin: 12px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
     #${PANEL_ID} .pa-git-cdetail-files { flex: 1; min-width: 0; overflow: auto; padding: 6px 28px 6px 0; font-size: 13px; }
     #${PANEL_ID} .pa-git-cdetail-close { position: absolute; top: 4px; right: 6px; }
+    /* 詳情下緣：可以上下拖的線，平常跟邊框同色，滑過才變亮 */
+    #${PANEL_ID} .pa-git-splitter.pa-git-cdetail-resize { position: absolute; left: 0; right: 0; bottom: -3px; height: 6px; z-index: 2; background: transparent; }
+    #${PANEL_ID} .pa-git-splitter.pa-git-cdetail-resize:hover, #${PANEL_ID} .pa-git-splitter.pa-git-cdetail-resize[data-dragging="true"] { background: var(--color-accent-bright, #8b7bff); }
     #${PANEL_ID} .pa-git-tree-dir, #${PANEL_ID} .pa-git-tree-file { display: flex; align-items: center; gap: 6px; min-height: 22px; cursor: pointer; white-space: nowrap; }
     #${PANEL_ID} .pa-git-tree-dir:hover, #${PANEL_ID} .pa-git-tree-file:hover { background: var(--color-panel-hover, #ffffff14); }
     #${PANEL_ID} .pa-git-tree-file[aria-selected="true"] { background: var(--color-panel-hover, #ffffff24); }
@@ -356,6 +379,8 @@
       color: var(--color-text-muted, #ffffff80); background: var(--color-bg, #1e1e2e);
     }
     #${PANEL_ID} .pa-files-text { white-space: pre; padding-right: 24px; }
+    /* 游標所在那行最後的 blame：淡色斜體，選取文字時不會選到它 */
+    #${PANEL_ID} .pa-files-blame { flex: none; padding-left: 32px; white-space: pre; font-style: italic; color: var(--color-text-muted, #ffffff66); opacity: 0.75; user-select: none; }
     #${PANEL_ID} .pa-files-notice { padding: 10px 16px; font-size: 13px; color: var(--color-text-muted, #ffffff80); background: var(--pa-git-pill); }
     #${PANEL_ID} .pa-files-imagebox {
       padding: 16px; display: flex; justify-content: center; min-height: 100%; box-sizing: border-box;

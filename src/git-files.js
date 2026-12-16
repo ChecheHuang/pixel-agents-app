@@ -43,7 +43,7 @@
   const STATUS_RANK = { conflict: 4, modified: 3, deleted: 2, added: 1 };
 
   const create = (ctx) => {
-    const { invoke, element, showToast, copyToClipboard, openInEditor, openFileMenu, createSplitter, menu, splitPath, codePalette, tokenSpans } = ctx;
+    const { invoke, element, showToast, copyToClipboard, openInEditor, openFileMenu, menu, splitPath, codePalette, tokenSpans } = ctx;
 
     const state = {
       agentId: null,
@@ -157,10 +157,8 @@
 
     // ---- 選取、開啟 ----
 
-    // 選一個項目；檔案就載入內容。fromKeyboard：連續按方向鍵時稍等一下再讀，免得每經過一個檔案都讀一次
-    const select = ({ path, isDir, fromKeyboard = false }) => {
-      // 點檔案、從搜尋或 Ctrl+P 開檔都是想看內容：檢視收著就展開（方向鍵逐一經過時不展開）
-      if (!isDir && !fromKeyboard) ctx.revealView?.();
+    // 載入要顯示的檔案（不通知 git.js 開分頁）。fromKeyboard：連續按方向鍵時稍等一下再讀，免得每經過一個檔案都讀一次
+    const showPath = ({ path, isDir, fromKeyboard = false }) => {
       state.selectedPath = path;
       touch();
       ctx.requestRender();
@@ -171,6 +169,12 @@
       const open = () => loadFile(path);
       if (fromKeyboard) timers.open = setTimeout(open, OPEN_DELAY_MS);
       else open();
+    };
+
+    // 在樹裡選一個項目：檔案就請 git.js 開成分頁（isPinned：雙擊或 Enter 開成固定分頁，否則是會被取代的預覽分頁）
+    const select = ({ path, isDir, fromKeyboard = false, isPinned = false }) => {
+      showPath({ path, isDir, fromKeyboard });
+      if (!isDir) ctx.onFileOpened({ path, isPinned });
     };
 
     const toggleDir = (path) => {
@@ -326,6 +330,7 @@
         }
         select({ path: row.path, isDir: false });
       });
+      if (!row.isDir && row.type !== 'result') el.addEventListener('dblclick', () => ctx.onFileOpened({ path: row.path, isPinned: true }));
       // 拉到終端機放開，貼上路徑（資料夾也可以）
       ctx.attachDrag?.(el, () => ({ relative: row.path, absolute: `${state.dir.replace(/\\/g, '/')}/${row.path}` }));
       el.addEventListener('contextmenu', (event) => {
@@ -638,10 +643,60 @@
         });
     };
 
+    // ---- Blame：游標所在那一行的最後尾，淡淡顯示誰、多久前、哪個 commit 改的（像 VS Code／GitLens）----
+
+    const UNCOMMITTED_TEXT = '你，尚未提交的修改';
+    // 一個檔案（含它目前的內容簽章）只問一次；問不到（沒追蹤、不是 git 專案）也記住，不重試
+    const blame = { key: null, data: null, isLoading: false, isFailed: false };
+    const blameText = (entry) =>
+      entry.isUncommitted ? UNCOMMITTED_TEXT : `${entry.author}，${window.__paGitCalc.relativeTime({ time: entry.time, now: Math.floor(Date.now() / 1000) })} • ${entry.summary}`;
+    const showBlame = ({ code, range }) => {
+      const lineEl = range && code.contains(range.startContainer) ? (range.startContainer.nodeType === Node.ELEMENT_NODE ? range.startContainer : range.startContainer.parentElement)?.closest('.pa-files-line') : null;
+      const old = code.querySelector('.pa-files-blame');
+      if (old && old.parentElement !== lineEl) old.remove();
+      if (!lineEl || !state.file || old?.parentElement === lineEl) return;
+      const key = `${state.dir}|${state.file.path}|${state.fileSignature}`;
+      if (blame.key !== key) Object.assign(blame, { key, data: null, isLoading: false, isFailed: false });
+      if (blame.isFailed) return;
+      if (!blame.data) {
+        if (blame.isLoading) return;
+        blame.isLoading = true;
+        invoke('git_blame', { dir: state.dir, path: state.file.path })
+          .then((data) => {
+            if (blame.key === key) blame.data = data;
+          })
+          .catch(() => {
+            if (blame.key === key) blame.isFailed = true;
+          })
+          .finally(() => {
+            if (blame.key !== key) return;
+            blame.isLoading = false;
+            scheduleSelectionReport();
+          });
+        return;
+      }
+      const index = Number(lineEl.querySelector('.pa-files-no')?.textContent) - 1;
+      const entry = blame.data.commits[blame.data.lines[index]];
+      if (!entry) return;
+      const date = new Date(entry.time * 1000).toLocaleString('zh-TW');
+      lineEl.append(
+        element({
+          tag: 'span',
+          className: 'pa-files-blame',
+          text: blameText(entry),
+          attributes: { title: entry.isUncommitted ? UNCOMMITTED_TEXT : `${entry.summary}\n${entry.author} · ${date}\n${entry.hash.slice(0, 8)}` },
+        }),
+      );
+    };
+
     const reportSelection = () => {
       selectionReport.timer = null;
       const code = viewer.querySelector('.pa-files-code');
       const { file } = state;
+      if (code) {
+        const current = document.getSelection();
+        showBlame({ code, range: current?.rangeCount ? current.getRangeAt(0) : null });
+      }
       // 對話 ID：新開的 agent 第一次對話前還沒有，Rust 會改用工作資料夾找
       const session = window.__pixelAgentsApp.sessionOf?.(state.agentId) ?? null;
       if (!code || !file?.lines || !state.dir || !code.isConnected) return showIdeHint(null);
@@ -684,30 +739,12 @@
     const left = element({ tag: 'div', className: 'pa-git-left pa-files-left' });
     left.append(element({ tag: 'div', className: 'pa-files-searchbox' }), tree);
     left.firstChild.append(searchInput);
-    const body = element({ tag: 'div', className: 'pa-git-body', attributes: { 'data-body': 'files' } });
-    // 側欄寬度跟「變更」分頁共用同一個（sizes.listWidth）：在哪一邊拖，另一邊也跟著
+    // 側欄寬度跟「變更」的側欄共用同一個（sizes.listWidth）：在哪一邊拖，另一邊也跟著
     const applyWidth = () => {
       const width = `${ctx.sizes.listWidth}px`;
       if (left.style.width !== width) left.style.width = width;
     };
     applyWidth();
-    body.append(
-      left,
-      createSplitter({
-        axis: 'x',
-        onMove: (event) => {
-          const rect = body.getBoundingClientRect();
-          ctx.sizes.listWidth = ctx.clamp({ value: event.clientX - rect.left, min: ctx.MIN_PANE_WIDTH, max: rect.width - ctx.MIN_RIGHT_WIDTH });
-          applyWidth();
-        },
-        onReset: () => {
-          ctx.sizes.listWidth = ctx.LIST_WIDTH;
-          applyWidth();
-        },
-      }),
-      viewer,
-    );
-
 
     // ---- 鍵盤 ----
 
@@ -751,7 +788,7 @@
         consume();
         if (row.type === 'result') return openFromSearch(row.path);
         if (row.isDir) return toggleDir(row.path);
-        select({ path: row.path, isDir: false });
+        select({ path: row.path, isDir: false, isPinned: true });
         viewer.querySelector('.pa-files-body')?.focus();
       }
     };
@@ -811,7 +848,7 @@
     };
     // 保底：監看失敗時才會動；分頁看不到（沒有版面）時不跑。重讀有簽章，沒變不傳資料
     window.__paEvery(() => {
-      if (watch.isFailed && state.dir && body.offsetParent !== null) refresh();
+      if (watch.isFailed && state.dir && left.offsetParent !== null) refresh();
     }, FALLBACK_POLL_MS);
 
     // ---- 重畫 ----
@@ -900,7 +937,35 @@
     };
 
     // openFile：展開上層資料夾並選到這個檔案（相對於專案資料夾、用 /），給終端機 Ctrl+點路徑用
-    return { body, applyWidth, update, reset, refresh, refreshFile, markStale, isStale: () => state.isStale, hasDir: () => Boolean(state.dir), focusSearch: () => searchInput.focus(), openFile: openFromSearch };
+    // revealFile：在樹裡展開並選到這個檔案，不開分頁（「在檔案樹中顯示」）
+    const revealFile = async (path) => {
+      state.query = '';
+      state.results = null;
+      searchInput.value = '';
+      await revealPath(path);
+      showPath({ path, isDir: false });
+    };
+    // showFile：切到某個檔案分頁時，檢視改顯示那個檔案（不再通知開分頁）
+    const showFile = (path) => {
+      if (state.selectedPath === path && (state.file || state.fileError)) return;
+      showPath({ path, isDir: false });
+    };
+    return {
+      left,
+      viewer,
+      applyWidth,
+      update,
+      reset,
+      refresh,
+      refreshFile,
+      markStale,
+      showFile,
+      revealFile,
+      isStale: () => state.isStale,
+      hasDir: () => Boolean(state.dir),
+      focusSearch: () => searchInput.focus(),
+      openFile: openFromSearch,
+    };
   };
 
   window.__paGitFiles = { create };
