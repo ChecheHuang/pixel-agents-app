@@ -187,6 +187,53 @@
 
   window.__paUi = Object.freeze({ notice, confirm, ask, button, checkRow, setRowTail, friendlyError });
 
+  // ---- 右上角那排小按鈕（🌐 browser.js、📱 lan.js、☰ inbox.js）----
+  // 放在同一個容器裡，彼此的間距由 CSS 排，整排只對齊「外觀」按鈕一次：各自對齊的話要一顆等一顆，剛開啟與縮放時會一直跳。
+  // 開啟、視窗大小或縮放變了馬上對齊；每秒再對一次是保底（外觀按鈕自己也會移動）
+  const TOPBAR_ID = 'pa-topbar';
+  const TOPBAR_GAP_PX = 8;
+  const TOPBAR_EDGE_PX = 12;
+  const TOPBAR_PLACE_MS = 1000;
+  const topbarAnchor = { node: null };
+  // 「外觀」按鈕：辦公室畫面在右上角、終端機畫面在工具列上；找到就記住，還在畫面上就不必每次掃一遍所有按鈕
+  const anchorRect = () => {
+    const isUsable = (node) => node?.isConnected && node.getBoundingClientRect().width > 0;
+    if (!isUsable(topbarAnchor.node)) topbarAnchor.node = [...document.querySelectorAll('button')].find((node) => node.textContent.includes('外觀') && isUsable(node)) ?? null;
+    return topbarAnchor.node?.getBoundingClientRect() ?? null;
+  };
+  const topbarElement = () =>
+    document.getElementById(TOPBAR_ID) ??
+    (() => {
+      const bar = Object.assign(document.createElement('div'), { id: TOPBAR_ID });
+      Object.assign(bar.style, { position: 'fixed', zIndex: '49', display: 'flex', alignItems: 'center', gap: `${TOPBAR_GAP_PX}px` });
+      document.body.append(bar);
+      return bar;
+    })();
+  // 位置沒變就不寫樣式（每秒都會跑到這裡）
+  const placeTopbar = () => {
+    const bar = document.getElementById(TOPBAR_ID);
+    if (!bar) return;
+    const rect = anchorRect();
+    const wanted = rect
+      ? { top: `${rect.top + (rect.height - bar.offsetHeight) / 2}px`, right: `${window.innerWidth - rect.left + TOPBAR_GAP_PX}px` }
+      : { top: `${TOPBAR_EDGE_PX}px`, right: `${TOPBAR_EDGE_PX}px` };
+    Object.entries(wanted).filter(([key, value]) => bar.style[key] !== value).forEach(([key, value]) => (bar.style[key] = value));
+  };
+  const topbarTimer = { isStarted: false };
+  window.__paTopbar = Object.freeze({
+    // order：由左到右的順序（數字小的在左）
+    add: ({ button, order }) => {
+      button.style.order = String(order);
+      topbarElement().append(button);
+      placeTopbar();
+      if (topbarTimer.isStarted) return;
+      topbarTimer.isStarted = true;
+      window.addEventListener('resize', () => requestAnimationFrame(placeTopbar));
+      window.__paEvery?.(placeTopbar, TOPBAR_PLACE_MS);
+    },
+    place: placeTopbar,
+  });
+
   // 擋掉瀏覽器內建的右鍵選單（上一頁、重新整理、列印、檢查）：按到「重新整理」整個介面會重載，開著的畫面狀態全沒了。
   // 掛在 window 的冒泡階段，各功能自己的右鍵選單（document 上、已經 preventDefault）先跑完才輪到這裡。
   // 留給內建選單的：輸入框（貼上）、有選取文字（複製）

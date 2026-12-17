@@ -593,7 +593,8 @@
     const scanFrom = office?.width ? office.left + office.width / 2 : rightEdge / 2;
     // agent 的頭像卡片不是按鈕（是 div），要另外算進來，不然外觀按鈕會蓋在第一張卡片上
     const leftEdge = [...document.querySelectorAll('button, [role="button"], [data-pa-agent-id]')]
-      .filter((other) => other !== button && other.offsetParent !== null)
+      // 右上角那排（🌐 📱 ☰，ui-kit.js 的 #pa-topbar）是貼著外觀按鈕排的，算進來的話兩邊會互推、一路往左跑
+      .filter((other) => other !== button && other.offsetParent !== null && !other.closest('#pa-topbar'))
       .map((other) => other.getBoundingClientRect())
       .filter((rect) => rect.top < OFFICE_BUTTON_BAND_PX && rect.bottom > 0 && rect.left > scanFrom && rect.right <= rightEdge && rect.width < rightEdge / 3)
       .reduce((left, rect) => Math.min(left, rect.left), rightEdge);
@@ -632,7 +633,7 @@
     new MutationObserver(decorateAll).observe(document.body, { childList: true, subtree: true });
     // 切換 agent 時 pixel-agents 只換顯示中的面板，沒有可以掛的事件，用輪詢看正在顯示的是誰
     let shownKey = null;
-    window.__paEvery(() => {
+    const syncShown = () => {
       // 有終端機顯示時，外觀按鈕在終端機工具列上；沒有（辦公室畫面）才顯示右上角這顆
       applyOffice();
       placeOfficeButton(officeButton);
@@ -644,7 +645,11 @@
       shownKey = key;
       closePopover();
       applyAll();
-    }, SHOWN_AGENT_POLL_MS);
+    };
+    // 先對一次，不等第一次輪詢：不然剛開啟時外觀按鈕（與貼著它的 🌐 📱 ☰）晚一拍才出現
+    syncShown();
+    window.__paTopbar?.place();
+    window.__paEvery(syncShown, SHOWN_AGENT_POLL_MS);
     // 拿到 sessionId 後，把先用暫時 key 存的設定搬過去
     app().onSessionsChange(() => {
       const store = readStore();

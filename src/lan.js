@@ -1,6 +1,6 @@
 // 手機連線（同一個 Wi‑Fi，Rust 在 src/lan.rs）：
 // - 設定面板多一列「手機連線…」（settings-integration.js 呼叫 __paLan.settingsRow），指令面板也有；點開是開關＋QR Code
-// - 右上角「☰」左邊固定一顆 📱，直接打開同一個視窗；手機連線開著時亮起來
+// - 右上角「☰」左邊一顆 📱（排法見 ui-kit.js 的 __paTopbar），直接打開同一個視窗；手機連線開著時亮起來
 // - snapshot：手機要看的 agent 清單（名字、狀態跟畫面上一樣），Rust 收到手機的請求時才來問，不定時跑
 // - folders／launch／closeAgent：手機開新 agent、關掉 agent（Rust 收到手機的請求時才呼叫）
 // - 視窗開著時每 2 秒問一次狀態，看手機綁定了沒（視窗關掉就停）
@@ -12,11 +12,6 @@
   const DIALOG_ID = 'pa-lan-dialog';
   const STYLE_ID = 'pa-lan-style';
   const BUTTON_ID = 'pa-lan-button';
-  // 📱 貼在收件匣「☰」（inbox.js）左邊；☰ 本身每秒才對一次位置，這裡也每秒對一次就跟得上
-  const INBOX_ID = 'pa-inbox';
-  const PLACE_MS = 1000;
-  const GAP_PX = 8;
-  const EDGE_PX = 12;
 
   const app = () => window.__pixelAgentsApp;
   const ui = () => window.__paUi;
@@ -67,7 +62,7 @@
     #${DIALOG_ID} .pa-lan-buttons { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
     /* 樣式與 z-index 跟收件匣「☰」一樣（在跳出視窗的遮罩底下） */
     #${BUTTON_ID} {
-      position: fixed; z-index: 49; display: flex; align-items: center; gap: 4px; height: 28px; min-width: 28px; padding: 0 6px; box-sizing: border-box; cursor: pointer;
+      display: flex; align-items: center; gap: 4px; height: 28px; min-width: 28px; padding: 0 6px; box-sizing: border-box; cursor: pointer;
       font-size: var(--pa-font-size-small); color: var(--color-text, #ffffffe6); background: var(--color-btn-bg, #2a2a3e); border: 1px solid var(--color-border, #4a4a6a);
     }
     #${BUTTON_ID}:hover { background: var(--color-panel-hover, #3a3a52); }
@@ -195,25 +190,14 @@
     return node;
   };
 
-  // 位置沒變就不寫樣式（每秒都會跑到這裡）
-  const placeButton = (button) => {
-    const rect = document.getElementById(INBOX_ID)?.getBoundingClientRect();
-    const wanted = rect?.width
-      ? { top: `${rect.top + (rect.height - button.offsetHeight) / 2}px`, left: `${rect.left - button.offsetWidth - GAP_PX}px`, right: '' }
-      : { top: `${EDGE_PX}px`, right: `${EDGE_PX}px`, left: '' };
-    Object.entries(wanted).filter(([key, value]) => button.style[key] !== value).forEach(([key, value]) => (button.style[key] = value));
-  };
-
   const start = () => {
     if (!document.getElementById(STYLE_ID)) document.head.append(make('style', { id: STYLE_ID, textContent: css }));
     const button = make('button', { id: BUTTON_ID, type: 'button', title: '手機連線（同一個 Wi‑Fi）' });
     button.setAttribute('aria-label', '手機連線');
     button.append(make('span', { className: 'pa-lan-icon', textContent: '📱' }), make('span', { className: 'pa-lan-dot' }));
     button.addEventListener('click', open);
-    document.body.append(button);
-    placeButton(button);
+    window.__paTopbar.add({ button, order: 2 });
     refreshRows();
-    window.__paEvery(() => placeButton(button), PLACE_MS);
   };
 
   window.__paLan = { open, snapshot, settingsRow, folders, launch, closeAgent };

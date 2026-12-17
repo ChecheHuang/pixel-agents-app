@@ -14,7 +14,6 @@
   const STYLE_ID = 'pa-inbox-style';
   const REFRESH_MS = 1000;
   const LATE_MS = 5 * 60 * 1000;
-  const GAP_PX = 8;
   const EDGE_PX = 12;
   const KIND_TEXT = { question: '在問你問題', permission: '在等你核准權限' };
   const STATUS_TEXT = { ...KIND_TEXT, working: '工作中', idle: '閒置' };
@@ -30,7 +29,7 @@ const lineItems = () => window.__paLine?.inboxItems?.() ?? [];
   const css = `
     #${BUTTON_ID} {
       /* 49：在跳出視窗的遮罩（z-index 50）底下，設定等視窗打開時不會浮在上面；仍高於終端機工具列（40） */
-      position: fixed; z-index: 49; display: none; align-items: center; gap: 4px; height: 28px; min-width: 28px; padding: 0 8px; box-sizing: border-box;
+      display: none; align-items: center; gap: 4px; height: 28px; min-width: 28px; padding: 0 8px; box-sizing: border-box;
       cursor: pointer; font-family: var(--pa-font) !important; font-size: var(--pa-font-size-small); font-weight: 700;
       color: var(--color-text, #ffffffe6); background: var(--color-btn-bg, #2a2a3e); border: 1px solid var(--color-border, #4a4a6a);
     }
@@ -162,23 +161,6 @@ const lineItems = () => window.__paLine?.inboxItems?.() ?? [];
     return `${Math.floor(minutes / 60)} 小時 ${minutes % 60} 分`;
   };
   const clockText = (at) => new Date(at).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false });
-
-  // 「外觀」按鈕：找到就記住，還在畫面上就不必每秒掃一遍所有按鈕
-  const anchor = { node: null };
-  const anchorRect = () => {
-    const isUsable = (node) => node?.isConnected && node.getBoundingClientRect().width > 0;
-    if (!isUsable(anchor.node)) anchor.node = [...document.querySelectorAll('button')].find((node) => node.textContent.includes('外觀') && isUsable(node)) ?? null;
-    return anchor.node?.getBoundingClientRect() ?? null;
-  };
-
-  // 位置沒變就不寫樣式（按鈕一直顯示，每秒都會跑到這裡）
-  const placeButton = (button) => {
-    const rect = anchorRect();
-    const wanted = rect
-      ? { top: `${rect.top + (rect.height - button.offsetHeight) / 2}px`, left: `${rect.left - button.offsetWidth - GAP_PX}px`, right: '' }
-      : { top: `${EDGE_PX}px`, right: `${EDGE_PX}px`, left: '' };
-    Object.entries(wanted).filter(([key, value]) => button.style[key] !== value).forEach(([key, value]) => (button.style[key] = value));
-  };
 
   const placePanel = (panel) => {
     const rect = document.getElementById(BUTTON_ID).getBoundingClientRect();
@@ -424,7 +406,8 @@ const lineItems = () => window.__paLine?.inboxItems?.() ?? [];
     button.type = 'button';
     button.append(make({ tag: 'span', className: 'pa-ib-all', text: '☰' }), make({ tag: 'span', className: 'pa-ib-dot' }), make({ tag: 'span', className: 'pa-ib-count' }), make({ tag: 'span', className: 'pa-ib-line' }), make({ tag: 'span', className: 'pa-ib-desk', text: '🛰' }));
     button.addEventListener('click', openPanel);
-    document.body.append(button);
+    // 右上角那排的最右邊（緊貼外觀按鈕左邊），排法見 ui-kit.js 的 __paTopbar
+    window.__paTopbar.add({ button, order: 3 });
     return button;
   };
 
@@ -448,13 +431,14 @@ const lineItems = () => window.__paLine?.inboxItems?.() ?? [];
       button.title = title;
       button.setAttribute('aria-label', `收件匣：${title}`);
     }
-    placeButton(button);
     renderPanel();
   };
 
   const start = () => {
     document.head.append(Object.assign(document.createElement('style'), { id: STYLE_ID, textContent: css }));
     window.__paEvery(render, REFRESH_MS);
+    // 先畫一次，不等第一秒：不然剛開啟時右上角少一顆
+    render();
     desktop()?.onChange?.(render);
   };
   if (document.body) start();

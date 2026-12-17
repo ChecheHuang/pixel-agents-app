@@ -13,11 +13,6 @@
   if (!invoke) return;
 
   const BUTTON_ID = 'pa-browser-button';
-  // 🌐 貼在 📱（lan.js）左邊，沒有 📱 就貼在 ☰（inbox.js）左邊；它們每秒對一次位置，這裡也每秒對一次就跟得上
-  const ANCHOR_IDS = ['pa-lan-button', 'pa-inbox'];
-  const PLACE_MS = 1000;
-  const GAP_PX = 8;
-  const EDGE_PX = 12;
   // 分頁的開關、切換、換網址或標題，Rust 都會主動通知（__paBrowserTabsChanged）；輪詢只是保底（例如網頁用 pushState 換網址）
   const TABS_POLL_MS = 5000;
   // 名字、「送給」選單很少變：一秒對一次，沒變不送
@@ -332,9 +327,9 @@
   };
 
   const css = `
-    /* 樣式與 z-index 跟收件匣「☰」、手機連線「📱」一樣（在跳出視窗的遮罩底下） */
+    /* 樣式跟收件匣「☰」、手機連線「📱」一樣（同一個容器，見 ui-kit.js 的 __paTopbar） */
     #${BUTTON_ID} {
-      position: fixed; z-index: 49; display: flex; align-items: center; justify-content: center; height: 28px; min-width: 28px; padding: 0 6px; box-sizing: border-box;
+      position: relative; display: flex; align-items: center; justify-content: center; height: 28px; min-width: 28px; padding: 0 6px; box-sizing: border-box;
       cursor: pointer; user-select: none; font-size: var(--pa-font-size-small); color: var(--color-text, #ffffffe6);
       background: var(--color-btn-bg, #2a2a3e); border: 1px solid var(--color-border, #4a4a6a);
     }
@@ -377,23 +372,12 @@
     return button;
   };
 
-  // 貼在 📱（沒有就 ☰）左邊；位置沒變就不寫樣式（每秒都會跑到這裡）
-  const placeButton = (button) => {
-    const anchor = ANCHOR_IDS.map((id) => document.getElementById(id)?.getBoundingClientRect()).find((rect) => rect?.width);
-    const wanted = anchor
-      ? { top: `${anchor.top + (anchor.height - button.offsetHeight) / 2}px`, left: `${anchor.left - button.offsetWidth - GAP_PX}px`, right: '' }
-      : { top: `${EDGE_PX}px`, right: `${EDGE_PX}px`, left: '' };
-    Object.entries(wanted).filter(([key, value]) => button.style[key] !== value).forEach(([key, value]) => (button.style[key] = value));
-  };
-
   const start = () => {
     const style = document.createElement('style');
     style.textContent = css;
     document.head.append(style);
-    const button = createButton();
-    document.body.append(button);
-    placeButton(button);
-    window.__paEvery(() => placeButton(button), PLACE_MS);
+    // 右上角那排的最左邊（🌐 📱 ☰ 外觀），排法見 ui-kit.js 的 __paTopbar
+    window.__paTopbar.add({ button: createButton(), order: 1 });
     window.__paEvery(refreshGroups, TABS_POLL_MS);
     window.__paEvery(syncOwners, OWNERS_SYNC_MS);
     // 主視窗大小、整頁縮放變了：右欄寬度重新限制、位置重新告訴 Rust
