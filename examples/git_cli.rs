@@ -30,6 +30,10 @@ fn optional_text(args: &Value, key: &str) -> Option<String> {
 fn number(args: &Value, key: &str) -> usize {
     args[key].as_u64().unwrap_or_default() as usize
 }
+// 程式碼配色（見 files::highlight::Palette）：沒給就看舊的 isLight，預設 dark
+fn palette(args: &Value) -> String {
+    args["palette"].as_str().map(str::to_string).unwrap_or_else(|| if args["isLight"].as_bool().unwrap_or(false) { "light" } else { "dark" }.to_string())
+}
 fn texts(args: &Value, key: &str) -> Vec<String> {
     args[key].as_array().map(|list| list.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default()
 }
@@ -38,18 +42,18 @@ fn run(command: &str, args: &Value) -> Result<Value, String> {
     let dir = text(args, "dir");
     match command {
         "git_status" => block_on(git::git_status(dir, optional_text(args, "known"))),
-        "git_diff" => block_on(git::git_diff(dir, text(args, "path"), text(args, "kind"), optional_text(args, "known"))),
-        "git_diff_fold" => block_on(git::git_diff_fold(dir, text(args, "path"), text(args, "kind"), number(args, "id"))),
+        "git_diff" => block_on(git::git_diff(dir, text(args, "path"), text(args, "kind"), palette(args), optional_text(args, "known"))),
+        "git_diff_fold" => block_on(git::git_diff_fold(dir, text(args, "path"), text(args, "kind"), palette(args), number(args, "id"))),
         "git_log" => {
             let lanes = serde_json::from_value(args["lanes"].clone()).ok();
             block_on(git::git_log(dir, number(args, "skip"), number(args, "limit"), lanes, optional_text(args, "known")))
         }
         "files_list" => block_on(files::files_list(dir, text(args, "path"))),
-        "files_read" => block_on(files::files_read(dir, text(args, "path"), args["isLight"].as_bool().unwrap_or(false), optional_text(args, "known"))),
+        "files_read" => block_on(files::files_read(dir, text(args, "path"), palette(args), optional_text(args, "known"))),
         "files_search" => block_on(files::files_search(dir, text(args, "query"))).map(|paths| json!(paths)),
         "git_commit_files" => block_on(git::git_commit_files(dir, text(args, "hash"))),
-        "git_commit_diff" => block_on(git::git_commit_diff(dir, text(args, "hash"), text(args, "path"), optional_text(args, "known"))),
-        "git_commit_diff_fold" => block_on(git::git_commit_diff_fold(dir, text(args, "hash"), text(args, "path"), number(args, "id"))),
+        "git_commit_diff" => block_on(git::git_commit_diff(dir, text(args, "hash"), text(args, "path"), palette(args), optional_text(args, "known"))),
+        "git_commit_diff_fold" => block_on(git::git_commit_diff_fold(dir, text(args, "hash"), text(args, "path"), palette(args), number(args, "id"))),
         "git_commit_message" => block_on(git::git_commit_message(dir, text(args, "hash"))).map(Value::from),
         "git_stage" => block_on(git::git_stage(dir, texts(args, "paths"))).map(|_| Value::Null),
         "git_unstage" => block_on(git::git_unstage(dir, texts(args, "paths"))).map(|_| Value::Null),
