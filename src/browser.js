@@ -25,6 +25,9 @@
   const DOCK_WIDTH_MIN = 320;
   // 右欄最多拉到左邊只剩這麼寬（對話清單約 260、頭像列約 72，辦公室至少還要留一些）
   const DOCK_LEFT_MIN = 600;
+  // 分隔線自己佔一條：夾在 #root 與右欄中間，不跟終端機的捲軸疊在一起（疊在一起會抓到捲軸、拉不動）。
+  // 不能放進右欄裡：右欄的網頁是原生視窗，會蓋在 HTML 上面吃掉滑鼠
+  const SPLITTER_PX = 8;
   const SPLITTER_ID = 'pa-browser-dock-splitter';
   const DOCK_BG_ID = 'pa-browser-dock-bg';
   const COVER_CHECK_MS = 250;
@@ -172,8 +175,8 @@
   const prefersDock = () => readStored(PLACEMENT_KEY) === 'dock';
   const pageZoom = () => Number(readStored(ZOOM_KEY)) || 1;
   // 右欄寬度限制在合理範圍（純計算）
-  const clampDockWidth = ({ width, viewport }) => Math.round(Math.max(DOCK_WIDTH_MIN, Math.min(width, viewport - DOCK_LEFT_MIN)));
-  const dock = { isDocked: false, width: clampDockWidth({ width: Number(readStored(DOCK_WIDTH_KEY)) || DOCK_WIDTH_DEFAULT, viewport: window.innerWidth }), rectKey: '', isCovered: false, coverTimer: null };
+  const clampDockWidth = ({ width, viewport }) => Math.round(Math.max(DOCK_WIDTH_MIN, Math.min(width, viewport - DOCK_LEFT_MIN - SPLITTER_PX)));
+  const dock = { isDocked: false, width: clampDockWidth({ width: Number(readStored(DOCK_WIDTH_KEY)) || DOCK_WIDTH_DEFAULT, viewport: window.innerWidth }), rectKey: '', isCovered: false, isDragging: false, coverTimer: null };
 
   // 量好右欄位置（Rust 用邏輯像素：CSS px × 整頁縮放），變了才告訴 Rust
   const reportDockRect = () => {
@@ -187,16 +190,22 @@
   };
   const applyDockWidth = () => document.documentElement.style.setProperty('--pa-browser-dock-w', `${dock.width}px`);
 
-  // 主畫面的浮層蓋到右欄：請 Rust 先把右欄藏起來（狀態變了才通知）
-  const checkCover = () => {
-    const left = window.innerWidth - dock.width;
-    const isCovered = [...document.querySelectorAll(OVERLAY_SELECTOR)].some((element) => {
-      const box = element.getBoundingClientRect();
-      return box.width > 0 && box.height > 0 && box.right > left;
-    });
+  // 右欄藏起來或放回來（狀態變了才通知 Rust）
+  const setDockCovered = (isCovered) => {
     if (isCovered === dock.isCovered) return;
     dock.isCovered = isCovered;
     invoke('browser_dock_cover', { covered: isCovered }).catch(() => {});
+  };
+  // 主畫面的浮層蓋到右欄：請 Rust 先把右欄藏起來；正在拖分隔線時由拖曳自己管
+  const checkCover = () => {
+    if (dock.isDragging) return;
+    const left = window.innerWidth - dock.width;
+    setDockCovered(
+      [...document.querySelectorAll(OVERLAY_SELECTOR)].some((element) => {
+        const box = element.getBoundingClientRect();
+        return box.width > 0 && box.height > 0 && box.right > left;
+      }),
+    );
   };
 
   // 分隔線：拖曳改寬度，放開記住；雙擊還原預設
@@ -207,17 +216,25 @@
     splitter.addEventListener('pointerdown', (event) => {
       event.preventDefault();
       splitter.setPointerCapture(event.pointerId);
+      // 拖曳時右欄先藏起來：滑鼠移到右欄上時，原生網頁會把滑鼠事件吃掉，往右拖（變窄）就卡住
+      setDockCovered(true);
       const onMove = (move) => {
-        dock.width = clampDockWidth({ width: window.innerWidth - move.clientX, viewport: window.innerWidth });
+        // 滑鼠在分隔線中間：右欄的左緣在它右邊半條
+        dock.width = clampDockWidth({ width: window.innerWidth - move.clientX - SPLITTER_PX / 2, viewport: window.innerWidth });
         applyDockWidth();
         reportDockRect();
       };
       const onUp = () => {
         splitter.removeEventListener('pointermove', onMove);
         writeStored({ key: DOCK_WIDTH_KEY, value: String(dock.width) });
+        dock.isDragging = false;
+        setDockCovered(false);
+        checkCover();
       };
+      dock.isDragging = true;
       splitter.addEventListener('pointermove', onMove);
       splitter.addEventListener('pointerup', onUp, { once: true });
+      splitter.addEventListener('pointercancel', onUp, { once: true });
     });
     splitter.addEventListener('dblclick', () => {
       dock.width = clampDockWidth({ width: DOCK_WIDTH_DEFAULT, viewport: window.innerWidth });
@@ -339,14 +356,14 @@
     #${BUTTON_ID}[data-open="true"] { background: var(--color-accent, #5b4bd5); border-color: var(--color-accent-bright, #8b7bff); }
     /* 右欄：#root 縮窄騰出位置，分隔線貼在右欄左緣；網頁與工具列是 Rust 放的原生 webview，蓋在 #${DOCK_BG_ID} 上 */
     #${SPLITTER_ID}, #${DOCK_BG_ID} { display: none; }
-    html[data-pa-browser-docked] #root { width: calc(100% - var(--pa-browser-dock-w)) !important; }
+    html[data-pa-browser-docked] #root { width: calc(100% - var(--pa-browser-dock-w) - ${SPLITTER_PX}px) !important; }
     html[data-pa-browser-docked] #${DOCK_BG_ID} {
       display: flex; align-items: center; justify-content: center; position: fixed; z-index: 20; top: 0; bottom: 0; right: 0; width: var(--pa-browser-dock-w);
       background: var(--color-bg, #1e1e2e); color: var(--color-text-muted, #ffffff80); font: 14px system-ui, "Microsoft JhengHei", sans-serif;
     }
     html[data-pa-browser-docked] #${SPLITTER_ID} {
-      display: block; position: fixed; z-index: 21; top: 0; bottom: 0; right: calc(var(--pa-browser-dock-w) - 3px); width: 6px; cursor: col-resize;
-      background: linear-gradient(to right, transparent 2px, var(--color-border, #4a4a6a) 2px, var(--color-border, #4a4a6a) 4px, transparent 4px);
+      display: block; position: fixed; z-index: 45; top: 0; bottom: 0; right: var(--pa-browser-dock-w); width: ${SPLITTER_PX}px; cursor: col-resize;
+      background: linear-gradient(to right, transparent 3px, var(--color-border, #4a4a6a) 3px, var(--color-border, #4a4a6a) 5px, transparent 5px);
     }
     html[data-pa-browser-docked] #${SPLITTER_ID}:hover { background: var(--color-accent-bright, #8b7bff); }
     /* Claude 開了還沒看的分頁：右上角數字 */
