@@ -90,11 +90,15 @@ fn scan(dir: &Path, scope: &str, prefix: Option<&str>) -> Vec<Value> {
             if skill.name.starts_with(HIDDEN_PREFIX) {
                 return None;
             }
+            let group = group_of(scope, &skill.name);
             Some(json!({
                 "name": skill.name,
                 "command": command_of(prefix, &skill.name),
                 "description": skill.description,
-                "group": group_of(scope, &skill.name),
+                "group": group,
+                "path": entry.path().join(SKILL_FILE).to_string_lossy(),
+                // 右鍵刪除只開放自己放的（專案、個人）；外掛與 BMAD 由各自的安裝程式管，刪了更新時會再裝回來
+                "isDeletable": matches!(group, "project" | "personal"),
             }))
         })
         .collect();
@@ -184,7 +188,7 @@ fn mcp_servers(project: &Path, home: Option<&Path>) -> Vec<Value> {
 }
 
 /// 這個資料夾的 Claude 能用的 skill 與 MCP server：
-/// skill 是 { name, command, description, group }，MCP 是 { name, kind: "mcp", group: "mcp", description: 來源與連線方式 }
+/// skill 是 { name, command, description, group, path: SKILL.md 的完整路徑, isDeletable }，MCP 是 { name, kind: "mcp", group: "mcp", description: 來源與連線方式 }
 #[tauri::command]
 pub async fn skills_list(dir: String) -> Result<Vec<Value>, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -198,6 +202,64 @@ pub async fn skills_list(dir: String) -> Result<Vec<Value>, String> {
         let plugins: Vec<Value> = home.as_ref().map(|home| installed_plugin_dirs(home)).unwrap_or_default().iter().flat_map(|(name, path)| scan(&path.join("skills"), "plugin", Some(name))).collect();
         let skills = unique_by_command(project_skills.into_iter().chain(personal).chain(app_plugin).chain(plugins).collect());
         Ok(skills.into_iter().chain(mcp_servers(&project, home.as_deref())).collect())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+// ---- 右鍵選單：開啟、在檔案總管顯示、刪除 ----
+
+/// 只接受 SKILL.md 本身（前端傳來的路徑，不讓它變成開任意檔案的指令）
+fn skill_file(path: &str) -> Result<PathBuf, String> {
+    let file = PathBuf::from(path);
+    if file.file_name().and_then(|name| name.to_str()) != Some(SKILL_FILE) || !file.is_file() {
+        return Err(format!("不是 skill 的說明檔：{path}"));
+    }
+    Ok(file)
+}
+
+/// 要刪的 skill 資料夾（純計算，路徑都已經 canonicalize）：SKILL.md 所在的資料夾，而且要直接放在允許的 skills 資料夾底下
+fn folder_to_delete(skill_file: &Path, roots: &[PathBuf]) -> Result<PathBuf, String> {
+    let folder = skill_file.parent().ok_or("找不到 skill 的資料夾")?;
+    let parent = folder.parent().ok_or("找不到 skill 的資料夾")?;
+    if !roots.iter().any(|root| root == parent) {
+        return Err("只能刪這個專案或你個人的 skill（外掛與 BMAD 的由各自的安裝程式管理）".into());
+    }
+    Ok(folder.to_path_buf())
+}
+
+#[tauri::command]
+pub fn skill_open(path: String) -> Result<(), String> {
+    crate::git::open_url(&skill_file(&path)?.to_string_lossy())
+}
+
+#[tauri::command]
+pub fn skill_reveal(path: String) -> Result<(), String> {
+    crate::pages::reveal_in_folder(&skill_file(&path)?)
+}
+
+/// 右鍵「刪除」：整個 skill 資料夾移到資源回收筒（刪錯了還拿得回來）。
+/// 只刪 dir 這個專案的 .claude/skills 或 ~/.claude/skills 直接底下的資料夾，BMAD 不刪；連結（symlink／junction）不刪，免得動到別處的原始檔
+#[tauri::command]
+pub async fn skill_delete(dir: String, path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let file = skill_file(&path)?;
+        let text = std::fs::read_to_string(&file).map_err(|e| format!("讀不到 skill：{e}"))?;
+        if frontmatter(&text).is_some_and(|skill| skill.name.starts_with(BMAD_PREFIX)) {
+            return Err("BMAD 的 skill 由 BMAD 安裝程式管理，請用它移除".into());
+        }
+        let folder = file.parent().ok_or("找不到 skill 的資料夾")?;
+        if std::fs::symlink_metadata(folder).map_err(|e| e.to_string())?.file_type().is_symlink() {
+            return Err("這個 skill 是連結到別處的資料夾，請到原本的位置刪".into());
+        }
+        let roots: Vec<PathBuf> = [Some(PathBuf::from(&dir).join(SKILLS_DIR)), home_dir().map(|home| home.join(SKILLS_DIR))]
+            .into_iter()
+            .flatten()
+            .filter_map(|root| root.canonicalize().ok())
+            .collect();
+        let canonical = file.canonicalize().map_err(|e| e.to_string())?;
+        let target = folder_to_delete(&canonical, &roots)?;
+        trash::delete(&target).map_err(|e| format!("移到資源回收筒失敗：{e}"))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -254,6 +316,15 @@ mod tests {
     fn project_paths_match_either_slash() {
         assert!(same_path("C:\\Users\\a\\proj", "c:/users/a/proj/"));
         assert!(!same_path("C:/a/proj", "C:/a/proj2"));
+    }
+
+    #[test]
+    fn only_direct_children_of_skills_roots_are_deleted() {
+        let roots = vec![PathBuf::from("/p/.claude/skills"), PathBuf::from("/h/.claude/skills")];
+        assert_eq!(folder_to_delete(Path::new("/h/.claude/skills/ask-me/SKILL.md"), &roots).unwrap(), PathBuf::from("/h/.claude/skills/ask-me"));
+        assert!(folder_to_delete(Path::new("/h/.claude/plugins/x/skills/ask-me/SKILL.md"), &roots).is_err());
+        assert!(folder_to_delete(Path::new("/p/.claude/skills/a/nested/SKILL.md"), &roots).is_err());
+        assert!(folder_to_delete(Path::new("/p/.claude/skills/SKILL.md"), &roots).is_err());
     }
 
     #[test]

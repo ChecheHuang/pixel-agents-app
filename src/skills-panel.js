@@ -1,6 +1,7 @@
 // 檔案面板「🧩 技能」頁籤的內容（掃描在 Rust 的 skills.rs；git.js 的 renderSkillsSidebar 呼叫 mount）：
 // 列出這個 session 的資料夾能用的 skill，分組（最近用過、這個專案、個人、BMAD、外掛），可以搜尋。
 // 點名稱＝把 /skill 送進這個 session 的終端機並按 Enter；✎＝先補一句要求或參數再送。
+// 右鍵 skill：開啟 SKILL.md、在檔案總管顯示、刪除（只有專案與個人的，移到資源回收筒）。
 // 最後一組是這個資料夾的 Claude 會載入的 MCP server（工具是給 Claude 用的，不能單獨執行）：點了問「要用它做什麼」，組成一句話送給 Claude。
 // session 正在等你回答（權限確認、選項問答）時不送，免得送進去的字變成選了某個選項。
 // 掛在 window.__paSkills：mount({ list, dir })
@@ -107,7 +108,31 @@
     row.append(main);
     return row;
   };
-  const rowOf = (skill) => {
+  const showError = (title) => (error) => window.__paUi.notice({ title, lines: [String(error?.message ?? error)] });
+  const deleteSkill = async ({ skill, root, dir }) => {
+    const isSure = await window.__paUi.confirm({ title: `刪除 ${skill.command}？`, lines: ['整個 skill 資料夾會移到資源回收筒，需要時可以從那裡還原。', skill.path.replace(/[\\/]SKILL\.md$/, '')], okText: '刪除' });
+    if (!isSure) return;
+    try {
+      await invoke('skill_delete', { dir, path: skill.path });
+    } catch (error) {
+      return showError('刪不掉這個 skill')(error);
+    }
+    load({ root, dir });
+  };
+  const showMenu = ({ event, skill, root, dir }) => {
+    event.preventDefault();
+    window.__paGitMenu?.show({
+      x: event.clientX,
+      y: event.clientY,
+      items: [
+        { label: '開啟 SKILL.md', onClick: () => invoke('skill_open', { path: skill.path }).catch(showError('打不開 SKILL.md')) },
+        { label: '在檔案總管顯示', onClick: () => invoke('skill_reveal', { path: skill.path }).catch(showError('打不開資料夾')) },
+        ...(skill.isDeletable ? ['separator', { label: '刪除（移到資源回收筒）…', onClick: () => deleteSkill({ skill, root, dir }) }] : []),
+      ],
+    });
+  };
+
+  const rowOf = ({ skill, root, dir }) => {
     if (skill.kind === 'mcp') return mcpRowOf(skill);
     const row = make({ className: 'pa-skills-row' });
     const main = make({ tag: 'button', className: 'pa-skills-main', attributes: { type: 'button', title: `${skill.command}\n\n${skill.description}` } });
@@ -116,6 +141,7 @@
     const note = make({ tag: 'button', className: 'pa-skills-note', text: '✎', attributes: { type: 'button', title: '先補一句要求或參數再送出', 'aria-label': `${skill.name}：補一句再送出` } });
     note.addEventListener('click', () => runWithNote(skill));
     row.append(main, note);
+    row.addEventListener('contextmenu', (event) => showMenu({ event, skill, root, dir }));
     return row;
   };
 
@@ -136,7 +162,7 @@
           else ui.collapsed.add(section.id);
           renderGroups({ root, dir });
         });
-        return [header, ...(isCollapsed ? [] : section.skills.map(rowOf))];
+        return [header, ...(isCollapsed ? [] : section.skills.map((skill) => rowOf({ skill, root, dir })))];
       }),
     );
   };
