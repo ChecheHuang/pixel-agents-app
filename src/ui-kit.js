@@ -41,6 +41,8 @@
     }
     #${DIALOG_ID} .pa-ui-input:focus { outline: 2px solid var(--color-accent-bright, #8b7bff); outline-offset: -1px; }
     #${DIALOG_ID} .pa-ui-buttons { display: flex; gap: 8px; justify-content: flex-end; margin-top: 4px; }
+    /* choose：一個選項一行，取消放最下面 */
+    #${DIALOG_ID} .pa-ui-buttons[data-choices] { flex-direction: column-reverse; align-items: stretch; }
     .pa-ui-check { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: ${MIN_HIT_PX}px; cursor: pointer; user-select: none; font-family: var(--pa-font) !important; font-size: var(--pa-font-size); }
     .pa-ui-check-box {
       width: 14px; height: 14px; flex: none; display: flex; align-items: center; justify-content: center; line-height: 1;
@@ -70,7 +72,7 @@
 
   // 回傳按下的按鈕的 value；按 Esc 或點外面＝null。input 給了就多一個輸入框，Enter＝按主要按鈕，
   // 這時回傳 { value, text }（彈窗關掉後輸入框就不在了，要在關之前把文字帶出來）
-  const showDialog = ({ title, lines = [], warning = '', input = null, buttons }) =>
+  const showDialog = ({ title, lines = [], warning = '', input = null, buttons, isList = false }) =>
     new Promise((resolve) => {
       installStyle();
       document.getElementById(DIALOG_ID)?.remove();
@@ -100,6 +102,7 @@
         }
       };
       const buttonRow = make({ className: 'pa-ui-buttons' });
+      if (isList) buttonRow.dataset.choices = 'true';
       buttonRow.append(...buttons.map(({ text, value, isPrimary = false }) => button({ text, isPrimary, onClick: () => finish(value) })));
       box.append(
         make({ tag: 'h3', text: title }),
@@ -121,6 +124,9 @@
   // 按確定＝true；取消、Esc、點外面＝false
   const confirm = ({ title, lines = [], warning = '', okText = '確定', cancelText = '取消' }) =>
     showDialog({ title, lines, warning, buttons: [{ text: cancelText, value: false }, { text: okText, value: true, isPrimary: true }] }).then((value) => value === true);
+  // 從幾個選項挑一個（一個選項一行）：回傳選到的 value；取消、Esc、點外面＝null
+  const choose = ({ title, lines = [], options }) =>
+    showDialog({ title, lines, isList: true, buttons: [{ text: '取消', value: null }, ...options.map(({ text, value }) => ({ text, value }))] });
   // 回傳輸入的文字（前後空白去掉）；取消＝null，空白＝null（isEmptyAllowed 時空白回 ''，用在「可不填」的欄位）
   const ask = ({ title, lines = [], value = '', placeholder = '', okText = '確定', isEmptyAllowed = false }) =>
     showDialog({ title, lines, input: { value, placeholder }, buttons: [{ text: '取消', value: null }, { text: okText, value: 'ok', isPrimary: true }] }).then((result) =>
@@ -185,7 +191,7 @@
     return raw.replace(/\s*\(os error \d+\)/g, '').trim() || '發生未知的錯誤';
   };
 
-  window.__paUi = Object.freeze({ notice, confirm, ask, button, checkRow, setRowTail, friendlyError });
+  window.__paUi = Object.freeze({ notice, confirm, ask, choose, button, checkRow, setRowTail, friendlyError });
 
   // ---- 右上角那排小按鈕（🌐 browser.js、📱 lan.js、☰ inbox.js）----
   // 放在同一個容器裡，彼此的間距由 CSS 排，整排只對齊「外觀」按鈕一次：各自對齊的話要一顆等一顆，剛開啟與縮放時會一直跳。

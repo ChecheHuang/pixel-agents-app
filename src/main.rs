@@ -48,6 +48,7 @@ mod phone_push;
 mod lan_tls;
 mod port_proxy;
 mod instances;
+mod weather;
 
 use std::{
     net::{SocketAddr, TcpStream},
@@ -1159,6 +1160,9 @@ fn main() {
             ide::set_ide_bridge,
             ide::ide_selection,
             ide::ide_status,
+            weather::weather_locate,
+            weather::weather_fetch,
+            weather::weather_search,
             bmad::bmad_scan,
             bmad::bmad_install,
             bmad::bmad_setup,
@@ -1335,6 +1339,7 @@ fn main() {
                     .initialization_script(include_str!("space-pan.js"))
                     .initialization_script(include_str!("terminal.js"))
                     .initialization_script(include_str!("terminal-weather.js"))
+                    .initialization_script(include_str!("weather-live.js"))
                     .initialization_script(include_str!("terminal-bg.js"))
                     .initialization_script(include_str!("terminal-scroll.js"))
                     .initialization_script(include_str!("agent-status.js"))

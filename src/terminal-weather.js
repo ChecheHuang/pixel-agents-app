@@ -1,4 +1,5 @@
-// 終端機背景的天氣動畫（下雪、下雨、櫻花、螢火蟲、流星），像素風的小方塊。
+// 終端機背景的天氣動畫（下雪、下雨、雷雨、霧、雲、櫻花、落葉、泡泡、螢火蟲、流星），像素風的小方塊。
+// attach 的 intensity 是密度倍數（即時天氣用：毛毛雨稀、大雨密，見 weather.rs）；有 decorate 的特效另外畫整張畫布的效果（雷雨的閃電）。
 // 由 terminal-bg.js 依每個 agent 的設定呼叫 attach；畫在背景層裡（文字底下），密度和透明度刻意壓低，不搶文字。
 // 只有一個 requestAnimationFrame 迴圈；畫布不在畫面上（寬度 0）或視窗隱藏時不畫，沒有任何天氣時整個迴圈停掉。
 (() => {
@@ -15,6 +16,15 @@
 
   const between = ({ min, max }) => min + Math.random() * (max - min);
   const pick = (list) => list[Math.floor(Math.random() * list.length)];
+  // 系統設定了「減少動態效果」：閃電不閃
+  const prefersReducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+  // 像素雲的形狀（X＝一格）
+  const CLOUD_SHAPE = ['...XXX....', '.XXXXXXX..', 'XXXXXXXXXX', '.XXXXXXXX.'];
+  // 雷雨：兩次閃電之間隔幾秒、一次閃多久；閃的時候亮兩下
+  const LIGHTNING_GAP = { min: 5, max: 14 };
+  const LIGHTNING_SEC = 0.35;
+  const LIGHTNING_ALPHA = 0.2;
+  const isLightningOn = (elapsed) => elapsed < 0.08 || (elapsed > 0.15 && elapsed < 0.24);
 
   const square = ({ ctx, x, y, size, color, alpha }) => {
     ctx.globalAlpha = alpha;
@@ -22,7 +32,28 @@
     ctx.fillRect(Math.round(x / PIXEL) * PIXEL, Math.round(y / PIXEL) * PIXEL, size, size);
   };
 
-  // 每種效果：area 是每個粒子分到的面積、spawn 建立粒子（atTop＝從上方進場）、step 推進、draw 畫出
+  // 每種效果：area 是每個粒子分到的面積、spawn 建立粒子（atTop＝從上方進場）、step 推進、draw 畫出；
+  // decorate（可選）畫整張畫布的效果，回傳下一格要記住的狀態
+  const RAIN = {
+    id: 'rain',
+    label: '下雨',
+    icon: '☂',
+    area: 7000,
+    spawn: ({ w, h, atTop }) => ({
+      x: between({ min: 0, max: w * 1.2 }),
+      y: atTop ? between({ min: -40, max: -10 }) : between({ min: 0, max: h }),
+      vy: between({ min: 420, max: 650 }),
+      length: pick([4, 5, 6]),
+      alpha: between({ min: 0.3, max: 0.55 }),
+    }),
+    // 往左下斜
+    step: ({ p, dt }) => ({ ...p, x: p.x - p.vy * 0.18 * dt, y: p.y + p.vy * dt }),
+    isGone: ({ p, h }) => p.y > h + 20,
+    draw: ({ ctx, p }) =>
+      Array.from({ length: p.length }).forEach((_, i) =>
+        square({ ctx, x: p.x + i * PIXEL * 0.36, y: p.y - i * PIXEL * 2, size: PIXEL, color: '#a8c8ff', alpha: p.alpha * (1 - i / p.length / 2) }),
+      ),
+  };
   const EFFECTS = [
     {
       id: 'snow',
@@ -42,24 +73,68 @@
       isGone: ({ p, h }) => p.y > h + PIXEL * 3,
       draw: ({ ctx, p }) => square({ ctx, x: p.x + Math.sin(p.phase) * p.sway, y: p.y, size: p.size, color: '#ffffff', alpha: p.alpha }),
     },
+    RAIN,
     {
-      id: 'rain',
-      label: '下雨',
-      icon: '☂',
-      area: 7000,
-      spawn: ({ w, h, atTop }) => ({
-        x: between({ min: 0, max: w * 1.2 }),
-        y: atTop ? between({ min: -40, max: -10 }) : between({ min: 0, max: h }),
-        vy: between({ min: 420, max: 650 }),
-        length: pick([4, 5, 6]),
-        alpha: between({ min: 0.3, max: 0.55 }),
-      }),
-      // 往左下斜
-      step: ({ p, dt }) => ({ ...p, x: p.x - p.vy * 0.18 * dt, y: p.y + p.vy * dt }),
-      isGone: ({ p, h }) => p.y > h + 20,
+      ...RAIN,
+      id: 'storm',
+      label: '雷雨',
+      icon: '⚡',
+      // 整張畫布閃一下：state 記下一次閃電還要等多久、這次閃了多久
+      decorate: ({ ctx, w, h, dt, state = { wait: between(LIGHTNING_GAP), elapsed: null } }) => {
+        const elapsed = state.elapsed == null ? null : state.elapsed + dt;
+        const wait = state.wait - dt;
+        const next = elapsed != null && elapsed > LIGHTNING_SEC ? { wait: between(LIGHTNING_GAP), elapsed: null } : wait <= 0 && elapsed == null ? { wait: 0, elapsed: 0 } : { wait, elapsed };
+        if (next.elapsed != null && isLightningOn(next.elapsed) && !prefersReducedMotion()) {
+          ctx.globalAlpha = LIGHTNING_ALPHA;
+          ctx.fillStyle = '#e6eeff';
+          ctx.fillRect(0, 0, w, h);
+        }
+        return next;
+      },
+    },
+    {
+      id: 'fog',
+      label: '霧',
+      icon: '🌫',
+      area: 45000,
+      // 一大片一大片的霧從左往右慢慢飄（進場是從左邊）
+      spawn: ({ w, h, atTop }) => {
+        const width = between({ min: 160, max: 320 });
+        return { x: atTop ? -width : between({ min: -width, max: w }), y: between({ min: -20, max: h }), width, height: between({ min: 30, max: 70 }), vx: between({ min: 5, max: 12 }), alpha: between({ min: 0.04, max: 0.08 }) };
+      },
+      step: ({ p, dt }) => ({ ...p, x: p.x + p.vx * dt }),
+      isGone: ({ p, w }) => p.x > w + 10,
+      // 三層越來越小的方塊疊出柔和的邊
       draw: ({ ctx, p }) =>
-        Array.from({ length: p.length }).forEach((_, i) =>
-          square({ ctx, x: p.x + i * PIXEL * 0.36, y: p.y - i * PIXEL * 2, size: PIXEL, color: '#a8c8ff', alpha: p.alpha * (1 - i / p.length / 2) }),
+        [0, 1, 2].forEach((layer) => {
+          const inset = layer * 14;
+          ctx.globalAlpha = p.alpha;
+          ctx.fillStyle = '#dde3ec';
+          ctx.fillRect(Math.round(p.x + inset), Math.round(p.y + inset / 2), Math.max(0, p.width - inset * 2), Math.max(0, p.height - inset));
+        }),
+    },
+    {
+      id: 'clouds',
+      label: '雲',
+      icon: '☁',
+      area: 70000,
+      // 像素雲在上半部從左往右飄（進場是從左邊）
+      spawn: ({ w, h, atTop }) => {
+        const scale = pick([3, 4, 5]);
+        const width = CLOUD_SHAPE[0].length * PIXEL * scale;
+        return { x: atTop ? -width : between({ min: -width, max: w }), y: between({ min: 0, max: h * 0.4 }), scale, width, vx: between({ min: 6, max: 16 }), alpha: between({ min: 0.1, max: 0.2 }) };
+      },
+      step: ({ p, dt }) => ({ ...p, x: p.x + p.vx * dt }),
+      isGone: ({ p, w }) => p.x > w + 10,
+      draw: ({ ctx, p }) =>
+        CLOUD_SHAPE.forEach((row, rowIndex) =>
+          [...row].forEach((cell, column) => {
+            if (cell !== 'X') return;
+            const size = PIXEL * p.scale;
+            ctx.globalAlpha = p.alpha;
+            ctx.fillStyle = '#e4e9f2';
+            ctx.fillRect(Math.round(p.x + column * size), Math.round(p.y + rowIndex * size), size, size);
+          }),
         ),
     },
     {
@@ -204,11 +279,12 @@
   const instances = new Map();
   const loop = { frame: null, last: 0 };
 
-  const targetCount = ({ effect, w, h }) => Math.min(MAX_PARTICLES, Math.round((w * h) / effect.area));
+  // intensity：密度倍數（即時天氣的雨量、雪量）
+  const targetCount = ({ effect, w, h, intensity = 1 }) => Math.min(MAX_PARTICLES, Math.round(((w * h) / effect.area) * intensity));
 
-  // 粒子數跟著畫布大小調整：少了補（從上方進場），多了砍掉
-  const fitCount = ({ particles, effect, w, h }) => {
-    const target = targetCount({ effect, w, h });
+  // 粒子數跟著畫布大小與密度調整：少了補（從上方進場），多了砍掉
+  const fitCount = ({ particles, effect, w, h, intensity }) => {
+    const target = targetCount({ effect, w, h, intensity });
     if (particles.length > target) return particles.slice(0, target);
     return [...particles, ...Array.from({ length: target - particles.length }, () => effect.spawn({ w, h, atTop: true }))];
   };
@@ -226,17 +302,18 @@
     const rect = canvas.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return instance;
     const { width: w, height: h } = rect;
-    const { effect } = instance;
+    const { effect, intensity } = instance;
     const dpr = resize({ canvas, w, h });
-    const particles = fitCount({ particles: instance.particles, effect, w, h })
+    const particles = fitCount({ particles: instance.particles, effect, w, h, intensity })
       .map((p) => effect.step({ p, dt, w, h }))
       .map((p) => (effect.isGone({ p, w, h }) ? effect.spawn({ w, h, atTop: true }) : p));
     const ctx = canvas.getContext('2d');
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
     particles.forEach((p) => effect.draw({ ctx, p }));
+    const state = effect.decorate ? effect.decorate({ ctx, w, h, dt, state: instance.state }) : undefined;
     ctx.globalAlpha = 1;
-    return { ...instance, particles };
+    return { ...instance, particles, state };
   };
 
   const tick = (now) => {
@@ -267,8 +344,8 @@
   // 省電模式開關：開了由 tick 自己停，關了重新開始
   window.__paPowerSave?.onChange(() => ensureLoop());
 
-  // host 裡放（或拿掉）天氣畫布；同一種效果重複呼叫不會重設粒子
-  const attach = ({ host, effectId }) => {
+  // host 裡放（或拿掉）天氣畫布；同一種效果重複呼叫不會重設粒子（只換密度）
+  const attach = ({ host, effectId, intensity = 1 }) => {
     const existing = host.querySelector(`:scope > .${CANVAS_CLASS}`);
     const effect = effectOf(effectId);
     if (!effect) {
@@ -286,12 +363,16 @@
         host.append(created);
         return created;
       })();
-    if (instances.get(canvas)?.effect === effect) return;
+    const current = instances.get(canvas);
+    if (current?.effect === effect) {
+      if (current.intensity !== intensity) instances.set(canvas, { ...current, intensity });
+      return;
+    }
     const rect = canvas.getBoundingClientRect();
     const w = rect.width || window.innerWidth;
     const h = rect.height || window.innerHeight;
     // 一開始就鋪滿整個畫面，不要等粒子從上面慢慢落下來
-    instances.set(canvas, { effect, particles: Array.from({ length: targetCount({ effect, w, h }) }, () => effect.spawn({ w, h, atTop: false })) });
+    instances.set(canvas, { effect, intensity, particles: Array.from({ length: targetCount({ effect, w, h, intensity }) }, () => effect.spawn({ w, h, atTop: false })) });
     ensureLoop();
   };
 

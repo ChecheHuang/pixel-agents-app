@@ -3,6 +3,7 @@
 // 終端機上方有一條工具列，右邊的「🎨 外觀 ▾」面板上半是全域配色主題，下半是背景（切換、匯入、刪除自己的圖片）。
 // 工具列最左邊有個小箭頭可以整條收起（只留箭頭與模式切換鈕），終端機往上多出一截高度；收起與否記在 localStorage。
 // 背景上可以加天氣動畫（terminal-weather.js）；選內建照片時自動換成搭配的天氣，之後可以自己改。
+// 天氣選「📍 即時天氣」：照目前位置的真實天氣畫（weather-live.js 查、weather.rs 換成特效與密度），晚上背景調暗一點。
 // 每個 agent 各自記一份（用 sessionId 存，接續同一個對話還在）；還沒設定過的 agent 沿用最近一次選的背景。
 // 辦公室畫面（沒有終端機顯示時）房間外面的空白處也鋪同一張背景（用最近一次選的），在辦公室畫面選背景只改這份「最近選的」。
 (() => {
@@ -228,7 +229,19 @@
     if (imageId) return savedImages().find((image) => image.id === imageId)?.label ?? '無';
     return PRESETS.find((p) => p.id === settings.preset)?.label ?? '無';
   };
+  // 即時天氣：特效 id、密度、要不要因為晚上調暗（純計算）；還沒查到天氣時先不畫
+  const LIVE_WEATHER = 'live';
+  // 晚上把背景遮罩加深多少（遮罩越濃背景越暗）
+  const NIGHT_DIM = 0.08;
+  const MAX_OVERLAY = 0.97;
+  const resolveWeather = ({ weather, overlay, live }) => {
+    if (weather !== LIVE_WEATHER) return { effectId: weather, intensity: 1, overlay };
+    if (!live) return { effectId: 'none', intensity: 1, overlay };
+    return { effectId: live.effect, intensity: live.intensity, overlay: live.isDay ? overlay : Math.min(MAX_OVERLAY, overlay + NIGHT_DIM) };
+  };
+  const liveWeather = () => window.__paLiveWeather ?? null;
   const labelOf = (settings) => {
+    if (settings.weather === LIVE_WEATHER) return `${backgroundLabelOf(settings)}・即時天氣（${liveWeather()?.current()?.label ?? '查詢中'}）`;
     const weather = app().weather?.labelOf(settings.weather);
     return weather ? `${backgroundLabelOf(settings)}・${weather}` : backgroundLabelOf(settings);
   };
@@ -237,11 +250,13 @@
   const terminalAreaOf = (xtermEl) => xtermEl.parentElement?.parentElement?.parentElement ?? null;
   const terminalAreas = () => [...new Set([...document.querySelectorAll('.xterm')].map(terminalAreaOf).filter(Boolean))];
 
-  const paintArea = ({ area, background, overlay, weather, label }) => {
+  const paintArea = ({ area, background, overlay: chosenOverlay, weather, label }) => {
     const layer = area.querySelector(`:scope > .${LAYER_CLASS}`);
     const button = area.querySelector(`:scope > .${BUTTON_CLASS}`);
     if (button) button.title = `外觀：主題與背景（目前背景：${label}）`;
-    app().weather?.attach({ host: layer, effectId: weather });
+    if (weather === LIVE_WEATHER) liveWeather()?.ensure();
+    const { effectId, intensity, overlay } = resolveWeather({ weather, overlay: chosenOverlay, live: liveWeather()?.current() });
+    app().weather?.attach({ host: layer, effectId, intensity });
     // 終端機本身一律透明，底色由背景層畫：這樣天氣看得到，換主題時底色也跟著變
     area.classList.add(ACTIVE_CLASS);
     layer.style.backgroundColor = TERMINAL_BG;
@@ -547,9 +562,20 @@
     const weatherHeader = document.createElement('div');
     weatherHeader.className = 'pa-bg-section';
     weatherHeader.textContent = '天氣（選照片會自動搭配，可再改）';
-    const weatherItems = [{ id: 'none', label: '無', icon: '—' }, ...(app().weather?.EFFECTS ?? [])].map((effect) =>
+    const weatherItems = [{ id: 'none', label: '無', icon: '—' }, { id: LIVE_WEATHER, label: '即時天氣（照目前位置的真實天氣）', icon: '📍' }, ...(app().weather?.EFFECTS ?? [])].map((effect) =>
       menuItem({ label: effect.label, placeholder: effect.icon, isChecked: settings.weather === effect.id, onPick: choose({ weather: effect.id }) }),
     );
+    // 選了即時天氣：顯示目前查到的天氣與地點，可以改選城市、或改回用目前位置
+    const live = liveWeather();
+    const liveItems =
+      settings.weather === LIVE_WEATHER && live
+        ? [
+            menuItem({ label: live.summary(), placeholder: '', isChecked: false, onPick: () => live.chooseCity() }),
+            menuItem({ label: '選城市…', placeholder: '🔎', isChecked: false, onPick: () => live.chooseCity() }),
+            ...(live.hasCity() ? [menuItem({ label: '改回用目前位置（Windows 定位）', placeholder: '📡', isChecked: false, onPick: () => live.useLocation() })] : []),
+          ]
+        : [];
+    weatherItems.splice(2, 0, ...liveItems);
 
     list.append(...presetItems, divider(), imageHeader, ...imageItems, importItem, divider(), weatherHeader, ...weatherItems);
 
@@ -651,6 +677,12 @@
     window.__paTopbar?.place();
     window.__paEvery(syncShown, SHOWN_AGENT_POLL_MS);
     // 拿到 sessionId 後，把先用暫時 key 存的設定搬過去
+    // 即時天氣查到新的：重畫背景；外觀面板開著就更新上面顯示的天氣
+    window.__paLiveWeather?.onChange(() => {
+      applyAll();
+      const popover = document.getElementById(POPOVER_ID);
+      if (popover) renderPopover(popover);
+    });
     app().onSessionsChange(() => {
       const store = readStore();
       writeStore({ ...store, agents: app().adoptTempKeys(store.agents) });
