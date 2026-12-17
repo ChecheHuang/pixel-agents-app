@@ -1,4 +1,4 @@
-//! 內建的 BMAD（bmad-method）：小黑工作室啟動時裝成全局的（見下面的「全局版」），角色在檔案面板的「🧩 技能」頁籤叫（skills.rs）。
+//! 內建的 BMAD（bmad-method）：工坊啟動時裝成全局的（見下面的「全局版」），角色在檔案面板的「🧩 技能」頁籤叫（skills.rs）。
 //! 安裝＝把內建的 BMAD 角色技能（plugin/bmad，MIT，見 LICENSE-BMAD.txt）複製到專案的 .claude/skills，離線、固定版本、已存在的檔案不覆蓋；
 //! 不再跑 npx（要連網、版本一變安裝結果就不同）。接著直接跑 BMAD 官方的 setup.py（需要 uv）建立 _bmad 設定資料夾，
 //! 設定題只有兩題（設計系統路徑、單一或多個 repo），全部用預設值；使用者不必再開 Claude 說「bmad setup」。
@@ -6,7 +6,7 @@
 //! 中文化：裝的時候把每個 SKILL.md 的 description（技能清單上看到、也是 Claude 判斷何時使用的那段）換成中文（plugin/bmad/descriptions-zh.json），
 //! 技能本文（指令）不動；設定完成後再寫一條 BMAD 官方的跨技能規則（_bmad/custom/rules.user.toml），讓所有角色用正體中文溝通與產出文件。
 //!
-//! 全局版（小黑工作室啟動時自動裝，install_global）：技能裝在使用者層級的 `~/.claude/skills`（每個專案的 Claude 都看得到），
+//! 全局版（工坊啟動時自動裝，install_global）：技能裝在使用者層級的 `~/.claude/skills`（每個專案的 Claude 都看得到），
 //! 設定在 `~/_bmad`（BMAD 從目前資料夾往上找最近的 _bmad，家目錄底下的專案都找得到），產出集中在 `~/_bmad-output`；專案裡的檔案都不動。
 //! 專案自己裝了 BMAD 的話，專案裡的 _bmad 比較近，用專案自己的。
 
@@ -28,7 +28,7 @@ const LANGUAGE_RULE_FILE: &str = "_bmad/custom/rules.user.toml";
 const LANGUAGE_FACT: &str = "一律用正體中文（繁體中文，台灣用語）跟使用者溝通；產出的文件、票、報告、筆記也用正體中文撰寫。程式碼、檔案路徑、指令、專有名詞保持原文。";
 fn language_rule() -> String {
     format!(
-        "# 小黑工作室安裝 BMAD 時加的：所有角色用正體中文溝通、產出文件。不要的話刪掉這個檔案。\n[[rules]]\nid = \"pixel-agents-zh-tw\"\nmatch = \"*\"\n\n[rules.agent]\npersistent_facts = [{fact}]\n\n[rules.workflow]\npersistent_facts = [{fact}]\n",
+        "# 工坊安裝 BMAD 時加的：所有角色用正體中文溝通、產出文件。不要的話刪掉這個檔案。\n[[rules]]\nid = \"pixel-agents-zh-tw\"\nmatch = \"*\"\n\n[rules.agent]\npersistent_facts = [{fact}]\n\n[rules.workflow]\npersistent_facts = [{fact}]\n",
         fact = json!(LANGUAGE_FACT)
     )
 }
@@ -241,8 +241,8 @@ fn home_dir() -> Option<PathBuf> {
     std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from).filter(|home| home.is_dir())
 }
 
-/// 全局裝過的紀錄（放在小黑工作室的資料夾，不放家目錄）：「ok <版本>」或「failed <版本>：原因」。
-/// 同一個版本裝過或失敗過就不再重跑（失敗通常是沒有 uv；裝了新版小黑工作室才會再試）
+/// 全局裝過的紀錄（放在工坊的資料夾，不放家目錄）：「ok <版本>」或「failed <版本>：原因」。
+/// 同一個版本裝過或失敗過就不再重跑（失敗通常是沒有 uv；裝了新版工坊才會再試）
 const GLOBAL_STATE_FILE: &str = "bmad-global.txt";
 
 /// 全局要裝的檔案：只要技能（.claude/skills 底下的），不要專案根目錄的 skills-lock.json 之類（純計算）
@@ -264,7 +264,7 @@ fn install_global(home: &Path) -> Result<String, String> {
     Ok(format!("全局 BMAD {BUNDLE_VERSION}：新增 {copied} 個檔案、{skipped} 個已存在；{setup}"))
 }
 
-/// 小黑工作室啟動時呼叫（背景執行緒）：這個版本還沒裝過全局 BMAD 就裝
+/// 工坊啟動時呼叫（背景執行緒）：這個版本還沒裝過全局 BMAD 就裝
 pub fn ensure_global(app_dir: &Path) {
     let state_file = app_dir.join(GLOBAL_STATE_FILE);
     if std::fs::read_to_string(&state_file).is_ok_and(|state| is_handled(&state)) {

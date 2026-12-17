@@ -1,6 +1,6 @@
 // 手機即時取景（Rust 在 src/lan.rs、src/lan_camera.rs；手機那邊在 src/lan-page.html）：
 // - 手機（https 頁）把相機畫面用 WebRTC 直接傳來，這裡在主視窗右下角開一個小窗即時顯示；Rust 只轉送連線資訊（SDP），影像不經過 Rust
-// - Claude 的 MCP 工具 phone_camera_snapshot 是向小黑工作室要畫面：Rust 呼叫 __paPhoneCam.snapshot()，從小窗正在播的影片擷取一張
+// - Claude 的 MCP 工具 phone_camera_snapshot 是向工坊要畫面：Rust 呼叫 __paPhoneCam.snapshot()，從小窗正在播的影片擷取一張
 // - 小窗只在取景時才存在；使用者按「停止」立刻斷線，Claude 就拿不到畫面，也能看到 Claude 每次擷取的時間
 // - 沒取景時沒有計時器、沒有 DOM，常駐成本只有這支腳本本身
 (() => {

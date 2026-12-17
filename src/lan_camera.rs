@@ -1,5 +1,5 @@
-//! 手機即時取景：手機（https 頁）把相機畫面用 WebRTC 直接傳給小黑工作室的主視窗（WebView2 本身就是 Chromium，
-//! 不需要在 Rust 裡放 WebRTC 函式庫），主視窗右下角的小窗即時顯示；Claude 要畫面時，是向小黑工作室要，
+//! 手機即時取景：手機（https 頁）把相機畫面用 WebRTC 直接傳給工坊的主視窗（WebView2 本身就是 Chromium，
+//! 不需要在 Rust 裡放 WebRTC 函式庫），主視窗右下角的小窗即時顯示；Claude 要畫面時，是向工坊要，
 //! 由主視窗從正在播的影片擷取一張（見 lan.rs 的 camera_snapshot 與 phone-camera.js）。
 //!
 //! 這支只做「信箱」：WebRTC 連線前，雙方要交換各自的連線資訊（SDP，區網內不需要 STUN，ICE 候選位址都已經含在 SDP 裡）——

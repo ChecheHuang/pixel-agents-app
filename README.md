@@ -1,4 +1,4 @@
-# 小黑工作室
+# 工坊
 
 把 [`npx pixel-agents`](https://www.npmjs.com/package/pixel-agents) 包成獨立視窗的桌面 App（Tauri 2）。
 Claude Code 的工作狀態會變成像素辦公室裡的小人；在這之上，這個專案疊了一層自己的功能：Git 與檔案檢視、內建瀏覽器、普通終端機、外觀主題等。
@@ -10,7 +10,7 @@ Claude Code 的工作狀態會變成像素辦公室裡的小人；在這之上�
 打開 Claude Code（Claude Desktop 的 Code 分頁，或終端機的 `claude`），貼上這句話，它會自己下載最新版並帶你裝好：
 
 ```
-請讀 https://raw.githubusercontent.com/ChecheHuang/pixel-agents-app/main/INSTALL.html ，照裡面「給 Claude 的指示」幫我安裝小黑工作室
+請讀 https://raw.githubusercontent.com/ChecheHuang/pixel-agents-app/main/INSTALL.html ，照裡面「給 Claude 的指示」幫我安裝工坊
 ```
 
 也可以自己到 [Releases](https://github.com/ChecheHuang/pixel-agents-app/releases) 下載；詳細步驟見 [`INSTALL.html`](INSTALL.html)。
@@ -37,7 +37,7 @@ Claude Code 的工作狀態會變成像素辦公室裡的小人；在這之上�
 - 頭像卡片右上角徽章（📄 有頁面沒在看、🌐 瀏覽器使用中）；左下「🎭」BMAD 角色啟動器（偵測專案裡的 `bmad-agent-*`，一鍵開角色，沒裝可確認後安裝）。
 - BMAD 角色啟動器內建 BMAD 7.2.1 的角色技能（MIT，授權全文在 `plugin/bmad/LICENSE-BMAD.txt`）：安裝＝離線複製到專案的 `.claude/skills`，不跑 npx、不蓋掉已存在的檔案；裝完在該專案的 Claude 裡說 `bmad setup`。
 - 在 Claude session 的終端機右下角按「🎭」，直接在目前的對話叫 BMAD 角色出來討論，或開圓桌討論；瀏覽器對話列沒有選 Claude 時，送出會新開一個 session 並把瀏覽器變成它專屬的。
-- Claude Desktop 連線：設定面板顯示連線狀態；Desktop 要對 agent 送字或開新 agent 時，小黑工作室會先跳確認視窗。
+- Claude Desktop 連線：設定面板顯示連線狀態；Desktop 要對 agent 送字或開新 agent 時，工坊會先跳確認視窗。
 - Windows 上剪貼簿只有圖片時，Ctrl+V 直接貼成 Claude 的圖片附件；自己畫的輸入框旁邊都有「🎤」語音輸入。
 - 省資源：閒置的瀏覽器分頁自動暫停、視窗看不到時停止輪詢、設定面板有「省電模式」。
 - 「💬 新對話」：不用選資料夾直接跟 Claude 聊；右鍵列出以前的對話，可以「搬到專案」在專案裡接著聊。
@@ -63,7 +63,7 @@ Claude Code 的工作狀態會變成像素辦公室裡的小人；在這之上�
 - 收件匣（右上角「☰」）多了「全部 agent」分頁：每個 agent 的狀態、維持多久、context 用量、最後一則回覆，點一下切過去。
 - **開在獨立分支（git worktree）**：「+」資料夾清單右鍵或指令面板「在 X 開 Claude（獨立分支）」，新 agent 在 `<repo>/.claude/worktrees/<名字>`、分支 `agent/<名字>` 上改，不會跟其他 agent 互相蓋掉。做完在頭像卡片右鍵「合併回原分支」（有衝突就還原並列出衝突檔案，不自動解）或「丟棄這個分支」。
 - **手機連線（同一個 Wi‑Fi）**：設定或指令面板打開後掃 QR Code，手機上看 agent 狀態、展開「💬 對話」看完整對話（你說的話、AI 的回覆，工具步驟縮成一行，每 2 秒更新）、回答問題或核准權限、傳一句話給 agent，也能按 📎 附圖片或影片（單檔 200 MB 內，存在電腦上 7 天後自動清掉，路徑接在訊息後面交給 agent）；展開「終端機＋按鍵」看畫面並直接按 Enter、方向鍵、Tab、⇧Tab、Ctrl+C；「＋ 開新」在「+」清單的資料夾開新 agent，卡片上可以關掉 agent；有 agent 開始等你時手機震動、嗶一聲（頁面開著時）。第一支掃描的手機會被綁定，別台裝置拿到同一個 QR Code 也連不上，換手機就關掉再打開。預設關、每次打開換新的連線碼、只接受區網連線；區網走 http 不加密，只在信任的 Wi‑Fi 開。
-- **手機即時取景**：手機連線頁按「📷 開啟取景」（切到 https，第一次要接受憑證警告、允許相機；Android 與 iPhone 都可以，取景中能切換前後鏡頭，也能按「📸 截圖」加備註後直接傳給某個 agent），電腦主視窗右下角的小窗（可拖曳）即時顯示手機相機；Claude 用 `phone_camera_snapshot` 向小黑工作室要畫面。畫面用 WebRTC 在區網內直連，沒有經過任何第三方；手機沒開「取景中」時 Claude 拿不到畫面。
+- **手機即時取景**：手機連線頁按「📷 開啟取景」（切到 https，第一次要接受憑證警告、允許相機；Android 與 iPhone 都可以，取景中能切換前後鏡頭，也能按「📸 截圖」加備註後直接傳給某個 agent），電腦主視窗右下角的小窗（可拖曳）即時顯示手機相機；Claude 用 `phone_camera_snapshot` 向工坊要畫面。畫面用 WebRTC 在區網內直連，沒有經過任何第三方；手機沒開「取景中」時 Claude 拿不到畫面。
 
 ## 運作方式
 

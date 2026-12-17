@@ -1,4 +1,4 @@
-# 發布小黑工作室（Windows）的本機部分：升版號並 commit → 打包 → 工作列釘選改指新版 → 背景程序先開新版、再讓舊版關視窗（session 不中斷）。
+# 發布工坊（Windows）的本機部分：升版號並 commit → 打包 → 工作列釘選改指新版 → 背景程序先開新版、再讓舊版關視窗（session 不中斷）。
 # 建立 GitHub Release（上傳安裝檔）由 .claude/skills/release/SKILL.md 用 gh release create 做。
 #
 # 用法：pwsh.exe -File scripts/release-windows.ps1 [-Version 1.2.3]
@@ -11,7 +11,10 @@ $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
 # 跟 tauri.conf.json 的 productName 一致；正在跑的程式用路徑裡的這個名字認（開發版 target\debug 不算）
-$productName = '小黑工作室'
+$productName = '工坊'
+# 改名前的名字：桌面上舊的免安裝版、工作列釘選可能還是這個名字，第一次用新名字發布時一樣要換掉
+$legacyNames = @('小黑工作室')
+$desktopPatterns = @(@($productName) + $legacyNames | ForEach-Object { "${_}_*_x64-portable.exe" })
 
 function Get-NextVersion([string]$current) {
   $parts = $current.Split('.')
@@ -58,19 +61,20 @@ if (-not (Test-Path $portable)) { throw "找不到打包結果：$portable" }
 
 # 桌面：舊的免安裝版交給背景程序換掉（見下方），這裡先決定新檔放哪、舊檔是哪個
 $desktop = [Environment]::GetFolderPath('Desktop')
-$oldDesktopFiles = @(Get-ChildItem $desktop -Filter "${productName}_*_x64-portable.exe")
+$oldDesktopFiles = @($desktopPatterns | ForEach-Object { Get-ChildItem $desktop -Filter $_ })
 $desktopCopy = Join-Path $desktop (Split-Path $portable -Leaf)
 
 # 工作列釘選：把指向舊版免安裝版的釘選捷徑改指到新版（釘選位置不變，舊版的釘選也就沒了）。
 # Windows 11 沒有正式的「用程式釘選」方法，所以第一次要使用者自己對桌面的檔案按右鍵「釘選到工作列」；
 # 只改捷徑的目標，不改檔名（工作列是用捷徑的路徑記住釘選的，改名會掉）
-function Update-PinnedShortcuts([string]$folder, [string]$pattern, [string]$target) {
+function Update-PinnedShortcuts([string]$folder, [string[]]$patterns, [string]$target) {
   if (-not (Test-Path $folder)) { return @() }
   $shell = New-Object -ComObject WScript.Shell
   @(Get-ChildItem $folder -Filter *.lnk | ForEach-Object {
       $link = $shell.CreateShortcut($_.FullName)
       # 有些釘選（例如 Microsoft Store 的程式）沒有目標路徑，跳過
-      if ($link.TargetPath -and (Split-Path $link.TargetPath -Leaf) -like $pattern) {
+      $leaf = if ($link.TargetPath) { Split-Path $link.TargetPath -Leaf } else { '' }
+      if ($leaf -and @($patterns | Where-Object { $leaf -like $_ }).Count -gt 0) {
         $link.TargetPath = $target
         $link.WorkingDirectory = Split-Path $target -Parent
         $link.IconLocation = "$target,0"
@@ -80,10 +84,10 @@ function Update-PinnedShortcuts([string]$folder, [string]$pattern, [string]$targ
     })
 }
 $taskbarPins = Join-Path $env:APPDATA 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar'
-$pinned = Update-PinnedShortcuts $taskbarPins "${productName}_*_x64-portable.exe" $desktopCopy
+$pinned = Update-PinnedShortcuts $taskbarPins $desktopPatterns $desktopCopy
 
 # 換桌面的檔：背景程序（swap-desktop.ps1）先開新版、新版連上同一個 pixel-agents server 後，才請舊版關視窗，session 不會中斷，
-# 所以在小黑工作室裡面的 Claude 也能跑。用 WMI 建立，才不會被舊版關掉時一起收掉。原本沒開就只換檔，不會自己開
+# 所以在工坊裡面的 Claude 也能跑。用 WMI 建立，才不會被舊版關掉時一起收掉。原本沒開就只換檔，不會自己開
 $retire = if ($oldDesktopFiles) { $oldDesktopFiles[0].FullName } else { $desktopCopy }
 $instancesDir = Join-Path $env:LOCALAPPDATA 'pixel-agents-app\instances'
 $helper = Join-Path $PSScriptRoot 'swap-desktop.ps1'

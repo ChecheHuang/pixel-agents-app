@@ -59,7 +59,7 @@ const RISKY_EXTENSIONS: [&str; 22] = [
     "exe", "msi", "msix", "appx", "bat", "cmd", "com", "scr", "pif", "ps1", "psm1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "hta", "lnk", "reg", "jar", "cpl",
 ];
 /// 網站下載的可執行檔放這個子資料夾：免安裝版常放在「下載」資料夾，網站的檔案不能跟它（以及它會去找的輔助程式）放在一起
-const RISKY_SUBFOLDER: &str = "小黑工作室";
+const RISKY_SUBFOLDER: &str = "工坊";
 
 fn is_risky_download(name: &Path) -> bool {
     name.extension()
@@ -67,7 +67,7 @@ fn is_risky_download(name: &Path) -> bool {
         .is_some_and(|extension| RISKY_EXTENSIONS.iter().any(|risky| extension.eq_ignore_ascii_case(risky)))
 }
 
-/// 存檔位置：「下載」資料夾＋網頁建議的檔名；可執行檔放到「下載\小黑工作室」
+/// 存檔位置：「下載」資料夾＋網頁建議的檔名；可執行檔放到「下載\工坊」
 fn destination_for<R: Runtime>(webview: &Webview<R>, suggested: &Path) -> Option<PathBuf> {
     let downloads = webview.app_handle().path().download_dir().ok()?;
     let name = suggested.file_name().map(PathBuf::from).unwrap_or_else(|| PathBuf::from("download"));

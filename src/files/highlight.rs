@@ -54,7 +54,7 @@ fn theme_of(palette: Palette) -> &'static Theme {
         // 同一組作者設計的深色／淺色配色（One Half），兩邊風格一致
         Palette::Dark => EmbeddedThemeName::OneHalfDark,
         Palette::Light => EmbeddedThemeName::OneHalfLight,
-        // 小黑工作室的 Dracula 主題（theme.js）：程式碼也用 Dracula 官方配色
+        // 工坊的 Dracula 主題（theme.js）：程式碼也用 Dracula 官方配色
         Palette::Dracula => EmbeddedThemeName::Dracula,
     })
 }

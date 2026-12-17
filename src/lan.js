@@ -143,7 +143,7 @@
         ]
       : [
           make('p', { textContent: '打開後，同一個 Wi‑Fi 的手機掃 QR Code 就能看 agent 狀態、回答問題、核准權限、傳話給 agent。' }),
-          make('p', { textContent: '每次打開都會換一組新的連線碼；關掉或結束小黑工作室就失效。第一次打開時 Windows 可能會問防火牆，請允許「私人網路」。' }),
+          make('p', { textContent: '每次打開都會換一組新的連線碼；關掉或結束工坊就失效。第一次打開時 Windows 可能會問防火牆，請允許「私人網路」。' }),
         ];
     const warning = make('div', { className: 'pa-lan-warning', textContent: '只在家裡或公司這種信任的 Wi‑Fi 打開。區網連線不加密；綁定的手機可以直接操作 agent 的終端機，等於能叫 agent 做任何事。' });
     buttons.append(

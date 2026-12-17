@@ -1,13 +1,13 @@
 ---
 name: app-browser
-description: 操作小黑工作室的內建瀏覽器（保留使用者的登入狀態）：開網頁、讀內容、點擊、輸入。使用時機：使用者說「用內建瀏覽器」、「在小程式的瀏覽器開」、「幫我看這個網頁」、「幫我查」、「讀這個連結」、「登入後的頁面」、「幫我填這個表單」，或要看的頁面需要使用者已登入的帳號。工具是 pixel-agents MCP 的 browser_list、browser_open、browser_read、browser_click、browser_type、browser_back、browser_tabs、browser_new_tab、browser_close_tab、browser_scroll、browser_do、browser_find、browser_extract、browser_wait、browser_eval、browser_show、browser_downloads、browser_screenshot、browser_console、browser_network、browser_hover、browser_press_key、browser_drag、browser_dialog、browser_upload、browser_emulate。
+description: 操作工坊的內建瀏覽器（保留使用者的登入狀態）：開網頁、讀內容、點擊、輸入。使用時機：使用者說「用內建瀏覽器」、「在小程式的瀏覽器開」、「幫我看這個網頁」、「幫我查」、「讀這個連結」、「登入後的頁面」、「幫我填這個表單」，或要看的頁面需要使用者已登入的帳號。工具是 pixel-agents MCP 的 browser_list、browser_open、browser_read、browser_click、browser_type、browser_back、browser_tabs、browser_new_tab、browser_close_tab、browser_scroll、browser_do、browser_find、browser_extract、browser_wait、browser_eval、browser_show、browser_downloads、browser_screenshot、browser_console、browser_network、browser_hover、browser_press_key、browser_drag、browser_dialog、browser_upload、browser_emulate。
 ---
 
 # 內建瀏覽器
 
-在小黑工作室裡，查網頁、「幫我查」、讀連結、操作網站都**先用這組工具**，不要用 connect-browser／chrome-devtools／Claude in Chrome（也不用先問使用者要不要用 Chrome）；只有使用者明說要用自己的 Chrome 才改用。
+在工坊裡，查網頁、「幫我查」、讀連結、操作網站都**先用這組工具**，不要用 connect-browser／chrome-devtools／Claude in Chrome（也不用先問使用者要不要用 Chrome）；只有使用者明說要用自己的 Chrome 才改用。
 
-每個 Claude session 有**自己的一組分頁**。所有分頁（使用者自己的、每個 Claude 的）都在同一個瀏覽器裡（使用者選擇開成獨立視窗，或放在小黑工作室最右邊一欄），你開的分頁會標上你的名字；使用者按 🌐 打開它看。所有分頁共用 cookie，使用者登入過的網站會保持登入。工具不填 `browser` 就是用自己的那一組；你只能操作自己的分頁，不能動使用者或別的 session 的分頁。
+每個 Claude session 有**自己的一組分頁**。所有分頁（使用者自己的、每個 Claude 的）都在同一個瀏覽器裡（使用者選擇開成獨立視窗，或放在工坊最右邊一欄），你開的分頁會標上你的名字；使用者按 🌐 打開它看。所有分頁共用 cookie，使用者登入過的網站會保持登入。工具不填 `browser` 就是用自己的那一組；你只能操作自己的分頁，不能動使用者或別的 session 的分頁。
 
 ## 流程
 
@@ -27,7 +27,7 @@ description: 操作小黑工作室的內建瀏覽器（保留使用者的登入�
 13. **錄影**（只有 Windows）：使用者要你「把過程錄下來」時，先 `browser_open` 打開頁面，再 `browser_record_start`，照常操作（你的點擊會在畫面上畫紅圈），做完一定要 `browser_record_stop`。停止會回傳 MP4 的完整路徑（存在「下載」資料夾），把路徑告訴使用者。使用者也可以自己按瀏覽器視窗網址列旁的 ⏺ 錄。
 14. **像 DevTools 一樣除錯與操控**（Windows）：`browser_console` 讀主控台訊息（log／錯誤／例外／被處理的對話框），`browser_network` 讀網路請求（`failed_only` 只看失敗、`url_contains` 過濾），網頁出錯先看這兩個；`browser_hover` 滑鼠移上去（開下拉選單）、`browser_press_key` 按鍵（Enter、Escape、Control+A…）、`browser_drag` 拖曳；`browser_dialog` 設定 alert／confirm／prompt 怎麼處理（預設你在操作時 alert 接受、confirm 與 prompt 取消，要讓 confirm 通過先設 `mode: "accept"`，做完設回 `auto`）；`browser_upload` 上傳本機檔案（每次都會請使用者確認，因為等於把檔案交給網站）；`browser_emulate` 模擬手機／平板／指定大小（看完版面用 `reset: true` 還原）。
 
-**小黑工作室重新啟動後**，原本的瀏覽器與分頁都不在了（工具會回「沒有瀏覽器…」並說明）；不會自動重開，要重新 `browser_open`，元素編號也要重讀。
+**工坊重新啟動後**，原本的瀏覽器與分頁都不在了（工具會回「沒有瀏覽器…」並說明）；不會自動重開，要重新 `browser_open`，元素編號也要重讀。
 
 ## Google 帳號（要動 Gmail、Drive、Docs、Sheets、Calendar、YouTube 等才做）
 

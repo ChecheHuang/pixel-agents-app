@@ -298,7 +298,7 @@
 
   // 叫 Claude 用內建瀏覽器查：斜線指令一定載入 app-browser skill，後面再明講不要用 Chrome（使用者全域設定可能寫別的做法）
   const askForBrowser = (request) => {
-    submitToShownClaude(`${BROWSER_SKILL_COMMAND} 請用小黑工作室的內建瀏覽器（pixel-agents 的 browser_* 工具）來做，不要用 Chrome：${request.trim() || DEFAULT_BROWSER_REQUEST}`);
+    submitToShownClaude(`${BROWSER_SKILL_COMMAND} 請用工坊的內建瀏覽器（pixel-agents 的 browser_* 工具）來做，不要用 Chrome：${request.trim() || DEFAULT_BROWSER_REQUEST}`);
     closeBrowserPopover();
   };
 
@@ -426,7 +426,7 @@
     }
     let browserButton = document.getElementById(BROWSER_ID);
     if (!browserButton) {
-      browserButton = Object.assign(document.createElement('button'), { id: BROWSER_ID, type: 'button', textContent: '🔍', title: '請 Claude 用小黑工作室的內建瀏覽器查（可以先寫要查什麼）' });
+      browserButton = Object.assign(document.createElement('button'), { id: BROWSER_ID, type: 'button', textContent: '🔍', title: '請 Claude 用工坊的內建瀏覽器查（可以先寫要查什麼）' });
       browserButton.addEventListener('mousedown', (event) => event.preventDefault());
       browserButton.addEventListener('click', () => openBrowserPopover(browserButton));
       document.body.append(browserButton);

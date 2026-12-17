@@ -1,7 +1,7 @@
 # 發布前量一次常駐成本，記進 scripts/perf-history.md，跟上一次比（release skill 會跑）。
 # 用法：pwsh -NoProfile -File scripts/perf-snapshot.ps1   （先 cargo build；開發版不能正在跑）
 # 做法：開開發版（帶除錯埠）→ 等畫面好、穩定 → 量「只有主視窗」→ 關掉開發版。（以前還量「主視窗＋工作區首頁」，首頁工作區 2026-12-16 拿掉了）
-# 比的是「只算小黑工作室＋WebView2」的數字（見 measure-perf.ps1 -Json），CPU 或記憶體比上一次多超過 15% 就在結果裡提醒。
+# 比的是「只算工坊＋WebView2」的數字（見 measure-perf.ps1 -Json），CPU 或記憶體比上一次多超過 15% 就在結果裡提醒。
 # 最後一行印 RESULT {json}：rows（這次各狀態的數字）、warnings（變重的項目）、history（紀錄檔路徑）
 param([int]$Seconds = 10)
 
@@ -46,7 +46,7 @@ $header = @(
   '# 常駐成本紀錄',
   '',
   '每次發布前由 `scripts/perf-snapshot.ps1` 量開發版（debug build）10 秒，沒有開任何 agent。',
-  '「app」只算小黑工作室與 WebView2；「全部」含它開的 node server 等子程序（server 已經由別的實例開著時不含）。',
+  '「app」只算工坊與 WebView2；「全部」含它開的 node server 等子程序（server 已經由別的實例開著時不含）。',
   '',
   '| 日期 | 量的版本 | commit | 狀態 | app 程序數 | app CPU（核） | app 記憶體（MB） | 全部記憶體（MB） |',
   '| --- | --- | --- | --- | --- | --- | --- | --- |'

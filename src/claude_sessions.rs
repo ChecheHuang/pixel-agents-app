@@ -471,7 +471,7 @@ mod tests {
 
     #[test]
     fn falls_back_to_window_title_but_not_own_window() {
-        let windows = vec![(1, 7, "小黑工作室 - 求職".to_string()), (2, 100, "104履歷.md - 求職 - Visual Studio Code - Insiders".to_string())];
+        let windows = vec![(1, 7, "工坊 - 求職".to_string()), (2, 100, "104履歷.md - 求職 - Visual Studio Code - Insiders".to_string())];
         assert_eq!(window_by_title(&windows, Some("求職"), 7), Some(2));
         assert_eq!(window_by_title(&windows, Some("沒有"), 7), None);
         // 終端機標題只是路徑裡含到資料夾名稱，排在編輯器（標題有一整段是資料夾名稱）後面

@@ -13,7 +13,7 @@
 //! - 區網走 http 不加密：同一個 Wi‑Fi 上的人看得到傳輸內容，設定裡會提醒只在信任的網路開
 //! - 即時取景（相機）：瀏覽器只在 https 開相機，所以同一個埠也收 https（每次現做自簽憑證，見 lan_tls.rs）；
 //!   手機按「開啟取景」後用 WebRTC 把畫面直接傳給主視窗右下角的小窗即時顯示（這裡只轉送連線資訊，見 lan_camera.rs、phone-camera.js）；
-//!   Claude 用 MCP 工具 phone_camera_snapshot 向小黑工作室要畫面，由主視窗從正在播的影片擷取一張
+//!   Claude 用 MCP 工具 phone_camera_snapshot 向工坊要畫面，由主視窗從正在播的影片擷取一張
 //! 一條連線一條執行緒、一次一個請求（Connection: close），跟 tunnels.rs 的小伺服器同一種寫法。
 
 use serde_json::{json, Value};
@@ -513,7 +513,7 @@ fn press_key(app: &AppHandle, agent_id: u64, body: &[u8]) -> Result<Value, Strin
     let agents = snapshot(app)?;
     let agent = agent_in(&agents, agent_id)?;
     if !agent["hasTerminal"].as_bool().unwrap_or(false) {
-        return Err("這個 agent 不是小黑工作室開的，沒辦法替它按鍵".into());
+        return Err("這個 agent 不是工坊開的，沒辦法替它按鍵".into());
     }
     // 選單已經不在了（在電腦上回答過）就不按，免得數字被當成打字
     if !is_waiting(agent["status"].as_str().unwrap_or_default()) && !terminal::shows_menu(agent_id) {
@@ -527,7 +527,7 @@ fn send_text(app: &AppHandle, agent_id: u64, body: &[u8]) -> Result<Value, Strin
     let agents = snapshot(app)?;
     let agent = agent_in(&agents, agent_id)?;
     if !agent["hasTerminal"].as_bool().unwrap_or(false) {
-        return Err("這個 agent 不是小黑工作室開的，沒辦法傳話給它".into());
+        return Err("這個 agent 不是工坊開的，沒辦法傳話給它".into());
     }
     // 選單在畫面上時打字＋Enter 會選到選項
     if is_waiting(agent["status"].as_str().unwrap_or_default()) || terminal::shows_menu(agent_id) {
@@ -540,7 +540,7 @@ fn terminal_agent(app: &AppHandle, agent_id: u64) -> Result<Value, String> {
     let agents = snapshot(app)?;
     let agent = agent_in(&agents, agent_id)?.clone();
     if !agent["hasTerminal"].as_bool().unwrap_or(false) {
-        return Err("這個 agent 不是小黑工作室開的，沒辦法操作它".into());
+        return Err("這個 agent 不是工坊開的，沒辦法操作它".into());
     }
     Ok(agent)
 }
@@ -581,7 +581,7 @@ fn pair(device: &Mutex<Option<String>>, given: Option<&str>) -> Result<Value, St
     if let Some(bound) = slot.as_deref() {
         return match given {
             Some(given) if is_same_token(bound, given) => Ok(json!({ "device": bound })),
-            _ => Err("已經有別支手機綁定了。要換手機，請在電腦的小黑工作室把手機連線關掉再打開，掃新的 QR Code".into()),
+            _ => Err("已經有別支手機綁定了。要換手機，請在電腦的工坊把手機連線關掉再打開，掃新的 QR Code".into()),
         };
     }
     let mut random = [0u8; TOKEN_BYTES];
@@ -602,7 +602,7 @@ fn handle(app: &AppHandle, stream: &mut dyn Wire, Auth { token, device }: Auth) 
     let given = if route == Route::Page { query_token(&head.path).map(str::to_string) } else { head.token.clone() };
     // 先驗連線碼，才讀內容（上傳的檔案也是驗過才開始收）
     if !given.is_some_and(|given| is_same_token(token, &given)) {
-        return write_response(stream, error_response("403 Forbidden", "連線碼不對或已經過期。請在電腦的小黑工作室重新掃 QR Code"));
+        return write_response(stream, error_response("403 Forbidden", "連線碼不對或已經過期。請在電腦的工坊重新掃 QR Code"));
     }
     // 頁面本身不含資料，誰拿到連線碼都能打開；API 要再對裝置碼（綁定的那支手機才有）
     if route == Route::Pair {
@@ -610,7 +610,7 @@ fn handle(app: &AppHandle, stream: &mut dyn Wire, Auth { token, device }: Auth) 
         return write_response(stream, response);
     }
     if route != Route::Page && !is_paired_device(device, head.device.as_deref()) {
-        return write_response(stream, error_response("403 Forbidden", "這支手機沒有綁定。請在電腦的小黑工作室重新打開手機連線，掃新的 QR Code"));
+        return write_response(stream, error_response("403 Forbidden", "這支手機沒有綁定。請在電腦的工坊重新打開手機連線，掃新的 QR Code"));
     }
     let pending = Pending { stream: &mut *stream, head: &head, received };
     let result = match route {
@@ -674,7 +674,7 @@ fn tell_app_to_stop_camera(app: &AppHandle) {
 /// 由主畫面從正在播的即時影片擷取一張；手機沒開取景、或使用者在小窗按了停止就沒有畫面可拿，直接回說明。
 /// 存成圖片（跟手機上傳的同一個資料夾，7 天後清），回傳路徑讓 Claude 用 Read 看
 pub(crate) fn camera_snapshot(app: &AppHandle) -> Result<String, String> {
-    let reply = run_in_main(app, "if (!window.__paPhoneCam) throw new Error('小黑工作室的畫面還沒準備好，稍等再試'); return await window.__paPhoneCam.snapshot();", LAUNCH_TIMEOUT)?;
+    let reply = run_in_main(app, "if (!window.__paPhoneCam) throw new Error('工坊的畫面還沒準備好，稍等再試'); return await window.__paPhoneCam.snapshot();", LAUNCH_TIMEOUT)?;
     let encoded: String = serde_json::from_str(&reply).map_err(|e| format!("看不懂主畫面回的畫面：{e}"))?;
     let jpeg = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, encoded).map_err(|e| format!("畫面格式不對：{e}"))?;
     if !matches!(media_type(&jpeg), Some((MediaKind::Image, "jpg"))) {

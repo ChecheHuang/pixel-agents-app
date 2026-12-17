@@ -1,4 +1,4 @@
-//! LINE 遙控：用手機 LINE 傳訊息給「自己建的 LINE bot」，小黑工作室收到後交給一個 LINE 專用的 Claude agent。
+//! LINE 遙控：用手機 LINE 傳訊息給「自己建的 LINE bot」，工坊收到後交給一個 LINE 專用的 Claude agent。
 //!
 //! 流程：LINE → webhook → Dev Tunnels 固定通道（tunnel.rs）→ 本機接收端（receiver.rs）→ 驗簽章 → 依序處理（worker）
 //! - 只接受綁定的本人：設定面板產生 6 位數綁定碼，手機傳給 bot 就記住那個 userId；其他人傳的不處理也不回
@@ -169,7 +169,7 @@ fn wait_until_screen_settles(agent_id: u64) {
 }
 
 fn launch_agent(project_path: Option<&str>) -> Result<u64, String> {
-    let path = project_path.ok_or("還沒選 LINE agent 的專案資料夾：請到小黑工作室「設定 → LINE 遙控」選一個")?;
+    let path = project_path.ok_or("還沒選 LINE agent 的專案資料夾：請到工坊「設定 → LINE 遙控」選一個")?;
     if !Path::new(path).is_dir() {
         return Err(format!("LINE agent 的專案資料夾不在了：{path}"));
     }
@@ -222,7 +222,7 @@ fn handle_command(command: Command, project_path: Option<&str>) -> Result<String
     }
 }
 
-/// 先收件匣模式：文字存進收件匣，等使用者在小黑工作室派工。
+/// 先收件匣模式：文字存進收件匣，等使用者在工坊派工。
 /// 選單數字與「取消」是遙控 LINE agent 的按鍵，所以 agent 還活著才照舊處理；agent 不在時數字當一般文字收進去，「取消」沒有對象
 fn handle_in_inbox_mode(command: Command, project_path: Option<&str>) -> Result<String, String> {
     let known = with_runtime(|runtime| runtime.agent_id);
@@ -241,7 +241,7 @@ fn stash_in_inbox(text: &str) -> Result<String, String> {
     let items = inbox::add(&inbox::read(), inbox::NewItem { text, received_at_ms });
     inbox::write(&items)?;
     tell_page_inbox_changed(&items);
-    Ok(format!("📥 已收進小黑工作室的收件匣（現在有 {} 則待派）。到小黑工作室選要派給誰。", items.len()))
+    Ok(format!("📥 已收進工坊的收件匣（現在有 {} 則待派）。到工坊選要派給誰。", items.len()))
 }
 
 fn tell_page_inbox_changed(items: &[inbox::Item]) {
@@ -336,7 +336,7 @@ fn handle_message(message: logic::Inbound, access_token: &str) {
             match store::update_config(|config| store::Config { owner: Some(owner), ..config }) {
                 Ok(_) => {
                     with_runtime(|runtime| runtime.bind = None);
-                    reply(access_token, &message.reply_token, "✅ 綁定完成！之後傳給我的訊息都會交給小黑工作室裡的 Claude。");
+                    reply(access_token, &message.reply_token, "✅ 綁定完成！之後傳給我的訊息都會交給工坊裡的 Claude。");
                     tell_page_changed();
                 }
                 Err(e) => reply(access_token, &message.reply_token, &format!("⚠️ 綁定沒有存起來：{e}")),
@@ -482,7 +482,7 @@ fn start_with_retry(attempt: usize) {
     }
 }
 
-/// 小黑工作室結束時：結束 devtunnel host（通道本身留著，下次網址一樣）
+/// 工坊結束時：結束 devtunnel host（通道本身留著，下次網址一樣）
 pub fn shutdown() {
     stop_running();
 }
@@ -801,7 +801,7 @@ fn bind_code_for_guide() -> Result<String, String> {
 /// pixel-agents-mcp 的 line_setup_* 工具（瀏覽器控制埠轉來的，在一般執行緒上）
 pub fn handle_control(app: &AppHandle, op: &str, args: &Value) -> Result<String, String> {
     if !is_guide_caller(args) {
-        return Err("line_setup_* 只能在小黑工作室「設定 → LINE 遙控 → 讓 Claude 帶我設定」開的引導對話裡用".to_string());
+        return Err("line_setup_* 只能在工坊「設定 → LINE 遙控 → 讓 Claude 帶我設定」開的引導對話裡用".to_string());
     }
     let _ = APP.set(app.clone());
     let result = match op {

@@ -1,6 +1,6 @@
 ---
 name: connect-browser
-description: 用 chrome-devtools MCP（--autoConnect）接上使用者自己開著的 Chrome，依任務分兩條路：開發驗證直接接、偵測 dev server；代辦類（操作使用者自己 Chrome 裡的 Gmail／Drive 等；一般「幫我查」網頁在小黑工作室裡先用內建瀏覽器 app-browser，不走這個）先徵求同意，要動 Google 服務時再鎖定一個 Google 帳號。本技能只負責「接上線」與守住帳號，不負責截圖策略或驗證內容。使用時機：任何要用 chrome-devtools 的任務，呼叫任何 chrome-devtools 工具之前都先跑，包括 (1) 視覺驗證、UI 改動後確認、版面／配色／RWD 檢查 (2) 截圖、錄畫面 (3) 讀 console error、DOM 狀態、network request 來除錯 (4) 操作頁面（點擊、填表、切主題、改 localStorage）(5) 使用者說「幫我查」、查訂單／物流、操作 Gmail、Drive、Docs、Sheets、Calendar、YouTube。觸發關鍵詞：開瀏覽器、看畫面、截圖、視覺驗證、驗證畫面、確認版面、跑一下看看、瀏覽器、browser、screenshot、devtools、console、Chrome、幫我查、連瀏覽器、接 Chrome、確認 Google 帳號、用哪個 Google 帳號。
+description: 用 chrome-devtools MCP（--autoConnect）接上使用者自己開著的 Chrome，依任務分兩條路：開發驗證直接接、偵測 dev server；代辦類（操作使用者自己 Chrome 裡的 Gmail／Drive 等；一般「幫我查」網頁在工坊裡先用內建瀏覽器 app-browser，不走這個）先徵求同意，要動 Google 服務時再鎖定一個 Google 帳號。本技能只負責「接上線」與守住帳號，不負責截圖策略或驗證內容。使用時機：任何要用 chrome-devtools 的任務，呼叫任何 chrome-devtools 工具之前都先跑，包括 (1) 視覺驗證、UI 改動後確認、版面／配色／RWD 檢查 (2) 截圖、錄畫面 (3) 讀 console error、DOM 狀態、network request 來除錯 (4) 操作頁面（點擊、填表、切主題、改 localStorage）(5) 使用者說「幫我查」、查訂單／物流、操作 Gmail、Drive、Docs、Sheets、Calendar、YouTube。觸發關鍵詞：開瀏覽器、看畫面、截圖、視覺驗證、驗證畫面、確認版面、跑一下看看、瀏覽器、browser、screenshot、devtools、console、Chrome、幫我查、連瀏覽器、接 Chrome、確認 Google 帳號、用哪個 Google 帳號。
 ---
 
 # Connect Browser

@@ -1,9 +1,9 @@
 ---
 name: verify-dev-build
-description: 小黑工作室（pixel-agents-app）改完功能後，自己開開發版並叫裡面的 agent 做事來完整驗收，不用請使用者手動測。使用時機：改完 Rust／前端 JS／MCP 工具（交接、send_to_agent、卡片徽章與對話框、browser_* 工具、LINE 遙控）要驗收時；使用者說「自己驗收」「跑開發版驗一下」「叫 agent 測」「verify dev build」。不用在純文件或只改 Rust 單元測試就能涵蓋的純計算。
+description: 工坊（pixel-agents-app）改完功能後，自己開開發版並叫裡面的 agent 做事來完整驗收，不用請使用者手動測。使用時機：改完 Rust／前端 JS／MCP 工具（交接、send_to_agent、卡片徽章與對話框、browser_* 工具、LINE 遙控）要驗收時；使用者說「自己驗收」「跑開發版驗一下」「叫 agent 測」「verify dev build」。不用在純文件或只改 Rust 單元測試就能涵蓋的純計算。
 ---
 
-# 小黑工作室開發版自動驗收
+# 工坊開發版自動驗收
 
 改完要驗收時，自己開開發版（帶 CDP 除錯埠）、用 MCP 驅動腳本叫測試 agent 做事、用 CDP 讀畫面與截圖。專案 CLAUDE.md 規定「改完要請使用者確認再 commit」：本流程做完先回報結果，commit 仍等使用者說好。
 

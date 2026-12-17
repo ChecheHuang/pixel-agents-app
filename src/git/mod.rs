@@ -1048,7 +1048,7 @@ mod tests {
 
     #[test]
     fn parses_log_records_with_merge_parents_and_refs() {
-        let output = "aaa111\u{1f}bbb222 ccc333\u{1f}小黑\u{1f}1700000000\u{1f}HEAD -> main, tag: v1\u{1f}合併：加功能\u{1e}\n\
+        let output = "aaa111\u{1f}bbb222 ccc333\u{1f}阿明\u{1f}1700000000\u{1f}HEAD -> main, tag: v1\u{1f}合併：加功能\u{1e}\n\
                       bbb222\u{1f}\u{1f}Alice\u{1f}1690000000\u{1f}\u{1f}第一個 commit\u{1e}\n";
         assert_eq!(
             parse_log(output),
@@ -1056,7 +1056,7 @@ mod tests {
                 Commit {
                     hash: "aaa111".into(),
                     parents: vec!["bbb222".into(), "ccc333".into()],
-                    author: "小黑".into(),
+                    author: "阿明".into(),
                     time: 1_700_000_000,
                     refs: vec!["HEAD -> main".into(), "tag: v1".into()],
                     subject: "合併：加功能".into(),
@@ -1109,8 +1109,8 @@ mod tests {
     #[test]
     fn editor_url_encodes_chinese_and_spaces() {
         assert_eq!(
-            editor_url("vscode", Path::new("C:\\Users\\小黑\\my project\\a.rs")),
-            "vscode://file/C:/Users/%E5%B0%8F%E9%BB%91/my%20project/a.rs"
+            editor_url("vscode", Path::new("C:\\Users\\阿明\\my project\\a.rs")),
+            "vscode://file/C:/Users/%E9%98%BF%E6%98%8E/my%20project/a.rs"
         );
         assert_eq!(editor_url("vscode-insiders", Path::new("/Users/me/a.rs")), "vscode-insiders://file/Users/me/a.rs");
     }

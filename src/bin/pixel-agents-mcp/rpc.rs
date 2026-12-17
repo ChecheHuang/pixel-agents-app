@@ -21,7 +21,7 @@ static LINES: OnceLock<Mutex<Receiver<String>>> = OnceLock::new();
 // 等 elicitation 回應時讀到的其他訊息，主迴圈之後照順序處理
 static BACKLOG: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
 
-/// 確認表單等多久；社群回報有 client 宣告支援卻不畫表單，逾時就退回小黑工作室的確認
+/// 確認表單等多久；社群回報有 client 宣告支援卻不畫表單，逾時就退回工坊的確認
 const ELICIT_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub fn start_reader() {
@@ -66,7 +66,7 @@ pub enum Answer {
     Deny,
 }
 
-/// elicitation 的回應 → 允許／拒絕；格式不對或是錯誤回 Err（呼叫端退回小黑工作室確認）
+/// elicitation 的回應 → 允許／拒絕；格式不對或是錯誤回 Err（呼叫端退回工坊確認）
 fn answer_of(response: &Value) -> Result<Answer, String> {
     if let Some(error) = response.get("error") {
         return Err(format!("client 不支援確認表單：{error}"));

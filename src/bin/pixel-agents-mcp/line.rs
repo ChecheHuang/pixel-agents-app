@@ -1,11 +1,11 @@
 //! LINE 遙控的引導設定工具（line_setup_*）：轉給小程式做（src/line/mod.rs 的 handle_control）。
-//! 只有小黑工作室「讓 Claude 帶我設定」開的引導對話用得了；小程式用呼叫者的工作資料夾判斷，其他 session 會被拒絕。
+//! 只有工坊「讓 Claude 帶我設定」開的引導對話用得了；小程式用呼叫者的工作資料夾判斷，其他 session 會被拒絕。
 
 use serde_json::{json, Value};
 
 use crate::browser;
 
-const ONLY_GUIDE: &str = "只在小黑工作室的 LINE 設定引導對話裡用。";
+const ONLY_GUIDE: &str = "只在工坊的 LINE 設定引導對話裡用。";
 
 fn tool(name: &str, title: &str, description: &str, properties: Value, required: &[&str]) -> Value {
     json!({

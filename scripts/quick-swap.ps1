@@ -1,6 +1,6 @@
 # 快速換版：把目前的程式碼編成免安裝版，換掉桌面的免安裝版並重開。
 # 跟 release-windows.ps1 的差別：不升版號、不 commit、不編安裝版、不建 GitHub Release，工作區有沒 commit 的改動也沒關係。
-# 可以在小黑工作室裡面的 Claude 跑，session 不會中斷：編譯完後，換檔、開新版、請舊版關視窗交給脫離這個程序樹的背景程序
+# 可以在工坊裡面的 Claude 跑，session 不會中斷：編譯完後，換檔、開新版、請舊版關視窗交給脫離這個程序樹的背景程序
 # （swap-desktop.ps1）。新版先開並連上同一個 pixel-agents server，舊版才關視窗，所以 agent 與終端機都留著。
 #
 # 用法：pwsh.exe -NoProfile -File scripts/quick-swap.ps1
@@ -9,7 +9,9 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
-$productName = '小黑工作室'
+$productName = '工坊'
+# 改名前的名字：桌面上的免安裝版可能還是這個名字，沿用它（換版不改檔名，工作列釘選才不會掉）
+$legacyNames = @('小黑工作室')
 $releaseDir = Join-Path $root 'target\release'
 $embedDir = Join-Path $root 'target\embed'
 
@@ -28,11 +30,11 @@ if (-not (Test-Path $built)) { throw "找不到編譯結果：$built" }
 
 # 沿用桌面現有的檔名（工作列釘選靠捷徑路徑記住，改名會掉）；桌面沒有才用目前版本號命名
 $desktop = [Environment]::GetFolderPath('Desktop')
-$existing = Get-ChildItem $desktop -Filter "${productName}_*_x64-portable.exe" | Select-Object -First 1
+$existing = @(@($productName) + $legacyNames | ForEach-Object { Get-ChildItem $desktop -Filter "${_}_*_x64-portable.exe" }) | Select-Object -First 1
 $version = (Get-Content (Join-Path $root 'tauri.conf.json') -Raw | ConvertFrom-Json).version
 $target = if ($existing) { $existing.FullName } else { Join-Path $desktop "${productName}_${version}_x64-portable.exe" }
 
-# 用 WMI 建立程序：它不屬於這個終端機的程序樹，小黑工作室被關掉時不會跟著被收掉
+# 用 WMI 建立程序：它不屬於這個終端機的程序樹，工坊被關掉時不會跟著被收掉
 $helper = Join-Path $PSScriptRoot 'swap-desktop.ps1'
 $instancesDir = Join-Path $env:LOCALAPPDATA 'pixel-agents-app\instances'
 $command = "`"$([Environment]::ProcessPath)`" -NoProfile -WindowStyle Hidden -File `"$helper`" -Built `"$built`" -Target `"$target`" -InstancesDir `"$instancesDir`""

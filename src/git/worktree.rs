@@ -116,7 +116,7 @@ fn open(dir: &str) -> Result<Worktree, String> {
     let path = PathBuf::from(dir);
     let branch = current_branch(&path).unwrap_or_else(|_| format!("{BRANCH_PREFIX}{slug}"));
     if !branch.starts_with(BRANCH_PREFIX) {
-        return Err(format!("這個資料夾的分支是「{branch}」，不是小黑工作室開的獨立分支，請自己用 git 處理"));
+        return Err(format!("這個資料夾的分支是「{branch}」，不是工坊開的獨立分支，請自己用 git 處理"));
     }
     Ok(Worktree { root, path, branch })
 }

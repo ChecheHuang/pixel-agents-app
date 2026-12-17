@@ -1,7 +1,7 @@
 // 終端機裡的頁面路徑可以點：Claude 用 answer-me-with-html 產生頁面後，回覆最後會印出頁面的完整路徑，
 // 點一下就在右上檢視開啟（見 git.js 的 openPage、page-view.js），不用自己去資料夾找。
 // 做法：對每個 xterm 註冊一個 link provider，用正規表示式在每一行找 .../answer-me-with-html/pages/xxx.html。
-// 另外 http／https 網址（例如 dev server 印的 http://localhost:5173/）按住 Ctrl 點，開在小黑工作室的內建瀏覽器（share-panel.js 的 openInBrowser）。
+// 另外 http／https 網址（例如 dev server 印的 http://localhost:5173/）按住 Ctrl 點，開在工坊的內建瀏覽器（share-panel.js 的 openInBrowser）。
 (() => {
   if (location.hostname !== '127.0.0.1') return;
 

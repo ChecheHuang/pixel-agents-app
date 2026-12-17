@@ -13,7 +13,7 @@ const TOPIC_MAX_LENGTH: usize = 64;
 const TOPIC_RANDOM_BYTES: usize = 10;
 /// 這段時間內有鍵盤滑鼠操作，就當作人在電腦前（跟著設定「電腦前有操作就不推」才用）
 const ACTIVE_WITHIN_SECS: u64 = 120;
-const NOTIFY_TITLE: &str = "小黑工作室";
+const NOTIFY_TITLE: &str = "工坊";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -149,7 +149,7 @@ fn ready_url(config: &Config) -> Option<String> {
 }
 
 // App 裡顯示的訂閱名稱
-const APP_DISPLAY_NAME: &str = "小黑工作室";
+const APP_DISPLAY_NAME: &str = "工坊";
 
 /// 網址的查詢參數：英數與 -_.~ 以外的位元組都編成 %XX（純計算）
 fn percent_encode(text: &str) -> String {
@@ -236,7 +236,7 @@ mod tests {
 
     #[test]
     fn app_link_subscribes_with_an_encoded_display_name() {
-        assert_eq!(app_link("pa_abc"), "ntfy://ntfy.sh/pa_abc?display=%E5%B0%8F%E9%BB%91%E5%B7%A5%E4%BD%9C%E5%AE%A4");
+        assert_eq!(app_link("pa_abc"), "ntfy://ntfy.sh/pa_abc?display=%E5%B7%A5%E5%9D%8A");
         assert_eq!(percent_encode("a b-c"), "a%20b-c");
     }
 

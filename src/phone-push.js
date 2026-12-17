@@ -125,8 +125,8 @@
         `<rect x="9" y="18" width="102" height="182" rx="6" fill="#2b3550"/><text x="60" y="58" font-size="20" fill="#fff" text-anchor="middle" font-weight="300">10:24</text>` +
           `<rect x="15" y="80" width="90" height="38" rx="8" fill="#ffffffe8"/>` +
           `<rect x="20" y="86" width="12" height="12" rx="3" fill="#338574"/>${bell(21, 87, 10)}` +
-          `<text x="36" y="94" font-size="7" font-weight="700" fill="#222">小黑工作室</text>` +
-          `<text x="20" y="110" font-size="6.5" fill="#333">• 小黑：做完了</text>`,
+          `<text x="36" y="94" font-size="7" font-weight="700" fill="#222">工坊</text>` +
+          `<text x="20" y="110" font-size="6.5" fill="#333">• 前端：做完了</text>`,
       ),
   };
   const illustration = ({ screen, topic = '' }) => {
@@ -207,7 +207,7 @@
           step({
             number: 3,
             title: '傳一則測試',
-            children: [make('p', { className: 'pa-pp-hint', textContent: '按下去，手機應該馬上跳一則「小黑工作室」的通知。沒收到的話，確認第 2 步的主題名稱一字不差。' }), ui().button({ text: '傳測試通知', isPrimary: true, onClick: test })],
+            children: [make('p', { className: 'pa-pp-hint', textContent: '按下去，手機應該馬上跳一則「工坊」的通知。沒收到的話，確認第 2 步的主題名稱一字不差。' }), ui().button({ text: '傳測試通知', isPrimary: true, onClick: test })],
             picture: illustration({ screen: 'notified' }),
           }),
         ]

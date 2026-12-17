@@ -13,9 +13,9 @@
 //! Claude 結束後（按兩次 Ctrl+C、/exit）接著開 shell，角色留著，可以再打 claude 重新開始。
 //! 記號內容是「秒數 browser」時是內建瀏覽器的角色：只印一行說明、一直等著，網頁由小程式疊在終端機位置上。
 //!
-//! IDE 連線：啟動 claude 前跟小黑工作室要一個連接埠（上一層資料夾的 ide/ 交換檔案，見 src/ide.rs），
-//! 帶 CLAUDE_CODE_SSE_PORT 啟動，Claude 就把小黑工作室當 IDE，「📁 檔案」檢視選的程式碼它看得到。
-//! 設定面板關掉（ide-bridge 寫 0）或小黑工作室沒回應就照原樣啟動。
+//! IDE 連線：啟動 claude 前跟工坊要一個連接埠（上一層資料夾的 ide/ 交換檔案，見 src/ide.rs），
+//! 帶 CLAUDE_CODE_SSE_PORT 啟動，Claude 就把工坊當 IDE，「📁 檔案」檢視選的程式碼它看得到。
+//! 設定面板關掉（ide-bridge 寫 0）或工坊沒回應就照原樣啟動。
 
 #[cfg(windows)]
 #[path = "../shell_choice.rs"]
@@ -113,11 +113,11 @@ mod windows_shim {
     const IDE_ENABLED_FILE: &str = "ide-bridge";
     const IDE_EXCHANGE_DIR: &str = "ide";
     const IDE_PORT_ENV: &str = "CLAUDE_CODE_SSE_PORT";
-    /// 小黑工作室通常幾十毫秒就回；等不到就不連，不能讓 agent 卡著不開
+    /// 工坊通常幾十毫秒就回；等不到就不連，不能讓 agent 卡著不開
     const IDE_REPLY_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
     const IDE_REPLY_POLL: std::time::Duration = std::time::Duration::from_millis(50);
 
-    /// 跟小黑工作室要 IDE 連接埠：寫 request-<自己的 pid>.json，等 reply-<pid>.json
+    /// 跟工坊要 IDE 連接埠：寫 request-<自己的 pid>.json，等 reply-<pid>.json
     fn request_ide_port(own_dir: &Path) -> Option<u16> {
         let app_dir = own_dir.parent()?;
         let is_enabled = std::fs::read_to_string(app_dir.join(IDE_ENABLED_FILE)).map_or(true, |saved| saved.trim() != "0");
@@ -130,7 +130,7 @@ mod windows_shim {
         let request = dir.join(format!("request-{pid}.json"));
         let reply = dir.join(format!("reply-{pid}.json"));
         let cwd = env::current_dir().ok()?;
-        // 先寫暫存檔再改名：小黑工作室不會讀到寫一半的請求
+        // 先寫暫存檔再改名：工坊不會讀到寫一半的請求
         let temp = dir.join(format!("request-{pid}.tmp"));
         std::fs::write(&temp, serde_json::json!({ "cwd": cwd }).to_string()).ok()?;
         std::fs::rename(&temp, &request).ok()?;
@@ -142,7 +142,7 @@ mod windows_shim {
             }
             std::thread::sleep(IDE_REPLY_POLL);
         }
-        // 小黑工作室沒在處理（沒開、舊版）：收回請求，照原樣啟動
+        // 工坊沒在處理（沒開、舊版）：收回請求，照原樣啟動
         let _ = std::fs::remove_file(&request);
         None
     }

@@ -28,10 +28,10 @@ pub fn request(op: &str, args: Value) -> Result<String, String> {
     let control: Value = std::fs::read_to_string(&file)
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
-        .ok_or("小程式沒在執行（找不到瀏覽器控制資訊），請先打開小黑工作室")?;
+        .ok_or("小程式沒在執行（找不到瀏覽器控制資訊），請先打開工坊")?;
     let port = control["port"].as_u64().ok_or("瀏覽器控制資訊不完整")?;
     let mut stream = TcpStream::connect(("127.0.0.1", port as u16))
-        .map_err(|_| "連不上小程式，請確認小黑工作室開著".to_string())?;
+        .map_err(|_| "連不上小程式，請確認工坊開著".to_string())?;
     stream
         .set_read_timeout(Some(match op {
             "record_stop" => RECORD_STOP_TIMEOUT,
@@ -74,14 +74,14 @@ pub fn definitions() -> Vec<Value> {
         json!({
             "name": "browser_list",
             "title": "列出內建瀏覽器",
-            "description": "列出小黑工作室裡的瀏覽器分頁組：編號、目前網址、屬於哪個 session（或使用者自己的）。一般不用先呼叫：browser_open 不填 browser 就會用這個 session 自己的分頁。",
+            "description": "列出工坊裡的瀏覽器分頁組：編號、目前網址、屬於哪個 session（或使用者自己的）。一般不用先呼叫：browser_open 不填 browser 就會用這個 session 自己的分頁。",
             "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
             "annotations": { "readOnlyHint": true, "openWorldHint": false }
         }),
         json!({
             "name": "browser_open",
             "title": "內建瀏覽器開網址",
-            "description": "在小黑工作室的內建瀏覽器開網址（也可以給搜尋字，會用 Google 搜尋），等頁面載入完。預設在背景進行，不會切換使用者正在看的畫面；需要使用者看（登入、驗證碼、確認）時加 foreground: true 或之後呼叫 browser_show。瀏覽器共用使用者的登入狀態。不填 browser 就用這個 session 自己的分頁（沒有就自動開一組；所有分頁都在使用者的瀏覽器視窗裡，標上你的名字，不會自己跳出來）；\"new\"＝在自己那一組多開一個分頁。只能操作自己的分頁，不能動使用者或別的 session 的。點到下載連結時，檔案會存到使用者的「下載」資料夾，操作結果會附上完整路徑。",
+            "description": "在工坊的內建瀏覽器開網址（也可以給搜尋字，會用 Google 搜尋），等頁面載入完。預設在背景進行，不會切換使用者正在看的畫面；需要使用者看（登入、驗證碼、確認）時加 foreground: true 或之後呼叫 browser_show。瀏覽器共用使用者的登入狀態。不填 browser 就用這個 session 自己的分頁（沒有就自動開一組；所有分頁都在使用者的瀏覽器視窗裡，標上你的名字，不會自己跳出來）；\"new\"＝在自己那一組多開一個分頁。只能操作自己的分頁，不能動使用者或別的 session 的。點到下載連結時，檔案會存到使用者的「下載」資料夾，操作結果會附上完整路徑。",
             "inputSchema": {
                 "type": "object",
                 "properties": {

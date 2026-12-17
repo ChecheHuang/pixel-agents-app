@@ -1,4 +1,4 @@
-//! 小黑工作室當 Claude Code 的「IDE」：在「📁 檔案」的檢視裡選程式碼，下面那個 Claude 就知道選了哪幾行（跟 VS Code 一樣）。
+//! 工坊當 Claude Code 的「IDE」：在「📁 檔案」的檢視裡選程式碼，下面那個 Claude 就知道選了哪幾行（跟 VS Code 一樣）。
 //!
 //! 每個 agent 一條自己的連線，選取只送給檢視下面那個 Claude：
 //! 1. claude-shim（Mac 是 main.rs 的 CLAUDE_SHIM_SCRIPT）啟動 Claude 前，在 app 資料夾的 `ide/` 寫 `request-<shim pid>.json`（工作資料夾）
@@ -34,7 +34,7 @@ use tungstenite::{
 use crate::claude_sessions;
 
 /// Claude 的 /ide 清單、狀態列顯示的名字
-const IDE_NAME: &str = "小黑工作室";
+const IDE_NAME: &str = "工坊";
 const AUTH_HEADER: &str = "x-claude-code-ide-authorization";
 const PROTOCOL_HEADER: &str = "sec-websocket-protocol";
 /// 設定面板的開關存檔：內容 0＝關；沒有檔案＝開
@@ -134,7 +134,7 @@ fn tool_result(name: &str) -> Value {
         // 跟 VS Code 擴充套件的回覆格式一樣
         "closeAllDiffTabs" => text("CLOSED_0_DIFF_TABS"),
         "getDiagnostics" => text("[]"),
-        _ => json!({ "content": [{ "type": "text", "text": "小黑工作室不提供這個 IDE 工具" }], "isError": true }),
+        _ => json!({ "content": [{ "type": "text", "text": "工坊不提供這個 IDE 工具" }], "isError": true }),
     }
 }
 

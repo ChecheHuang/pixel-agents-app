@@ -56,13 +56,13 @@ const DESKTOP_CONFIRM_FILE: &str = "desktop-confirm.json";
 
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct DesktopConfirm {
-    /// 小黑工作室跳確認時也發系統通知（視窗不在前面時才看得到）
+    /// 工坊跳確認時也發系統通知（視窗不在前面時才看得到）
     pub notify: bool,
-    /// 先在 Claude Desktop 的對話裡問（MCP elicitation），不支援或沒回應就退回小黑工作室
+    /// 先在 Claude Desktop 的對話裡問（MCP elicitation），不支援或沒回應就退回工坊
     pub in_desktop: bool,
 }
 
-/// 讀不到或格式不對都當成預設值：只在小黑工作室確認
+/// 讀不到或格式不對都當成預設值：只在工坊確認
 pub fn read_desktop_confirm() -> DesktopConfirm {
     app_dir()
         .and_then(|dir| std::fs::read_to_string(dir.join(DESKTOP_CONFIRM_FILE)).ok())

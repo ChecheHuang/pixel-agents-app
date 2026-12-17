@@ -2,7 +2,7 @@
 //! - 用 `devtunnel create` 建一條有 id 的通道，網址固定是 https://名字-連接埠.地區.devtunnels.ms，存在 line.json 重複用；
 //!   每次啟動把到期日往後延 30 天（Dev Tunnels 的上限），通道真的過期被刪了才建新的（新網址由 LINE API 自動設回後台）
 //! - 標籤用 LINE_LABEL，不是 devtunnels.rs 的 APP_LABEL：那邊的清孤兒會刪掉「小程式標籤、沒有主機連著」的通道，
-//!   小黑工作室沒開時這條也沒有主機，不能被當成孤兒
+//!   工坊沒開時這條也沒有主機，不能被當成孤兒
 //! - 關掉時只結束 `devtunnel host`，不刪通道
 
 use serde_json::Value;

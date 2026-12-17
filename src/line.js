@@ -182,7 +182,7 @@
   const GUIDE_AGENT_NAME = 'LINE 設定';
   const GUIDE_FIRST_MESSAGE = '請開始帶我設定 LINE 遙控。';
   const startGuide = async () => {
-    if (!app()?.launchChatWith || !app()?.chatFolderName) return ui().notice({ title: '開不了引導', lines: ['小黑工作室還沒準備好，稍等一下再試。'] });
+    if (!app()?.launchChatWith || !app()?.chatFolderName) return ui().notice({ title: '開不了引導', lines: ['工坊還沒準備好，稍等一下再試。'] });
     try {
       const path = await invoke('line_guide_prepare', { name: app().chatFolderName() });
       closeDialog();
@@ -196,7 +196,7 @@
     step({
       title: '🤖 最簡單：讓 Claude 帶你設定',
       children: [
-        text('開一個新對話，左邊是 Claude、右邊是瀏覽器。你只要登入 LINE 和 GitHub、用手機掃碼，其他步驟 Claude 來操作，送出前會先問你。金鑰由小黑工作室自己從頁面讀取，不會出現在對話裡。'),
+        text('開一個新對話，左邊是 Claude、右邊是瀏覽器。你只要登入 LINE 和 GitHub、用手機掃碼，其他步驟 Claude 來操作，送出前會先問你。金鑰由工坊自己從頁面讀取，不會出現在對話裡。'),
         row([button({ text: '讓 Claude 帶我設定', isPrimary: true, onClick: startGuide })]),
         text('想自己來就照下面的 ①～⑥。', 'pa-line-muted'),
       ],
@@ -300,7 +300,7 @@
         row([button({ text: status.isEnabled ? '關閉' : '啟用', isPrimary: !status.isEnabled, onClick: toggle })]),
         ...(status.webhookUrl ? [text(`Webhook 網址（已自動設到 LINE 後台）：\n${status.webhookUrl}`, 'pa-line-muted')] : []),
         ...warnings.map((warning) => text(warning, 'pa-line-warning')),
-        text('開著的時候會多一支 devtunnel 在背景；小黑工作室關掉就一起關，下次開會自動接上。', 'pa-line-muted'),
+        text('開著的時候會多一支 devtunnel 在背景；工坊關掉就一起關，下次開會自動接上。', 'pa-line-muted'),
       ],
     });
   };
@@ -310,7 +310,7 @@
     return step({
       title: '收到訊息後',
       children: [
-        text(status.isInboxMode ? '● 先收件匣：訊息先放在小黑工作室上方的「收件匣」，你選好派給哪個 agent 才送出' : '● 直接送：訊息立刻送進 LINE 專用 agent', 'pa-line-text'),
+        text(status.isInboxMode ? '● 先收件匣：訊息先放在工坊上方的「收件匣」，你選好派給哪個 agent 才送出' : '● 直接送：訊息立刻送進 LINE 專用 agent', 'pa-line-text'),
         row([button({ text: status.isInboxMode ? '改成直接送' : '改成先收件匣', onClick: toggle })]),
       ],
     });
@@ -344,10 +344,10 @@
       children: [
         text(
           [
-            '・直接傳文字：預設交給 LINE 專用的 Claude，bot 回「已交給 Claude」；改成「先收件匣」就是先收著，到小黑工作室上方的收件匣選要派給誰。',
+            '・直接傳文字：預設交給 LINE 專用的 Claude，bot 回「已交給 Claude」；改成「先收件匣」就是先收著，到工坊上方的收件匣選要派給誰。',
             '・Claude 停下來問你或要權限：bot 會把選單傳給你，回數字就是選那一項。',
             '・回「取消」：按 Esc（關掉選單，或中斷 Claude 正在做的事）。',
-            '・做完的結果回小黑工作室看。',
+            '・做完的結果回工坊看。',
           ].join('\n'),
         ),
       ],
@@ -412,7 +412,7 @@
   const settingsRow = (template) => {
     const node = template.cloneNode(false);
     node.setAttribute('data-pa-line', 'true');
-    node.title = '用手機 LINE 傳訊息給小黑工作室裡的 Claude';
+    node.title = '用手機 LINE 傳訊息給工坊裡的 Claude';
     node.append(Object.assign(document.createElement('span'), { textContent: 'LINE 遙控…' }));
     node.addEventListener('click', openDialog);
     refreshRows();

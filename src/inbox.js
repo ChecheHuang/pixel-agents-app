@@ -19,7 +19,7 @@
   const STATUS_TEXT = { ...KIND_TEXT, working: '工作中', idle: '閒置' };
   // 最後一則回覆在清單裡最多顯示這麼多字（點進去看完整的）
   const REPLY_PREVIEW_CHARS = 140;
-  const PLACE_TEXT = { app: '在小黑工作室', notify: '在系統通知', desktop: '在 Claude Desktop 對話裡', timeout: '沒人回應（逾時）' };
+  const PLACE_TEXT = { app: '在工坊', notify: '在系統通知', desktop: '在 Claude Desktop 對話裡', timeout: '沒人回應（逾時）' };
 
   const invoke = window.__TAURI_INTERNALS__?.invoke;
   const app = () => window.__pixelAgentsApp;

@@ -1,5 +1,5 @@
 //! 工作列上的提醒（前端見 card-callout.js：卡片旁的對話框出現時一起叫這裡）：
-//! - 徽章：小黑工作室的工作列圖示右下角掛小圖示（❓ 有 agent 在問問題、❗ 在等核准、✓ 做完了），沒事就拿掉
+//! - 徽章：工坊的工作列圖示右下角掛小圖示（❓ 有 agent 在問問題、❗ 在等核准、✓ 做完了），沒事就拿掉
 //! （主視窗不在前景時的提醒氣泡畫在主視窗裡，不另開視窗：獨立的置頂視窗會蓋到別的軟體；見 card-callout.js）
 
 use tauri::{AppHandle, Manager};
@@ -77,9 +77,9 @@ mod tests {
 
     #[test]
     fn tip_is_appended_to_the_title() {
-        assert_eq!(title_with_tip("小黑工作室", Some("❓ Agent 14 在問你")), "小黑工作室 · ❓ Agent 14 在問你");
-        assert_eq!(title_with_tip("小黑工作室", Some("  ")), "小黑工作室");
-        assert_eq!(title_with_tip("小黑工作室", None), "小黑工作室");
+        assert_eq!(title_with_tip("工坊", Some("❓ Agent 14 在問你")), "工坊 · ❓ Agent 14 在問你");
+        assert_eq!(title_with_tip("工坊", Some("  ")), "工坊");
+        assert_eq!(title_with_tip("工坊", None), "工坊");
     }
 
     #[test]

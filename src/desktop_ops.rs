@@ -1,7 +1,7 @@
 //! Claude Desktop 指揮 session 時，MCP（pixel-agents-mcp）要小程式幫忙的事，都走瀏覽器控制埠（見 browser.rs）：
-//! - confirm：開新 agent、對 agent 送字這類會動手的操作，先在小黑工作室跳確認，使用者按「允許」才做；
+//! - confirm：開新 agent、對 agent 送字這類會動手的操作，先在工坊跳確認，使用者按「允許」才做；
 //!   設定開了「也發系統通知」時同時發一則帶按鈕的通知（Windows），按哪一邊都是答同一個請求
-//! - desktop_log：在 Claude Desktop 對話裡核准的操作，也記進小黑工作室的遙控紀錄
+//! - desktop_log：在 Claude Desktop 對話裡核准的操作，也記進工坊的遙控紀錄
 //! - projects：目前「+」選單裡的專案資料夾（開新 agent 要選哪一個）
 //! - name_agent：新開的 agent 取名
 //! - phone_camera_snapshot：從主畫面正在顯示的手機即時取景擷取一張，存成圖片（沒有取景就回說明）

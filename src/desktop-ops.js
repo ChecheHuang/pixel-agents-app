@@ -4,7 +4,7 @@
 //   請求有 timeoutMs 時用它當等待時間（長腳本要讓人讀完）
 //   每個請求有 id：系統通知上的「允許／拒絕」按鈕（notify.rs）用 answer({ id }) 答同一個請求，答到的才算
 // - log／entries／onChange：遙控紀錄。每一次確認（在這裡、在通知、在 Claude Desktop 對話裡）都記下來，
-//   給收件匣的「Desktop 做了什麼」分頁看；紀錄存在小黑工作室這邊，Desktop 改不到
+//   給收件匣的「Desktop 做了什麼」分頁看；紀錄存在工坊這邊，Desktop 改不到
 // - projects：「+」選單裡的專案資料夾 [{ name, path }]
 // - nameAgent：新開的 agent 取名
 (() => {

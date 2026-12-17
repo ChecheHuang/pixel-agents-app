@@ -229,7 +229,7 @@
     fresh.forEach(({ agentId, kind }) => {
       const name = nameOf(agentId);
       if (settings.bubble) showBubble({ agentId, kind, name, message: BUBBLE_TEXT[kind], detail: detailOf({ agentId, kind }) });
-      if (kind === 'done') callInvoke('notify_agent', { agentId, title: `${name}做完了`, body: '回到小黑工作室看看' }).catch((error) => console.warn('系統通知失敗', error));
+      if (kind === 'done') callInvoke('notify_agent', { agentId, title: `${name}做完了`, body: '回到工坊看看' }).catch((error) => console.warn('系統通知失敗', error));
     });
   };
 

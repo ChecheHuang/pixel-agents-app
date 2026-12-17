@@ -34,7 +34,7 @@
     const label = document.createElement('span');
     label.textContent = LABEL;
     row.append(label);
-    const baseTitle = '把這個小程式的 MCP server 登記到 Claude Desktop，讓 Claude Desktop 也能操作小黑工作室。';
+    const baseTitle = '把這個小程式的 MCP server 登記到 Claude Desktop，讓 Claude Desktop 也能操作工坊。';
     row.title = baseTitle;
     const showStatus = (status) => {
       window.__paUi.setRowTail({ row, status });
@@ -132,7 +132,7 @@
       template,
       attribute: 'data-pa-ide-bridge',
       label: '檢視選取的程式碼讓 Claude 知道',
-      title: '勾：小黑工作室當作 Claude 的 IDE，在「📁 檔案」檢視選幾行，下面的 Claude 輸入框就會顯示「已選 N 行」，問它就知道你在說哪裡（取代 VS Code 的連線，想換回 VS Code 在 Claude 裡打 /ide）。不勾：Claude 照舊連 VS Code。只影響之後新開的 agent',
+      title: '勾：工坊當作 Claude 的 IDE，在「📁 檔案」檢視選幾行，下面的 Claude 輸入框就會顯示「已選 N 行」，問它就知道你在說哪裡（取代 VS Code 的連線，想換回 VS Code 在 Claude 裡打 /ide）。不勾：Claude 照舊連 VS Code。只影響之後新開的 agent',
       read: () => invoke('ide_bridge_enabled'),
       write: (enabled) => invoke('set_ide_bridge', { enabled }),
     });
@@ -207,7 +207,7 @@
       write: (enabled) => window.__paSmooth?.set(enabled),
     });
 
-  // Claude Desktop 的確認要出現在哪裡：預設只在小黑工作室；兩個勾選各自加一個地方，任一邊答了就算
+  // Claude Desktop 的確認要出現在哪裡：預設只在工坊；兩個勾選各自加一個地方，任一邊答了就算
   const saveDesktopConfirm = async (change) => {
     const current = await invoke('desktop_confirm_settings');
     await invoke('set_desktop_confirm_settings', { ...current, ...change });
@@ -217,7 +217,7 @@
       template,
       attribute: 'data-pa-desktop-notify',
       label: 'Claude Desktop 要確認時，也發桌面通知',
-      title: '勾：小黑工作室不在前面時，Claude Desktop 想送字或開 agent 會跳系統通知；Windows 可以直接在通知上按「允許／拒絕」，Mac 只提醒你回來按',
+      title: '勾：工坊不在前面時，Claude Desktop 想送字或開 agent 會跳系統通知；Windows 可以直接在通知上按「允許／拒絕」，Mac 只提醒你回來按',
       read: async () => (await invoke('desktop_confirm_settings')).notify,
       write: (enabled) => saveDesktopConfirm({ notify: enabled }),
     });
@@ -226,7 +226,7 @@
       template,
       attribute: 'data-pa-desktop-elicit',
       label: '直接在 Claude Desktop 對話裡回答確認',
-      title: '勾：先在 Claude Desktop 的對話裡跳確認表單（要勾「允許」並送出），不用切回小黑工作室。Claude Desktop 不支援或 60 秒沒顯示時，自動改回在小黑工作室確認。注意：這樣核准就由 Claude Desktop 的畫面負責',
+      title: '勾：先在 Claude Desktop 的對話裡跳確認表單（要勾「允許」並送出），不用切回工坊。Claude Desktop 不支援或 60 秒沒顯示時，自動改回在工坊確認。注意：這樣核准就由 Claude Desktop 的畫面負責',
       read: async () => (await invoke('desktop_confirm_settings')).inDesktop,
       write: (enabled) => saveDesktopConfirm({ inDesktop: enabled }),
     });
@@ -248,7 +248,7 @@
       template,
       attribute: 'data-pa-attention-badge',
       label: '工作列圖示掛提醒徽章',
-      title: '勾：有 agent 在等核准（!）、問問題（?）或做完了（✓）時，工作列上的小黑工作室圖示掛一個小徽章，看過就拿掉',
+      title: '勾：有 agent 在等核准（!）、問問題（?）或做完了（✓）時，工作列上的工坊圖示掛一個小徽章，看過就拿掉',
       read: () => window.__paAttention?.isBadgeOn() ?? true,
       write: (enabled) => window.__paAttention?.setBadge(enabled),
     });
@@ -257,7 +257,7 @@
       template,
       attribute: 'data-pa-attention-bubble',
       label: '螢幕右下角跳提醒泡泡',
-      title: '勾：小黑工作室不在前面時，agent 問問題、等核准或做完了，螢幕右下角（工作列上方）跳一個小對話框，點了切過去，8 秒後自己收起來',
+      title: '勾：工坊不在前面時，agent 問問題、等核准或做完了，螢幕右下角（工作列上方）跳一個小對話框，點了切過去，8 秒後自己收起來',
       read: () => window.__paAttention?.isBubbleOn() ?? true,
       write: (enabled) => window.__paAttention?.setBubble(enabled),
     });
@@ -347,7 +347,7 @@
   const createNewWindowRow = (template) => {
     const row = template.cloneNode(false);
     row.setAttribute('data-pa-new-window', 'true');
-    row.title = '再開一個小黑工作室視窗：兩個視窗看到的是同一批 agent，可以各看各的終端機、瀏覽器，一個放一個螢幕';
+    row.title = '再開一個工坊視窗：兩個視窗看到的是同一批 agent，可以各看各的終端機、瀏覽器，一個放一個螢幕';
     row.append(Object.assign(document.createElement('span'), { textContent: `開新視窗（${NEW_WINDOW_KEY}）` }));
     row.addEventListener('click', openNewWindow);
     return row;

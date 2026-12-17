@@ -28,7 +28,7 @@
   const app = () => window.__pixelAgentsApp;
   // dev：微軟 Dev Tunnels（devtunnels.rs）；登入了就優先用它建公開網址，Cloudflare 當備援
   const state = { installed: false, canInstall: false, dev: { installed: false, canInstall: false, loggedIn: false, user: null }, tunnels: [], feedback: [], isBusy: false, error: '', key: '' };
-  // 已經送給 Claude 的留言：id → 送出的時間（留言本來就只存在記憶體，關掉小黑工作室就一起沒了）
+  // 已經送給 Claude 的留言：id → 送出的時間（留言本來就只存在記憶體，關掉工坊就一起沒了）
   const sentFeedback = new Map();
 
   const css = `
@@ -194,7 +194,7 @@
       make({ className: 'pa-sd-url', text: tunnel.url, title: '點三下可以全選' }),
       make({
         className: 'pa-sd-note',
-        text: '拿到這個網址的人都看得到。要關掉：按下面的「停止分享」；之後也可以到工作區的「🔌 公開網址」分頁按「停止」。關掉小黑工作室或電腦，網址也會失效。',
+        text: '拿到這個網址的人都看得到。要關掉：按下面的「停止分享」；之後也可以到工作區的「🔌 公開網址」分頁按「停止」。關掉工坊或電腦，網址也會失效。',
       }),
     );
     const buttons = make({ className: 'pa-sd-buttons' });
@@ -424,7 +424,7 @@
     }
     return offerTunnel({
       what: `分享頁面「${fileNameOf(path)}」`,
-      warning: '任何拿到網址的人都看得到這一頁（看到的是最新的內容），也可以在頁面上留言給你。關掉分享、關掉小黑工作室或電腦，網址就失效。',
+      warning: '任何拿到網址的人都看得到這一頁（看到的是最新的內容），也可以在頁面上留言給你。關掉分享、關掉工坊或電腦，網址就失效。',
       // 訪客版的「✂ 框選」「▢ 元素」（page-bridge.js）：訪客選到的東西會附在留言裡送回來
       create: async (provider) => {
         const library = await invoke('html_to_image_source').catch(() => '');
@@ -435,10 +435,10 @@
 
   const openPort = (port) => {
     if (!Number.isInteger(port) || port < 1 || port > MAX_PORT) return void (state.error = '連接埠要是 1 到 65535 的數字') || render();
-    // 勾著就經過小黑工作室的代理（port_proxy.rs）：訪客看得到「💬 留言給作者」與「✂ 框選」「▢ 元素」；不勾就直接轉送
+    // 勾著就經過工坊的代理（port_proxy.rs）：訪客看得到「💬 留言給作者」與「✂ 框選」「▢ 元素」；不勾就直接轉送
     const feedback = {
       label: '讓訪客留言與截圖標註',
-      title: '經過小黑工作室的代理，在網頁上加上留言與標註工具。服務跟代理合不來（畫面怪怪的）就取消勾選，改成直接轉送',
+      title: '經過工坊的代理，在網頁上加上留言與標註工具。服務跟代理合不來（畫面怪怪的）就取消勾選，改成直接轉送',
       checked: true,
     };
     return offerTunnel({
@@ -577,7 +577,7 @@
     );
     const usesCloudflareOnly = !state.dev.loggedIn;
     viewOf().replaceChildren(
-      make({ className: 'pa-sv-note', text: '公開網址：任何拿到網址的人都連得到，關掉分享或關掉小黑工作室就失效。分享頁面：在頁面分頁上按右鍵。' }),
+      make({ className: 'pa-sv-note', text: '公開網址：任何拿到網址的人都連得到，關掉分享或關掉工坊就失效。分享頁面：在頁面分頁上按右鍵。' }),
       devRow,
       ...(state.installed || !usesCloudflareOnly ? [] : [make({ className: 'pa-sv-note', text: state.canInstall ? '還沒有 cloudflared，選 Cloudflare 時會先下載（約 60 MB，只要一次）。' : '這台電腦沒有 cloudflared，請自己安裝並放在 PATH 上。' })]),
       ...(state.error ? [make({ className: 'pa-sv-note pa-sv-error', text: state.error })] : []),

@@ -20,7 +20,7 @@ pub struct Config {
     /// 固定的 Dev Tunnels 通道（網址不會變）與它接到的本機連接埠
     pub tunnel_id: Option<String>,
     pub port: Option<u16>,
-    /// 開了：LINE 傳來的文字先進收件匣（inbox.rs），等使用者在小黑工作室選好派給誰；關著：直接送進 LINE agent
+    /// 開了：LINE 傳來的文字先進收件匣（inbox.rs），等使用者在工坊選好派給誰；關著：直接送進 LINE agent
     pub is_inbox_mode: bool,
 }
 

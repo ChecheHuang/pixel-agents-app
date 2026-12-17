@@ -14,7 +14,7 @@
   const NAME_MAX_LENGTH = 30;
 
   const TITLE_SUFFIX = { question: '在問你問題', permission: '在等你核准權限' };
-  const BODY_TEXT = { question: '回到小黑工作室回答它', permission: '回到小黑工作室核准或拒絕' };
+  const BODY_TEXT = { question: '回到工坊回答它', permission: '回到工坊核准或拒絕' };
 
   const app = () => window.__pixelAgentsApp;
   const invoke = (cmd, args) => window.__TAURI_INTERNALS__.invoke(cmd, args);

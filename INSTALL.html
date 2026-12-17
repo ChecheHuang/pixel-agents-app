@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>小黑工作室安裝說明（macOS／Windows）</title>
+<title>工坊安裝說明（macOS／Windows）</title>
 <style>
   :root {
     --bg: #15151f;
@@ -84,13 +84,13 @@
 </head>
 <body>
 <main>
-<h1>小黑工作室安裝說明</h1>
+<h1>工坊安裝說明</h1>
 <p class="sub">把 Claude Code 的工作狀態變成像素辦公室的小人。支援 <strong>macOS（Apple Silicon，M1 以後）</strong>與 <strong>Windows 10／11（64 位元）</strong>。</p>
 
 <div class="card user">
   <strong class="label">👋 給使用者</strong>
   <p>不用自己下載任何檔案。打開 Claude（Claude Desktop 的 <code>&lt;/&gt;</code> Code 分頁，或終端機的 <code>claude</code>），貼上這句話：</p>
-  <pre class="say">請讀 https://raw.githubusercontent.com/ChecheHuang/pixel-agents-app/main/INSTALL.html ，照裡面「給 Claude 的指示」幫我安裝小黑工作室</pre>
+  <pre class="say">請讀 https://raw.githubusercontent.com/ChecheHuang/pixel-agents-app/main/INSTALL.html ，照裡面「給 Claude 的指示」幫我安裝工坊</pre>
   <p>接下來 Claude 會一步步帶你完成，需要你輸入密碼或按按鈕時它會先告訴你。</p>
 </div>
 
@@ -108,44 +108,44 @@
 <p>要是 <code>arm64</code>。不是的話停下來，告訴使用者這個版本不支援 Intel Mac。</p>
 
 <h3>A1. 檢查 Claude Code</h3>
-<p>小黑工作室<strong>內附 Node.js，不用另外安裝</strong>。只要確認 Claude Code 已經裝好：</p>
+<p>工坊<strong>內附 Node.js，不用另外安裝</strong>。只要確認 Claude Code 已經裝好：</p>
 <pre><code>claude --version</code></pre>
-<p><code>command not found</code>：停下來告訴使用者要先安裝 Claude Code，小黑工作室的「+」是在開 Claude Code。</p>
+<p><code>command not found</code>：停下來告訴使用者要先安裝 Claude Code，工坊的「+」是在開 Claude Code。</p>
 
 <h3>A2. 備份 Claude Code 設定</h3>
-<p>小黑工作室會在 <code>~/.claude/settings.json</code> 加 hooks。先手動備份一份（檔案不存在就跳過）：</p>
+<p>工坊會在 <code>~/.claude/settings.json</code> 加 hooks。先手動備份一份（檔案不存在就跳過）：</p>
 <pre><code>[ -f ~/.claude/settings.json ] &amp;&amp; cp ~/.claude/settings.json ~/.claude/settings.json.before-pixel-agents</code></pre>
 
 <h3>A3. 安裝 App</h3>
 <p>舊版叫「Pixel Agents」。裝過的話先結束它、移除舊的 App（設定、背景圖、agent 名字都存在別處，不會不見）；沒裝過這兩行不會有反應：</p>
-<pre><code>osascript -e 'quit app "Pixel Agents"' 2&gt;/dev/null; osascript -e 'quit app "小黑工作室"' 2&gt;/dev/null
-rm -rf "/Applications/Pixel Agents.app" "/Applications/小黑工作室.app"</code></pre>
+<pre><code>osascript -e 'quit app "Pixel Agents"' 2&gt;/dev/null; osascript -e 'quit app "工坊"' 2&gt;/dev/null; osascript -e 'quit app "小黑工作室"' 2&gt;/dev/null
+rm -rf "/Applications/Pixel Agents.app" "/Applications/工坊.app" "/Applications/小黑工作室.app"</code></pre>
 <p>從 GitHub 最新的 Release 下載 dmg 到「下載」資料夾：</p>
 <pre><code>URL="$(curl -fsSL https://api.github.com/repos/ChecheHuang/pixel-agents-app/releases/latest | grep -o '"browser_download_url": *"[^"]*aarch64\.dmg"' | head -1 | grep -o 'https://[^"]*')"
 echo "$URL"
-curl -fL -o ~/Downloads/小黑工作室_latest_aarch64.dmg "$URL"</code></pre>
+curl -fL -o ~/Downloads/工坊_latest_aarch64.dmg "$URL"</code></pre>
 <ul>
   <li><code>URL</code> 是空的（還沒有 Mac 版或還沒有 Release）：停下來告訴使用者，請他到 <code>https://github.com/ChecheHuang/pixel-agents-app/releases</code> 看看有沒有 dmg</li>
 </ul>
 <p>掛載 dmg、複製到「應用程式」、卸載：</p>
 <pre><code>DMG="$(ls -t ~/Downloads/*_aarch64.dmg | head -1)"
 MOUNT="$(hdiutil attach "$DMG" -nobrowse | grep -o '/Volumes/.*' | head -1)"
-cp -R "$MOUNT/小黑工作室.app" /Applications/
+cp -R "$MOUNT/工坊.app" /Applications/
 hdiutil detach "$MOUNT"</code></pre>
 <p>這個 App 沒有 Apple 開發者簽章，要解除下載隔離，否則 macOS 會擋下來：</p>
-<pre><code>xattr -dr com.apple.quarantine "/Applications/小黑工作室.app"</code></pre>
+<pre><code>xattr -dr com.apple.quarantine "/Applications/工坊.app"</code></pre>
 
 <h3>A4. 第一次開啟</h3>
-<pre><code>open -a "小黑工作室"</code></pre>
+<pre><code>open -a "工坊"</code></pre>
 <p>接著做下面的「共通：第一次開啟之後」。</p>
 
 <h2 class="part"><span class="os">B</span>Windows</h2>
 
 <h3>B1. 檢查 Claude Code</h3>
-<p>小黑工作室<strong>內附 Node.js，不用另外安裝</strong>。在 PowerShell 確認 Claude Code 已經裝好：</p>
+<p>工坊<strong>內附 Node.js，不用另外安裝</strong>。在 PowerShell 確認 Claude Code 已經裝好：</p>
 <pre><code>claude --version</code></pre>
 <ul>
-  <li><code>claude</code> 找不到：停下來告訴使用者要先安裝 Claude Code（例如 <code>npm install -g @anthropic-ai/claude-code</code>，這一行需要 Node.js；小黑工作室本身不需要），小黑工作室的「+」是在開 Claude Code</li>
+  <li><code>claude</code> 找不到：停下來告訴使用者要先安裝 Claude Code（例如 <code>npm install -g @anthropic-ai/claude-code</code>，這一行需要 Node.js；工坊本身不需要），工坊的「+」是在開 Claude Code</li>
 </ul>
 
 <h3>B2. 備份 Claude Code 設定</h3>
@@ -158,26 +158,26 @@ $ProgressPreference = "SilentlyContinue"
 $rel = Invoke-RestMethod https://api.github.com/repos/ChecheHuang/pixel-agents-app/releases/latest
 $asset = $rel.assets | Where-Object name -like "*_x64-$kind.exe" | Select-Object -First 1
 $asset.browser_download_url
-Invoke-WebRequest $asset.browser_download_url -OutFile "$HOME\Downloads\小黑工作室_latest_x64-$kind.exe"</code></pre>
+Invoke-WebRequest $asset.browser_download_url -OutFile "$HOME\Downloads\工坊_latest_x64-$kind.exe"</code></pre>
 <ul>
   <li>找不到 Release 或 <code>$asset</code> 是空的：停下來告訴使用者，請他到 <code>https://github.com/ChecheHuang/pixel-agents-app/releases</code> 看看</li>
 </ul>
 <p>先結束正在執行的舊版（沒開就不會有反應）：</p>
 <pre><code>Stop-Process -Name pixel-agents-app -ErrorAction SilentlyContinue</code></pre>
 <p>這兩個 exe 沒有程式碼簽章，從網路下載的要先解除封鎖，不然 Windows 會擋：</p>
-<pre><code>Get-ChildItem "$HOME\Downloads\小黑工作室_*_x64-*.exe" | Unblock-File</code></pre>
+<pre><code>Get-ChildItem "$HOME\Downloads\工坊_*_x64-*.exe" | Unblock-File</code></pre>
 
 <h3>B4a. 安裝版（setup.exe）</h3>
-<pre><code>Start-Process (Get-ChildItem "$HOME\Downloads\小黑工作室_*_x64-setup.exe" | Sort-Object LastWriteTime | Select-Object -Last 1).FullName</code></pre>
-<p>會跳出安裝精靈，請使用者照畫面按「下一步」完成。不需要系統管理員密碼，裝在使用者自己的資料夾。裝好後從開始功能表打開「小黑工作室」。</p>
+<pre><code>Start-Process (Get-ChildItem "$HOME\Downloads\工坊_*_x64-setup.exe" | Sort-Object LastWriteTime | Select-Object -Last 1).FullName</code></pre>
+<p>會跳出安裝精靈，請使用者照畫面按「下一步」完成。不需要系統管理員密碼，裝在使用者自己的資料夾。裝好後從開始功能表打開「工坊」。</p>
 <p>如果跳出藍色的「Windows 已保護您的電腦」：請使用者按<strong>「其他資訊」→「仍要執行」</strong>。</p>
 
 <h3>B4b. 免安裝版（portable.exe）</h3>
 <p>建議放到固定的地方再開，之後也從這裡開（例如「文件」底下的資料夾）：</p>
-<pre><code>$dir = "$HOME\Documents\小黑工作室"
+<pre><code>$dir = "$HOME\Documents\工坊"
 New-Item -ItemType Directory -Force $dir | Out-Null
-Move-Item (Get-ChildItem "$HOME\Downloads\小黑工作室_*_x64-portable.exe" | Sort-Object LastWriteTime | Select-Object -Last 1).FullName "$dir\小黑工作室.exe" -Force
-Start-Process "$dir\小黑工作室.exe"</code></pre>
+Move-Item (Get-ChildItem "$HOME\Downloads\工坊_*_x64-portable.exe" | Sort-Object LastWriteTime | Select-Object -Last 1).FullName "$dir\工坊.exe" -Force
+Start-Process "$dir\工坊.exe"</code></pre>
 <p>跳出「Windows 已保護您的電腦」時一樣按<strong>「其他資訊」→「仍要執行」</strong>。可以請使用者在 exe 上按右鍵「釘選到工作列」方便之後開。</p>
 <p>需要 WebView2（Windows 11 內建；Windows 10 幾乎都已經有）。打開後完全空白或提示缺少 WebView2，就請使用者到 <code>https://go.microsoft.com/fwlink/p/?LinkId=2124703</code> 下載安裝。</p>
 
@@ -187,7 +187,7 @@ Start-Process "$dir\小黑工作室.exe"</code></pre>
 <ul>
   <li>第一次開啟會多花約 5～10 秒：先把內附的 Node.js 與 pixel-agents 解壓縮到使用者資料夾（不需要網路），畫面會先顯示「啟動 pixel-agents 中…」</li>
   <li>辦公室出現後，App 會詢問要不要安裝 hooks：請使用者按<strong>「安裝 Hooks」</strong>（原本的設定會保留，並自動另存 <code>settings.json.pixel-agents.backup</code>）</li>
-  <li>如果畫面停在錯誤訊息，把訊息內容回報給使用者；可以先關掉小黑工作室，刪掉解壓縮資料夾後重開（Windows：<code>%LOCALAPPDATA%\pixel-agents-app\runtime</code>；Mac：<code>~/Library/Application Support/pixel-agents-app/runtime</code>），會自動重新解壓縮</li>
+  <li>如果畫面停在錯誤訊息，把訊息內容回報給使用者；可以先關掉工坊，刪掉解壓縮資料夾後重開（Windows：<code>%LOCALAPPDATA%\pixel-agents-app\runtime</code>；Mac：<code>~/Library/Application Support/pixel-agents-app/runtime</code>），會自動重新解壓縮</li>
 </ul>
 
 <h3>C2. 確認可以用</h3>
@@ -205,12 +205,12 @@ Start-Process "$dir\小黑工作室.exe"</code></pre>
 <h2 class="part">已經裝過、只是更新</h2>
 
 <div class="card note">
-  使用者說「更新小黑工作室」或這台已經裝過時，<strong>照上面的 A 或 B 重新安裝一次就是更新</strong>（會先結束舊版、換成最新的 Release），不用另外刪任何東西。差別只在下面這幾點，做完後請轉告使用者：
+  使用者說「更新工坊」或這台已經裝過時，<strong>照上面的 A 或 B 重新安裝一次就是更新</strong>（會先結束舊版、換成最新的 Release），不用另外刪任何東西。差別只在下面這幾點，做完後請轉告使用者：
 </div>
 <ul>
   <li><strong>設定都會保留</strong>：配色、背景、agent 名字、對話紀錄、已安裝的 hooks 都不會不見，也不用再按一次「安裝 Hooks」（用 C2 的指令確認數字大於 0 即可）</li>
   <li><strong>換版本後第一次開會多等約 5～10 秒</strong>：內附的 Node.js 與 pixel-agents 要重新解壓縮，舊版本的解壓縮資料夾會自動清掉，不需要網路</li>
-  <li><strong>手機連線要重新掃</strong>：小黑工作室重開後手機連線是關的，每次打開都會換新的連線碼，舊的 QR Code 失效。到「設定」或指令面板重新打開、掃新的 QR Code</li>
+  <li><strong>手機連線要重新掃</strong>：工坊重開後手機連線是關的，每次打開都會換新的連線碼，舊的 QR Code 失效。到「設定」或指令面板重新打開、掃新的 QR Code</li>
   <li><strong>已經開著的 agent 要重開才套用新設定</strong>：例如「用 HTML 回答」的頁面改放在工作資料夾的 <code>.answers\</code>（開著的 agent 還是舊行為），結束該 agent 再開一個就好（對話可以從「以前的對話」接回來）</li>
   <li>想知道新增了什麼，看 GitHub Release 的說明，或翻下面「使用方式」</li>
 </ul>
@@ -223,14 +223,14 @@ Start-Process "$dir\小黑工作室.exe"</code></pre>
   <li><strong>看不到 Claude Desktop 開的 agent</strong>：「設定 → 監看所有工作階段」打開</li>
   <li><strong>進終端機</strong>：辦公室裡的角色、右上角的頭像<strong>點一下</strong>就會打開它的終端機；右下角的 ↓ 可以跳回最底</li>
   <li><strong>開普通終端機</strong>：「+」旁邊的 <code>&gt;_</code> → 選資料夾（或「瀏覽其他資料夾…」），開出來是一般的 shell，不是 Claude</li>
-  <li><strong>內建瀏覽器</strong>：<code>&gt;_</code> 旁邊的 🌐 會開一個「瀏覽器」角色，上方可以打網址或搜尋，🏠 回 Google。登入過的網站會保持登入。小黑工作室裡開的 agent 也能操作它，例如跟 agent 說「用內建瀏覽器幫我查…」。可以同時開好幾個（瀏覽器、瀏覽器 2…），各自一個網頁、共用登入狀態；再按 🌐 開新的，關掉角色就收掉那個網頁。已經有瀏覽器時，agent 會先問你要用哪一個還是開新的；agent 開網頁時，畫面會直接切到那個瀏覽器</li>
+  <li><strong>內建瀏覽器</strong>：<code>&gt;_</code> 旁邊的 🌐 會開一個「瀏覽器」角色，上方可以打網址或搜尋，🏠 回 Google。登入過的網站會保持登入。工坊裡開的 agent 也能操作它，例如跟 agent 說「用內建瀏覽器幫我查…」。可以同時開好幾個（瀏覽器、瀏覽器 2…），各自一個網頁、共用登入狀態；再按 🌐 開新的，關掉角色就收掉那個網頁。已經有瀏覽器時，agent 會先問你要用哪一個還是開新的；agent 開網頁時，畫面會直接切到那個瀏覽器</li>
   <li><strong>刪除對話</strong>：左側對話清單對著對話按右鍵 →「刪除對話」，確認後紀錄檔會移到資源回收筒（可以還原）；正在執行的對話不能刪</li>
   <li><strong>角色名字</strong>：從角色清單挑一個角色、再選資料夾啟動時，agent 會自動用該角色的名字當名稱</li>
   <li><strong>內建瀏覽器送給 Claude</strong>：瀏覽器角色的網址列右邊有「✂ 框選」（拖曳框出一塊畫面截成圖，Windows）與「▢ 元素」（點網頁上的一個元素，附上它的 CSS 選擇器、文字、屬性與 HTML 片段）；選到的東西變成網頁下方對話列的標籤，打字後在「送給」選單選一個 Claude agent，按 Enter 送出。</li>
   <li><strong>檔案與 Git</strong>：終端機上方工具列（名字旁邊）有「✦ 純 Claude」「📁 檔案」「⎇ Git」三顆切換鈕。檔案／Git 像 VS Code：左邊一整排側欄（頁籤「檔案｜變更｜圖譜」），右上是檢視（檔案內容、diff、commit 詳細），終端機縮到右下照常使用；側欄寬度與檢視高度的線都可以拖曳（記住大小）。HTML 與 Markdown 檔預設直接顯示成排好版的樣子，檔案一改就即時更新（HTML 裡的 script 不會執行），可切換看原始碼。檔案樹、變更清單、圖譜的檔案清單都能<strong>用滑鼠拉到終端機上放開</strong>貼上路徑（Claude agent 貼 @相對路徑，普通終端機貼相對路徑，放開時按住 Alt 改貼絕對路徑）。在檔案／Git 模式按 <code>Ctrl+`</code>（Ctrl+~）可以隱藏／顯示終端機，隱藏時檢視拉滿整個高度。「純 Claude」回到只有終端機。</li>
-  <li><strong>預覽 Word 與 Excel</strong>：檔案分頁點 <code>.docx</code>、<code>.xlsx</code> 直接在小黑工作室裡看，不用開 Word／Excel。Word 保留標題、段落、清單、表格與圖片（不含頁首頁尾、註解、文字方塊、公式）；Excel 看每張工作表的前 1000 列 × 50 欄，公式只顯示計算結果，上方分頁切換工作表。檔案超過 30 MB 不預覽。舊版 <code>.doc</code>、<code>.xls</code> 與 <code>.pptx</code> 還不支援</li>
+  <li><strong>預覽 Word 與 Excel</strong>：檔案分頁點 <code>.docx</code>、<code>.xlsx</code> 直接在工坊裡看，不用開 Word／Excel。Word 保留標題、段落、清單、表格與圖片（不含頁首頁尾、註解、文字方塊、公式）；Excel 看每張工作表的前 1000 列 × 50 欄，公式只顯示計算結果，上方分頁切換工作表。檔案超過 30 MB 不預覽。舊版 <code>.doc</code>、<code>.xls</code> 與 <code>.pptx</code> 還不支援</li>
   <li><strong>刪除檔案、檔案樹自動更新</strong>：檔案樹對著檔案或資料夾按右鍵 →「刪除…」，確認後移到資源回收筒（可以還原；專案根目錄與 <code>.git</code> 不能刪）。從外面（例如解壓縮、別的程式）新增或刪掉的檔案與資料夾，檔案樹會自己更新，不用按重新整理</li>
-  <li><strong>手機即時取景</strong>（Android Chrome 與 iPhone Safari；相機權限只在 Android 實機驗證過，iPhone 還沒有實機驗證）：手機連線頁有「📷 開啟取景」，按下去會切到加密連線，<strong>第一次要在手機上接受一次憑證警告</strong>（Android 點「進階」→「繼續前往」；iPhone 點「顯示詳細資訊」→「瀏覽此網站」），並允許相機。取景中有「🔄 切到前鏡頭／後鏡頭」可以隨時換，不會斷線；「📸 截圖」會定格一張完整解析度的畫面，可以加備註、選要送給哪個 agent，按「送出」就直接傳給它（路徑接在訊息後面，agent 會自己讀圖），不用另外存相簿再選。接著電腦主視窗右下角會跳出小窗即時顯示手機相機（可拖曳、可收起、可按「停止」），Claude 要看時用 <code>phone_camera_snapshot</code> 向小黑工作室要一張完整解析度的畫面。手機沒按「取景中」時 Claude 拿不到任何畫面；畫面只在區網內傳。連不上時多半是 Windows 防火牆（跳出視窗請按「允許存取」）或路由器的「用戶端隔離」</li>
+  <li><strong>手機即時取景</strong>（Android Chrome 與 iPhone Safari；相機權限只在 Android 實機驗證過，iPhone 還沒有實機驗證）：手機連線頁有「📷 開啟取景」，按下去會切到加密連線，<strong>第一次要在手機上接受一次憑證警告</strong>（Android 點「進階」→「繼續前往」；iPhone 點「顯示詳細資訊」→「瀏覽此網站」），並允許相機。取景中有「🔄 切到前鏡頭／後鏡頭」可以隨時換，不會斷線；「📸 截圖」會定格一張完整解析度的畫面，可以加備註、選要送給哪個 agent，按「送出」就直接傳給它（路徑接在訊息後面，agent 會自己讀圖），不用另外存相簿再選。接著電腦主視窗右下角會跳出小窗即時顯示手機相機（可拖曳、可收起、可按「停止」），Claude 要看時用 <code>phone_camera_snapshot</code> 向工坊要一張完整解析度的畫面。手機沒按「取景中」時 Claude 拿不到任何畫面；畫面只在區網內傳。連不上時多半是 Windows 防火牆（跳出視窗請按「允許存取」）或路由器的「用戶端隔離」</li>
   <li><strong>動畫流暢度</strong>：辦公室動畫預設 30 fps、視窗沒在前景或開省電模式時降到 15 fps，畫面重繪的 CPU 比以前少約四成；想要更滑順，「設定」勾「流暢動畫（60 fps，較耗電）」</li>
   <li><strong>小怪獸夥伴</strong>：每個 agent 身邊會跟一隻，工作中小跳步、等你回覆時用力跳、閒置時打瞌睡</li>
   <li><strong>背景與天氣</strong>：終端機右上角「背景：…」可以換世界景點照片、匯入自己的圖片（可一次選多張），最下面可以加下雪、下雨、櫻花等天氣動畫；每個 agent 各自記住</li>
@@ -247,8 +247,8 @@ Start-Process "$dir\小黑工作室.exe"</code></pre>
 <h2>移除</h2>
 <ol>
   <li>App 裡「設定 → 即時偵測（Hooks）」關掉（會從 <code>~/.claude/settings.json</code> 移除 hooks）</li>
-  <li>macOS：結束 App，把 <code>/Applications/小黑工作室.app</code> 丟到垃圾桶</li>
-  <li>Windows 安裝版：「設定 → 應用程式 → 已安裝的應用程式」找「小黑工作室」解除安裝；免安裝版直接刪掉 exe</li>
+  <li>macOS：結束 App，把 <code>/Applications/工坊.app</code> 丟到垃圾桶</li>
+  <li>Windows 安裝版：「設定 → 應用程式 → 已安裝的應用程式」找「工坊」解除安裝；免安裝版直接刪掉 exe</li>
   <li>想清乾淨再刪 <code>~/.pixel-agents</code>（Windows 另外可刪 <code>%LOCALAPPDATA%\pixel-agents-app</code>）</li>
 </ol>
 

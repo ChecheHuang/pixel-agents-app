@@ -12560,7 +12560,7 @@ function pagesDir(env = process.env, config = {}) {
   const raw = typeof values === "string" ? values : values?.pages_dir ?? "";
   const text2 = String(raw).trim();
   if (!text2) {
-    // 小黑工作室：AM_PAGES_DIR（小黑設成 .answers）＝頁面放在「執行當下的工作資料夾」底下；相對路徑以 cwd 為準。設定檔的 pages_dir 優先
+    // 工坊：AM_PAGES_DIR（工坊設成 .answers）＝頁面放在「執行當下的工作資料夾」底下；相對路徑以 cwd 為準。設定檔的 pages_dir 優先
     const fromEnv = String(env.AM_PAGES_DIR ?? "").trim();
     return fromEnv ? resolve3(fromEnv) : join4(amHome(env), "pages");
   }
@@ -16073,7 +16073,7 @@ var inside = (dir, target) => {
   const rel = relative4(resolve8(dir), resolve8(target));
   return rel !== "" && rel !== ".." && !rel.startsWith(`..${sep6}`) && !isAbsolute6(rel);
 };
-// 小黑工作室：記下頁面是在哪個專案資料夾產生的（「☰ 全部頁面」標示用，見 pixel-agents-app 的 pages.rs）。
+// 工坊：記下頁面是在哪個專案資料夾產生的（「☰ 全部頁面」標示用，見 pixel-agents-app 的 pages.rs）。
 // 另存在 pages/.projects/<頁面檔名>.txt，不寫進 HTML：分享或下載頁面時不會帶出本機路徑。
 // 已經有就不蓋掉（am patch 可能在別的資料夾執行）；寫失敗不影響頁面本身
 function recordProject(page) {
@@ -16086,7 +16086,7 @@ function recordProject(page) {
   } catch {
   }
 }
-// 小黑工作室：專案資料夾裡的頁面資料夾（.answers）放一個 .gitignore（內容 *），自己忽略自己：頁面不會被 git 追蹤、誤 commit，也不動專案自己的 .gitignore。
+// 工坊：專案資料夾裡的頁面資料夾（.answers）放一個 .gitignore（內容 *），自己忽略自己：頁面不會被 git 追蹤、誤 commit，也不動專案自己的 .gitignore。
 // 寫失敗不影響頁面本身
 function ensureSelfIgnore(pages, home) {
   try {
@@ -16143,7 +16143,7 @@ function savePage(html, file, { fallback, inPlace, pages, modeFrom }, { fail, en
     return { file };
   } catch (e) {
     if (!isDenied(e)) throw e;
-    // 小黑工作室：專案資料夾裡的頁面資料夾（.answers）寫不進去（唯讀、沒權限）：退回資料目錄的 pages，小黑的「全部頁面」還看得到
+    // 工坊：專案資料夾裡的頁面資料夾（.answers）寫不進去（唯讀、沒權限）：退回資料目錄的 pages，工坊的「全部頁面」還看得到
     const shared = join14(home, "pages", basename6(file));
     if (!inPlace && inside(pageRoot, file) && !inside(home, pageRoot)) {
       try {

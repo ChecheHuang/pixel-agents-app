@@ -52,7 +52,7 @@ fn answer_confirm(app: &AppHandle, ConfirmAnswer { id, is_allowed }: ConfirmAnsw
     }
 }
 
-/// 發確認通知（只在主視窗不在前面時；使用者正看著小黑工作室就不用再跳）
+/// 發確認通知（只在主視窗不在前面時；使用者正看著工坊就不用再跳）
 pub fn notify_confirm(app: &AppHandle, request: &ConfirmNotice) {
     let is_focused = app.get_webview_window(crate::MAIN_WINDOW).and_then(|window| window.is_focused().ok()).unwrap_or(false);
     if is_focused {
@@ -93,7 +93,7 @@ mod platform {
 
     /// 沒安裝成套件的程式要自己在登錄檔登記 AUMID，通知才會顯示自己的名稱與圖示（否則掛成 PowerShell）
     const APP_USER_MODEL_ID: &str = "local.pixel-agents.app";
-    const APP_DISPLAY_NAME: &str = "小黑工作室";
+    const APP_DISPLAY_NAME: &str = "工坊";
     const ICON_FILE: &str = "notify-icon.png";
     const ICON_BYTES: &[u8] = include_bytes!("../icons/128x128.png");
 
@@ -143,7 +143,7 @@ mod platform {
             .on_activated(move |action| {
                 match action.as_deref().and_then(confirm_answer_of) {
                     Some((answered, is_allowed)) if answered == id => answer_confirm(&app, ConfirmAnswer { id, is_allowed }),
-                    // 點通知本身（不是按鈕）：帶出視窗，在小黑工作室裡決定
+                    // 點通知本身（不是按鈕）：帶出視窗，在工坊裡決定
                     _ => open_agent(&app, NO_AGENT),
                 }
                 Ok(())
@@ -175,7 +175,7 @@ mod platform {
             .map_err(|e| format!("顯示通知失敗：{e}"))
     }
 
-    /// macOS 的通知沒辦法加按鈕回應，只提醒使用者回小黑工作室確認
+    /// macOS 的通知沒辦法加按鈕回應，只提醒使用者回工坊確認
     pub fn show_confirm(app: &AppHandle, request: &ConfirmNotice) -> Result<(), String> {
         show(app, &Notice { agent_id: NO_AGENT, title: request.title, body: request.body })
     }

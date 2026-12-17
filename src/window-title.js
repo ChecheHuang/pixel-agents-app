@@ -1,4 +1,4 @@
-// 視窗標題列顯示目前正在看的 agent：「pixel-agents-app — 小黑工作室」。
+// 視窗標題列顯示目前正在看的 agent：「pixel-agents-app — 工坊」。
 // 標題列是系統畫的，網頁畫不進去，所以改的是視窗標題文字；工作列、Alt+Tab 看到的也是它，同時開好幾個視窗時比較分得出來。
 // 名字跟頭像卡片下面的一樣（agent 的名字，沒取名就是資料夾名稱）；沒有在看哪個 agent 就只有原本的標題。
 // 只有主視窗載入（工作區彈出視窗不載），不用在意別的視窗的標題。
@@ -28,7 +28,7 @@
     if (state.isRunning || state.isBroken || !app()?.terminalState) return;
     state.isRunning = true;
     try {
-      // 原本的標題（正式版「小黑工作室」、開發版「小黑工作室（開發版）」）第一次用到才問，之後都在它前面加名字
+      // 原本的標題（正式版「工坊」、開發版「工坊（開發版）」）第一次用到才問，之後都在它前面加名字
       state.baseTitle ??= await internals.invoke('plugin:window|title', { label: windowLabel });
       const next = titleOf({ baseTitle: state.baseTitle, name: nameOf(app().terminalState().shownAgentId) });
       if (next === state.lastTitle) return;

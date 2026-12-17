@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "小黑工作室",
+  "productName": "工坊",
   "version": "0.10.0",
   "identifier": "local.pixel-agents.app",
   "build": {

@@ -37,9 +37,9 @@ impl Receiver {
     }
 }
 
-/// 綁不上（例如另一個小黑工作室已經在用這個連接埠）就回 Err；同一台電腦只會有一個接收端
+/// 綁不上（例如另一個工坊已經在用這個連接埠）就回 Err；同一台電腦只會有一個接收端
 pub fn start(Start { port, on_webhook }: Start) -> Result<Receiver, String> {
-    let listener = TcpListener::bind(("127.0.0.1", port)).map_err(|e| format!("本機連接埠 {port} 開不起來（可能另一個小黑工作室已經開了 LINE 遙控）：{e}"))?;
+    let listener = TcpListener::bind(("127.0.0.1", port)).map_err(|e| format!("本機連接埠 {port} 開不起來（可能另一個工坊已經開了 LINE 遙控）：{e}"))?;
     let address = listener.local_addr().map_err(|e| e.to_string())?;
     let stop = Arc::new(AtomicBool::new(false));
     let should_stop = stop.clone();

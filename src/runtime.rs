@@ -94,7 +94,7 @@ fn read_bundle_id(archive: &mut ZipArchive<Cursor<&[u8]>>) -> Result<String, Str
 }
 
 /// 解壓縮到 `<app_dir>/runtime/<bundle-id>/`，回傳那個資料夾。
-/// 先解到暫存資料夾、完成才改名：中途被關掉或兩個小黑同時第一次啟動都不會留下半套
+/// 先解到暫存資料夾、完成才改名：中途被關掉或兩個工坊同時第一次啟動都不會留下半套
 fn ensure_extracted(bytes: &[u8], app_dir: &Path) -> Result<PathBuf, String> {
     let mut archive = ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("內附的 runtime 不是有效的壓縮檔：{e}"))?;
     let id = read_bundle_id(&mut archive)?;
@@ -122,7 +122,7 @@ fn ensure_extracted(bytes: &[u8], app_dir: &Path) -> Result<PathBuf, String> {
     }
     match fs::rename(&staging, &target) {
         Ok(()) => {}
-        // 另一個小黑剛好先改名成功：用它的就好
+        // 另一個工坊剛好先改名成功：用它的就好
         Err(_) if is_complete(&target) => {
             let _ = fs::remove_dir_all(&staging);
         }
@@ -182,7 +182,7 @@ fn remove_other_versions(runtimes: &Path, keep_id: &str) {
         .flatten()
         .filter(|entry| {
             let name = entry.file_name().to_string_lossy().into_owned();
-            // 同版本另一個小黑可能正在解壓縮的暫存資料夾不能動
+            // 同版本另一個工坊可能正在解壓縮的暫存資料夾不能動
             name != keep_id && !name.starts_with(&own_staging_prefix)
         })
         .for_each(|entry| {

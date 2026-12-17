@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#1e1e2e">
-<title>小黑工作室</title>
+<title>工坊</title>
 <style>
   :root { color-scheme: dark; --bg: #1e1e2e; --card: #2a2a3e; --border: #4a4a6a; --text: #ffffffe6; --muted: #ffffff99; --accent: #5b4bd5; --warn: #a8701a; --work: #3a6a9a; }
   * { box-sizing: border-box; }
@@ -68,7 +68,7 @@
 </style>
 </head>
 <body>
-<header><h1>小黑工作室</h1><div class="head-buttons"><span id="updated"></span><button type="button" id="notify-toggle" aria-label="手機通知">🔔</button><button type="button" id="new-toggle" class="primary">＋ 開新</button></div></header>
+<header><h1>工坊</h1><div class="head-buttons"><span id="updated"></span><button type="button" id="notify-toggle" aria-label="手機通知">🔔</button><button type="button" id="new-toggle" class="primary">＋ 開新</button></div></header>
 <section id="notify" class="card" hidden>
   <div class="name">🔔 手機通知（網頁關著、螢幕關著也收得到）</div>
   <div id="notify-body"></div>
@@ -84,7 +84,7 @@
 <div id="progress" role="status"></div>
 <section id="camera" class="card">
   <div class="top"><div class="name">📷 即時取景</div><span id="camera-state" class="badge">未開</span></div>
-  <div class="sub">畫面會即時顯示在電腦上小黑工作室的右下角；Claude 要看時是向小黑工作室要一張。只有開著「取景中」才看得到，用完請按停止（電腦上的小窗也能停止）。第一次按「開啟取景」會跳出憑證警告（連線是加密的，但憑證是這台電腦自己簽的）：Android 點「進階」→「繼續前往」；iPhone 點「顯示詳細資訊」→「瀏覽此網站」，然後允許相機。</div>
+  <div class="sub">畫面會即時顯示在電腦上工坊的右下角；Claude 要看時是向工坊要一張。只有開著「取景中」才看得到，用完請按停止（電腦上的小窗也能停止）。第一次按「開啟取景」會跳出憑證警告（連線是加密的，但憑證是這台電腦自己簽的）：Android 點「進階」→「繼續前往」；iPhone 點「顯示詳細資訊」→「瀏覽此網站」，然後允許相機。</div>
   <video id="camera-video" playsinline muted hidden></video>
   <div id="camera-live" hidden>🔴 取景中：Claude 隨時可以看一張。手機畫面要保持亮著，不用時請按「停止取景」。</div>
   <div id="camera-note" hidden></div>
@@ -287,7 +287,7 @@
   };
   const notifyWaiting = (agents) => {
     const waiting = agents.filter((agent) => agent.status === 'question' || agent.status === 'permission');
-    document.title = waiting.length ? `(${waiting.length}) 小黑工作室` : '小黑工作室';
+    document.title = waiting.length ? `(${waiting.length}) 工坊` : '工坊';
     const isNew = waiting.some((agent) => !seenWaiting.ids.has(agent.agentId));
     seenWaiting.ids = new Set(waiting.map((agent) => agent.agentId));
     // 剛打開頁面時已經在等的不算「新的」
@@ -437,7 +437,7 @@
 
   const render = (agents) => {
     const focused = document.activeElement?.dataset?.agentId;
-    // 在等你的排最前面，其次是能操作的（小黑工作室開的），外部的（只能看）放最後
+    // 在等你的排最前面，其次是能操作的（工坊開的），外部的（只能看）放最後
     const rank = (agent) => (agent.status === 'question' || agent.status === 'permission' ? 0 : agent.hasTerminal ? 1 : 2);
     const ordered = [...agents].sort((a, b) => rank(a) - rank(b));
     list.replaceChildren(...(ordered.length ? ordered.map(cardOf) : [make('div', { className: 'empty', textContent: '辦公室裡還沒有 agent。' })]));
@@ -518,7 +518,7 @@
     test.addEventListener('click', async () => {
       try {
         const { failures } = await api({ path: '/api/notify/test', body: {} });
-        notifyResult.textContent = failures.length ? failures.join('\n') : '已送出，手機應該會跳一則「小黑工作室」的通知。';
+        notifyResult.textContent = failures.length ? failures.join('\n') : '已送出，手機應該會跳一則「工坊」的通知。';
       } catch (error) {
         notifyResult.textContent = error.message;
       }
@@ -583,7 +583,7 @@
   // ---- 📷 即時取景 ----
   // 瀏覽器只在 https 頁面開相機：在 http 頁面按下去，先切到同一個埠的 https（電腦那邊同一個埠兩種都收）；
   // https 是另一個「來源」，localStorage 不共用，所以裝置碼放在網址 # 後面帶過去（# 後面不會送到伺服器）
-  // 取景中＝用 WebRTC 把相機畫面直接傳給電腦上小黑工作室右下角的小窗（影像不經過伺服器，區網內不需要 STUN）；
+  // 取景中＝用 WebRTC 把相機畫面直接傳給電腦上工坊右下角的小窗（影像不經過伺服器，區網內不需要 STUN）；
   // 這裡按「停止取景」、或電腦上的小窗按「停止」，都會立刻斷線並關掉相機
   const CAMERA_MAX_BITRATE = 4_000_000;
   const CAMERA_MAX_FPS = 15;
@@ -658,7 +658,7 @@
       if (reply.sdp) return reply.sdp;
       if (reply.isGone) return null;
     }
-    throw new Error('電腦沒有回應（小黑工作室有開著嗎？）');
+    throw new Error('電腦沒有回應（工坊有開著嗎？）');
   };
 
   // 連線後一直問電腦「還在嗎」：電腦上的小窗按了停止、或手機連線被關掉，這邊就跟著收掉相機。
@@ -676,7 +676,7 @@
 
   const onConnectionState = ({ pc, run }) => {
     if (camera.run !== run) return;
-    if (pc.connectionState === 'connected') showCameraNote('✅ 電腦已收到畫面（小黑工作室右下角有小窗）');
+    if (pc.connectionState === 'connected') showCameraNote('✅ 電腦已收到畫面（工坊右下角有小窗）');
     if (pc.connectionState === 'disconnected') showCameraNote('⚠️ 連線不穩…');
     if (pc.connectionState === 'failed') stopCamera({ reason: '連不上電腦：可能被 Windows 防火牆或 Wi‑Fi 隔離擋住了' });
   };

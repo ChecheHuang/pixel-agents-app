@@ -183,14 +183,14 @@
           const placementText = view.placement === 'dock' ? '↗ 開成視窗' : '↙ 收到右邊';
           if (placementButton.textContent !== placementText) {
             placementButton.textContent = placementText;
-            placementButton.title = view.placement === 'dock' ? '把瀏覽器開成獨立的視窗（可以拖到別的螢幕）' : '把瀏覽器收到小黑工作室主視窗的最右邊一欄';
+            placementButton.title = view.placement === 'dock' ? '把瀏覽器開成獨立的視窗（可以拖到別的螢幕）' : '把瀏覽器收到工坊主視窗的最右邊一欄';
           }
           const key = JSON.stringify([view.shown, view.groups]);
           if (key === state.key) return;
           state.key = key;
           const newButton = Object.assign(document.createElement('button'), { type: 'button', className: 'new', textContent: '＋', title: '開新分頁' });
           newButton.addEventListener('click', () => invoke('browser_window_new_tab').then(render).then(() => address.focus()).catch((error) => showNotice(`開不了分頁：${error}`)));
-          const hideButton = Object.assign(document.createElement('button'), { type: 'button', className: 'hide', textContent: '✕', title: '收起瀏覽器（分頁都留著，Claude 也照樣在背景操作；按小黑工作室的 🌐 再打開）' });
+          const hideButton = Object.assign(document.createElement('button'), { type: 'button', className: 'hide', textContent: '✕', title: '收起瀏覽器（分頁都留著，Claude 也照樣在背景操作；按工坊的 🌐 再打開）' });
           hideButton.setAttribute('aria-label', '收起瀏覽器');
           hideButton.addEventListener('click', () => invoke('browser_popin', { id: id ?? 0 }));
           tabsRow.replaceChildren(...view.groups.flatMap((group) => group.tabs.map((tab) => tabElement({ group, tab }))), newButton, hideButton);
@@ -330,7 +330,7 @@
             state.attachments = [];
             message.value = '';
             renderChips();
-            showNotice(`已送給 ${targetSelect.selectedOptions[0]?.textContent ?? 'Claude'}（在小黑工作室主視窗）`);
+            showNotice(`已送給 ${targetSelect.selectedOptions[0]?.textContent ?? 'Claude'}（在工坊主視窗）`);
           } catch (error) {
             showNotice(`送出失敗：${error}`);
           } finally {

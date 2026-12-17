@@ -1,5 +1,5 @@
 //! 檔案面板「🧩 技能」頁籤（前端是 skills-panel.js）：列出某個資料夾裡的 Claude 能用的 skill。
-//! 來源：這個專案的 `.claude/skills`、使用者的 `~/.claude/skills`（BMAD 另外分一組）、小黑工作室自己帶的外掛、
+//! 來源：這個專案的 `.claude/skills`、使用者的 `~/.claude/skills`（BMAD 另外分一組）、工坊自己帶的外掛、
 //! 已安裝而且啟用的 Claude Code 外掛。只讀每個 SKILL.md 開頭的名稱與說明，打開頁籤時才掃（掃一次只是幾十個小檔案）。
 //! 也列出這個資料夾的 Claude 會載入的 MCP server（只讀設定檔、不啟動 server）：只給名稱、來源、連線方式，
 //! 不給指令參數與環境變數（那裡常放 API 金鑰）。claude.ai 上連的連接器不在本機設定裡，列不出來。
@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 const SKILLS_DIR: &str = ".claude/skills";
 const SKILL_FILE: &str = "SKILL.md";
-// 小黑工作室自己帶的外掛（main.rs 的 PLUGIN_DIR，名稱在 plugin.json）
+// 工坊自己帶的外掛（main.rs 的 PLUGIN_DIR，名稱在 plugin.json）
 const APP_PLUGIN_DIR: &str = "plugin";
 const APP_PLUGIN_NAME: &str = "pixel-agents-app";
 // BMAD 的模組中繼資料（bmod-*）說明寫「永遠不要呼叫」，不列
@@ -178,7 +178,7 @@ fn mcp_servers(project: &Path, home: Option<&Path>) -> Vec<Value> {
         ("這個專案（只有你）", local),
         ("這個專案（.mcp.json）", servers_of(&read_json(&project.join(".mcp.json")))),
         ("個人設定", servers_of(&user_config)),
-        ("小黑工作室", app_plugin),
+        ("工坊", app_plugin),
         ("外掛", plugins),
     ])
 }
@@ -217,8 +217,8 @@ mod tests {
 
     #[test]
     fn reads_folded_multiline_descriptions() {
-        let text = "---\nname: release\ndescription: >\n  重新打包並發布\n  小黑工作室\nallowed-tools: Bash\n---\n";
-        assert_eq!(frontmatter(text).unwrap().description, "重新打包並發布 小黑工作室");
+        let text = "---\nname: release\ndescription: >\n  重新打包並發布\n  工坊\nallowed-tools: Bash\n---\n";
+        assert_eq!(frontmatter(text).unwrap().description, "重新打包並發布 工坊");
     }
 
     #[test]

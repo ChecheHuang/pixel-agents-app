@@ -367,9 +367,9 @@ fn pop_owner(id: u64) -> String {
 /// 瀏覽器視窗的標題（純計算）：正在看的是 Claude 的分頁時，誰的放最前面；使用者自己的分頁不標
 fn pop_title(owner: &str, page: &str) -> String {
     if owner.is_empty() {
-        return format!("{page} — 瀏覽器 — 小黑工作室");
+        return format!("{page} — 瀏覽器 — 工坊");
     }
-    format!("【{owner}】{page} — 瀏覽器 — 小黑工作室")
+    format!("【{owner}】{page} — 瀏覽器 — 工坊")
 }
 
 /// 主畫面告訴我們這一組屬於誰（名字，空字串＝使用者自己的）、那個 Claude 的小頭像，以及對話列「送給」可以選哪些 Claude、預設哪一個
@@ -1204,7 +1204,7 @@ fn open_window(app: &AppHandle, show: Option<(u64, u64)>, at: Option<(f64, f64)>
         close_dock_only(app, true);
     }
     let builder = tauri::window::WindowBuilder::new(app, BROWSER_WINDOW)
-        .title("瀏覽器 — 小黑工作室")
+        .title("瀏覽器 — 工坊")
         .inner_size(POP_WIDTH, POP_HEIGHT);
     // 拖出來的：視窗左上角放在滑鼠稍微左上一點，看起來像把分頁拎出來
     let builder = match at {
@@ -2298,8 +2298,8 @@ enum Target {
     NewTab(u64),
 }
 
-// 瀏覽器只存在小程式的記憶體裡：小黑工作室重啟後，agent 手上舊的瀏覽器編號與分頁都不在了
-const RESTART_HINT: &str = "（小黑工作室重新啟動後，原本的瀏覽器與分頁不會保留，頁面要重新用 browser_open 開、元素編號也要重讀）";
+// 瀏覽器只存在小程式的記憶體裡：工坊重啟後，agent 手上舊的瀏覽器編號與分頁都不在了
+const RESTART_HINT: &str = "（工坊重新啟動後，原本的瀏覽器與分頁不會保留，頁面要重新用 browser_open 開、元素編號也要重讀）";
 
 /// 不認得的 session（畫面還沒對到它是哪個 agent）：請畫面用它的工作資料夾去對，等一下再查
 fn wait_for_session(app: &AppHandle, session: &str, cwd: Option<&str>) -> Option<SessionInfo> {
@@ -2656,8 +2656,8 @@ mod tests {
 
     #[test]
     fn window_title_marks_claude_owner_only() {
-        assert_eq!(pop_title("", "Google"), "Google — 瀏覽器 — 小黑工作室");
-        assert_eq!(pop_title("雪板", "表單"), "【雪板】表單 — 瀏覽器 — 小黑工作室");
+        assert_eq!(pop_title("", "Google"), "Google — 瀏覽器 — 工坊");
+        assert_eq!(pop_title("雪板", "表單"), "【雪板】表單 — 瀏覽器 — 工坊");
     }
 
     #[test]

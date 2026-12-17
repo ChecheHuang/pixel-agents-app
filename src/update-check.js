@@ -37,7 +37,7 @@
   const offerDownload = async ({ latest, current }) => {
     const isOk = await ui().confirm({
       title: `有新版 ${latest}`,
-      lines: [`你現在用的是 ${current}。要打開下載頁嗎？`, '下載新版後，關掉小黑工作室再換成新檔（裡面開著的對話之後可以從「以前的對話」接回）。'],
+      lines: [`你現在用的是 ${current}。要打開下載頁嗎？`, '下載新版後，關掉工坊再換成新檔（裡面開著的對話之後可以從「以前的對話」接回）。'],
       okText: '前往下載',
       cancelText: '稍後',
     });

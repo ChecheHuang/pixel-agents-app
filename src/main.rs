@@ -71,7 +71,7 @@ const PROBE_INTERVAL: Duration = Duration::from_millis(300);
 const PROBE_TIMEOUT: Duration = Duration::from_millis(200);
 const MAIN_WINDOW: &str = "main";
 // 開發版（cargo build 的 target\debug）常和正式版同時開著驗收，標題要一眼分得出來
-const MAIN_WINDOW_TITLE: &str = if cfg!(debug_assertions) { "小黑工作室（開發版）" } else { "小黑工作室" };
+const MAIN_WINDOW_TITLE: &str = if cfg!(debug_assertions) { "工坊（開發版）" } else { "工坊" };
 
 // ---- 配色主題（前端見 theme.js）----
 
@@ -690,9 +690,9 @@ if [ -f "$marker" ]; then
     exec "${SHELL:-/bin/zsh}" -l
   fi
 fi
-# IDE 連線（見 src/ide.rs，跟 Windows 的 claude-shim.rs 同一件事）：跟小黑工作室要一個連接埠，Claude 就把小黑工作室當 IDE，
+# IDE 連線（見 src/ide.rs，跟 Windows 的 claude-shim.rs 同一件事）：跟工坊要一個連接埠，Claude 就把工坊當 IDE，
 # 「📁 檔案」檢視選的程式碼它看得到。設定裡關掉（ide-bridge 寫 0）或 2 秒內沒回就照原樣啟動。
-# 用 $$ 當編號：Claude 是這個腳本的子程序，小黑工作室從 Claude 往上找到這個 pid，把對話對到這條連線
+# 用 $$ 當編號：Claude 是這個腳本的子程序，工坊從 Claude 往上找到這個 pid，把對話對到這條連線
 ide_dir="$app_dir/ide"
 if [ "$(cat "$app_dir/ide-bridge" 2>/dev/null)" != "0" ] && mkdir -p "$ide_dir" 2>/dev/null; then
   cwd_json=$(pwd -P | sed 's/\\/\\\\/g; s/"/\\"/g')
@@ -842,7 +842,7 @@ const INHERITED_TERMINAL_VARS: [&str; 6] = [
     "CLAUDE_CODE_ENTRYPOINT",
 ];
 
-/// pixel-agents 固定版本：小黑工作室依賴它內部的寫法，換版本要先一起測過再改這裡
+/// pixel-agents 固定版本：工坊依賴它內部的寫法，換版本要先一起測過再改這裡
 const PIXEL_AGENTS_VERSION: &str = "1.6.0";
 /// 小程式資料夾裡放 pixel-agents 的地方；裝的時候先放 SERVER_STAGING_DIR，裝好才換過來，中途被關掉也不會留下半套
 const SERVER_DIR: &str = "server";
@@ -912,7 +912,7 @@ fn record_points_at_port(record: &str, port: u16) -> bool {
 
 /// pixel-agents 啟動時讀 ~/.pixel-agents/servers/<pid>-<port>.json（與舊的 server.json）：記的 PID 只要還活著，
 /// 就「沿用」那個 server、自己不監聽。上次被強制結束或當機會留下登記檔，之後 Windows 把同一個 PID 給了不相干的程式，
-/// 新的 server 就永遠不開 port，小黑卡在載入畫面。走到這裡代表 3100 沒人在聽，指向 3100 的登記一定是過期的，先刪掉
+/// 新的 server 就永遠不開 port，工坊卡在載入畫面。走到這裡代表 3100 沒人在聽，指向 3100 的登記一定是過期的，先刪掉
 fn clear_stale_server_records() {
     let root = home_dir().join(".pixel-agents");
     let registry = std::fs::read_dir(root.join("servers")).into_iter().flatten().flatten().map(|entry| entry.path());
@@ -981,7 +981,7 @@ fn wait_until_ready() -> Result<(), String> {
             .and_then(|mut owned| owned.as_mut().and_then(|s| s.child.try_wait().ok().flatten()));
         if let Some(status) = exited {
             let hint = if runtime::is_bundled() {
-                "可以關掉小黑工作室、刪掉資料夾裡的 runtime 資料夾後重開"
+                "可以關掉工坊、刪掉資料夾裡的 runtime 資料夾後重開"
             } else {
                 "請確認已安裝 Node.js 20 以上"
             };
@@ -1056,7 +1056,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     #[cfg(target_os = "macos")]
     {
         use tauri::menu::SubmenuBuilder;
-        let app_menu = SubmenuBuilder::new(app, "小黑工作室")
+        let app_menu = SubmenuBuilder::new(app, "工坊")
             .about(None)
             .separator()
             .hide()
@@ -1083,7 +1083,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     MenuBuilder::new(app).build()
 }
 
-/// 再開一個小黑工作室視窗（Ctrl+Shift+N／設定面板）：同一支程式再跑一次，
+/// 再開一個工坊視窗（Ctrl+Shift+N／設定面板）：同一支程式再跑一次，
 /// 多開的視窗共用同一個 pixel-agents server，看到的是同一批 agent（見 instances.rs）
 #[tauri::command]
 fn open_new_window() -> Result<(), String> {

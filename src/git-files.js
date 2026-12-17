@@ -631,7 +631,7 @@
 
     const IDE_STATUS_MS = 3000;
     const IDE_HINTS = {
-      missing: '💡 這個 agent 還沒連到小黑工作室，在這裡選的程式碼 Claude 看不到。剛開的等幾秒；之前就開著的要重開 agent。',
+      missing: '💡 這個 agent 還沒連到工坊，在這裡選的程式碼 Claude 看不到。剛開的等幾秒；之前就開著的要重開 agent。',
       ambiguous: '💡 這個資料夾開了好幾個 agent：先跟這個 Claude 說一句話，選取才知道要送給誰。',
     };
     const ideStatus = { lastAt: 0, isRunning: false, dismissed: new Set() };
