@@ -148,6 +148,31 @@ pub fn send_key(agent_id: u64, key: &str) -> Result<(), String> {
     result
 }
 
+/// 跟著終端機輸出（手機的即時終端機）：server 送來的每則訊息（先 replay、之後 output／exit）原樣交給 on_frame；
+/// idle 這麼久沒有輸出就用 None 呼叫一次，讓呼叫端確認對方還在。on_frame 回 false 就結束
+// 只有主程式的手機連線用到，pixel-agents-mcp 這支沒用
+#[allow(dead_code)]
+pub fn follow(agent_id: u64, idle: Duration, mut on_frame: impl FnMut(Option<&str>) -> bool) -> Result<(), String> {
+    use std::io::ErrorKind;
+    use tungstenite::{Error, Message};
+    let mut socket = office::connect(&format!("/terminal/{agent_id}"), idle)?;
+    let result = loop {
+        let frame = match socket.read() {
+            Ok(Message::Text(text)) => Some(text),
+            Ok(Message::Close(_)) => break Ok(()),
+            Ok(_) => continue,
+            // 讀取逾時只是這段時間沒有輸出，可以接著讀
+            Err(Error::Io(error)) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => None,
+            Err(error) => break Err(format!("終端機連線中斷：{error}")),
+        };
+        if !on_frame(frame.as_ref().map(|text| text.as_str())) {
+            break Ok(());
+        }
+    };
+    office::close(socket);
+    result
+}
+
 pub fn send_text(agent_id: u64, text: &str) -> Result<(), String> {
     let (mut socket, replay) = open(agent_id)?;
     let is_bracketed_paste = parse(&replay).screen().bracketed_paste();

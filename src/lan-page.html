@@ -43,10 +43,16 @@
   .msg.user { align-self: flex-end; background: var(--accent); color: #fff; }
   .msg.assistant { align-self: flex-start; background: #3a3a52; }
   .msg.tool { align-self: flex-start; padding: 0 4px; font-size: 12px; color: var(--muted); background: none; }
-  .screen { max-height: 55vh; font-size: 11.5px; line-height: 1.35; }
+  .live { margin-top: 8px; padding: 4px; max-height: 65vh; overflow: auto; background: #000; border-radius: 6px; }
+  .live-note { margin-top: 4px; font-size: 12px; color: var(--muted); }
+  .live-note:empty { display: none; }
+  button.recording { background: #a03030; border-color: #ff6b6b; }
   .ctl { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 6px; }
   .ctl button { min-width: 0; padding: 0 4px; font-size: 14px; }
   .ctl .danger { background: #5a2a2a; border-color: #a04040; }
+  .ctl-common { grid-template-columns: repeat(3, 1fr); }
+  .more-keys { margin-top: 6px; }
+  .more-keys summary { padding: 6px 0; font-size: 13px; color: var(--muted); cursor: pointer; }
   #new { margin-bottom: 10px; }
   #new[hidden] { display: none; }
   #new select, #new input { width: 100%; min-height: 44px; margin-top: 6px; padding: 0 8px; font: inherit; color: var(--text); background: #00000040; border: 1px solid var(--border); border-radius: 8px; }
@@ -111,7 +117,7 @@
   if (handedDevice || shouldStartCamera) history.replaceState(null, '', `${location.pathname}?t=${encodeURIComponent(token)}`);
   const device = { code: localStorage.getItem(DEVICE_KEY) ?? '' };
   const SCREEN_REFRESH_MS = 2000;
-  // 終端機畫面打開的 agent（每 2 秒更新那幾個）
+  // 終端機打開的 agent（即時終端機，見下面的 live）
   const openScreens = new Set();
   // 對話打開的 agent：agentId → { length（上次拿到的紀錄檔長度）, messages }
   const openChats = new Map();
@@ -123,6 +129,9 @@
   // 跟電腦那邊（lan.rs 的 MAX_UPLOAD_BYTES）一致，超過的在手機上就先擋掉，不用傳到一半才失敗
   const MAX_UPLOAD_BYTES = 200 * 1024 * 1024;
   const MEDIA_NOTE = { image: '[手機圖片]', video: '[手機影片]' };
+  // ❓ 問我（跟電腦上 voice-input.js 的同一組）
+  const ASK_SKILL_COMMAND = '/pixel-agents-app:ask-me';
+  const ASK_DEFAULT_REQUEST = '針對剛剛的內容，有不確定的地方都拿出來問我';
   const STATUS_TEXT = { question: '在問你問題', permission: '在等你核准', working: '工作中', idle: '閒置' };
   const list = document.getElementById('list');
   const errorBox = document.getElementById('error');
@@ -212,25 +221,215 @@
     }
   };
 
-  const screens = new Map();
+  // ---- 語音輸入：瀏覽器的語音辨識（Chrome、Safari 有），只在 https 能用；不支援就請使用者用鍵盤上的 🎤 聽寫 ----
+  const Recognition = window.SpeechRecognition ?? window.webkitSpeechRecognition;
+  const VOICE_ERRORS = {
+    'not-allowed': '沒有麥克風權限：到瀏覽器的網站設定允許麥克風',
+    'service-not-allowed': '這個瀏覽器不讓網頁用語音辨識：請改用鍵盤上的 🎤 聽寫',
+    'no-speech': '沒聽到聲音，再按一次 🎤 試試',
+    network: '語音辨識要連網路（辨識在雲端做），手機好像沒有網路',
+  };
+  // 同時只錄一個；錄音中不重畫（重畫會換掉正在填的輸入框）
+  const voice = { recognition: null };
+  const switchToHttps = () => {
+    location.href = `https://${location.host}/?t=${encodeURIComponent(token)}#d=${encodeURIComponent(device.code)}`;
+  };
+  const startVoice = ({ textarea, button, onChange }) => {
+    if (voice.recognition) return voice.recognition.stop();
+    if (!Recognition) return showError('這個瀏覽器不支援語音辨識：請用鍵盤上的 🎤 聽寫');
+    if (!window.isSecureContext) {
+      if (confirm('語音輸入要切到加密連線（https）。第一次會跳「連線不是私人連線」的警告，選「繼續前往」即可。要切換嗎？')) switchToHttps();
+      return;
+    }
+    const recognition = new Recognition();
+    Object.assign(recognition, { lang: 'zh-TW', interimResults: true, continuous: false });
+    const before = textarea.value.trimEnd();
+    recognition.onresult = (event) => {
+      const spoken = [...event.results].map((result) => result[0].transcript).join('');
+      textarea.value = before ? `${before} ${spoken}` : spoken;
+      onChange(textarea.value);
+    };
+    recognition.onerror = (event) => event.error !== 'aborted' && showError(VOICE_ERRORS[event.error] ?? `語音辨識失敗：${event.error}`);
+    recognition.onend = () => {
+      voice.recognition = null;
+      button.textContent = '🎤';
+      button.classList.remove('recording');
+    };
+    voice.recognition = recognition;
+    button.textContent = '⏹';
+    button.classList.add('recording');
+    recognition.start();
+  };
+  const micButton = ({ textarea, onChange = () => {} }) => {
+    const button = make('button', { type: 'button', className: 'attach', textContent: '🎤', title: '語音輸入（再按一次停止）' });
+    button.setAttribute('aria-label', '語音輸入');
+    button.addEventListener('click', () => startVoice({ textarea, button, onChange }));
+    return button;
+  };
+
+  // ---- 即時終端機：GET /api/agents/{id}/stream 一行一則（replay、output、exit），用 xterm.js 畫；打字 POST /input 原樣送進去 ----
+  // 欄寬跟著電腦上的終端機（不改它的大小，免得電腦那邊亂掉），字縮到塞得下，太寬就左右捲
+  const LIVE_FONT_MIN = 7;
+  const LIVE_FONT_MAX = 14;
+  const CHAR_WIDTH_RATIO = 0.6;
+  const RECONNECT_MS = 2000;
+  // Claude Code 收到「文字＋Enter」同一包會當成貼上、Enter 變換行：隔一下再按 Enter（跟電腦端 terminal.rs 一樣）
+  const ENTER_DELAY_MS = 150;
+  const live = new Map();
+  const xtermLoad = { promise: null };
+  const loadXterm = () =>
+    (xtermLoad.promise ??= new Promise((resolve, reject) => {
+      const query = `?t=${encodeURIComponent(token)}`;
+      document.head.append(make('link', { rel: 'stylesheet', href: `/vendor/xterm.css${query}` }));
+      const script = make('script', { src: `/vendor/xterm.js${query}` });
+      script.onload = resolve;
+      script.onerror = () => {
+        xtermLoad.promise = null;
+        reject(new Error('載不到終端機元件'));
+      };
+      document.head.append(script);
+    }));
+  const sendInput = (agentId, data) => api({ path: `/api/agents/${agentId}/input`, body: { data } }).catch((error) => showError(error.message));
+  const fitFont = (view) => {
+    const width = view.host.clientWidth || window.innerWidth - 40;
+    const size = Math.max(LIVE_FONT_MIN, Math.min(LIVE_FONT_MAX, Math.floor(width / (view.term.cols * CHAR_WIDTH_RATIO))));
+    if (view.term.options.fontSize !== size) view.term.options.fontSize = size;
+  };
+  const onFrame = (view, frame) => {
+    if (frame.type === 'replay') {
+      view.term ??= (() => {
+        const term = new window.Terminal({ cols: frame.cols, rows: frame.rows, scrollback: 3000, disableStdin: true, cursorBlink: false, fontFamily: 'ui-monospace, Consolas, monospace' });
+        term.open(view.host);
+        term.onData((data) => sendInput(view.agentId, data));
+        return term;
+      })();
+      view.term.reset();
+      if (view.term.cols !== frame.cols || view.term.rows !== frame.rows) view.term.resize(frame.cols, frame.rows);
+      fitFont(view);
+      view.term.write(frame.data, () => view.term.scrollToBottom());
+      view.note.textContent = '';
+      return;
+    }
+    if (frame.type === 'output') return view.term?.write(frame.data);
+    if (frame.type === 'exit') view.note.textContent = '終端機已經結束';
+    if (frame.type === 'error') view.note.textContent = `中斷：${frame.message}`;
+  };
+  const readLines = async ({ reader, view, rest = '' }) => {
+    const { value, done } = await reader.read();
+    if (done) return;
+    const lines = (rest + value).split('\n');
+    lines.slice(0, -1).filter(Boolean).forEach((line) => onFrame(view, JSON.parse(line)));
+    return readLines({ reader, view, rest: lines.at(-1) });
+  };
+  const connectLive = async (view) => {
+    if (view.controller || document.visibilityState !== 'visible') return;
+    const controller = new AbortController();
+    view.controller = controller;
+    view.note.textContent = '連線中…';
+    try {
+      await loadXterm();
+      const response = await fetch(`/api/agents/${view.agentId}/stream`, { headers: { 'X-PA-Token': token, 'X-PA-Device': device.code }, signal: controller.signal });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.error ?? `連線失敗（${response.status}）`);
+      }
+      await readLines({ reader: response.body.pipeThrough(new TextDecoderStream()).getReader(), view });
+    } catch (error) {
+      if (error.name !== 'AbortError') view.note.textContent = `中斷：${error.message}（${RECONNECT_MS / 1000} 秒後重連）`;
+    } finally {
+      if (view.controller === controller) view.controller = null;
+    }
+    // 不是自己收掉的（電腦那邊斷線、網路切換）：還開著就重連
+    if (!controller.signal.aborted && live.get(view.agentId) === view) setTimeout(() => connectLive(view), RECONNECT_MS);
+  };
+  const stopLive = (view) => {
+    view.controller?.abort();
+    view.controller = null;
+  };
+  const disposeLive = (agentId) => {
+    const view = live.get(agentId);
+    if (!view) return;
+    live.delete(agentId);
+    stopLive(view);
+    view.term?.dispose();
+  };
+  // 手機鎖屏、切走：斷線省電；回來時重連（會重新拿一次整個畫面）
+  document.addEventListener('visibilitychange', () => live.forEach((view) => (document.visibilityState === 'visible' ? connectLive(view) : stopLive(view))));
+  window.addEventListener('resize', () => live.forEach((view) => view.term && fitFont(view)));
+  // 終端機的節點跨重畫沿用（重建會斷線、清掉畫面）；第一次打開才建
+  const liveViewOf = (agent) => {
+    const existing = live.get(agent.agentId);
+    if (existing) return existing.box;
+    const box = make('div');
+    const host = make('div', { className: 'live' });
+    const note = make('div', { className: 'live-note' });
+    const view = { agentId: agent.agentId, box, host, note, term: null, controller: null };
+    const form = make('form');
+    const input = make('textarea', { rows: 1, placeholder: '直接輸入到終端機…' });
+    input.dataset.agentId = `live-${agent.agentId}`;
+    // 多行用 bracketed paste 包起來，不然每個換行都會被當成 Enter
+    const typed = (text) => (text.includes('\n') ? `\u001b[200~${text}\u001b[201~` : text);
+    const typeOnly = make('button', { type: 'button', textContent: '只打字', title: '送進去但不按 Enter' });
+    typeOnly.addEventListener('click', async () => {
+      if (!input.value) return;
+      const text = input.value;
+      input.value = '';
+      await sendInput(agent.agentId, typed(text));
+    });
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const text = input.value;
+      input.value = '';
+      if (text) await sendInput(agent.agentId, typed(text));
+      await new Promise((resolve) => setTimeout(resolve, text ? ENTER_DELAY_MS : 0));
+      await sendInput(agent.agentId, '\r');
+    });
+    const keyboard = make('button', { type: 'button', textContent: '⌨', title: '點終端機直接用鍵盤打字（中文輸入法可能不穩，建議用輸入框）' });
+    keyboard.setAttribute('aria-label', '直接用鍵盤打字');
+    keyboard.addEventListener('click', () => {
+      if (!view.term) return;
+      view.term.options.disableStdin = false;
+      view.term.focus();
+    });
+    form.append(micButton({ textarea: input }), input, make('button', { type: 'submit', className: 'primary', textContent: '⏎', title: '送出並按 Enter' }), typeOnly, keyboard);
+    box.append(host, note, form);
+    live.set(agent.agentId, view);
+    connectLive(view);
+    return box;
+  };
+
   // 直接按鍵（看著終端機畫面操作）：Ctrl+C 會中斷 agent，先確認
-  const CONTROL_KEYS = [
-    { key: 'up', text: '↑' }, { key: 'down', text: '↓' }, { key: 'enter', text: 'Enter' }, { key: 'esc', text: 'Esc' },
-    { key: 'left', text: '←' }, { key: 'right', text: '→' }, { key: 'tab', text: 'Tab' }, { key: 'shift-tab', text: '⇧Tab' },
-    { key: '1', text: '1' }, { key: '2', text: '2' }, { key: '3', text: '3' }, { key: 'ctrl-c', text: 'Ctrl+C 中斷', isDanger: true },
+  // 常用的三顆一直顯示；其他（選單移動、補完、選第幾項）收在「更多按鍵」，遇到數字選不到的選單時才用
+  const COMMON_KEYS = [
+    { key: 'esc', text: 'Esc 中斷', title: '中斷正在做的事、取消選單（不會關掉 session）' },
+    { key: 'shift-tab', text: '⇧Tab 切模式', title: '切換 auto mode／plan mode' },
+    { key: 'ctrl-c', text: 'Ctrl+C', title: '強制中斷', isDanger: true },
   ];
-  const controlsOf = (agent) => {
-    const grid = make('div', { className: 'ctl' });
-    CONTROL_KEYS.forEach(({ key, text, isDanger }) => {
-      const button = make('button', { type: 'button', textContent: text, className: isDanger ? 'danger' : '' });
+  const MORE_KEYS = [
+    { key: 'up', text: '↑' }, { key: 'down', text: '↓' }, { key: 'enter', text: 'Enter' }, { key: 'tab', text: 'Tab' },
+    { key: 'left', text: '←' }, { key: 'right', text: '→' }, { key: '1', text: '1' }, { key: '2', text: '2' }, { key: '3', text: '3' },
+  ];
+  // 「更多按鍵」展開的 agent：重畫後維持展開
+  const moreKeysOpen = new Set();
+  const keyGrid = ({ agent, keys, className }) => {
+    const grid = make('div', { className });
+    keys.forEach(({ key, text, title = '', isDanger }) => {
+      const button = make('button', { type: 'button', textContent: text, title, className: isDanger ? 'danger' : '' });
       button.addEventListener('click', async () => {
         if (isDanger && !confirm(`對「${agent.name}」按 Ctrl+C？會中斷它正在做的事。`)) return;
         await act({ path: `/api/agents/${agent.agentId}/control`, body: { key } });
-        refreshScreens();
       });
       grid.append(button);
     });
     return grid;
+  };
+  const controlsOf = (agent) => {
+    const box = make('div');
+    const more = make('details', { className: 'more-keys', open: moreKeysOpen.has(agent.agentId) });
+    more.append(make('summary', { textContent: '更多按鍵（選單上下移動、Enter、Tab、選第幾項）' }), keyGrid({ agent, keys: MORE_KEYS, className: 'ctl' }));
+    more.addEventListener('toggle', () => (more.open ? moreKeysOpen.add(agent.agentId) : moreKeysOpen.delete(agent.agentId)));
+    box.append(keyGrid({ agent, keys: COMMON_KEYS, className: 'ctl ctl-common' }), more);
+    return box;
   };
 
   const drawChat = ({ chat, messages }) =>
@@ -249,19 +448,6 @@
         const isAtBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < NEAR_BOTTOM_PX;
         drawChat({ chat, messages: data.messages ?? [] });
         if (isAtBottom || chatState.length == null) chat.scrollTop = chat.scrollHeight;
-      }),
-    );
-  };
-
-  const refreshScreens = async () => {
-    await Promise.all(
-      [...openScreens].map(async (agentId) => {
-        const screen = await api({ path: `/api/agents/${agentId}/screen` }).then((data) => data.screen).catch((error) => `（讀不到：${error.message}）`);
-        screens.set(agentId, screen);
-        const pre = document.getElementById(`screen-${agentId}`);
-        if (!pre || pre.textContent === screen) return;
-        pre.textContent = screen;
-        pre.scrollTop = pre.scrollHeight;
       }),
     );
   };
@@ -335,43 +521,46 @@
       card.append(keys);
     }
 
+    // 對話與即時終端機同時只開一個：先開對話（手機上好讀），要操作再切到終端機；外部 agent 只有對話、shell 只有終端機
+    const views = [agent.sessionId && 'chat', agent.hasTerminal && 'terminal'].filter(Boolean);
+    const shown = openScreens.has(agent.agentId) ? 'terminal' : openChats.has(agent.agentId) ? 'chat' : null;
+    const showView = (next) => {
+      if (next !== 'terminal' && openScreens.has(agent.agentId)) {
+        openScreens.delete(agent.agentId);
+        disposeLive(agent.agentId);
+      }
+      if (next !== 'chat') openChats.delete(agent.agentId);
+      if (next === 'terminal') openScreens.add(agent.agentId);
+      if (next === 'chat' && !openChats.has(agent.agentId)) openChats.set(agent.agentId, { length: null, messages: [] });
+      refresh({ isForced: true });
+    };
+    const VIEW_LABEL = { chat: '💬 對話', terminal: '🖥 終端機' };
+    const viewButton = ({ text, next }) => {
+      const button = make('button', { type: 'button', textContent: text });
+      button.addEventListener('click', () => showView(next));
+      return button;
+    };
+    const other = views.find((view) => view !== shown);
+    const viewButtons = shown
+      ? [...(other ? [viewButton({ text: `切到${VIEW_LABEL[other]}`, next: other })] : []), viewButton({ text: '收起', next: null })]
+      : views.slice(0, 1).map((view) => viewButton({ text: VIEW_LABEL[view], next: view }));
+    const actions = make('div', { className: 'actions' });
+    actions.append(...viewButtons);
     if (agent.hasTerminal) {
-      const actions = make('div', { className: 'actions' });
-      const isOpen = openScreens.has(agent.agentId);
-      const toggle = make('button', { type: 'button', textContent: isOpen ? '收起終端機' : '🖥 終端機＋按鍵' });
-      toggle.addEventListener('click', () => {
-        if (openScreens.has(agent.agentId)) openScreens.delete(agent.agentId);
-        else openScreens.add(agent.agentId);
-        refresh({ isForced: true });
-      });
       const closeButton = make('button', { type: 'button', textContent: '關掉這個 agent' });
       closeButton.addEventListener('click', () => {
         if (!confirm(`關掉「${agent.name}」？它正在做的事會中斷。`)) return;
-        openScreens.delete(agent.agentId);
+        showView(null);
         act({ path: `/api/agents/${agent.agentId}/close`, body: {} });
       });
-      actions.append(toggle, closeButton);
-      card.append(actions);
-      if (isOpen) card.append(make('pre', { className: 'screen', id: `screen-${agent.agentId}`, textContent: screens.get(agent.agentId) ?? '讀取中…' }), controlsOf(agent));
+      actions.append(closeButton);
     }
-
-    if (agent.sessionId) {
-      const chatOpen = openChats.has(agent.agentId);
-      const chatToggle = make('button', { type: 'button', textContent: chatOpen ? '收起對話' : '💬 對話' });
-      chatToggle.addEventListener('click', () => {
-        if (openChats.has(agent.agentId)) openChats.delete(agent.agentId);
-        else openChats.set(agent.agentId, { length: null, messages: [] });
-        refresh({ isForced: true });
-      });
-      const chatActions = make('div', { className: 'actions' });
-      chatActions.append(chatToggle);
-      card.append(chatActions);
-      if (chatOpen) {
-        const chat = make('div', { className: 'chat', id: `chat-${agent.agentId}` });
-        drawChat({ chat, messages: openChats.get(agent.agentId).messages });
-        card.append(chat);
-        chat.scrollTop = chat.scrollHeight;
-      }
+    if (actions.childElementCount) card.append(actions);
+    if (shown === 'terminal') card.append(liveViewOf(agent), controlsOf(agent));
+    if (shown === 'chat') {
+      const chat = make('div', { className: 'chat', id: `chat-${agent.agentId}` });
+      drawChat({ chat, messages: openChats.get(agent.agentId).messages });
+      card.append(chat);
     }
 
     if (!isWaiting && agent.hasTerminal) {
@@ -429,7 +618,15 @@
         attachments.delete(agent.agentId);
         await act({ path: `/api/agents/${agent.agentId}/text`, body: { text: message } });
       });
-      form.append(attach, input, send);
+      // ❓ 問我：跟電腦上的 ❓ 一樣（voice-input.js），用斜線指令叫內建的 ask-me skill；輸入框寫的當作要討論什麼，留白就問剛剛的內容。只有 Claude 有
+      const ask = make('button', { type: 'button', className: 'attach', textContent: '❓', title: '請 Claude 把不確定的地方拿出來問你（可以先在輸入框寫要討論什麼）' });
+      ask.setAttribute('aria-label', '請 Claude 問我');
+      ask.addEventListener('click', async () => {
+        const request = input.value.trim() || ASK_DEFAULT_REQUEST;
+        drafts.delete(agent.agentId);
+        await act({ path: `/api/agents/${agent.agentId}/text`, body: { text: `${ASK_SKILL_COMMAND} ${request}` } });
+      });
+      form.append(attach, micButton({ textarea: input, onChange: (value) => drafts.set(agent.agentId, value) }), input, ...(agent.sessionId ? [ask] : []), send);
       card.append(form, files);
     }
     return card;
@@ -440,7 +637,21 @@
     // 在等你的排最前面，其次是能操作的（工坊開的），外部的（只能看）放最後
     const rank = (agent) => (agent.status === 'question' || agent.status === 'permission' ? 0 : agent.hasTerminal ? 1 : 2);
     const ordered = [...agents].sort((a, b) => rank(a) - rank(b));
+    const isAlive = (agentId) => agents.some((agent) => agent.agentId === agentId && agent.hasTerminal);
+    [...live.keys()].filter((agentId) => !isAlive(agentId)).forEach((agentId) => {
+      disposeLive(agentId);
+      openScreens.delete(agentId);
+    });
+    // 重畫會換掉對話框：先記住捲動位置，放進畫面後再接回去（還沒放進畫面時高度是 0，設了沒用）。
+    // 原本在最底下的（或剛打開的）繼續貼著最新訊息，往上翻的留在原處
+    const chatScrolls = new Map(
+      [...list.querySelectorAll('.chat')].map((chat) => [chat.id, { top: chat.scrollTop, isAtBottom: chat.scrollHeight - chat.scrollTop - chat.clientHeight < NEAR_BOTTOM_PX }]),
+    );
     list.replaceChildren(...(ordered.length ? ordered.map(cardOf) : [make('div', { className: 'empty', textContent: '辦公室裡還沒有 agent。' })]));
+    list.querySelectorAll('.chat').forEach((chat) => {
+      const saved = chatScrolls.get(chat.id);
+      chat.scrollTop = !saved || saved.isAtBottom ? chat.scrollHeight : saved.top;
+    });
     if (focused) list.querySelector(`textarea[data-agent-id="${focused}"]`)?.focus();
   };
 
@@ -457,10 +668,9 @@
       const signature = JSON.stringify(agents);
       const isTyping = document.activeElement?.tagName === 'TEXTAREA';
       // 上傳中也不重畫：送出的流程還在用畫面上的輸入框
-      if (!isForced && (signature === state.drawn || isTyping || state.isUploading)) return;
+      if (!isForced && (signature === state.drawn || isTyping || state.isUploading || voice.recognition)) return;
       state.drawn = signature;
       render(agents);
-      refreshScreens();
       refreshChats();
     } catch (error) {
       showError(error.message);
@@ -907,7 +1117,6 @@
   const tick = () => document.visibilityState === 'visible' && refresh();
   const tickScreens = () => {
     if (document.visibilityState !== 'visible') return;
-    if (openScreens.size) refreshScreens();
     if (openChats.size) refreshChats();
   };
   pair()

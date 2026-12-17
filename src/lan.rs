@@ -112,6 +112,11 @@ pub(crate) enum Route {
     Text(u64),
     Upload,
     Screen(u64),
+    // 即時終端機：一直開著的回應，逐行送終端機輸出；直接打字（原樣送進終端機）
+    Stream(u64),
+    Input(u64),
+    // 即時終端機用的 xterm.js（靜態檔，不含資料；<script> 帶不了標頭，跟頁面一樣不驗裝置碼）
+    Vendor(&'static str),
     Conversation(u64),
     Control(u64),
     Close(u64),
@@ -140,6 +145,10 @@ pub(crate) fn route_of(method: &str, path_and_query: &str) -> Route {
         ("POST", ["api", "agents", id, "text"]) => id.parse().map_or(Route::NotFound, Route::Text),
         ("POST", ["api", "upload"]) => Route::Upload,
         ("GET", ["api", "agents", id, "screen"]) => id.parse().map_or(Route::NotFound, Route::Screen),
+        ("GET", ["api", "agents", id, "stream"]) => id.parse().map_or(Route::NotFound, Route::Stream),
+        ("POST", ["api", "agents", id, "input"]) => id.parse().map_or(Route::NotFound, Route::Input),
+        ("GET", ["vendor", "xterm.js"]) => Route::Vendor("xterm.js"),
+        ("GET", ["vendor", "xterm.css"]) => Route::Vendor("xterm.css"),
         ("GET", ["api", "agents", id, "conversation"]) => id.parse().map_or(Route::NotFound, Route::Conversation),
         ("POST", ["api", "agents", id, "control"]) => id.parse().map_or(Route::NotFound, Route::Control),
         ("POST", ["api", "agents", id, "close"]) => id.parse().map_or(Route::NotFound, Route::Close),
@@ -550,6 +559,52 @@ fn screen(app: &AppHandle, agent_id: u64) -> Result<Value, String> {
     terminal::read_output(agent_id, SCREEN_LINES).map(|screen| json!({ "screen": screen }))
 }
 
+/// 即時終端機的 xterm.js（repo 的 src/vendor/xterm，MIT 授權）
+fn vendor_file(name: &str) -> Response {
+    match name {
+        "xterm.js" => Response { status: "200 OK", content_type: "text/javascript; charset=utf-8", body: include_str!("vendor/xterm/xterm.js").to_string() },
+        "xterm.css" => Response { status: "200 OK", content_type: "text/css; charset=utf-8", body: include_str!("vendor/xterm/xterm.css").to_string() },
+        _ => error_response("404 Not Found", "沒有這個檔案"),
+    }
+}
+
+/// 同時開著的即時終端機上限：每條佔一條執行緒與一條到 pixel-agents server 的連線
+const MAX_STREAMS: usize = 4;
+static OPEN_STREAMS: AtomicUsize = AtomicUsize::new(0);
+/// 這麼久沒有輸出就送一個空行：寫不出去代表手機已經離開，收掉這條
+const STREAM_IDLE: Duration = Duration::from_secs(5);
+
+/// 一行一則 JSON（server 的 replay／output／exit 原樣轉送），回應不設長度、一直開著，手機用 fetch 邊收邊畫；
+/// 手機關掉頁面或切走時中斷連線，這裡下一次寫入失敗就結束
+fn stream_terminal(app: &AppHandle, stream: &mut dyn Wire, agent_id: u64) {
+    if let Err(error) = terminal_agent(app, agent_id) {
+        return write_response(stream, error_response("400 Bad Request", &error));
+    }
+    if OPEN_STREAMS.fetch_add(1, Ordering::SeqCst) >= MAX_STREAMS {
+        OPEN_STREAMS.fetch_sub(1, Ordering::SeqCst);
+        return write_response(stream, error_response("429 Too Many Requests", "即時終端機開太多了，先收起幾個"));
+    }
+    let head = "HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n";
+    let mut send = |text: &str| stream.write_all(text.as_bytes()).and_then(|_| stream.flush()).is_ok();
+    if send(head) {
+        let result = terminal::follow(agent_id, STREAM_IDLE, |frame| send(&format!("{}\n", frame.unwrap_or_default())));
+        if let Err(error) = result {
+            send(&format!("{}\n", json!({ "type": "error", "message": error })));
+        }
+    }
+    OPEN_STREAMS.fetch_sub(1, Ordering::SeqCst);
+}
+
+/// 即時終端機的打字：原樣送進終端機（含 Enter、方向鍵、Ctrl 組合），跟看著電腦打字一樣
+fn type_input(app: &AppHandle, agent_id: u64, body: &[u8]) -> Result<Value, String> {
+    let data = body_field(body, "data")?;
+    if data.is_empty() || data.chars().count() > terminal::MAX_INPUT_CHARS {
+        return Err(format!("一次最多送 {} 字", terminal::MAX_INPUT_CHARS));
+    }
+    terminal_agent(app, agent_id)?;
+    terminal::send_key(agent_id, &data).map(|_| json!({ "ok": true }))
+}
+
 /// 直接按鍵：不像選單按鈕那樣先確認「在等你選」，看著終端機畫面按什麼就送什麼
 fn press_control(app: &AppHandle, agent_id: u64, body: &[u8]) -> Result<Value, String> {
     let key = control_sequence(&body_field(body, "key")?).ok_or("沒有這個按鍵")?;
@@ -599,7 +654,7 @@ fn is_paired_device(device: &Mutex<Option<String>>, given: Option<&str>) -> bool
 fn handle(app: &AppHandle, stream: &mut dyn Wire, Auth { token, device }: Auth) {
     let Ok((head, received)) = read_head(stream) else { return };
     let route = route_of(&head.method, &head.path);
-    let given = if route == Route::Page { query_token(&head.path).map(str::to_string) } else { head.token.clone() };
+    let given = if matches!(route, Route::Page | Route::Vendor(_)) { query_token(&head.path).map(str::to_string) } else { head.token.clone() };
     // 先驗連線碼，才讀內容（上傳的檔案也是驗過才開始收）
     if !given.is_some_and(|given| is_same_token(token, &given)) {
         return write_response(stream, error_response("403 Forbidden", "連線碼不對或已經過期。請在電腦的工坊重新掃 QR Code"));
@@ -609,13 +664,16 @@ fn handle(app: &AppHandle, stream: &mut dyn Wire, Auth { token, device }: Auth) 
         let response = pair(device, head.device.as_deref()).map_or_else(|error| error_response("403 Forbidden", &error), json_response);
         return write_response(stream, response);
     }
-    if route != Route::Page && !is_paired_device(device, head.device.as_deref()) {
+    if !matches!(route, Route::Page | Route::Vendor(_)) && !is_paired_device(device, head.device.as_deref()) {
         return write_response(stream, error_response("403 Forbidden", "這支手機沒有綁定。請在電腦的工坊重新打開手機連線，掃新的 QR Code"));
     }
     let pending = Pending { stream: &mut *stream, head: &head, received };
     let result = match route {
         Route::Page => return write_response(pending.stream, Response { status: "200 OK", content_type: "text/html; charset=utf-8", body: PAGE.to_string() }),
         Route::NotFound => return write_response(pending.stream, error_response("404 Not Found", "沒有這個路徑")),
+        Route::Vendor(name) => return write_response(pending.stream, vendor_file(name)),
+        Route::Stream(agent_id) => return stream_terminal(app, pending.stream, agent_id),
+        Route::Input(agent_id) => read_small_body(pending).and_then(|body| type_input(app, agent_id, &body)),
         Route::Upload => receive_upload(pending),
         Route::Agents => agents_view(app),
         Route::Key(agent_id) => read_small_body(pending).and_then(|body| press_key(app, agent_id, &body)),
@@ -866,6 +924,10 @@ mod tests {
         assert_eq!(route_of("POST", "/api/agents/12/text"), Route::Text(12));
         assert_eq!(route_of("POST", "/api/upload"), Route::Upload);
         assert_eq!(route_of("GET", "/api/agents/4/screen"), Route::Screen(4));
+        assert_eq!(route_of("GET", "/api/agents/4/stream"), Route::Stream(4));
+        assert_eq!(route_of("POST", "/api/agents/4/input"), Route::Input(4));
+        assert_eq!(route_of("GET", "/vendor/xterm.js?t=abc"), Route::Vendor("xterm.js"));
+        assert_eq!(route_of("GET", "/vendor/other.js"), Route::NotFound);
         assert_eq!(route_of("POST", "/api/agents/4/control"), Route::Control(4));
         assert_eq!(route_of("POST", "/api/agents/4/close"), Route::Close(4));
         assert_eq!(route_of("GET", "/api/folders"), Route::Folders);
