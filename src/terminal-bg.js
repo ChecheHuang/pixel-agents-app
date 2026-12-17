@@ -158,7 +158,11 @@
   // 終端機上方讓出一條工具列放下拉選單，終端機本身往下移，不會被選單蓋住
   const TOOLBAR_HEIGHT_PX = 52;
   const AREA_CLASS = 'pa-term-bg-area';
+  // 辦公室畫布的外層：自成一層，天氣畫布放在 z-index -1（背景照片上面、房間畫布下面）
+  const OFFICE_HOST_CLASS = 'pa-office-weather-host';
   const STYLE = `
+    .${OFFICE_HOST_CLASS} { isolation: isolate; }
+    .${OFFICE_HOST_CLASS} > .pa-term-weather { z-index: -1; }
     .${AREA_CLASS} > .absolute.inset-4 { top: ${TOOLBAR_HEIGHT_PX}px !important; }
     /* 頂端列收起：名字、用量、外觀按鈕藏起來，終端機往上多出一截 */
     :root[data-pa-topbar="collapsed"] .${AREA_CLASS} > .absolute.inset-4 { top: ${COLLAPSED_TOOLBAR_HEIGHT_PX}px !important; }
@@ -269,10 +273,15 @@
   };
 
   // 辦公室畫面：畫布是透明的，房間外面的底色來自畫布的父元素，所以把背景圖直接鋪在它上面（畫布在上面，房間照常看得到）
-  const office = { image: '' };
+  // 天氣也畫在辦公室背景上（跟背景一樣用最近選的設定，即時天氣與晚上調暗也一樣），而且畫在房間畫布底下：只出現在房間外面
+  const office = { image: '', effectId: 'none', intensity: 1 };
   const applyOffice = () => {
     const host = document.querySelector('canvas.touch-none')?.parentElement;
-    if (!host || host.dataset.paBg === office.image) return;
+    if (!host) return;
+    // 天氣畫布跟同一種效果重複 attach 不會重設粒子；沒有天氣時會把畫布拿掉
+    app().weather?.attach({ host, effectId: office.effectId, intensity: office.intensity });
+    if (!host.classList.contains(OFFICE_HOST_CLASS)) host.classList.add(OFFICE_HOST_CLASS);
+    if (host.dataset.paBg === office.image) return;
     host.dataset.paBg = office.image;
     host.style.backgroundImage = office.image;
     host.style.backgroundSize = 'cover';
@@ -280,8 +289,11 @@
   };
   const paintOffice = (settings) => {
     const background = backgroundOf(settings);
-    const veil = `color-mix(in srgb, ${TERMINAL_BG} ${Math.round(settings.overlay * 100)}%, transparent)`;
+    if (settings.weather === LIVE_WEATHER) liveWeather()?.ensure();
+    const { effectId, intensity, overlay } = resolveWeather({ weather: settings.weather, overlay: settings.overlay, live: liveWeather()?.current() });
+    const veil = `color-mix(in srgb, ${TERMINAL_BG} ${Math.round(overlay * 100)}%, transparent)`;
     office.image = background ? `linear-gradient(${veil}, ${veil}), url("${background.url}")` : '';
+    Object.assign(office, { effectId, intensity });
     applyOffice();
   };
 
