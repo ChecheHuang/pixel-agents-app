@@ -56,6 +56,7 @@
   #notify .hint { margin: 4px 0 0; font-size: 14px; color: var(--muted); line-height: 1.6; }
   #notify .topic { display: block; margin-top: 6px; padding: 10px; font: 15px ui-monospace, Consolas, monospace; overflow-wrap: anywhere; user-select: all; background: #00000050; border-radius: 8px; }
   #notify a { color: #b9adff; }
+  #notify a.button-link { display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; color: #fff; text-decoration: none; background: var(--accent); border: 1px solid #8b7bff; border-radius: 8px; }
   #notify-result { margin-top: 8px; font-size: 14px; color: #ffd27a; }
   #progress { display: none; position: sticky; top: 0; z-index: 1; margin-bottom: 10px; padding: 10px 12px; background: #2a3a5a; border-left: 3px solid #8b7bff; }
   #camera-video { width: 100%; max-height: 50vh; margin-top: 8px; background: #000; border-radius: 8px; object-fit: contain; }
@@ -472,6 +473,17 @@
   const notifyBox = document.getElementById('notify');
   const notifyBody = document.getElementById('notify-body');
   const notifyResult = document.getElementById('notify-result');
+  // 區網是 http，iPhone 等瀏覽器不給用 navigator.clipboard：改用選取文字再複製的舊方法（要在按鈕的點擊裡才有效）
+  const copyByTextarea = (text) => {
+    const field = make('textarea', { value: text, readOnly: true });
+    Object.assign(field.style, { position: 'fixed', top: '0', left: '0', opacity: '0' });
+    document.body.append(field);
+    field.select();
+    field.setSelectionRange(0, text.length);
+    const isCopied = document.execCommand('copy');
+    field.remove();
+    return isCopied;
+  };
   const notifyStep = ({ title, children }) => {
     const step = make('div', { className: 'step' });
     step.append(make('div', { className: 'step-title', textContent: title }), ...children);
@@ -497,10 +509,11 @@
     }
     const copy = make('button', { type: 'button', textContent: '複製主題名稱' });
     copy.addEventListener('click', async () => {
-      // 區網是 http，有些瀏覽器不給用剪貼簿：複製不了就請使用者長按主題名稱
-      const isCopied = await navigator.clipboard?.writeText(status.topic).then(() => true, () => false);
-      notifyResult.textContent = isCopied ? '已複製主題名稱。' : '這個瀏覽器不能自動複製，請長按上面的主題名稱複製。';
+      const isCopied = (await navigator.clipboard?.writeText(status.topic).then(() => true, () => false)) || copyByTextarea(status.topic);
+      notifyResult.textContent = isCopied ? '已複製主題名稱，到 ntfy App 按「＋」貼上。' : '這個瀏覽器不能自動複製，請長按上面的主題名稱複製。';
     });
+    // 一點就訂閱：ntfy App 打開 ntfy:// 連結會直接訂閱（Android 官方支援；iPhone 沒反應就用複製）
+    const subscribe = make('a', { href: status.appLink, className: 'button-link', textContent: '在 ntfy App 訂閱' });
     const link = make('a', { href: status.url, target: '_blank', rel: 'noopener', textContent: '打開主題網址' });
     const test = make('button', { type: 'button', className: 'primary', textContent: '傳測試通知' });
     test.addEventListener('click', async () => {
@@ -512,7 +525,7 @@
       }
     });
     const copyRow = make('div', { className: 'actions' });
-    copyRow.append(copy);
+    copyRow.append(subscribe, copy);
     const testRow = make('div', { className: 'actions' });
     testRow.append(test);
     notifyBody.replaceChildren(
@@ -520,7 +533,7 @@
       notifyStep({
         title: '2. 訂閱你的主題',
         children: [
-          make('p', { className: 'hint', textContent: '打開 App 按「＋」，主題名稱填這串、伺服器用預設的 ntfy.sh，按「訂閱」：' }),
+          make('p', { className: 'hint', textContent: '裝好 App 後按「在 ntfy App 訂閱」就訂閱好了。沒反應的話（iPhone 可能不支援）：按「複製主題名稱」，到 App 按「＋」貼上、伺服器用預設的 ntfy.sh，按「訂閱」。' }),
           make('code', { className: 'topic', textContent: status.topic }),
           copyRow,
           make('p', { className: 'hint', textContent: '主題名稱就是密碼，不要給別人。' }),

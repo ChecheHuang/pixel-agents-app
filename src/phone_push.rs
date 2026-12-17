@@ -148,20 +148,37 @@ fn ready_url(config: &Config) -> Option<String> {
     (config.is_ntfy_on && is_valid_topic(&config.ntfy_topic)).then(|| subscribe_url(&config.ntfy_topic))
 }
 
+// App 裡顯示的訂閱名稱
+const APP_DISPLAY_NAME: &str = "小黑工作室";
+
+/// 網址的查詢參數：英數與 -_.~ 以外的位元組都編成 %XX（純計算）
+fn percent_encode(text: &str) -> String {
+    text.bytes().map(|byte| if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) { (byte as char).to_string() } else { format!("%{byte:02X}") }).collect()
+}
+
+/// 一點就訂閱的連結（純計算）：ntfy App 打開它會直接訂閱這個主題（Android 官方支援；iPhone 未確認），
+/// 手機掃 QR Code 或在手機連線的網頁按一下，不用自己打主題名稱
+fn app_link(topic: &str) -> String {
+    format!("ntfy://ntfy.sh/{topic}?display={}", percent_encode(APP_DISPLAY_NAME))
+}
+
 /// 設定視窗要的：設定、LINE 能不能用、ntfy 的訂閱網址與它的 QR Code（手機掃了直接打開主題）
 #[tauri::command]
 pub async fn phone_push_config() -> Result<Value, String> {
     let config = read_config();
     let url = ready_url(&config);
-    let qr = url.as_deref().map(crate::lan::qr_svg).transpose()?;
-    Ok(json!({ "config": config, "isLineReady": crate::line::can_push(), "subscribeUrl": url, "subscribeQr": qr }))
+    // QR Code 放一點就訂閱的連結：Android 用相機掃了直接打開 ntfy 並訂閱好
+    let link = url.as_ref().map(|_| app_link(&config.ntfy_topic));
+    let qr = link.as_deref().map(crate::lan::qr_svg).transpose()?;
+    Ok(json!({ "config": config, "isLineReady": crate::line::can_push(), "subscribeUrl": url, "appLink": link, "subscribeQr": qr }))
 }
 
 /// 手機連線的網頁要的：ntfy 開了沒、主題、訂閱網址
 pub(crate) fn ntfy_status() -> Value {
     let config = read_config();
     let url = ready_url(&config);
-    json!({ "isOn": url.is_some(), "topic": if url.is_some() { config.ntfy_topic.as_str() } else { "" }, "url": url })
+    let link = url.as_ref().map(|_| app_link(&config.ntfy_topic));
+    json!({ "isOn": url.is_some(), "topic": if url.is_some() { config.ntfy_topic.as_str() } else { "" }, "url": url, "appLink": link })
 }
 
 /// 手機連線的網頁按「開啟通知」：打開 ntfy，還沒有有效的主題就產生一組；其他設定不動
@@ -216,6 +233,12 @@ pub async fn phone_push_test() -> Result<Vec<String>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn app_link_subscribes_with_an_encoded_display_name() {
+        assert_eq!(app_link("pa_abc"), "ntfy://ntfy.sh/pa_abc?display=%E5%B0%8F%E9%BB%91%E5%B7%A5%E4%BD%9C%E5%AE%A4");
+        assert_eq!(percent_encode("a b-c"), "a%20b-c");
+    }
 
     #[test]
     fn subscribe_url_only_when_ntfy_is_on_with_a_valid_topic() {

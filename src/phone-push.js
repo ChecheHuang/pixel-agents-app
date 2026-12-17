@@ -195,8 +195,9 @@
             number: 2,
             title: '訂閱你的主題',
             children: [
-              make('p', { className: 'pa-pp-hint', textContent: '打開 App 按右下角「＋」，主題名稱填下面這串、伺服器用預設的 ntfy.sh，按「訂閱」。也可以用手機相機掃這個 QR Code，會打開你的主題網址（網址最後一段就是主題名稱）。' }),
+              make('p', { className: 'pa-pp-hint', textContent: 'Android：用手機相機掃這個 QR Code，會直接打開 ntfy 並訂閱好，不用打字。' }),
               ...(view.subscribeQr ? [qr] : []),
+              make('p', { className: 'pa-pp-hint', textContent: 'iPhone 掃了沒反應的話：打開手機連線的網頁（設定裡的「手機連線」），按 🔔 的「在 ntfy App 訂閱」或「複製主題名稱」；或在 App 按右下角「＋」，主題名稱填下面這串、伺服器用預設的 ntfy.sh，按「訂閱」。' }),
               topicInput,
               copyTopic,
               make('p', { className: 'pa-pp-hint', textContent: '主題名稱就是密碼：知道的人都收得到、也能亂發，不要給別人。' }),
