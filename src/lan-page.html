@@ -51,6 +51,12 @@
   #new[hidden] { display: none; }
   #new select, #new input { width: 100%; min-height: 44px; margin-top: 6px; padding: 0 8px; font: inherit; color: var(--text); background: #00000040; border: 1px solid var(--border); border-radius: 8px; }
   .head-buttons { display: flex; gap: 8px; align-items: center; }
+  #notify .step { margin-top: 10px; }
+  #notify .step-title { font-weight: 700; }
+  #notify .hint { margin: 4px 0 0; font-size: 14px; color: var(--muted); line-height: 1.6; }
+  #notify .topic { display: block; margin-top: 6px; padding: 10px; font: 15px ui-monospace, Consolas, monospace; overflow-wrap: anywhere; user-select: all; background: #00000050; border-radius: 8px; }
+  #notify a { color: #b9adff; }
+  #notify-result { margin-top: 8px; font-size: 14px; color: #ffd27a; }
   #progress { display: none; position: sticky; top: 0; z-index: 1; margin-bottom: 10px; padding: 10px 12px; background: #2a3a5a; border-left: 3px solid #8b7bff; }
   #camera-video { width: 100%; max-height: 50vh; margin-top: 8px; background: #000; border-radius: 8px; object-fit: contain; }
   #camera-live { margin-top: 8px; padding: 8px 10px; font-size: 14px; background: #5a2a2a; border-left: 3px solid #ff6b6b; }
@@ -62,7 +68,12 @@
 </style>
 </head>
 <body>
-<header><h1>小黑工作室</h1><div class="head-buttons"><span id="updated"></span><button type="button" id="new-toggle" class="primary">＋ 開新</button></div></header>
+<header><h1>小黑工作室</h1><div class="head-buttons"><span id="updated"></span><button type="button" id="notify-toggle" aria-label="手機通知">🔔</button><button type="button" id="new-toggle" class="primary">＋ 開新</button></div></header>
+<section id="notify" class="card" hidden>
+  <div class="name">🔔 手機通知（網頁關著、螢幕關著也收得到）</div>
+  <div id="notify-body"></div>
+  <div id="notify-result"></div>
+</section>
 <section id="new" class="card" hidden>
   <div class="name">在電腦上開一個新的 Claude</div>
   <select id="new-folder" aria-label="資料夾"></select>
@@ -261,12 +272,13 @@
     audio.context ??= new (window.AudioContext || window.webkitAudioContext)();
     audio.context.resume?.();
   });
-  const beep = () => {
+  // frequency：在等你用高音、做完一輪用低一點的音，聽得出差別
+  const beep = ({ frequency = 880 } = {}) => {
     const context = audio.context;
     if (!context) return;
     const oscillator = context.createOscillator();
     const gain = context.createGain();
-    oscillator.frequency.value = 880;
+    oscillator.frequency.value = frequency;
     gain.gain.setValueAtTime(0.2, context.currentTime);
     gain.gain.exponentialRampToValueAtTime(0.001, context.currentTime + 0.35);
     oscillator.connect(gain).connect(context.destination);
@@ -283,6 +295,20 @@
     if (!isNew) return;
     navigator.vibrate?.([200, 100, 200]);
     beep();
+  };
+  // 網頁開著時，agent 做完一輪（從工作中變成閒置）：短震一下、低音嗶一聲
+  const DONE_BEEP_HZ = 587;
+  const seenWorking = { ids: null };
+  const notifyDone = (agents) => {
+    const working = new Set(agents.filter((agent) => agent.status === 'working').map((agent) => agent.agentId));
+    const previous = seenWorking.ids;
+    seenWorking.ids = working;
+    // 剛打開頁面時不算
+    if (!previous) return;
+    const isDone = agents.some((agent) => previous.has(agent.agentId) && agent.status === 'idle');
+    if (!isDone) return;
+    navigator.vibrate?.(150);
+    beep({ frequency: DONE_BEEP_HZ });
   };
 
   const cardOf = (agent) => {
@@ -425,6 +451,7 @@
       state.agents = agents;
       drawShotAgents();
       notifyWaiting(agents);
+      notifyDone(agents);
       updated.textContent = `更新於 ${new Date().toLocaleTimeString('zh-TW', { hour12: false })}`;
       // 內容沒變、或正在輸入就不重畫（重畫會打斷輸入法）
       const signature = JSON.stringify(agents);
@@ -439,6 +466,80 @@
       showError(error.message);
     }
   };
+
+  // 🔔 手機通知：網頁本身在背景收不到通知（自簽憑證不能註冊 Service Worker、手機也會暫停背景的網頁），
+  // 所以接 ntfy（電腦上「手機通知」同一個設定）：還沒開就從這裡打開，再照三步驟在 ntfy App 訂閱
+  const notifyBox = document.getElementById('notify');
+  const notifyBody = document.getElementById('notify-body');
+  const notifyResult = document.getElementById('notify-result');
+  const notifyStep = ({ title, children }) => {
+    const step = make('div', { className: 'step' });
+    step.append(make('div', { className: 'step-title', textContent: title }), ...children);
+    return step;
+  };
+  const renderNotify = (status) => {
+    notifyResult.textContent = '';
+    if (!status.isOn) {
+      const enable = make('button', { type: 'button', className: 'primary', textContent: '開啟通知' });
+      enable.addEventListener('click', async () => {
+        try {
+          renderNotify(await api({ path: '/api/notify/enable', body: {} }));
+        } catch (error) {
+          notifyResult.textContent = error.message;
+        }
+      });
+      const actions = make('div', { className: 'actions' });
+      actions.append(enable);
+      return notifyBody.replaceChildren(
+        make('p', { className: 'hint', textContent: '用免費、不用註冊的 ntfy App 推播：agent 做完一輪、或在等你回答時，手機會跳通知。按「開啟通知」會在電腦上打開手機通知，並產生你專屬的主題名稱。' }),
+        actions,
+      );
+    }
+    const copy = make('button', { type: 'button', textContent: '複製主題名稱' });
+    copy.addEventListener('click', async () => {
+      // 區網是 http，有些瀏覽器不給用剪貼簿：複製不了就請使用者長按主題名稱
+      const isCopied = await navigator.clipboard?.writeText(status.topic).then(() => true, () => false);
+      notifyResult.textContent = isCopied ? '已複製主題名稱。' : '這個瀏覽器不能自動複製，請長按上面的主題名稱複製。';
+    });
+    const link = make('a', { href: status.url, target: '_blank', rel: 'noopener', textContent: '打開主題網址' });
+    const test = make('button', { type: 'button', className: 'primary', textContent: '傳測試通知' });
+    test.addEventListener('click', async () => {
+      try {
+        const { failures } = await api({ path: '/api/notify/test', body: {} });
+        notifyResult.textContent = failures.length ? failures.join('\n') : '已送出，手機應該會跳一則「小黑工作室」的通知。';
+      } catch (error) {
+        notifyResult.textContent = error.message;
+      }
+    });
+    const copyRow = make('div', { className: 'actions' });
+    copyRow.append(copy);
+    const testRow = make('div', { className: 'actions' });
+    testRow.append(test);
+    notifyBody.replaceChildren(
+      notifyStep({ title: '1. 裝 ntfy App', children: [make('p', { className: 'hint', textContent: 'iPhone 到 App Store、Android 到 Google Play 搜尋「ntfy」，安裝（免費、不用註冊）。' })] }),
+      notifyStep({
+        title: '2. 訂閱你的主題',
+        children: [
+          make('p', { className: 'hint', textContent: '打開 App 按「＋」，主題名稱填這串、伺服器用預設的 ntfy.sh，按「訂閱」：' }),
+          make('code', { className: 'topic', textContent: status.topic }),
+          copyRow,
+          make('p', { className: 'hint', textContent: '主題名稱就是密碼，不要給別人。' }),
+        ],
+      }),
+      notifyStep({ title: '3. 傳一則測試', children: [testRow] }),
+      make('p', { className: 'hint' }),
+    );
+    notifyBody.lastChild.append('也可以', link, '（網址最後一段就是主題名稱）。');
+  };
+  document.getElementById('notify-toggle').addEventListener('click', async () => {
+    if (!notifyBox.hidden) return void (notifyBox.hidden = true);
+    try {
+      renderNotify(await api({ path: '/api/notify' }));
+      notifyBox.hidden = false;
+    } catch (error) {
+      showError(error.message);
+    }
+  });
 
   // ＋ 開新：資料夾只能從電腦上「+」的清單選
   const newBox = document.getElementById('new');

@@ -138,10 +138,47 @@ fn deliver(message: &str, config: &Config) -> Vec<String> {
     [line, ntfy].into_iter().flatten().filter_map(|(channel, result)| result.err().map(|error| format!("{channel}：{error}"))).collect()
 }
 
+/// 手機訂閱用的網址（純計算）：手機打開它就是這個主題
+fn subscribe_url(topic: &str) -> String {
+    format!("{NTFY_URL}{topic}")
+}
+
+/// ntfy 開著而且主題有效時的訂閱網址（純計算）
+fn ready_url(config: &Config) -> Option<String> {
+    (config.is_ntfy_on && is_valid_topic(&config.ntfy_topic)).then(|| subscribe_url(&config.ntfy_topic))
+}
+
+/// 設定視窗要的：設定、LINE 能不能用、ntfy 的訂閱網址與它的 QR Code（手機掃了直接打開主題）
 #[tauri::command]
 pub async fn phone_push_config() -> Result<Value, String> {
     let config = read_config();
-    Ok(json!({ "config": config, "isLineReady": crate::line::can_push() }))
+    let url = ready_url(&config);
+    let qr = url.as_deref().map(crate::lan::qr_svg).transpose()?;
+    Ok(json!({ "config": config, "isLineReady": crate::line::can_push(), "subscribeUrl": url, "subscribeQr": qr }))
+}
+
+/// 手機連線的網頁要的：ntfy 開了沒、主題、訂閱網址
+pub(crate) fn ntfy_status() -> Value {
+    let config = read_config();
+    let url = ready_url(&config);
+    json!({ "isOn": url.is_some(), "topic": if url.is_some() { config.ntfy_topic.as_str() } else { "" }, "url": url })
+}
+
+/// 手機連線的網頁按「開啟通知」：打開 ntfy，還沒有有效的主題就產生一組；其他設定不動
+pub(crate) fn enable_ntfy() -> Result<Value, String> {
+    let config = read_config();
+    let ntfy_topic = if is_valid_topic(&config.ntfy_topic) { config.ntfy_topic.clone() } else { random_topic()? };
+    write_config(&Config { is_ntfy_on: true, ntfy_topic, ..config })?;
+    Ok(ntfy_status())
+}
+
+/// 傳一則測試通知（設定視窗與手機連線的網頁都用）：不看開關種類、也不管人在不在電腦前；回傳失敗的說明
+pub(crate) fn send_test() -> Vec<String> {
+    let config = read_config();
+    if !config.is_line_on && !config.is_ntfy_on {
+        return vec!["還沒開任何管道".to_string()];
+    }
+    deliver("• 這是一則測試通知", &config)
 }
 
 #[tauri::command]
@@ -173,20 +210,20 @@ pub async fn phone_push_send(items: Vec<Item>) -> Result<Vec<String>, String> {
 /// 設定視窗的「傳測試通知」：不看開關種類、也不管人在不在電腦前
 #[tauri::command]
 pub async fn phone_push_test() -> Result<Vec<String>, String> {
-    tauri::async_runtime::spawn_blocking(|| {
-        let config = read_config();
-        if !config.is_line_on && !config.is_ntfy_on {
-            return vec!["還沒開任何管道".to_string()];
-        }
-        deliver("• 這是一則測試通知", &config)
-    })
-    .await
-    .map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(send_test).await.map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn subscribe_url_only_when_ntfy_is_on_with_a_valid_topic() {
+        let on = Config { is_ntfy_on: true, ntfy_topic: "pa_abc123".to_string(), ..Config::default() };
+        assert_eq!(ready_url(&on).as_deref(), Some("https://ntfy.sh/pa_abc123"));
+        assert_eq!(ready_url(&Config { is_ntfy_on: false, ..on.clone() }), None);
+        assert_eq!(ready_url(&Config { ntfy_topic: "壞 名字".to_string(), ..on }), None);
+    }
 
     fn item(name: &str, kind: Kind) -> Item {
         Item { name: name.to_string(), kind }

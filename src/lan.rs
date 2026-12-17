@@ -123,6 +123,10 @@ pub(crate) enum Route {
     CameraAnswer(u64),
     CameraAlive(u64),
     CameraOff,
+    // 手機通知（ntfy，見 phone_push.rs）：看開了沒、從手機打開、送一則測試
+    Notify,
+    NotifyEnable,
+    NotifyTest,
     NotFound,
 }
 
@@ -146,6 +150,9 @@ pub(crate) fn route_of(method: &str, path_and_query: &str) -> Route {
         ("GET", ["api", "camera", "answer"]) => query_number(path_and_query, "session").map_or(Route::NotFound, Route::CameraAnswer),
         ("GET", ["api", "camera", "alive"]) => query_number(path_and_query, "session").map_or(Route::NotFound, Route::CameraAlive),
         ("POST", ["api", "camera", "off"]) => Route::CameraOff,
+        ("GET", ["api", "notify"]) => Route::Notify,
+        ("POST", ["api", "notify", "enable"]) => Route::NotifyEnable,
+        ("POST", ["api", "notify", "test"]) => Route::NotifyTest,
         _ => Route::NotFound,
     }
 }
@@ -618,6 +625,14 @@ fn handle(app: &AppHandle, stream: &mut dyn Wire, Auth { token, device }: Auth) 
         Route::Control(agent_id) => read_small_body(pending).and_then(|body| press_control(app, agent_id, &body)),
         Route::Close(agent_id) => close_agent(app, agent_id),
         Route::Folders => ask_main(app, "folders", Value::Null, SNAPSHOT_TIMEOUT),
+        Route::Notify => Ok(crate::phone_push::ntfy_status()),
+        Route::NotifyEnable => crate::phone_push::enable_ntfy().inspect(|_| {
+            // 電腦這邊的手機通知要重讀設定，不然它以為還沒開任何管道，不會把事件送出去
+            if let Some(main) = tauri::Manager::get_webview(app, "main") {
+                let _ = main.eval("window.__paPhonePush?.reload?.()");
+            }
+        }),
+        Route::NotifyTest => Ok(json!({ "failures": crate::phone_push::send_test() })),
         Route::Launch => read_small_body(pending).and_then(|body| launch(app, &body)),
         Route::CameraOffer => read_body(pending, MAX_CAMERA_BODY_BYTES).and_then(|body| start_camera(app, &body)),
         // 長輪詢：等的是 Condvar，不佔 socket 的讀取逾時；沒事 15 秒回一次「還沒」，手機立刻再問
@@ -768,7 +783,7 @@ fn bind() -> Result<TcpListener, String> {
         .map_err(|e| format!("開不了區網連接埠：{e}"))
 }
 
-fn qr_svg(url: &str) -> Result<String, String> {
+pub(crate) fn qr_svg(url: &str) -> Result<String, String> {
     let code = qrcode::QrCode::new(url.as_bytes()).map_err(|e| e.to_string())?;
     Ok(code.render::<qrcode::render::svg::Color>().min_dimensions(QR_MIN_PX, QR_MIN_PX).build())
 }
@@ -856,6 +871,9 @@ mod tests {
         assert_eq!(route_of("GET", "/api/folders"), Route::Folders);
         assert_eq!(route_of("POST", "/api/launch"), Route::Launch);
         assert_eq!(route_of("POST", "/api/camera/offer"), Route::CameraOffer);
+        assert_eq!(route_of("GET", "/api/notify"), Route::Notify);
+        assert_eq!(route_of("POST", "/api/notify/enable"), Route::NotifyEnable);
+        assert_eq!(route_of("POST", "/api/notify/test"), Route::NotifyTest);
         assert_eq!(route_of("GET", "/api/camera/answer?session=3"), Route::CameraAnswer(3));
         assert_eq!(route_of("GET", "/api/camera/alive?session=3"), Route::CameraAlive(3));
         assert_eq!(route_of("GET", "/api/camera/answer"), Route::NotFound, "沒說是哪一次連線就不回");
