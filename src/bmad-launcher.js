@@ -1,15 +1,12 @@
-// BMAD 角色的選單，兩個入口（按鈕本身由別的腳本放）：
-// - 頭像欄「＋ 💬」下面的 🎭（shell-terminal.js）＝開新的角色 Claude：選專案資料夾 → 偵測有沒有裝 BMAD：
-//   有就列出角色（分析師、產品經理、架構師、開發、測試…），按一下開一個 Claude agent、以角色命名，等它準備好後自動送出該角色的啟動指令；
-//   沒裝就提供「在這個專案安裝 BMAD」，要使用者再按一次確認才會安裝（會改動專案資料夾）。
-// - 終端機右下角的 🎭（voice-input.js）＝叫角色進這段對話：在目前的 session 裡送出角色指令或圓桌討論。
+// BMAD 角色的選單，入口是終端機右下角的 🎭（voice-input.js）：
+// - 叫角色進這段對話：在目前的 session 裡送出角色指令或圓桌討論（BMAD 是全局內建的，見 bmad.rs）
+// - 「其他專案／開新的 session」：選專案資料夾 → 列出角色，按一下開一個 Claude agent、以角色命名，等它準備好後自動送出該角色的啟動指令；
+//   全局沒裝好、專案也沒有時，才提供「在這個專案安裝 BMAD」，要使用者再按一次確認才會安裝（會改動專案資料夾）。
 (() => {
   if (location.hostname !== '127.0.0.1') return;
   const invoke = window.__TAURI_INTERNALS__?.invoke;
   if (!invoke) return;
 
-  // 頭像欄的「開新的角色 Claude」按鈕（shell-terminal.js 建的）
-  const BUTTON_ID = 'pa-avatar-bmad';
   const POPOVER_ID = 'pa-bmad-popover';
   // 新 agent 開起來後等它「畫面不再變動」才送指令；太早送會被 Claude 的啟動畫面吃掉
   const READY_MIN_MS = 3000;
@@ -57,7 +54,6 @@
 
   const closePopover = () => {
     document.getElementById(POPOVER_ID)?.remove();
-    document.getElementById(BUTTON_ID)?.setAttribute('aria-expanded', 'false');
     document.getElementById('pa-bmad-ask')?.setAttribute('aria-expanded', 'false');
   };
 
@@ -276,35 +272,24 @@
       item({ text: '取消', onClick: () => showFolders(popover) }),
     );
 
-  // isNew：頭像欄的 🎭（開新的角色 Claude，一律從選資料夾開始，選單開在按鈕右邊）；
-  // 否則是終端機的 🎭（叫角色進目前這段對話，選單開在按鈕上方）
-  const openPopover = ({ button, isNew }) => {
+  // 叫角色進目前這段對話；目前不是 Claude 就從選資料夾開始（開新的角色 Claude）
+  const openPopover = (button) => {
     const popover = element({});
     popover.id = POPOVER_ID;
     popover.setAttribute('role', 'menu');
     const agentId = app().terminalState().shownAgentId;
-    const path = !isNew && isClaudeAgent(agentId) ? (app().directoryOf?.(agentId) ?? app().launchedDirectoryOf?.(agentId)) : null;
+    const path = isClaudeAgent(agentId) ? (app().directoryOf?.(agentId) ?? app().launchedDirectoryOf?.(agentId)) : null;
     if (path) showSession({ popover, agentId, directory: { name: app().folderNameOf?.(path) ?? path, path } });
     else showFolders(popover);
     document.body.append(popover);
     const rect = button.getBoundingClientRect();
-    if (isNew) {
-      popover.style.left = `${rect.right + 6}px`;
-      popover.style.top = `${Math.max(8, Math.min(rect.top, window.innerHeight - popover.offsetHeight - 8))}px`;
-    } else {
-      // 靠右邊的按鈕（終端機右下角那排）選單會超出畫面，往左靠
-      popover.style.left = `${Math.max(0, Math.min(rect.left, window.innerWidth - popover.offsetWidth - 8))}px`;
-      popover.style.bottom = `${window.innerHeight - rect.top + 6}px`;
-    }
+    // 靠右邊的按鈕（終端機右下角那排）選單會超出畫面，往左靠
+    popover.style.left = `${Math.max(0, Math.min(rect.left, window.innerWidth - popover.offsetWidth - 8))}px`;
+    popover.style.bottom = `${window.innerHeight - rect.top + 6}px`;
     button.setAttribute('aria-expanded', 'true');
   };
-  const toggleWith = ({ button, isNew }) => (document.getElementById(POPOVER_ID) ? closePopover() : openPopover({ button, isNew }));
-  window.__paBmad = {
-    // 終端機右下角的 🎭（voice-input.js）：叫角色進這段對話
-    toggle: (button) => toggleWith({ button, isNew: false }),
-    // 頭像欄的 🎭（shell-terminal.js）：開新的角色 Claude
-    toggleNew: (button) => toggleWith({ button, isNew: true }),
-  };
+  // 終端機右下角的 🎭（voice-input.js）
+  window.__paBmad = { toggle: (button) => (document.getElementById(POPOVER_ID) ? closePopover() : openPopover(button)) };
 
   const start = () => {
     const style = document.createElement('style');
@@ -313,7 +298,7 @@
     document.addEventListener(
       'pointerdown',
       (event) => {
-        if (event.target instanceof Element && !event.target.closest(`#${POPOVER_ID}, #${BUTTON_ID}, #pa-bmad-ask`)) closePopover();
+        if (event.target instanceof Element && !event.target.closest(`#${POPOVER_ID}, #pa-bmad-ask`)) closePopover();
       },
       true,
     );

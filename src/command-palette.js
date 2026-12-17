@@ -43,7 +43,6 @@
     { id: 'chat', group: '開新的', title: '新對話（不用選資料夾）', keywords: 'chat 聊天 💬', ...clickOf('#pa-chat-button') },
     { id: 'shell', group: '開新的', title: '開終端機（不跑 Claude）', keywords: 'shell bash powershell >_', ...clickOf('#pa-shell-button') },
     { id: 'browser', group: '開新的', title: '打開瀏覽器視窗（開一個新分頁）', keywords: 'browser 網頁 chrome 分頁 🌐', isAvailable: () => Boolean(window.__paBrowserApi), run: () => window.__paBrowserApi.newTab().catch((error) => ui().notice({ title: '開不了瀏覽器', lines: [String(error)] })) },
-    { id: 'bmad', group: '開新的', title: '開新的 BMAD 角色 Claude（分析師、PM、架構師…）', keywords: 'bmad 角色 🎭 pm 架構', ...clickOf('#pa-avatar-bmad') },
     { id: 'new-window', group: '視窗', title: '開新視窗（同一批 agent）', keywords: 'window 多螢幕', shortcut: `${MOD}+Shift+N`, isAvailable: () => true, run: () => invoke('open_new_window').catch((error) => ui().notice({ title: '開不了新視窗', lines: [String(error)] })) },
     { id: 'inbox', group: '視窗', title: '收件匣（等你回答、全部 agent、LINE、Desktop 紀錄）', keywords: 'inbox 等待 總覽 agent 列表', ...clickOf('#pa-inbox') },
     { id: 'reload', group: '視窗', title: '重新載入視窗（Reload Window）', keywords: 'reload refresh 重新整理 重載 重新載入 畫面卡住', isAvailable: () => true, run: () => location.reload() },
