@@ -10,6 +10,7 @@
 
 mod browser;
 mod caller;
+mod desktop;
 mod line;
 mod office;
 mod phone;

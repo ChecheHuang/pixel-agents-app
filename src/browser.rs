@@ -20,7 +20,7 @@ use std::{
     collections::HashMap,
     hash::{BuildHasher, Hasher},
     io::{BufRead, BufReader, Write},
-    net::{TcpListener, TcpStream},
+    net::{SocketAddr, TcpListener, TcpStream},
     path::Path,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -1776,13 +1776,32 @@ el.focus?.(); el.click();
 return { what: el.tagName.toLowerCase() + ' ' + clean(textOf(el)), matched };
 "#;
 
-/// 用 selector 或 text 點元素；符合好幾個時點第一個並說明
+// 找到元素後不直接 el.click()，只回中心點，讓 Rust 送真實滑鼠事件
+const CLICK_BY_POINT_TAIL: &str = r#"
+el.scrollIntoView({ block: 'center' }); el.focus?.();
+await new Promise((resolve) => setTimeout(resolve, 120));
+const r = el.getBoundingClientRect();
+return { what: el.tagName.toLowerCase() + ' ' + clean(textOf(el)), matched, x: r.left + r.width / 2, y: r.top + r.height / 2 };
+"#;
+
+/// 用 selector 或 text 點元素；符合好幾個時點第一個並說明。
+/// 先送真實滑鼠事件（只聽 pointerdown／mousedown 的網站才點得動），送不了才退回 el.click()
 fn click_by(app: &AppHandle, id: u64, selector: Option<&str>, text: Option<&str>) -> Result<String, String> {
-    let body = format!("{RESOLVE_BY_BODY}{CLICK_BY_TAIL}")
-        .replace("__SELECTOR__", &json!(selector.unwrap_or("")).to_string())
-        .replace("__TEXT__", &json!(text.unwrap_or("")).to_string());
-    let raw = run_script(app, id, &script_with_refs(&body))?;
-    let hit: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    let script_of = |tail: &str| {
+        script_with_refs(&format!("{RESOLVE_BY_BODY}{tail}")
+            .replace("__SELECTOR__", &json!(selector.unwrap_or("")).to_string())
+            .replace("__TEXT__", &json!(text.unwrap_or("")).to_string()))
+    };
+    let located: Value = serde_json::from_str(&run_script(app, id, &script_of(CLICK_BY_POINT_TAIL))?).map_err(|e| e.to_string())?;
+    let is_clicked = match (located["x"].as_f64(), located["y"].as_f64()) {
+        (Some(x), Some(y)) => crate::browser_devtools::mouse_click_at(app, id, (x, y)).is_ok(),
+        _ => false,
+    };
+    let hit: Value = if is_clicked {
+        located
+    } else {
+        serde_json::from_str(&run_script(app, id, &script_of(CLICK_BY_TAIL))?).map_err(|e| e.to_string())?
+    };
     let matched = hit["matched"].as_u64().unwrap_or(1);
     let note = if matched > 1 { format!("（符合 {matched} 個，點了第一個；要點別個請用更精準的 selector 或 browser_read 的編號）") } else { String::new() };
     after_action(app, id, &format!("已點擊 {}{note}。", hit["what"].as_str().unwrap_or("")))
@@ -1803,7 +1822,10 @@ fn click_args(app: &AppHandle, id: u64, args: &Value) -> Result<String, String> 
 
 fn click(app: &AppHandle, id: u64, reference: u64) -> Result<String, String> {
     mark_click(app, id, reference);
-    run_script(app, id, &element_script(reference, "el.focus?.(); el.click(); return '已點擊';"))?;
+    // 先送真實滑鼠事件（Google Drive 的選單只聽 pointerdown／mousedown，el.click() 打不開）；送不了才退回 el.click()
+    if crate::browser_devtools::mouse_click(app, id, &json!({ "ref": reference })).is_err() {
+        run_script(app, id, &element_script(reference, "el.focus?.(); el.click(); return '已點擊';"))?;
+    }
     after_action(app, id, &format!("已點擊 [{reference}]。"))
 }
 
@@ -2600,20 +2622,39 @@ fn random_token() -> String {
         .collect()
 }
 
-/// 開控制埠，寫出 browser-control.json 給 pixel-agents-mcp
+/// 控制檔指到的埠連不上（另一個工坊關掉時留下的）就是過期的（要連到本機，所以逾時設短）
+fn is_control_file_stale(app_dir: &Path, own_port: u16) -> bool {
+    let recorded = std::fs::read_to_string(app_dir.join(CONTROL_FILE))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|control| control["port"].as_u64());
+    match recorded {
+        Some(port) if port == u64::from(own_port) => false,
+        Some(port) => u16::try_from(port).map_or(true, |port| TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], port)), Duration::from_millis(300)).is_err()),
+        None => true,
+    }
+}
+
+fn write_control_file(app_dir: &Path, port: u16, token: &str) -> Result<(), String> {
+    std::fs::create_dir_all(app_dir).map_err(|e| e.to_string())?;
+    std::fs::write(app_dir.join(CONTROL_FILE), json!({ "port": port, "token": token }).to_string()).map_err(|e| e.to_string())
+}
+
+/// 開控制埠，寫出 browser-control.json 給 pixel-agents-mcp。
+/// 同時開好幾個工坊（例如開發版）時檔案是後開的贏；後開的關掉後檔案會指向死掉的埠，
+/// 所以還活著的工坊每 15 秒檢查一次，發現過期就改寫成自己的
 pub fn start_control_server(app: AppHandle, app_dir: &Path) -> Result<(), String> {
     let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let token = random_token();
-    std::fs::create_dir_all(app_dir).map_err(|e| e.to_string())?;
-    std::fs::write(
-        app_dir.join(CONTROL_FILE),
-        json!({ "port": port, "token": token }).to_string(),
-    )
-    .map_err(|e| e.to_string())?;
+    write_control_file(app_dir, port, &token)?;
     let resting = app.clone();
+    let (heal_dir, heal_token) = (app_dir.to_path_buf(), token.clone());
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_secs(15));
+        if is_control_file_stale(&heal_dir, port) {
+            let _ = write_control_file(&heal_dir, port, &heal_token);
+        }
         rest_idle(&resting);
         suspend_idle_tabs(&resting);
     });

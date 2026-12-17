@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use serde_json::{json, Value};
 
 use crate::{
-    browser, caller, handoff, line, mcp_bridge, phone,
+    browser, caller, desktop, handoff, line, mcp_bridge, phone,
     office::{self, Agent, Office, Status},
     rpc, terminal, transcript,
 };
@@ -182,6 +182,7 @@ pub fn definitions() -> Value {
     all.extend(browser::definitions());
     all.extend(line::definitions());
     all.extend(phone::definitions());
+    all.extend(desktop::definitions());
     Value::Array(all)
 }
 
@@ -282,20 +283,25 @@ fn require_free_prompt(agent: &Agent) -> Result<(), String> {
 
 /// 會動手的操作先請使用者確認；拒絕、逾時、小程式沒回應都不執行。
 /// 設定成「在 Claude Desktop 裡確認」而且 client 支援時，先在對話裡跳表單；不支援或沒回應就退回工坊
-fn ask_user_permission(title: &str, detail: &str) -> Result<(), String> {
+pub(crate) fn ask_user_permission(title: &str, detail: &str) -> Result<(), String> {
     ask_user_permission_with_grant(title, detail, None, DEFAULT_CONFIRM_SECS).map(|_| ())
+}
+
+/// 同 ask_user_permission，但確認視窗等使用者的秒數可以指定（要讓人讀完長內容或整批步驟）
+pub(crate) fn ask_user_permission_within(title: &str, detail: &str, timeout_secs: u64) -> Result<(), String> {
+    ask_user_permission_with_grant(title, detail, None, timeout_secs).map(|_| ())
 }
 
 /// 使用者怎麼答應的：只這一次，還是「這個 session 內同一個網域都允許」
 #[derive(PartialEq, Debug)]
-enum Allowed {
+pub(crate) enum Allowed {
     Once,
     ForSession,
 }
 
 /// 同 ask_user_permission，另外：grant_label 有值時確認視窗多一顆「記住」按鈕（只有工坊的視窗有，Claude Desktop 的對話表單沒有）；
 /// timeout_secs 是視窗等使用者多久（長腳本要讓人讀完）
-fn ask_user_permission_with_grant(title: &str, detail: &str, grant_label: Option<&str>, timeout_secs: u64) -> Result<Allowed, String> {
+pub(crate) fn ask_user_permission_with_grant(title: &str, detail: &str, grant_label: Option<&str>, timeout_secs: u64) -> Result<Allowed, String> {
     if mcp_bridge::read_desktop_confirm().in_desktop && rpc::client_elicits() {
         match rpc::elicit(&format!("{title}\n\n{detail}")) {
             Ok(answer) => {
@@ -342,6 +348,13 @@ fn caller_agent(office: &Office, names: &std::collections::BTreeMap<u64, String>
     let session = caller::current()?.session;
     let agent = office.agents.values().find(|agent| transcript::session_of(agent, office).as_deref() == Some(session.as_str()))?;
     Some(CallerAgent { id: agent.id, name: display_name(agent, names) })
+}
+
+/// 確認視窗標題用的「誰在要求」；查不到呼叫者就用通稱
+pub(crate) fn caller_label() -> String {
+    snapshot()
+        .map(|office| sender_of(&caller_agent(&office, &mcp_bridge::read_names())).label())
+        .unwrap_or_else(|_| "有個 agent".to_string())
 }
 
 fn sender_of(caller: &Option<CallerAgent>) -> handoff::Sender<'_> {
@@ -755,7 +768,7 @@ fn report_issue(arguments: &Value) -> Result<String, String> {
 pub fn call(params: &Value) -> Value {
     let name = params.get("name").and_then(Value::as_str).unwrap_or_default();
     let arguments = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
-    let result = match browser::call(name, &arguments).or_else(|| line::call(name, &arguments)).or_else(|| phone::call(name, &arguments)) {
+    let result = match browser::call(name, &arguments).or_else(|| line::call(name, &arguments)).or_else(|| phone::call(name, &arguments)).or_else(|| desktop::call(name, &arguments)) {
         Some(result) => result,
         None => match name {
             "list_agents" => list_agents(),

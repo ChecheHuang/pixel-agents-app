@@ -237,6 +237,14 @@ pub async fn files_delete(dir: String, path: String) -> Result<(), String> {
     .map_err(|e| e.to_string())?
 }
 
+/// 右鍵「在資料夾中顯示」：開檔案總管並選到這個檔案或資料夾；路徑一定在工作資料夾裡面
+#[tauri::command]
+pub async fn files_reveal(dir: String, path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || crate::pages::reveal_in_folder(&resolve(&dir, &path)?.1))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 fn extension_of(name: &str) -> String {
     Path::new(name).extension().and_then(|ext| ext.to_str()).unwrap_or_default().to_ascii_lowercase()
 }

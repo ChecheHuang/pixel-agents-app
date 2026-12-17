@@ -362,6 +362,7 @@
           path: row.path,
           isMissing: false,
           extra: [
+            { label: '在資料夾中顯示', onClick: () => invoke('files_reveal', { dir: state.dir, path: row.path }).catch((error) => showToast(`無法開啟資料夾：${error}`)) },
             ...(row.isDir ? [{ label: row.isOpen ? '收合' : '展開', onClick: () => toggleDir(row.path) }, 'separator'] : ['separator']),
             { label: '刪除…', onClick: () => deleteEntry({ path: row.path, isDir: row.isDir }) },
           ],

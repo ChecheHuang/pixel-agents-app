@@ -4,6 +4,9 @@
 mod bmad;
 mod chats;
 mod claude_sessions;
+mod desktop_capture;
+mod desktop_input;
+mod desktop_watch;
 mod desktop_ops;
 mod downloads;
 mod browser;
@@ -1229,6 +1232,7 @@ fn main() {
             files::files_search,
             files::files_watch,
             files::files_delete,
+            files::files_reveal,
             files::files_sheet,
             git::git_stage,
             git::git_unstage,

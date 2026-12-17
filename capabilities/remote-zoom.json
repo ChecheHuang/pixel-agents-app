@@ -169,6 +169,7 @@
     "allow-phone-camera-answer",
     "allow-phone-camera-ended",
     "allow-files-delete",
+    "allow-files-reveal",
     "allow-files-sheet",
     "allow-git-stage",
     "allow-git-unstage",

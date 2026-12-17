@@ -5,6 +5,8 @@
 //! - projects：目前「+」選單裡的專案資料夾（開新 agent 要選哪一個）
 //! - name_agent：新開的 agent 取名
 //! - phone_camera_snapshot：從主畫面正在顯示的手機即時取景擷取一張，存成圖片（沒有取景就回說明）
+//! - desktop_windows／desktop_screenshot：桌面視窗清單與截圖（desktop_capture.rs，只讀）
+//! - desktop_input：帶到前景、點擊、打字、按鍵（desktop_input.rs）；desktop_watch：等畫面變化或文字出現（desktop_watch.rs）
 //! - link_agents：agent 之間送了訊息或交接，記一筆讓卡片顯示來源與去向（頁面的名字只存在頁面裡）
 //! 另外是設定面板的「Desktop 確認位置」與卡片右鍵「交接給…」用的 tauri 指令。
 
@@ -81,6 +83,12 @@ pub fn handle(app: &AppHandle, op: &str, args: &Value) -> Result<String, String>
         }
         "projects" => run_in_main(app, "return window.__paDesktop.projects();", QUERY_TIMEOUT),
         "phone_camera_snapshot" => crate::lan::camera_snapshot(app),
+        // 桌面視窗清單與截圖（只讀；MCP 那邊已經請使用者確認過）
+        "desktop_windows" => crate::desktop_capture::windows_list(),
+        "desktop_screenshot" => crate::desktop_capture::screenshot(args),
+        // 動手與長時間監看：MCP 那邊已經把整批步驟或監看條件給使用者確認過
+        "desktop_input" => crate::desktop_input::run(args),
+        "desktop_watch" => crate::desktop_watch::run(args),
         // 誰把東西送給了誰：卡片徽章顯示「→ 去向」「← 來源」；from 缺或 null＝不是小程式裡的 agent（Claude Desktop）
         "link_agents" => {
             let to = args.get("to").and_then(Value::as_u64).ok_or("缺少 to")?;
@@ -101,12 +109,12 @@ pub fn handle(app: &AppHandle, op: &str, args: &Value) -> Result<String, String>
 #[tauri::command]
 pub fn desktop_confirm_settings() -> Value {
     let settings = mcp_bridge::read_desktop_confirm();
-    json!({ "notify": settings.notify, "inDesktop": settings.in_desktop })
+    json!({ "notify": settings.notify, "inDesktop": settings.in_desktop, "skipReadOnly": settings.skip_read_only })
 }
 
 #[tauri::command]
-pub fn set_desktop_confirm_settings(notify: bool, in_desktop: bool) -> Result<(), String> {
-    mcp_bridge::write_desktop_confirm(DesktopConfirm { notify, in_desktop })
+pub fn set_desktop_confirm_settings(notify: bool, in_desktop: bool, skip_read_only: bool) -> Result<(), String> {
+    mcp_bridge::write_desktop_confirm(DesktopConfirm { notify, in_desktop, skip_read_only })
 }
 
 fn agent_status(agent_id: u64) -> Result<(Status, bool), String> {

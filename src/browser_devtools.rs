@@ -212,22 +212,22 @@ fn network_text(log: &Log, url_contains: &str, failed_only: bool, limit: usize) 
 
 // ---- 按鍵 ----
 
-const MODIFIER_ALT: u32 = 1;
-const MODIFIER_CTRL: u32 = 2;
-const MODIFIER_META: u32 = 4;
-const MODIFIER_SHIFT: u32 = 8;
+pub(crate) const MODIFIER_ALT: u32 = 1;
+pub(crate) const MODIFIER_CTRL: u32 = 2;
+pub(crate) const MODIFIER_META: u32 = 4;
+pub(crate) const MODIFIER_SHIFT: u32 = 8;
 
 #[derive(Debug, PartialEq)]
-struct KeyPress {
-    key: String,
-    code: String,
-    virtual_key: u32,
-    text: Option<String>,
-    modifiers: u32,
+pub(crate) struct KeyPress {
+    pub key: String,
+    pub code: String,
+    pub virtual_key: u32,
+    pub text: Option<String>,
+    pub modifiers: u32,
 }
 
 /// 具名按鍵：（名稱, code, Windows 虛擬鍵碼, 會輸入的字）
-const NAMED_KEYS: [(&str, &str, u32, Option<&str>); 17] = [
+const NAMED_KEYS: [(&str, &str, u32, Option<&str>); 27] = [
     ("Enter", "Enter", 13, Some("\r")),
     ("Escape", "Escape", 27, None),
     ("Tab", "Tab", 9, None),
@@ -243,12 +243,22 @@ const NAMED_KEYS: [(&str, &str, u32, Option<&str>); 17] = [
     ("PageUp", "PageUp", 33, None),
     ("PageDown", "PageDown", 34, None),
     ("Insert", "Insert", 45, None),
+    ("F1", "F1", 112, None),
+    ("F2", "F2", 113, None),
+    ("F3", "F3", 114, None),
+    ("F4", "F4", 115, None),
     ("F5", "F5", 116, None),
+    ("F6", "F6", 117, None),
+    ("F7", "F7", 118, None),
+    ("F8", "F8", 119, None),
+    ("F9", "F9", 120, None),
+    ("F10", "F10", 121, None),
+    ("F11", "F11", 122, None),
     ("F12", "F12", 123, None),
 ];
 
 /// 解析 "Enter"、"Control+A"、"Shift+Tab"、"a" 這種按鍵描述（純計算）
-fn parse_key(description: &str) -> Result<KeyPress, String> {
+pub(crate) fn parse_key(description: &str) -> Result<KeyPress, String> {
     let parts: Vec<&str> = description.split('+').map(str::trim).filter(|part| !part.is_empty()).collect();
     let (main, modifier_parts) = parts.split_last().ok_or("key 是空的")?;
     let modifiers = modifier_parts.iter().try_fold(0u32, |bits, part| {
@@ -274,7 +284,7 @@ fn parse_key(description: &str) -> Result<KeyPress, String> {
         }
         (Some(ch), None) if ch.is_ascii_digit() => Ok(KeyPress { key: ch.to_string(), code: format!("Digit{ch}"), virtual_key: ch as u32, text: (!has_command_modifier).then(|| ch.to_string()), modifiers }),
         (Some(ch), None) => Ok(KeyPress { key: ch.to_string(), code: String::new(), virtual_key: 0, text: (!has_command_modifier).then(|| ch.to_string()), modifiers }),
-        _ => Err(format!("不認得的按鍵「{main}」（可用 Enter、Escape、Tab、Backspace、Delete、Space、方向鍵 ArrowUp／ArrowDown／ArrowLeft／ArrowRight、Home、End、PageUp、PageDown、F5、F12，或單一個字母數字；組合鍵像 Control+A）")),
+        _ => Err(format!("不認得的按鍵「{main}」（可用 Enter、Escape、Tab、Backspace、Delete、Space、方向鍵 ArrowUp／ArrowDown／ArrowLeft／ArrowRight、Home、End、PageUp、PageDown、F1～F12，或單一個字母數字；組合鍵像 Control+A）")),
     }
 }
 
@@ -611,6 +621,26 @@ fn dispatch_mouse(webview: &Webview<Wry>, event: &Value) -> Result<(), String> {
     cdp(webview, "Input.dispatchMouseEvent", event).map(|_| ())
 }
 
+/// 一次真實點擊要送的滑鼠事件（移到、按下、放開）（純計算）
+fn click_events(at: (f64, f64)) -> [Value; 3] {
+    [
+        json!({ "type": "mouseMoved", "x": at.0, "y": at.1, "pointerType": "mouse" }),
+        json!({ "type": "mousePressed", "x": at.0, "y": at.1, "button": "left", "buttons": 1, "clickCount": 1 }),
+        json!({ "type": "mouseReleased", "x": at.0, "y": at.1, "button": "left", "buttons": 0, "clickCount": 1 }),
+    ]
+}
+
+/// 在網頁座標點一下（真實滑鼠事件：pointerdown、mousedown、pointerup、mouseup、click 都會觸發）
+pub(crate) fn mouse_click_at(app: &AppHandle, id: u64, at: (f64, f64)) -> Result<(), String> {
+    let webview = webview_of(app, id)?;
+    click_events(at).iter().try_for_each(|event| dispatch_mouse(&webview, event))
+}
+
+/// 用 ref／selector／text 找到元素並點它的中心
+pub(crate) fn mouse_click(app: &AppHandle, id: u64, args: &Value) -> Result<(), String> {
+    mouse_click_at(app, id, point_of(app, id, args, "", true)?)
+}
+
 /// browser_hover：把滑鼠移到元素上（開下拉選單、顯示提示）
 pub fn hover(app: &AppHandle, id: u64, args: &Value) -> Result<String, String> {
     let (x, y) = point_of(app, id, args, "", false)?;
@@ -712,6 +742,21 @@ mod tests {
         let mut log = Log::default();
         events.iter().for_each(|(method, params)| apply_event(&mut log, method, params));
         log
+    }
+
+    #[test]
+    fn click_is_move_press_release_at_the_same_point() {
+        let events = click_events((10.0, 20.0));
+        assert_eq!(events.iter().map(|e| e["type"].as_str().unwrap()).collect::<Vec<_>>(), ["mouseMoved", "mousePressed", "mouseReleased"]);
+        assert!(events.iter().all(|e| e["x"] == 10.0 && e["y"] == 20.0));
+    }
+
+    #[test]
+    fn function_keys_f1_to_f12_are_known() {
+        assert_eq!(parse_key("F2").unwrap().virtual_key, 113);
+        assert_eq!(parse_key("f12").unwrap().virtual_key, 123);
+        let press = parse_key("Control+Alt+E").unwrap();
+        assert_eq!((press.modifiers, press.code.as_str()), (MODIFIER_CTRL | MODIFIER_ALT, "KeyE"));
     }
 
     #[test]

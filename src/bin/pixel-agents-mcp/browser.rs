@@ -18,25 +18,40 @@ const RESPONSE_TIMEOUT: Duration = Duration::from_secs(45);
 const EVAL_RESPONSE_TIMEOUT: Duration = Duration::from_secs(70);
 // 確認視窗：要給使用者讀完長腳本，小程式那邊最多等 180 秒（desktop_ops.rs 的 MAX_CONFIRM_SECS），這邊多留一點
 const CONFIRM_RESPONSE_TIMEOUT: Duration = Duration::from_secs(190);
+// desktop_watch 最長監看 10 分鐘（desktop_watch.rs 的 MAX_TIMEOUT_SECS），再留一點餘裕
+const WATCH_RESPONSE_TIMEOUT: Duration = Duration::from_secs(630);
 // 停止錄影要等影片合成（第一次還可能在等 ffmpeg 下載完）
 const RECORD_STOP_TIMEOUT: Duration = Duration::from_secs(600);
 
-pub fn request(op: &str, args: Value) -> Result<String, String> {
+/// 讀控制檔並連上控制埠。連不上就重讀一次檔案再試（剛好有另一個工坊改寫了檔案）
+fn connect() -> Result<(TcpStream, Value), String> {
     let file = mcp_bridge::app_dir()
         .ok_or("找不到小程式資料夾")?
         .join(CONTROL_FILE);
-    let control: Value = std::fs::read_to_string(&file)
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .ok_or("小程式沒在執行（找不到瀏覽器控制資訊），請先打開工坊")?;
-    let port = control["port"].as_u64().ok_or("瀏覽器控制資訊不完整")?;
-    let mut stream = TcpStream::connect(("127.0.0.1", port as u16))
-        .map_err(|_| "連不上小程式，請確認工坊開著".to_string())?;
+    let try_once = || -> Result<(TcpStream, Value), String> {
+        let control: Value = std::fs::read_to_string(&file)
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .ok_or("小程式沒在執行（找不到瀏覽器控制資訊），請先打開工坊")?;
+        let port = control["port"].as_u64().ok_or("瀏覽器控制資訊不完整")?;
+        TcpStream::connect(("127.0.0.1", port as u16))
+            .map(|stream| (stream, control))
+            .map_err(|_| format!("連不上小程式的控制埠 {port}（工坊可能剛關掉或重開，開著的工坊約 15 秒內會自動更新連線資訊，稍後再試一次；一直不行就重開工坊）"))
+    };
+    try_once().or_else(|_| {
+        std::thread::sleep(Duration::from_millis(300));
+        try_once()
+    })
+}
+
+pub fn request(op: &str, args: Value) -> Result<String, String> {
+    let (mut stream, control) = connect()?;
     stream
         .set_read_timeout(Some(match op {
             "record_stop" => RECORD_STOP_TIMEOUT,
             "eval" => EVAL_RESPONSE_TIMEOUT,
             "confirm" => CONFIRM_RESPONSE_TIMEOUT,
+            "desktop_watch" => WATCH_RESPONSE_TIMEOUT,
             _ => RESPONSE_TIMEOUT,
         }))
         .map_err(|e| e.to_string())?;
@@ -303,7 +318,7 @@ pub fn definitions() -> Vec<Value> {
         json!({
             "name": "browser_press_key",
             "title": "在內建瀏覽器按鍵盤的鍵",
-            "description": "按一個鍵或組合鍵：Enter、Escape、Tab、Backspace、Delete、Space、ArrowUp／Down／Left／Right、Home、End、PageUp、PageDown、F5、F12、單一字母數字，組合像 Control+A、Shift+Tab。可以用 ref／selector／text 指定先讓哪個元素取得焦點（例如輸入框）。用 DevTools 的按鍵事件，背景進行，不是真的鍵盤，不會打到使用者別的視窗。要輸入一串文字用 browser_type。",
+            "description": "按一個鍵或組合鍵：Enter、Escape、Tab、Backspace、Delete、Space、ArrowUp／Down／Left／Right、Home、End、PageUp、PageDown、F1～F12、單一字母數字，組合像 Control+A、Shift+Tab。可以用 ref／selector／text 指定先讓哪個元素取得焦點（例如輸入框）。用 DevTools 的按鍵事件，背景進行，不是真的鍵盤，不會打到使用者別的視窗。要輸入一串文字用 browser_type。",
             "inputSchema": {
                 "type": "object",
                 "properties": {

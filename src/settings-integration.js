@@ -231,6 +231,17 @@
       write: (enabled) => saveDesktopConfirm({ inDesktop: enabled }),
     });
 
+  // 桌面工具（截圖、列視窗、監看）永遠不問；點擊、打字、按鍵不受影響，還是每批都問
+  const createDesktopSkipReadOnlyRow = (template) =>
+    createCheckRow({
+      template,
+      attribute: 'data-pa-desktop-skip-readonly',
+      label: '截圖、列視窗、監看桌面不再詢問',
+      title: '勾：agent 用 desktop_screenshot、desktop_windows、desktop_watch 看你電腦的畫面時，不再跳確認視窗（這些只看不動手）。注意：畫面可能含私密內容，勾了之後 agent 隨時能截圖。點擊、打字、按鍵（desktop_input）不受影響，仍然每一批都會問',
+      read: async () => (await invoke('desktop_confirm_settings')).skipReadOnly,
+      write: (enabled) => saveDesktopConfirm({ skipReadOnly: enabled }),
+    });
+
   // 檔案／Git 面板透出背景：勾＝半透明，看得到 session 的背景圖與天氣；不勾＝實心底色
   const createDockBackgroundRow = (template) =>
     createCheckRow({
@@ -447,7 +458,7 @@
     },
     { title: '工具與整合', keys: ['data-pa-new-window', 'data-pa-ide-bridge', 'data-pa-install-mcp', 'data-pa-record-system', 'data-pa-record-mic', 'data-pa-update'] },
     // 會讓 Claude 不問就動手的開關放最底下，避免夾在外觀選項裡被誤點
-    { title: '進階', keys: ['除錯檢視', '略過權限確認'] },
+    { title: '進階', keys: ['除錯檢視', '略過權限確認', 'data-pa-desktop-skip-readonly'] },
   ];
   const DEFAULT_GROUP_INDEX = 3;
   const readCollapsedGroups = () => {
@@ -556,7 +567,7 @@
     if (template?.parentElement?.querySelector(`[${ROW_ATTRIBUTE}]`)) return applyGroups(template.parentElement);
     if (!template) return;
     // 放在面板所有列的最後面
-    template.parentElement.append(createNewWindowRow(template), createRow(template), ...(window.__paLine ? [window.__paLine.settingsRow(template)] : []), ...(window.__paLan ? [window.__paLan.settingsRow(template)] : []), ...(window.__paPhonePush ? [window.__paPhonePush.settingsRow(template)] : []), ...(window.__paUpdate ? [window.__paUpdate.settingsRow(template)] : []), createHtmlRow(template), createAdvisorRow(template), createCodingStyleRow(template), createIdeBridgeRow(template), createTemplateRow(template), createClearTemplateRow(template), createVoiceKeyRow(template), ...(window.__paToolbar ? createToolbarRows(template) : []), createPowerRow(template), createSmoothRow(template), createDockBackgroundRow(template), createDesktopNotifyRow(template), createDesktopElicitRow(template), ...(IS_WINDOWS ? [createAttentionBadgeRow(template)] : []), createAttentionBubbleRow(template), ...(IS_WINDOWS ? [createRecordSystemRow(template), createRecordMicRow(template)] : []));
+    template.parentElement.append(createNewWindowRow(template), createRow(template), ...(window.__paLine ? [window.__paLine.settingsRow(template)] : []), ...(window.__paLan ? [window.__paLan.settingsRow(template)] : []), ...(window.__paPhonePush ? [window.__paPhonePush.settingsRow(template)] : []), ...(window.__paUpdate ? [window.__paUpdate.settingsRow(template)] : []), createHtmlRow(template), createAdvisorRow(template), createCodingStyleRow(template), createIdeBridgeRow(template), createTemplateRow(template), createClearTemplateRow(template), createVoiceKeyRow(template), ...(window.__paToolbar ? createToolbarRows(template) : []), createPowerRow(template), createSmoothRow(template), createDockBackgroundRow(template), createDesktopNotifyRow(template), createDesktopElicitRow(template), ...(IS_WINDOWS ? [createDesktopSkipReadOnlyRow(template), createAttentionBadgeRow(template)] : []), createAttentionBubbleRow(template), ...(IS_WINDOWS ? [createRecordSystemRow(template), createRecordMicRow(template)] : []));
     if (window.__paToolbar) arrangeToolbarRows(template.parentElement);
     applyGroups(template.parentElement);
   };
