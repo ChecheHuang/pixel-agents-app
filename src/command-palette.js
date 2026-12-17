@@ -60,7 +60,6 @@
     { id: 'ask-me', group: '這個 session', title: '請 Claude 把不確定的地方問我', keywords: 'ask me 問我 ❓', ...clickOf('#pa-ask-me') },
     { id: 'browser-ask', group: '這個 session', title: '請 Claude 用內建瀏覽器查', keywords: 'browser 瀏覽器 查 網頁 搜尋 🔍', ...clickOf('#pa-browser-ask') },
     { id: 'html', group: '這個 session', title: '請 Claude 用 HTML 頁面回答', keywords: 'html 頁面 圖 📄', ...clickOf('#pa-html-ask') },
-    { id: 'pet', group: '視窗', title: '🐾 寵物（摸摸頭、餵食、丟球、換配件）', keywords: 'pet 寵物 養 餵 摸', isAvailable: () => Boolean(window.__paPet), run: () => window.__paPet.open() },
     { id: 'bmad-here', group: '這個 session', title: '叫 BMAD 角色進這段對話討論', keywords: 'bmad 圓桌 🎭', ...clickOf('#pa-bmad-ask') },
     { id: 'voice', group: '這個 session', title: '語音輸入', keywords: 'voice mic 麥克風 🎤 語音', shortcut: () => window.__paVoice?.label() ?? `${MOD}+Shift+M`, ...clickOf('#pa-voice-fab') },
     { id: 'handoff', group: '這個 session', title: '交接給另一個 agent…', keywords: 'handoff 交接 交給 🤝', isAvailable: () => terminalShown() && Boolean(window.__paAgentMenu), run: () => openAgentMenu() },

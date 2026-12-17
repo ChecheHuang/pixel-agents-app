@@ -49,7 +49,6 @@ mod lan_tls;
 mod port_proxy;
 mod instances;
 mod weather;
-mod pet;
 
 use std::{
     net::{SocketAddr, TcpStream},
@@ -1161,11 +1160,6 @@ fn main() {
             ide::set_ide_bridge,
             ide::ide_selection,
             ide::ide_status,
-            pet::pet_state,
-            pet::pet_adopt,
-            pet::pet_act,
-            pet::pet_rename,
-            pet::pet_equip,
             weather::weather_locate,
             weather::weather_fetch,
             weather::weather_search,
@@ -1350,7 +1344,6 @@ fn main() {
                     .initialization_script(include_str!("terminal-scroll.js"))
                     .initialization_script(include_str!("agent-status.js"))
                     .initialization_script(include_str!("pets.js"))
-                    .initialization_script(include_str!("pet.js"))
                     .initialization_script(include_str!("agent-control.js"))
                     .initialization_script(include_str!("folder-picker.js"))
                     // 截圖標註（Snipaste 式）：內建瀏覽器與頁面面板的 ✂ 共用
