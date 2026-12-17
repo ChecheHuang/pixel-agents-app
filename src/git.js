@@ -1506,6 +1506,8 @@
           setEditor({ ...view.editor, activeId: tab.id });
         });
         el.addEventListener('dblclick', () => setEditor(calc.pinTab({ editor: view.editor, id: tab.id })));
+        // 拉到終端機放開，貼上路徑（跟檔案樹、變更清單一樣）
+        drag.attach(el, () => tabDragEntryOf(tab));
         // 中鍵關閉（mousedown 擋掉，免得進入自動捲動）
         el.addEventListener('mousedown', (event) => event.button === 1 && event.preventDefault());
         el.addEventListener('auxclick', (event) => event.button === 1 && closeEditorTab(tab.id));
@@ -1825,6 +1827,14 @@
     const prefix = root && dir.toLowerCase().startsWith(`${root.toLowerCase()}/`) ? `${dir.slice(root.length + 1)}/` : '';
     const relative = prefix && gitPath.startsWith(prefix) ? gitPath.slice(prefix.length) : gitPath;
     return { relative, absolute: `${root}/${gitPath}` };
+  };
+
+  // 分頁拖到終端機：檔案分頁的路徑相對於檔案面板的資料夾、變更與 commit 相對於 Git 根目錄、頁面本來就是絕對路徑；Git Graph 不能拖
+  const tabDragEntryOf = (tab) => {
+    if (!tab.path) return null;
+    if (tab.kind === 'file') return { relative: tab.path, absolute: `${(view.dir ?? '').replace(/\\/g, '/')}/${tab.path}` };
+    if (tab.kind === 'page') return { relative: tab.path, absolute: tab.path };
+    return dragEntryOf(tab.path);
   };
 
   const absolutePathOf = (path) => `${view.status?.root ?? view.dir}/${path}`;
