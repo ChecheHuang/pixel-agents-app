@@ -3,8 +3,8 @@
 //   兩種擺法：獨立的瀏覽器視窗，或主視窗最右邊一欄（全高、可以拖寬窄）；工具列的鈕切換，這裡記住上次選的。
 //   擺在右欄時這裡把 #root 縮窄騰出位置、量好位置告訴 Rust（browser_dock_rect）；主畫面的浮層蓋到右欄時先請 Rust 藏起來（browser_dock_cover）。
 //   收起來時分頁藏在主視窗裡，Claude 照樣在背景操作
-// - 「>_」旁邊的「🌐」：在使用者自己的分頁開一頁，打開瀏覽器視窗（browser_window_new_tab）。
-//   視窗關著時 Claude 開了新分頁、或請使用者接手（browser_show），🌐 右上角顯示數字；這時按 🌐 直接看最新的那一頁（打開視窗就清掉）
+// - 右上角「☰」旁邊的「🌐」（辦公室與終端機畫面都在）：瀏覽器的開關（browser_toggle）。收著時打開、接著看上次那一頁，開著時收起；
+//   新分頁用瀏覽器分頁列的 ＋。收著時 Claude 開了新分頁、或請使用者接手（browser_show），🌐 右上角顯示數字；這時按 🌐 直接看最新的那一頁
 // - 分組資料（browser_groups）：session 結束時收掉它那一組；把每組屬於誰的名字、「送給」選單送給視窗的分頁列（browser_pop_owner）
 // - 下載完成、錄影存好的提示（畫面最上方）
 (() => {
@@ -13,12 +13,16 @@
   if (!invoke) return;
 
   const BUTTON_ID = 'pa-browser-button';
-  const SHELL_BUTTON_ID = 'pa-shell-button';
+  // 🌐 貼在 📱（lan.js）左邊，沒有 📱 就貼在 ☰（inbox.js）左邊；它們每秒對一次位置，這裡也每秒對一次就跟得上
+  const ANCHOR_IDS = ['pa-lan-button', 'pa-inbox'];
+  const PLACE_MS = 1000;
+  const GAP_PX = 8;
+  const EDGE_PX = 12;
   // 分頁的開關、切換、換網址或標題，Rust 都會主動通知（__paBrowserTabsChanged）；輪詢只是保底（例如網頁用 pushState 換網址）
   const TABS_POLL_MS = 5000;
   // 名字、「送給」選單很少變：一秒對一次，沒變不送
   const OWNERS_SYNC_MS = 1000;
-  const BUTTON_TITLE = '打開瀏覽器並開一個新分頁（所有分頁都在一起，Claude 開的會標上它的名字；登入狀態共用並會保留）';
+  const BUTTON_TITLE = '瀏覽器（開關；所有分頁都在一起，Claude 開的會標上它的名字；登入狀態共用並會保留）';
   // 上次選的擺法（'window'／'dock'）與右欄寬度（CSS px）
   const PLACEMENT_KEY = 'pixel-agents-app:browser-placement';
   const DOCK_WIDTH_KEY = 'pixel-agents-app:browser-dock-width';
@@ -231,6 +235,9 @@
 
   // Rust 告訴我們瀏覽器擺在哪（'hidden'／'window'／'dock'）：右欄騰出或收回；使用者換了擺法就記住
   const applyPlacement = (placement) => {
+    const button = document.getElementById(BUTTON_ID);
+    const isOpen = String(placement !== 'hidden');
+    if (button && button.dataset.open !== isOpen) button.dataset.open = isOpen;
     const isDocked = placement === 'dock';
     if (placement !== 'hidden') writeStored({ key: PLACEMENT_KEY, value: placement });
     if (isDocked === dock.isDocked) return;
@@ -325,12 +332,16 @@
   };
 
   const css = `
+    /* 樣式與 z-index 跟收件匣「☰」、手機連線「📱」一樣（在跳出視窗的遮罩底下） */
     #${BUTTON_ID} {
-      position: relative; width: 52px; height: 52px; display: flex; align-items: center; justify-content: center;
-      border: 2px solid var(--color-border, #4a4a6a); background: var(--color-btn-bg, #2a2a3e);
-      color: var(--color-text, #ffffffe6); font: inherit; font-size: 22px; cursor: pointer; user-select: none;
+      position: fixed; z-index: 49; display: flex; align-items: center; justify-content: center; height: 28px; min-width: 28px; padding: 0 6px; box-sizing: border-box;
+      cursor: pointer; user-select: none; font-size: var(--pa-font-size-small); color: var(--color-text, #ffffffe6);
+      background: var(--color-btn-bg, #2a2a3e); border: 1px solid var(--color-border, #4a4a6a);
     }
     #${BUTTON_ID}:hover { background: var(--color-panel-hover, #3a3a52); }
+    #${BUTTON_ID}:focus-visible { outline: 2px solid var(--color-accent-bright, #8b7bff); outline-offset: 1px; }
+    /* 瀏覽器開著：亮起來 */
+    #${BUTTON_ID}[data-open="true"] { background: var(--color-accent, #5b4bd5); border-color: var(--color-accent-bright, #8b7bff); }
     /* 右欄：#root 縮窄騰出位置，分隔線貼在右欄左緣；網頁與工具列是 Rust 放的原生 webview，蓋在 #${DOCK_BG_ID} 上 */
     #${SPLITTER_ID}, #${DOCK_BG_ID} { display: none; }
     html[data-pa-browser-docked] #root { width: calc(100% - var(--pa-browser-dock-w)) !important; }
@@ -357,37 +368,32 @@
     button.title = BUTTON_TITLE;
     button.setAttribute('aria-label', '內建瀏覽器');
     button.textContent = '🌐';
-    // 有 Claude 的分頁還沒看：直接看最新的那一頁；沒有才開一個新分頁
+    // 有 Claude 的分頁還沒看：直接看最新的那一頁；沒有就是開關
     button.addEventListener('click', () => {
       const latest = unseen.keys[unseen.keys.length - 1];
       if (latest) return popOut({ id: Number(latest.split(':')[0]) });
-      newTab().catch(reportError('開不了分頁'));
+      invoke('browser_toggle', { dock: prefersDock() }).catch(reportError('開不了瀏覽器'));
     });
     return button;
   };
 
-  // 放在「>_」後面；React 重畫整列時會被拿掉，再補回去
-  const ensureButton = () => {
-    const shellButton = document.getElementById(SHELL_BUTTON_ID);
-    if (!shellButton || shellButton.nextElementSibling?.id === BUTTON_ID) return;
-    document.getElementById(BUTTON_ID)?.remove();
-    shellButton.after(createButton());
-    renderUnseen();
+  // 貼在 📱（沒有就 ☰）左邊；位置沒變就不寫樣式（每秒都會跑到這裡）
+  const placeButton = (button) => {
+    const anchor = ANCHOR_IDS.map((id) => document.getElementById(id)?.getBoundingClientRect()).find((rect) => rect?.width);
+    const wanted = anchor
+      ? { top: `${anchor.top + (anchor.height - button.offsetHeight) / 2}px`, left: `${anchor.left - button.offsetWidth - GAP_PX}px`, right: '' }
+      : { top: `${EDGE_PX}px`, right: `${EDGE_PX}px`, left: '' };
+    Object.entries(wanted).filter(([key, value]) => button.style[key] !== value).forEach(([key, value]) => (button.style[key] = value));
   };
 
   const start = () => {
     const style = document.createElement('style');
     style.textContent = css;
     document.head.append(style);
-    const isScheduled = { value: false };
-    new MutationObserver(() => {
-      if (isScheduled.value) return;
-      isScheduled.value = true;
-      requestAnimationFrame(() => {
-        isScheduled.value = false;
-        ensureButton();
-      });
-    }).observe(document.body, { subtree: true, childList: true });
+    const button = createButton();
+    document.body.append(button);
+    placeButton(button);
+    window.__paEvery(() => placeButton(button), PLACE_MS);
     window.__paEvery(refreshGroups, TABS_POLL_MS);
     window.__paEvery(syncOwners, OWNERS_SYNC_MS);
     // 主視窗大小、整頁縮放變了：右欄寬度重新限制、位置重新告訴 Rust
@@ -400,7 +406,7 @@
     // 頁面重新整理後：瀏覽器可能還擺在右欄，要重新騰出位置
     invoke('browser_placement_state').then(applyPlacement).catch(() => {});
     refreshGroups();
-    ensureButton();
+    renderUnseen();
   };
 
   if (document.body) start();

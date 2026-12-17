@@ -8,8 +8,8 @@
 
   const BUTTON_ID = 'pa-bmad-button';
   const POPOVER_ID = 'pa-bmad-popover';
-  // 排在內建瀏覽器按鈕（🌐）後面；兩顆都想貼著「>_」會互相搶位置、一直重建，點了沒反應
-  const ANCHOR_BUTTON_ID = 'pa-browser-button';
+  // 排在「>_」後面（🌐 已經搬到右上角，底部這排只剩 🎭 會貼著「>_」）
+  const ANCHOR_BUTTON_ID = 'pa-shell-button';
   // 新 agent 開起來後等它「畫面不再變動」才送指令；太早送會被 Claude 的啟動畫面吃掉
   const READY_MIN_MS = 3000;
   const READY_QUIET_MS = 1500;
@@ -308,7 +308,7 @@
     return button;
   };
 
-  // 放在 🌐 的後面；React 重畫整列時會被拿掉，再補回去
+  // 放在「>_」的後面；React 重畫整列時會被拿掉，再補回去
   const ensureButton = () => {
     const anchor = document.getElementById(ANCHOR_BUTTON_ID);
     if (!anchor || anchor.nextElementSibling?.id === BUTTON_ID) return;

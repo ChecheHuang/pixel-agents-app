@@ -588,11 +588,14 @@
   const placeOfficeButton = (button) => {
     // 右邊有瀏覽器右欄時（browser.js 把 #root 縮窄），以 #root 的右緣為準，不然會被右欄的網頁蓋住
     const rightEdge = document.getElementById('root')?.getBoundingClientRect().right || window.innerWidth;
+    // 只看辦公室畫面的右半部：辦公室變窄時（例如右欄開著），左上角的縮放鈕不能算進來，不然外觀按鈕會一路退到左邊
+    const office = document.querySelector('.pa-avatars-left > :nth-child(2)')?.getBoundingClientRect();
+    const scanFrom = office?.width ? office.left + office.width / 2 : rightEdge / 2;
     // agent 的頭像卡片不是按鈕（是 div），要另外算進來，不然外觀按鈕會蓋在第一張卡片上
     const leftEdge = [...document.querySelectorAll('button, [role="button"], [data-pa-agent-id]')]
       .filter((other) => other !== button && other.offsetParent !== null)
       .map((other) => other.getBoundingClientRect())
-      .filter((rect) => rect.top < OFFICE_BUTTON_BAND_PX && rect.bottom > 0 && rect.left > rightEdge / 2 && rect.right <= rightEdge && rect.width < rightEdge / 3)
+      .filter((rect) => rect.top < OFFICE_BUTTON_BAND_PX && rect.bottom > 0 && rect.left > scanFrom && rect.right <= rightEdge && rect.width < rightEdge / 3)
       .reduce((left, rect) => Math.min(left, rect.left), rightEdge);
     const right = Math.max(OFFICE_BUTTON_EDGE_PX + window.innerWidth - rightEdge, window.innerWidth - leftEdge + POPOVER_GAP_PX * 2);
     button.style.right = `${right}px`;

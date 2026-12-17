@@ -128,6 +128,8 @@ static TABS: Mutex<Option<HashMap<u64, Tabs>>> = Mutex::new(None);
 static NEXT_TAB: AtomicU64 = AtomicU64::new(1);
 // 使用者在瀏覽器視窗正在看的分頁（組, 分頁）；背景操作時不是它的才會被移到視窗外
 static SHOWN: Mutex<Option<(u64, u64)>> = Mutex::new(None);
+// 收起來之前最後看的那一頁：用開關再打開時接著看它（SHOWN 收起時要清掉，不然背景操作會以為使用者還在看）
+static LAST_SHOWN: Mutex<Option<(u64, u64)>> = Mutex::new(None);
 
 fn shown_tab() -> Option<(u64, u64)> {
     SHOWN.lock().ok().and_then(|current| *current)
@@ -483,6 +485,9 @@ fn layout_window(app: &AppHandle) {
     let shown = fallback_shown(shown_tab(), &groups, shared_group());
     if let Ok(mut current) = SHOWN.lock() {
         *current = shown;
+    }
+    if let (Ok(mut last), Some(shown)) = (LAST_SHOWN.lock(), shown) {
+        *last = Some(shown);
     }
     if let Some(bar) = pop_bar(app) {
         let _ = bar.set_position(LogicalPosition::new(left, top_edge));
@@ -1125,6 +1130,21 @@ fn hide_browser(app: &AppHandle) -> Result<(), String> {
         }
         HostPlacement::Hidden => Ok(()),
     }
+}
+
+/// 主畫面右上角的 🌐 開關：擺出來著就收起；收著就打開，接著看上次看的那一頁（完全沒有分頁才開一頁首頁）。
+/// dock：收著時要擺到右欄（true）還是開獨立視窗
+#[tauri::command]
+pub async fn browser_toggle(app: AppHandle, dock: Option<bool>) -> Result<(), String> {
+    if is_browser_shown() {
+        return hide_browser(&app);
+    }
+    if group_ids().is_empty() {
+        return browser_window_new_tab(app, None, dock).await;
+    }
+    let groups: Vec<(u64, Vec<u64>, u64)> = group_ids().into_iter().filter_map(|id| Some((id, tab_order(id), active_tab(id)?))).collect();
+    let last = LAST_SHOWN.lock().ok().and_then(|last| *last);
+    show_browser(&app, fallback_shown(last, &groups, shared_group()), dock.unwrap_or(false))
 }
 
 /// 瀏覽器工具列的「↗ 開成視窗／↙ 收到右邊」：換擺法，看的那一頁不變

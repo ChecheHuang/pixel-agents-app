@@ -129,6 +129,7 @@
     "allow-browser-dock-rect",
     "allow-browser-dock-cover",
     "allow-browser-placement-state",
+    "allow-browser-toggle",
     "allow-browser-pop-owner",
     "allow-browser-record-start",
     "allow-browser-record-stop",
