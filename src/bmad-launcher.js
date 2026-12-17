@@ -111,6 +111,8 @@
   // ---- 選單內容：選資料夾 → 角色（或安裝）----
 
   const show = (popover, ...children) => popover.replaceChildren(...children);
+  // 用的是全局的 BMAD（小黑工作室啟動時裝在 ~/.claude/skills 與 ~/_bmad，專案裡的檔案不動）還是專案自己裝的
+  const scopeNote = (scan) => (scan.scope === 'global' ? '｜全局，不動專案' : '｜這個專案自己的');
 
   // ---- 在目前這個 session 裡叫角色出來討論（不開新的 session）----
 
@@ -143,7 +145,7 @@
     }
     show(
       popover,
-      element({ className: 'pa-bmad-title', text: `在目前的「${app().agentNameOf?.(agentId) ?? directory.name}」叫出來討論` }),
+      element({ className: 'pa-bmad-title', text: `在目前的「${app().agentNameOf?.(agentId) ?? directory.name}」叫出來討論${scopeNote(scan)}` }),
       ...scan.roles.map((role) =>
         item({
           text: role.label,
@@ -211,7 +213,7 @@
     }
     show(
       popover,
-      element({ className: 'pa-bmad-title', text: `${directory.name} 的 BMAD 角色（開新的 Claude 並啟動角色）` }),
+      element({ className: 'pa-bmad-title', text: `${directory.name}：選一個 BMAD 角色（開新的 Claude 並啟動角色）${scopeNote(scan)}` }),
       ...scan.roles.map((role) =>
         item({
           text: role.label,

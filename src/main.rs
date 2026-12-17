@@ -1301,6 +1301,10 @@ fn main() {
             std::thread::spawn(|| {
                 mcp_bridge::refresh_stale_install();
             });
+            // 全局 BMAD（技能在 ~/.claude/skills、設定在 ~/_bmad）：這個版本還沒裝過就在背景裝，專案裡的檔案都不動
+            if let Some(dir) = platform::app_dir() {
+                std::thread::spawn(move || bmad::ensure_global(&dir));
+            }
             // 內建瀏覽器的控制埠（給 pixel-agents-mcp）；開不起來只影響 agent 操作瀏覽器
             if let Some(dir) = platform::app_dir() {
                 if let Err(e) = browser::start_control_server(app.handle().clone(), &dir) {

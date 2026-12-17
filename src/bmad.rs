@@ -5,6 +5,10 @@
 //! BMAD v6 用 Claude Code 時會把每個角色寫成 `<專案>/.claude/skills/bmad-agent-<角色>/SKILL.md`，用 `/bmad-agent-<角色>` 啟動。
 //! 中文化：裝的時候把每個 SKILL.md 的 description（技能清單上看到、也是 Claude 判斷何時使用的那段）換成中文（plugin/bmad/descriptions-zh.json），
 //! 技能本文（指令）不動；設定完成後再寫一條 BMAD 官方的跨技能規則（_bmad/custom/rules.user.toml），讓所有角色用正體中文溝通與產出文件。
+//!
+//! 全局版（小黑工作室啟動時自動裝，install_global）：技能裝在使用者層級的 `~/.claude/skills`（每個專案的 Claude 都看得到），
+//! 設定在 `~/_bmad`（BMAD 從目前資料夾往上找最近的 _bmad，家目錄底下的專案都找得到），產出集中在 `~/_bmad-output`；專案裡的檔案都不動。
+//! 專案自己裝了 BMAD 的話，專案裡的 _bmad 比較近，用專案自己的。
 
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -253,11 +257,16 @@ fn run_setup(project: &Path) -> Result<String, String> {
     Ok(if project.join("_bmad").is_dir() { "已完成設定（_bmad 已建立）。".to_string() } else { "設定腳本跑完了，但沒看到 _bmad 資料夾。".to_string() })
 }
 
-/// 把內建的 BMAD（中文 description）寫進專案：已存在的檔案不覆蓋；回傳（新增幾個、略過幾個）。
-/// 路徑在 bundle_files 檢查過，只會是專案底下的一般相對路徑
+/// 把內建的 BMAD（中文 description）寫進專案：已存在的檔案不覆蓋；回傳（新增幾個、略過幾個）
 fn install_bundle(project: &Path) -> Result<(usize, usize), String> {
+    install_files(project, bundle_files()?)
+}
+
+/// 把檔案寫到 project（全局版是家目錄）底下：已存在的不覆蓋；回傳（新增幾個、略過幾個）。
+/// 路徑在 bundle_files 檢查過，只會是 project 底下的一般相對路徑
+fn install_files(project: &Path, files: Vec<(PathBuf, Vec<u8>)>) -> Result<(usize, usize), String> {
     let (mut copied, mut skipped) = (0, 0);
-    for (relative, bytes) in bundle_files()? {
+    for (relative, bytes) in files {
         let target = project.join(&relative);
         if target.exists() {
             skipped += 1;
@@ -272,12 +281,73 @@ fn install_bundle(project: &Path) -> Result<(usize, usize), String> {
     Ok((copied, skipped))
 }
 
-/// 偵測專案有沒有裝 BMAD：{ roles: [...], hasBmadFolder }
+// ---- 全局版 ----
+
+/// 使用者的家目錄（全局技能與設定放這裡）
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from).filter(|home| home.is_dir())
+}
+
+/// 全局裝過的紀錄（放在小黑工作室的資料夾，不放家目錄）：「ok <版本>」或「failed <版本>：原因」。
+/// 同一個版本裝過或失敗過就不再重跑（失敗通常是沒有 uv；裝了新版小黑工作室才會再試）
+const GLOBAL_STATE_FILE: &str = "bmad-global.txt";
+
+/// 全局要裝的檔案：只要技能（.claude/skills 底下的），不要專案根目錄的 skills-lock.json 之類（純計算）
+fn global_files(files: Vec<(PathBuf, Vec<u8>)>) -> Vec<(PathBuf, Vec<u8>)> {
+    files.into_iter().filter(|(relative, _)| relative.starts_with(SKILLS_DIR)).collect()
+}
+
+/// 紀錄檔的內容對不對得上這個版本（純計算）：ok 或 failed 都算處理過
+fn is_handled(state: &str) -> bool {
+    let rest = state.strip_prefix("ok ").or_else(|| state.strip_prefix("failed "));
+    rest.is_some_and(|rest| rest.split(|c: char| c == '：' || c.is_whitespace()).next() == Some(BUNDLE_VERSION))
+}
+
+/// 在家目錄裝全局 BMAD：技能到 ~/.claude/skills（已存在的不覆蓋）、跑官方 setup 建 ~/_bmad、寫中文規則
+fn install_global(home: &Path) -> Result<String, String> {
+    let (copied, skipped) = install_files(home, global_files(bundle_files()?))?;
+    let setup = if home.join("_bmad").is_dir() { "~/_bmad 已經存在".to_string() } else { run_setup(home)? };
+    write_language_rule(home)?;
+    Ok(format!("全局 BMAD {BUNDLE_VERSION}：新增 {copied} 個檔案、{skipped} 個已存在；{setup}"))
+}
+
+/// 小黑工作室啟動時呼叫（背景執行緒）：這個版本還沒裝過全局 BMAD 就裝
+pub fn ensure_global(app_dir: &Path) {
+    let state_file = app_dir.join(GLOBAL_STATE_FILE);
+    if std::fs::read_to_string(&state_file).is_ok_and(|state| is_handled(&state)) {
+        return;
+    }
+    let Some(home) = home_dir() else { return };
+    let state = match install_global(&home) {
+        Ok(message) => {
+            eprintln!("[bmad] {message}");
+            format!("ok {BUNDLE_VERSION}")
+        }
+        Err(reason) => {
+            eprintln!("[bmad] 全局安裝失敗：{reason}");
+            format!("failed {BUNDLE_VERSION}：{reason}")
+        }
+    };
+    if let Err(e) = std::fs::write(&state_file, state) {
+        eprintln!("[bmad] 寫不了安裝紀錄：{e}");
+    }
+}
+
+/// 偵測可以用的 BMAD：專案自己裝了就用專案的，沒有就用全局的。
+/// { roles: [...], hasBmadFolder, scope: "project" | "global" }；全局的設定（~/_bmad）由啟動時裝好，hasBmadFolder 一律 true，不在專案裡建 _bmad
 #[tauri::command]
 pub fn bmad_scan(path: String) -> Result<Value, String> {
     let project = PathBuf::from(path);
     is_project_dir(&project)?;
-    Ok(json!({ "roles": scan_roles(&project), "hasBmadFolder": project.join("_bmad").is_dir() }))
+    let roles = scan_roles(&project);
+    if !roles.is_empty() {
+        return Ok(json!({ "roles": roles, "hasBmadFolder": project.join("_bmad").is_dir(), "scope": "project" }));
+    }
+    let global = home_dir().map(|home| scan_roles(&home)).unwrap_or_default();
+    if !global.is_empty() {
+        return Ok(json!({ "roles": global, "hasBmadFolder": true, "scope": "global" }));
+    }
+    Ok(json!({ "roles": [], "hasBmadFolder": project.join("_bmad").is_dir(), "scope": "project" }))
 }
 
 /// 技能已經在專案裡、只差設定（沒有 _bmad）：用預設答案跑官方的 setup
@@ -314,6 +384,31 @@ pub async fn bmad_install(path: String) -> Result<String, String> {
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod global_tests {
+    use super::*;
+
+    #[test]
+    fn global_install_takes_only_skills() {
+        let files = vec![
+            (PathBuf::from(".claude/skills/bmad-agent-pm/SKILL.md"), vec![1]),
+            (PathBuf::from("skills-lock.json"), vec![2]),
+            (PathBuf::from(".claude/skills/bmad/scripts/setup.py"), vec![3]),
+        ];
+        let kept: Vec<PathBuf> = global_files(files).into_iter().map(|(path, _)| path).collect();
+        assert_eq!(kept, vec![PathBuf::from(".claude/skills/bmad-agent-pm/SKILL.md"), PathBuf::from(".claude/skills/bmad/scripts/setup.py")]);
+    }
+
+    #[test]
+    fn handled_state_is_per_version() {
+        assert!(is_handled(&format!("ok {BUNDLE_VERSION}")));
+        assert!(is_handled(&format!("failed {BUNDLE_VERSION}：找不到 uv")));
+        assert!(!is_handled("ok 0.0.1"));
+        assert!(!is_handled(&format!("ok {BUNDLE_VERSION}0")));
+        assert!(!is_handled(""));
+    }
 }
 
 #[cfg(test)]
