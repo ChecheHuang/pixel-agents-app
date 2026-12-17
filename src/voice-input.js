@@ -422,7 +422,7 @@
     // 🎭 BMAD 角色：session 的畫面沒有左下的工具列，從這裡叫角色出來討論
     let bmadButton = document.getElementById(BMAD_ID);
     if (!bmadButton) {
-      bmadButton = Object.assign(document.createElement('button'), { id: BMAD_ID, type: 'button', textContent: '🎭', title: '叫 BMAD 角色進這段對話討論（分析師、PM、架構師、開發…）；選單裡也能開新的角色 session' });
+      bmadButton = Object.assign(document.createElement('button'), { id: BMAD_ID, type: 'button', textContent: '🎭', title: '叫 BMAD 角色進這段對話討論（分析師、PM、架構師、開發…）' });
       bmadButton.addEventListener('mousedown', (event) => event.preventDefault());
       bmadButton.addEventListener('click', () => window.__paBmad?.toggle(bmadButton));
       document.body.append(bmadButton);

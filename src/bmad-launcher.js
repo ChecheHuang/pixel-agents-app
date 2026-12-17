@@ -1,7 +1,8 @@
 // BMAD 角色的選單，入口是終端機右下角的 🎭（voice-input.js）：
 // - 叫角色進這段對話：在目前的 session 裡送出角色指令或圓桌討論（BMAD 是全局內建的，見 bmad.rs）
-// - 「其他專案／開新的 session」：選專案資料夾 → 列出角色，按一下開一個 Claude agent、以角色命名，等它準備好後自動送出該角色的啟動指令；
+// - 目前看的不是 Claude session 時：選專案資料夾 → 列出角色，按一下開一個 Claude agent、以角色命名，等它準備好後自動送出該角色的啟動指令；
 //   全局沒裝好、專案也沒有時，才提供「在這個專案安裝 BMAD」，要使用者再按一次確認才會安裝（會改動專案資料夾）。
+//   要開新的角色 session：先用頭像欄的「＋」或「💬」開一個，再按 🎭 叫角色（選單裡不另外放入口）
 (() => {
   if (location.hostname !== '127.0.0.1') return;
   const invoke = window.__TAURI_INTERNALS__?.invoke;
@@ -129,8 +130,7 @@
   const showSession = async ({ popover, agentId, directory }) => {
     show(popover, element({ className: 'pa-bmad-note', text: '偵測中…' }));
     const scan = await invoke('bmad_scan', { path: directory.path }).catch((error) => ({ error: String(error) }));
-    const otherProjects = item({ text: '＋ 其他專案／開新的 session…', isSeparated: true, onClick: () => showFolders(popover) });
-    if (scan.error) return show(popover, element({ className: 'pa-bmad-note pa-bmad-error', text: scan.error }), otherProjects);
+    if (scan.error) return show(popover, element({ className: 'pa-bmad-note pa-bmad-error', text: scan.error }));
     // 這個專案還沒有 BMAD：照一般流程（安裝、設定）
     if (scan.roles.length === 0) return showInstall({ popover, directory, hasBmadFolder: scan.hasBmadFolder });
     if (!scan.hasBmadFolder) {
@@ -161,7 +161,6 @@
           sendToShownSession(PARTY_COMMAND);
         },
       }),
-      otherProjects,
     );
   };
 
