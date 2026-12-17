@@ -1,6 +1,7 @@
 // 檔案面板「🧩 技能」頁籤的內容（掃描在 Rust 的 skills.rs；git.js 的 renderSkillsSidebar 呼叫 mount）：
 // 列出這個 session 的資料夾能用的 skill，分組（最近用過、這個專案、個人、BMAD、外掛），可以搜尋。
 // 點名稱＝把 /skill 送進這個 session 的終端機並按 Enter；✎＝先補一句要求或參數再送。
+// 最後一組是這個資料夾的 Claude 會載入的 MCP server（工具是給 Claude 用的，不能單獨執行）：點了問「要用它做什麼」，組成一句話送給 Claude。
 // session 正在等你回答（權限確認、選項問答）時不送，免得送進去的字變成選了某個選項。
 // 掛在 window.__paSkills：mount({ list, dir })
 (() => {
@@ -21,6 +22,7 @@
     { id: 'personal', label: '👤 你個人的' },
     { id: 'bmad', label: '🎭 BMAD 角色與工具' },
     { id: 'plugin', label: '🧩 外掛' },
+    { id: 'mcp', label: '🔌 MCP 工具（給 Claude 用）' },
   ];
   // 一開始收起來的組（數量多、不常用）
   const COLLAPSED_AT_START = ['bmad', 'plugin'];
@@ -72,6 +74,12 @@
     rememberRecent(skill.command);
     sendToShownSession(extra ? `${skill.command} ${extra}` : skill.command);
   };
+  // MCP：一定要說要做什麼（MCP 本身不能單獨執行），組成一句話請 Claude 用它的工具
+  const runMcp = async (server) => {
+    const task = await window.__paUi.ask({ title: `請 Claude 用 ${server.name}`, lines: [`來源：${server.description}`, '要用它做什麼？'], placeholder: '例如：打開 localhost:3000 截圖看版面', okText: '送出' });
+    if (!task) return;
+    sendToShownSession(`請用 ${server.name} 這個 MCP 的工具：${task}`);
+  };
   const runWithNote = async (skill) => {
     const extra = await window.__paUi.ask({ title: skill.command, lines: [summaryOf(skill.description), '補一句要求或參數（可以留空）：'], okText: '送出', isEmptyAllowed: true });
     if (extra === null) return;
@@ -91,7 +99,16 @@
   const loading = new Set();
   const ui = { query: '', collapsed: new Set(COLLAPSED_AT_START) };
 
+  const mcpRowOf = (server) => {
+    const row = make({ className: 'pa-skills-row' });
+    const main = make({ tag: 'button', className: 'pa-skills-main', attributes: { type: 'button', title: `${server.name}（${server.description}）\n點了說要用它做什麼，再送給 Claude` } });
+    main.append(make({ tag: 'span', className: 'pa-skills-name', text: server.name }), make({ tag: 'span', className: 'pa-skills-desc', text: server.description }));
+    main.addEventListener('click', () => runMcp(server));
+    row.append(main);
+    return row;
+  };
   const rowOf = (skill) => {
+    if (skill.kind === 'mcp') return mcpRowOf(skill);
     const row = make({ className: 'pa-skills-row' });
     const main = make({ tag: 'button', className: 'pa-skills-main', attributes: { type: 'button', title: `${skill.command}\n\n${skill.description}` } });
     main.append(make({ tag: 'span', className: 'pa-skills-name', text: skill.name }), make({ tag: 'span', className: 'pa-skills-desc', text: summaryOf(skill.description) }));
@@ -148,7 +165,7 @@
     }
     const root = make({ className: ROOT_CLASS });
     root.dataset.dir = dir;
-    const search = make({ tag: 'input', className: 'pa-skills-search', attributes: { type: 'search', placeholder: '🔎 搜尋 skill（名稱或說明）', spellcheck: 'false' } });
+    const search = make({ tag: 'input', className: 'pa-skills-search', attributes: { type: 'search', placeholder: '🔎 搜尋 skill 或 MCP（名稱或說明）', spellcheck: 'false' } });
     search.value = ui.query;
     search.addEventListener('input', () => {
       ui.query = search.value;

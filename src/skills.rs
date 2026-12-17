@@ -1,6 +1,8 @@
 //! 檔案面板「🧩 技能」頁籤（前端是 skills-panel.js）：列出某個資料夾裡的 Claude 能用的 skill。
 //! 來源：這個專案的 `.claude/skills`、使用者的 `~/.claude/skills`（BMAD 另外分一組）、小黑工作室自己帶的外掛、
 //! 已安裝而且啟用的 Claude Code 外掛。只讀每個 SKILL.md 開頭的名稱與說明，打開頁籤時才掃（掃一次只是幾十個小檔案）。
+//! 也列出這個資料夾的 Claude 會載入的 MCP server（只讀設定檔、不啟動 server）：只給名稱、來源、連線方式，
+//! 不給指令參數與環境變數（那裡常放 API 金鑰）。claude.ai 上連的連接器不在本機設定裡，列不出來。
 
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -104,8 +106,8 @@ fn home_dir() -> Option<PathBuf> {
     std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from)
 }
 
-/// 已安裝而且啟用的 Claude Code 外掛裡有 skills 資料夾的：(外掛名稱, skills 資料夾)
-fn installed_plugin_skills(home: &Path) -> Vec<(String, PathBuf)> {
+/// 已安裝而且啟用的 Claude Code 外掛：(外掛名稱, 外掛資料夾)
+fn installed_plugin_dirs(home: &Path) -> Vec<(String, PathBuf)> {
     let read = |path: PathBuf| std::fs::read_to_string(path).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok());
     let Some(installed) = read(home.join(".claude/plugins/installed_plugins.json")) else { return Vec::new() };
     let enabled = read(home.join(".claude/settings.json")).map(|settings| settings["enabledPlugins"].clone()).unwrap_or(Value::Null);
@@ -114,15 +116,75 @@ fn installed_plugin_skills(home: &Path) -> Vec<(String, PathBuf)> {
         .into_iter()
         .flatten()
         .filter(|(key, _)| enabled[key.as_str()].as_bool().unwrap_or(false))
-        .filter_map(|(key, installs)| {
-            let path = PathBuf::from(installs.get(0)?["installPath"].as_str()?).join("skills");
-            Some((key.split('@').next()?.to_string(), path))
-        })
-        .filter(|(_, path)| path.is_dir())
+        .filter_map(|(key, installs)| Some((key.split('@').next()?.to_string(), PathBuf::from(installs.get(0)?["installPath"].as_str()?))))
         .collect()
 }
 
-/// 這個資料夾的 Claude 能用的 skill：[{ name, command, description, group }]
+// ---- MCP server ----
+
+/// 設定裡的 mcpServers → [(名稱, 連線方式)]（純計算）；連線方式只說是本機程式還是網址，不帶任何參數
+fn servers_of(config: &Value) -> Vec<(String, &'static str)> {
+    let mut found: Vec<(String, &'static str)> = config["mcpServers"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(name, server)| {
+            let transport = match server["type"].as_str() {
+                Some("http") | Some("sse") => "網址",
+                _ if server.get("url").is_some() => "網址",
+                _ => "本機程式",
+            };
+            (name.clone(), transport)
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// ~/.claude.json 裡專案的鍵有時用正斜線、有時用反斜線：比對前統一（純計算）
+fn same_path(a: &str, b: &str) -> bool {
+    let normalize = |path: &str| path.replace('\\', "/").trim_end_matches('/').to_lowercase();
+    normalize(a) == normalize(b)
+}
+
+/// 依 Claude Code 的優先順序合併，同名只留第一個（純計算）：只有你的專案設定 > 專案共用的 .mcp.json > 個人設定；外掛的名稱前面有外掛名，不會撞名
+fn mcp_entries(sources: Vec<(&'static str, Vec<(String, &'static str)>)>) -> Vec<Value> {
+    let mut seen = std::collections::HashSet::new();
+    sources
+        .into_iter()
+        .flat_map(|(source, servers)| servers.into_iter().map(move |(name, transport)| (source, name, transport)))
+        .filter(|(_, name, _)| seen.insert(name.clone()))
+        .map(|(source, name, transport)| json!({ "name": name, "kind": "mcp", "group": "mcp", "description": format!("{source}・{transport}") }))
+        .collect()
+}
+
+fn read_json(path: &Path) -> Value {
+    std::fs::read_to_string(path).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or(Value::Null)
+}
+
+/// 這個資料夾的 Claude 會載入的 MCP server
+fn mcp_servers(project: &Path, home: Option<&Path>) -> Vec<Value> {
+    let user_config = home.map(|home| read_json(&home.join(".claude.json"))).unwrap_or(Value::Null);
+    let project_key = project.to_string_lossy();
+    let local = user_config["projects"].as_object().into_iter().flatten().find(|(key, _)| same_path(key, &project_key)).map(|(_, value)| servers_of(value)).unwrap_or_default();
+    let app_plugin = crate::platform::app_dir().map(|dir| servers_of(&read_json(&dir.join(APP_PLUGIN_DIR).join(".mcp.json")))).unwrap_or_default();
+    let plugins: Vec<(String, &'static str)> = home
+        .map(installed_plugin_dirs)
+        .unwrap_or_default()
+        .iter()
+        .flat_map(|(plugin, dir)| servers_of(&read_json(&dir.join(".mcp.json"))).into_iter().map(move |(name, transport)| (format!("{plugin}:{name}"), transport)))
+        .collect();
+    mcp_entries(vec![
+        ("這個專案（只有你）", local),
+        ("這個專案（.mcp.json）", servers_of(&read_json(&project.join(".mcp.json")))),
+        ("個人設定", servers_of(&user_config)),
+        ("小黑工作室", app_plugin),
+        ("外掛", plugins),
+    ])
+}
+
+/// 這個資料夾的 Claude 能用的 skill 與 MCP server：
+/// skill 是 { name, command, description, group }，MCP 是 { name, kind: "mcp", group: "mcp", description: 來源與連線方式 }
 #[tauri::command]
 pub async fn skills_list(dir: String) -> Result<Vec<Value>, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -133,8 +195,9 @@ pub async fn skills_list(dir: String) -> Result<Vec<Value>, String> {
         let project_skills = if is_home { Vec::new() } else { scan(&project.join(SKILLS_DIR), "project", None) };
         let personal = home.as_ref().map(|home| scan(&home.join(SKILLS_DIR), "personal", None)).unwrap_or_default();
         let app_plugin = crate::platform::app_dir().map(|dir| scan(&dir.join(APP_PLUGIN_DIR).join("skills"), "plugin", Some(APP_PLUGIN_NAME))).unwrap_or_default();
-        let plugins: Vec<Value> = home.as_ref().map(|home| installed_plugin_skills(home)).unwrap_or_default().iter().flat_map(|(name, path)| scan(path, "plugin", Some(name))).collect();
-        Ok(unique_by_command(project_skills.into_iter().chain(personal).chain(app_plugin).chain(plugins).collect()))
+        let plugins: Vec<Value> = home.as_ref().map(|home| installed_plugin_dirs(home)).unwrap_or_default().iter().flat_map(|(name, path)| scan(&path.join("skills"), "plugin", Some(name))).collect();
+        let skills = unique_by_command(project_skills.into_iter().chain(personal).chain(app_plugin).chain(plugins).collect());
+        Ok(skills.into_iter().chain(mcp_servers(&project, home.as_deref())).collect())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -170,6 +233,27 @@ mod tests {
         let unique = unique_by_command(skills);
         assert_eq!(unique.len(), 2);
         assert_eq!(unique[0]["from"], "project");
+    }
+
+    #[test]
+    fn mcp_servers_show_only_name_and_transport() {
+        let config = json!({ "mcpServers": { "hackmd": { "command": "npx", "args": ["secret-token"], "env": { "KEY": "x" } }, "remote": { "type": "http", "url": "https://x/?key=secret" } } });
+        assert_eq!(servers_of(&config), vec![("hackmd".to_string(), "本機程式"), ("remote".to_string(), "網址")]);
+        let entries = mcp_entries(vec![("個人設定", servers_of(&config))]);
+        assert!(!entries.iter().any(|entry| entry.to_string().contains("secret")));
+    }
+
+    #[test]
+    fn mcp_local_project_wins_over_personal() {
+        let entries = mcp_entries(vec![("這個專案（只有你）", vec![("chrome-devtools".to_string(), "本機程式")]), ("個人設定", vec![("chrome-devtools".to_string(), "本機程式"), ("pencil".to_string(), "本機程式")])]);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0]["description"], "這個專案（只有你）・本機程式");
+    }
+
+    #[test]
+    fn project_paths_match_either_slash() {
+        assert!(same_path("C:\\Users\\a\\proj", "c:/users/a/proj/"));
+        assert!(!same_path("C:/a/proj", "C:/a/proj2"));
     }
 
     #[test]
