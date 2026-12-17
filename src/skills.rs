@@ -1,0 +1,184 @@
+//! 檔案面板「🧩 技能」頁籤（前端是 skills-panel.js）：列出某個資料夾裡的 Claude 能用的 skill。
+//! 來源：這個專案的 `.claude/skills`、使用者的 `~/.claude/skills`（BMAD 另外分一組）、小黑工作室自己帶的外掛、
+//! 已安裝而且啟用的 Claude Code 外掛。只讀每個 SKILL.md 開頭的名稱與說明，打開頁籤時才掃（掃一次只是幾十個小檔案）。
+
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+
+const SKILLS_DIR: &str = ".claude/skills";
+const SKILL_FILE: &str = "SKILL.md";
+// 小黑工作室自己帶的外掛（main.rs 的 PLUGIN_DIR，名稱在 plugin.json）
+const APP_PLUGIN_DIR: &str = "plugin";
+const APP_PLUGIN_NAME: &str = "pixel-agents-app";
+// BMAD 的模組中繼資料（bmod-*）說明寫「永遠不要呼叫」，不列
+const HIDDEN_PREFIX: &str = "bmod-";
+const BMAD_PREFIX: &str = "bmad";
+
+/// 一個 skill 在清單上的樣子
+#[derive(Debug, PartialEq)]
+struct Skill {
+    name: String,
+    description: String,
+}
+
+/// YAML 字串值：去掉引號（單引號字串裡的 '' 是一個單引號）（純計算）
+fn unquote(value: &str) -> String {
+    let value = value.trim();
+    if value.len() >= 2 && value.starts_with('\'') && value.ends_with('\'') {
+        return value[1..value.len() - 1].replace("''", "'");
+    }
+    if value.len() >= 2 && value.starts_with('"') && value.ends_with('"') {
+        return value[1..value.len() - 1].replace("\\\"", "\"");
+    }
+    value.to_string()
+}
+
+/// SKILL.md 開頭（--- 之間）的 name 與 description（純計算）；description 可以是單行、加引號、或 > ／ | 的多行寫法
+fn frontmatter(text: &str) -> Option<Skill> {
+    let mut lines = text.lines();
+    if lines.next()?.trim() != "---" {
+        return None;
+    }
+    let header: Vec<&str> = lines.take_while(|line| line.trim() != "---").collect();
+    let value_of = |key: &str| -> Option<String> {
+        let index = header.iter().position(|line| line.starts_with(&format!("{key}:")))?;
+        let raw = header[index][key.len() + 1..].trim();
+        if !raw.starts_with('>') && !raw.starts_with('|') {
+            return Some(unquote(raw));
+        }
+        // 多行：接下來縮排的那幾行
+        let block: Vec<&str> = header[index + 1..].iter().take_while(|line| line.starts_with(' ') || line.is_empty()).map(|line| line.trim()).collect();
+        Some(block.join(" ").trim().to_string())
+    };
+    Some(Skill { name: value_of("name")?, description: value_of("description").unwrap_or_default() })
+}
+
+/// 清單上分哪一組（純計算）：project 專案、personal 個人、bmad、plugin 外掛；BMAD 不管裝在專案還是個人都歸 BMAD 組
+fn group_of(scope: &str, name: &str) -> &'static str {
+    match scope {
+        "plugin" => "plugin",
+        _ if name.starts_with(BMAD_PREFIX) => "bmad",
+        "project" => "project",
+        _ => "personal",
+    }
+}
+
+/// 同一個指令只留第一個（純計算）：專案的排在前面，跟 Claude Code 一樣同名時專案的優先
+fn unique_by_command(skills: Vec<Value>) -> Vec<Value> {
+    let mut seen = std::collections::HashSet::new();
+    skills.into_iter().filter(|skill| seen.insert(skill["command"].as_str().unwrap_or_default().to_string())).collect()
+}
+
+/// 呼叫時打的指令（純計算）：外掛的要加外掛名稱
+fn command_of(prefix: Option<&str>, name: &str) -> String {
+    match prefix {
+        Some(prefix) => format!("/{prefix}:{name}"),
+        None => format!("/{name}"),
+    }
+}
+
+/// 掃一個 skills 資料夾：每個子資料夾的 SKILL.md
+fn scan(dir: &Path, scope: &str, prefix: Option<&str>) -> Vec<Value> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut found: Vec<Value> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let text = std::fs::read_to_string(entry.path().join(SKILL_FILE)).ok()?;
+            let skill = frontmatter(&text)?;
+            if skill.name.starts_with(HIDDEN_PREFIX) {
+                return None;
+            }
+            Some(json!({
+                "name": skill.name,
+                "command": command_of(prefix, &skill.name),
+                "description": skill.description,
+                "group": group_of(scope, &skill.name),
+            }))
+        })
+        .collect();
+    found.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+    found
+}
+
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from)
+}
+
+/// 已安裝而且啟用的 Claude Code 外掛裡有 skills 資料夾的：(外掛名稱, skills 資料夾)
+fn installed_plugin_skills(home: &Path) -> Vec<(String, PathBuf)> {
+    let read = |path: PathBuf| std::fs::read_to_string(path).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok());
+    let Some(installed) = read(home.join(".claude/plugins/installed_plugins.json")) else { return Vec::new() };
+    let enabled = read(home.join(".claude/settings.json")).map(|settings| settings["enabledPlugins"].clone()).unwrap_or(Value::Null);
+    installed["plugins"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(key, _)| enabled[key.as_str()].as_bool().unwrap_or(false))
+        .filter_map(|(key, installs)| {
+            let path = PathBuf::from(installs.get(0)?["installPath"].as_str()?).join("skills");
+            Some((key.split('@').next()?.to_string(), path))
+        })
+        .filter(|(_, path)| path.is_dir())
+        .collect()
+}
+
+/// 這個資料夾的 Claude 能用的 skill：[{ name, command, description, group }]
+#[tauri::command]
+pub async fn skills_list(dir: String) -> Result<Vec<Value>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let project = PathBuf::from(&dir);
+        let home = home_dir();
+        // 在家目錄開的 session：專案的 skills 就是個人的那一份，不重複列
+        let is_home = home.as_ref().is_some_and(|home| home == &project);
+        let project_skills = if is_home { Vec::new() } else { scan(&project.join(SKILLS_DIR), "project", None) };
+        let personal = home.as_ref().map(|home| scan(&home.join(SKILLS_DIR), "personal", None)).unwrap_or_default();
+        let app_plugin = crate::platform::app_dir().map(|dir| scan(&dir.join(APP_PLUGIN_DIR).join("skills"), "plugin", Some(APP_PLUGIN_NAME))).unwrap_or_default();
+        let plugins: Vec<Value> = home.as_ref().map(|home| installed_plugin_skills(home)).unwrap_or_default().iter().flat_map(|(name, path)| scan(path, "plugin", Some(name))).collect();
+        Ok(unique_by_command(project_skills.into_iter().chain(personal).chain(app_plugin).chain(plugins).collect()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_single_line_and_quoted_descriptions() {
+        let plain = frontmatter("---\nname: ask-me\ndescription: 確認不確定的決策\n---\n# 內容").unwrap();
+        assert_eq!(plain, Skill { name: "ask-me".into(), description: "確認不確定的決策".into() });
+        let quoted = frontmatter("---\nname: bmad-agent-pm\ndescription: 'John''s 產品經理'\n---").unwrap();
+        assert_eq!(quoted.description, "John's 產品經理");
+    }
+
+    #[test]
+    fn reads_folded_multiline_descriptions() {
+        let text = "---\nname: release\ndescription: >\n  重新打包並發布\n  小黑工作室\nallowed-tools: Bash\n---\n";
+        assert_eq!(frontmatter(text).unwrap().description, "重新打包並發布 小黑工作室");
+    }
+
+    #[test]
+    fn files_without_frontmatter_or_name_are_skipped() {
+        assert!(frontmatter("# 只有內容").is_none());
+        assert!(frontmatter("---\ndescription: 沒有名字\n---").is_none());
+    }
+
+    #[test]
+    fn same_command_is_listed_once_project_first() {
+        let skills = vec![json!({ "command": "/bmad", "group": "bmad", "from": "project" }), json!({ "command": "/bmad", "group": "bmad", "from": "personal" }), json!({ "command": "/release" })];
+        let unique = unique_by_command(skills);
+        assert_eq!(unique.len(), 2);
+        assert_eq!(unique[0]["from"], "project");
+    }
+
+    #[test]
+    fn groups_and_commands() {
+        assert_eq!(group_of("personal", "bmad-agent-pm"), "bmad");
+        assert_eq!(group_of("personal", "ask-me"), "personal");
+        assert_eq!(group_of("project", "bmad-agent-pm"), "bmad");
+        assert_eq!(group_of("project", "release"), "project");
+        assert_eq!(command_of(Some("pixel-agents-app"), "ask-me"), "/pixel-agents-app:ask-me");
+        assert_eq!(command_of(None, "release"), "/release");
+    }
+}

@@ -1,4 +1,4 @@
-//! BMAD（bmad-method）角色啟動器的後端：偵測專案裡有沒有裝 BMAD、裝了哪些角色，以及（使用者確認後）幫專案安裝。
+//! 內建的 BMAD（bmad-method）：小黑工作室啟動時裝成全局的（見下面的「全局版」），角色在檔案面板的「🧩 技能」頁籤叫（skills.rs）。
 //! 安裝＝把內建的 BMAD 角色技能（plugin/bmad，MIT，見 LICENSE-BMAD.txt）複製到專案的 .claude/skills，離線、固定版本、已存在的檔案不覆蓋；
 //! 不再跑 npx（要連網、版本一變安裝結果就不同）。接著直接跑 BMAD 官方的 setup.py（需要 uv）建立 _bmad 設定資料夾，
 //! 設定題只有兩題（設計系統路徑、單一或多個 repo），全部用預設值；使用者不必再開 Claude 說「bmad setup」。
@@ -14,7 +14,6 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
 const SKILLS_DIR: &str = ".claude/skills";
-const AGENT_PREFIX: &str = "bmad-agent-";
 /// 內建的 BMAD（bmad-method 7.2.1 用 claude-code 安裝出來的 .claude/skills 與 skills-lock.json）
 const BUNDLE: &[u8] = include_bytes!("../plugin/bmad/bmad-7.2.1.tar.gz");
 const BUNDLE_VERSION: &str = "7.2.1";
@@ -33,73 +32,6 @@ fn language_rule() -> String {
         fact = json!(LANGUAGE_FACT)
     )
 }
-/// 安裝會新增的檔案：加進 .gitignore，免得一堆工具檔混進專案的 commit（想讓團隊共用的話，使用者可以自己拿掉這幾行）
-const IGNORE_ENTRIES: [&str; 5] = ["_bmad/", "_bmad-output/", ".claude/skills/bmad*/", ".claude/skills/bmod-*/", "skills-lock.json"];
-
-/// 角色代號 → 顯示名稱；沒收錄的角色直接顯示代號
-fn role_label(role: &str) -> &str {
-    match role {
-        "analyst" => "分析師",
-        "pm" => "產品經理",
-        "po" => "產品負責人 PO",
-        "architect" => "架構師",
-        "dev" => "開發",
-        "qa" => "測試 QA",
-        "sm" => "Scrum Master",
-        "ux-designer" => "UX 設計師",
-        "tech-writer" => "技術文件",
-        "quick-flow-solo-dev" => "快速開發",
-        other => other,
-    }
-}
-
-/// 顯示順序：依 BMAD 流程（分析 → 產品 → 架構 → 開發 → 測試），其他排後面
-fn role_order(role: &str) -> usize {
-    ["analyst", "pm", "po", "ux-designer", "architect", "sm", "dev", "qa", "tech-writer"]
-        .iter()
-        .position(|known| *known == role)
-        .unwrap_or(usize::MAX)
-}
-
-fn is_project_dir(path: &Path) -> Result<(), String> {
-    if path.is_dir() {
-        Ok(())
-    } else {
-        Err(format!("不是資料夾：{}", path.display()))
-    }
-}
-
-/// 專案裡找得到的 BMAD 角色，已排好順序：[{ role, label, command }]
-fn scan_roles(project: &Path) -> Vec<Value> {
-    let mut roles: Vec<String> = std::fs::read_dir(project.join(SKILLS_DIR))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|entry| entry.path().join("SKILL.md").is_file())
-        .filter_map(|entry| entry.file_name().to_str()?.strip_prefix(AGENT_PREFIX).map(str::to_string))
-        .collect();
-    roles.sort_by_key(|role| (role_order(role), role.clone()));
-    roles
-        .into_iter()
-        .map(|role| json!({ "role": role, "label": role_label(&role), "command": format!("/{AGENT_PREFIX}{role}") }))
-        .collect()
-}
-
-/// .gitignore 補上還沒有的項目（沒有檔案就新建）；回傳新增了哪些。已經有的不重複加，原內容不動
-fn add_to_gitignore(project: &Path) -> Result<Vec<&'static str>, String> {
-    let file = project.join(".gitignore");
-    let existing = std::fs::read_to_string(&file).unwrap_or_default();
-    let present: Vec<&str> = existing.lines().map(str::trim).collect();
-    let missing: Vec<&'static str> = IGNORE_ENTRIES.iter().copied().filter(|entry| !present.contains(entry)).collect();
-    if missing.is_empty() {
-        return Ok(missing);
-    }
-    let separator = if existing.is_empty() || existing.ends_with('\n') { "" } else { "\n" };
-    let block = format!("{existing}{separator}\n# BMAD（小黑工作室安裝）\n{}\n", missing.join("\n"));
-    std::fs::write(&file, block).map_err(|e| format!("寫入 .gitignore 失敗：{e}"))?;
-    Ok(missing)
-}
-
 /// 會被自動執行的 BMAD 設定技能（setup.py 與它 import 的模組都在這裡）
 const SETUP_SKILL_DIR: &str = ".claude/skills/bmad";
 /// Python 執行後自己產生的快取資料夾：比對時略過，執行時也不讀（見 run_setup 的 PYTHONPYCACHEPREFIX）
@@ -283,11 +215,6 @@ fn setup_once(SetupRun { project, script, skill_root, skills, answers }: SetupRu
 {tail}"))
 }
 
-/// 把內建的 BMAD（中文 description）寫進專案：已存在的檔案不覆蓋；回傳（新增幾個、略過幾個）
-fn install_bundle(project: &Path) -> Result<(usize, usize), String> {
-    install_files(project, bundle_files()?)
-}
-
 /// 把檔案寫到 project（全局版是家目錄）底下：已存在的不覆蓋；回傳（新增幾個、略過幾個）。
 /// 路徑在 bundle_files 檢查過，只會是 project 底下的一般相對路徑
 fn install_files(project: &Path, files: Vec<(PathBuf, Vec<u8>)>) -> Result<(usize, usize), String> {
@@ -359,59 +286,6 @@ pub fn ensure_global(app_dir: &Path) {
     }
 }
 
-/// 偵測可以用的 BMAD：專案自己裝了就用專案的，沒有就用全局的。
-/// { roles: [...], hasBmadFolder, scope: "project" | "global" }；全局的設定（~/_bmad）由啟動時裝好，hasBmadFolder 一律 true，不在專案裡建 _bmad
-#[tauri::command]
-pub fn bmad_scan(path: String) -> Result<Value, String> {
-    let project = PathBuf::from(path);
-    is_project_dir(&project)?;
-    let roles = scan_roles(&project);
-    if !roles.is_empty() {
-        return Ok(json!({ "roles": roles, "hasBmadFolder": project.join("_bmad").is_dir(), "scope": "project" }));
-    }
-    let global = home_dir().map(|home| scan_roles(&home)).unwrap_or_default();
-    if !global.is_empty() {
-        return Ok(json!({ "roles": global, "hasBmadFolder": true, "scope": "global" }));
-    }
-    Ok(json!({ "roles": [], "hasBmadFolder": project.join("_bmad").is_dir(), "scope": "project" }))
-}
-
-/// 技能已經在專案裡、只差設定（沒有 _bmad）：用預設答案跑官方的 setup
-#[tauri::command]
-pub async fn bmad_setup(path: String) -> Result<String, String> {
-    let project = PathBuf::from(path);
-    is_project_dir(&project)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let done = run_setup(&project)?;
-        let language = if write_language_rule(&project)? { "\n已設定所有角色用正體中文溝通與產出文件。" } else { "" };
-        Ok(format!("{done}{language}"))
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-/// 在專案資料夾安裝 BMAD（需要使用者確認後才呼叫）。回傳安裝輸出的結尾，失敗回錯誤
-#[tauri::command]
-pub async fn bmad_install(path: String) -> Result<String, String> {
-    let project = PathBuf::from(path);
-    is_project_dir(&project)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let (copied, skipped) = install_bundle(&project)?;
-        let added = add_to_gitignore(&project)?;
-        // 設定失敗（例如沒有 uv）不算安裝失敗：技能已經裝好，回報原因讓使用者改用 Claude 設定
-        let setup = if project.join("_bmad").is_dir() { "_bmad 已經存在，不用再設定。".to_string() } else { run_setup(&project).unwrap_or_else(|e| format!("角色技能已安裝，但還沒設定：{e}")) };
-        // 設定好了才有 _bmad：寫中文規則（已經有就不動）
-        let setup = if write_language_rule(&project)? { format!("{setup}\n已設定所有角色用正體中文溝通與產出文件。") } else { setup };
-        Ok(format!(
-            "已安裝內建的 BMAD {BUNDLE_VERSION}：新增 {copied} 個檔案{}。\n.gitignore 補上：{}\n{setup}",
-            if skipped > 0 { format!("，{skipped} 個已存在的沒有動") } else { String::new() },
-            if added.is_empty() { "（都已經有了）".to_string() } else { added.join("、") }
-        ))
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
 #[cfg(test)]
 mod global_tests {
     use super::*;
@@ -449,7 +323,7 @@ mod tests {
         }
         let dir = std::env::temp_dir().join(format!("pa-bmad-setup-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        install_bundle(&dir).unwrap();
+        install_files(&dir, bundle_files().unwrap()).unwrap();
         run_setup(&dir).unwrap();
         assert!(dir.join("_bmad/config.toml").is_file());
         std::fs::remove_dir_all(&dir).ok();
@@ -480,7 +354,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("pa-bmad-verify-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        install_bundle(&dir).unwrap();
+        install_files(&dir, bundle_files().unwrap()).unwrap();
         // 剛安裝的內建版：通過
         verify_setup_skill(&dir).unwrap();
         // Python 自己產生的 __pycache__ 不算差異
@@ -507,40 +381,12 @@ mod tests {
         let custom = dir.join(SKILLS_DIR).join("bmad-agent-pm");
         std::fs::create_dir_all(&custom).unwrap();
         std::fs::write(custom.join("SKILL.md"), "mine").unwrap();
-        let (copied, skipped) = install_bundle(&dir).unwrap();
+        let (copied, skipped) = install_files(&dir, bundle_files().unwrap()).unwrap();
         assert!(copied > 100 && skipped == 1);
         assert_eq!(std::fs::read_to_string(custom.join("SKILL.md")).unwrap(), "mine");
-        assert_eq!(install_bundle(&dir).unwrap().0, 0);
-        assert!(!scan_roles(&dir).is_empty());
+        assert_eq!(install_files(&dir, bundle_files().unwrap()).unwrap().0, 0);
+        assert!(dir.join(".claude/skills/bmad-agent-pm/SKILL.md").is_file());
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    #[test]
-    fn gitignore_gets_only_missing_entries() {
-        let dir = std::env::temp_dir().join(format!("pa-bmad-ignore-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join(".gitignore"), "node_modules\n_bmad/").unwrap();
-        let added = add_to_gitignore(&dir).unwrap();
-        assert_eq!(added.len(), IGNORE_ENTRIES.len() - 1);
-        assert!(add_to_gitignore(&dir).unwrap().is_empty());
-        let text = std::fs::read_to_string(dir.join(".gitignore")).unwrap();
-        assert!(text.starts_with("node_modules\n_bmad/\n"));
-        assert_eq!(text.matches("_bmad/").count(), 1);
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
-    fn roles_are_sorted_by_workflow_and_labelled() {
-        let dir = std::env::temp_dir().join(format!("pa-bmad-test-{}", std::process::id()));
-        for name in ["bmad-agent-dev", "bmad-agent-analyst", "bmad-agent-custom", "bmad-other"] {
-            let skill = dir.join(SKILLS_DIR).join(name);
-            std::fs::create_dir_all(&skill).unwrap();
-            std::fs::write(skill.join("SKILL.md"), "x").unwrap();
-        }
-        let roles = scan_roles(&dir);
-        let commands: Vec<&str> = roles.iter().map(|r| r["command"].as_str().unwrap()).collect();
-        assert_eq!(commands, ["/bmad-agent-analyst", "/bmad-agent-dev", "/bmad-agent-custom"]);
-        assert_eq!(roles[0]["label"], "分析師");
-        std::fs::remove_dir_all(&dir).ok();
-    }
 }

@@ -15,7 +15,6 @@
   const TOGGLE_ID = 'pa-voice-fab';
   const SEND_ID = 'pa-voice-send';
   const HTML_ID = 'pa-html-ask';
-  const BMAD_ID = 'pa-bmad-ask';
   const ASK_ID = 'pa-ask-me';
   const ASK_POPOVER_ID = 'pa-ask-me-pop';
   const ASK_SKILL_COMMAND = '/pixel-agents-app:ask-me';
@@ -54,7 +53,6 @@
 
   // 預設在畫面上由右往左的順序（Claude 專用的按鈕在不是 Claude 的畫面不佔位）；使用者可以在設定裡自訂，見 orderedToolbarButtons
   const TOOLBAR_BUTTONS = [
-    { name: 'bmad', label: '🎭 BMAD 角色', isClaudeOnly: true },
     { name: 'voice', label: '🎤 語音輸入', isClaudeOnly: false },
     { name: 'send', label: '⏎ 送出', isClaudeOnly: false },
     { name: 'html', label: '📄 HTML 頁面', isClaudeOnly: true },
@@ -419,14 +417,6 @@
       htmlButton.addEventListener('click', () => openHtmlPopover(htmlButton));
       document.body.append(htmlButton);
     }
-    // 🎭 BMAD 角色：session 的畫面沒有左下的工具列，從這裡叫角色出來討論
-    let bmadButton = document.getElementById(BMAD_ID);
-    if (!bmadButton) {
-      bmadButton = Object.assign(document.createElement('button'), { id: BMAD_ID, type: 'button', textContent: '🎭', title: '叫 BMAD 角色進這段對話討論（分析師、PM、架構師、開發…）' });
-      bmadButton.addEventListener('mousedown', (event) => event.preventDefault());
-      bmadButton.addEventListener('click', () => window.__paBmad?.toggle(bmadButton));
-      document.body.append(bmadButton);
-    }
     let askButton = document.getElementById(ASK_ID);
     if (!askButton) {
       askButton = Object.assign(document.createElement('button'), { id: ASK_ID, type: 'button', textContent: '❓', title: '請 Claude 用內建的 ask-me skill 把不確定的地方拿出來問你（可以先寫要討論什麼）' });
@@ -441,7 +431,7 @@
       browserButton.addEventListener('click', () => openBrowserPopover(browserButton));
       document.body.append(browserButton);
     }
-    const buttonOf = { bmad: bmadButton, voice: button, send: sendButton, html: htmlButton, ask: askButton, browser: browserButton };
+    const buttonOf = { voice: button, send: sendButton, html: htmlButton, ask: askButton, browser: browserButton };
     // 瀏覽器角色的畫面有自己的對話列（browser-select.js），這幾顆按鈕會蓋住它，所以藏起來
     const isBrowserAgent = /^瀏覽器( \d+)?$/.test(app().agentNameOf?.(shownAgentId()) ?? '');
     if (!xterm || isBrowserAgent) {
@@ -487,12 +477,12 @@
       cursor: pointer; font-size: 18px; border-radius: 50%; opacity: .8; color: var(--color-text, #ffffffe6);
       background: var(--color-btn-bg, #2a2a3e); border: 2px solid var(--color-border, #4a4a6a); box-shadow: 0 2px 8px #0008;
     }
-    #${BMAD_ID}, #${ASK_ID}, #${BROWSER_ID} {
+    #${ASK_ID}, #${BROWSER_ID} {
       position: fixed; z-index: 60; display: none; align-items: center; justify-content: center; width: ${SIZE_PX}px; height: ${SIZE_PX}px; padding: 0;
       cursor: pointer; font-size: 18px; border-radius: 50%; opacity: .8; color: var(--color-text, #ffffffe6);
       background: var(--color-btn-bg, #2a2a3e); border: 2px solid var(--color-border, #4a4a6a); box-shadow: 0 2px 8px #0008;
     }
-    #${BMAD_ID}:hover, #${BMAD_ID}[aria-expanded="true"], #${ASK_ID}:hover, #${ASK_ID}[aria-expanded="true"], #${BROWSER_ID}:hover, #${BROWSER_ID}[aria-expanded="true"] { opacity: 1; background: var(--color-panel-hover, #3a3a52); }
+    #${ASK_ID}:hover, #${ASK_ID}[aria-expanded="true"], #${BROWSER_ID}:hover, #${BROWSER_ID}[aria-expanded="true"] { opacity: 1; background: var(--color-panel-hover, #3a3a52); }
     #${HTML_ID}:hover, #${HTML_ID}[aria-expanded="true"] { opacity: 1; background: var(--color-panel-hover, #3a3a52); }
     #${HTML_POPOVER_ID}, #${ASK_POPOVER_ID}, #${BROWSER_POPOVER_ID} {
       position: fixed; z-index: 1000; width: 340px; display: flex; flex-direction: column; gap: 6px; padding: 8px; box-sizing: border-box;

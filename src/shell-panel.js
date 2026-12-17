@@ -71,7 +71,7 @@
     .${DIVIDER_CLASS}:hover, .${DIVIDER_CLASS}[data-dragging="true"] { background: var(--color-accent-bright, #8b7bff); }
     /* 看的是 shell 時，終端機右下角那排按鈕（語音、送出、HTML、BMAD、ask-me）是給 Claude 用的，先藏起來 */
     body[data-pa-shell-active="true"] #pa-voice-fab, body[data-pa-shell-active="true"] #pa-voice-send,
-    body[data-pa-shell-active="true"] #pa-html-ask, body[data-pa-shell-active="true"] #pa-bmad-ask,
+    body[data-pa-shell-active="true"] #pa-html-ask,
     body[data-pa-shell-active="true"] #pa-ask-me, body[data-pa-shell-active="true"] #pa-browser-ask { display: none !important; }
   `;
 

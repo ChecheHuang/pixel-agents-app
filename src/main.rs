@@ -49,6 +49,7 @@ mod lan_tls;
 mod port_proxy;
 mod instances;
 mod weather;
+mod skills;
 
 use std::{
     net::{SocketAddr, TcpStream},
@@ -1160,12 +1161,10 @@ fn main() {
             ide::set_ide_bridge,
             ide::ide_selection,
             ide::ide_status,
+            skills::skills_list,
             weather::weather_locate,
             weather::weather_fetch,
             weather::weather_search,
-            bmad::bmad_scan,
-            bmad::bmad_install,
-            bmad::bmad_setup,
             pages::pages_list,
             pages::pages_find_projects,
             pages::page_read,
@@ -1357,11 +1356,11 @@ fn main() {
                     .initialization_script(include_str!("page-bridge.js"))
                     .initialization_script(include_str!("page-view.js"))
                     .initialization_script(include_str!("card-badges.js"))
-                    .initialization_script(include_str!("bmad-launcher.js"))
                     .initialization_script(include_str!("dock-drag.js"))
                     .initialization_script(include_str!("share-panel.js"))
                     .initialization_script(include_str!("shell-panel.js"))
                     .initialization_script(include_str!("git-dock.js"))
+                    .initialization_script(include_str!("skills-panel.js"))
                     .initialization_script(include_str!("git.js"))
                     .initialization_script(include_str!("page-links.js"))
                     .initialization_script(include_str!("voice-field.js"))

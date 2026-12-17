@@ -1228,6 +1228,7 @@
       header.append(
         tab({ id: 'files', text: '📁 檔案' }),
         tab({ id: 'pages', text: '📄 頁面' }),
+        tab({ id: 'skills', text: '🧩 技能' }),
         tab({ id: 'changes', text: '⎇ 變更' }),
         tab({ id: 'graph', text: 'Graph' }),
         element({ tag: 'span', className: 'pa-git-branch' }),
@@ -1369,6 +1370,9 @@
       // 「頁面」側欄：Claude 用 HTML 回答產生的頁面清單（清單內容由 page-view.js 畫）
       const pagesLeft = element({ tag: 'div', className: 'pa-git-left pa-pages-left' });
       pagesLeft.append(element({ tag: 'div', className: 'pa-git-list pa-pages-list' }));
+      // 「技能」側欄：這個資料夾能用的 skill，點了送進終端機（清單內容由 skills-panel.js 畫）
+      const skillsLeft = element({ tag: 'div', className: 'pa-git-left pa-skills-left' });
+      skillsLeft.append(element({ tag: 'div', className: 'pa-git-list pa-skills-list' }));
 
       // 左邊側欄（變更清單、檔案樹或頁面清單，共用寬度）＋分隔線＋檢視區
       const body = element({ tag: 'div', className: 'pa-git-body' });
@@ -1376,6 +1380,7 @@
         const width = `${sizes.listWidth}px`;
         if (left.style.width !== width) left.style.width = width;
         if (pagesLeft.style.width !== width) pagesLeft.style.width = width;
+        if (skillsLeft.style.width !== width) skillsLeft.style.width = width;
         filesRef.tab.applyWidth();
       };
       applyListWidth();
@@ -1384,6 +1389,7 @@
         left,
         filesRef.tab.left,
         pagesLeft,
+        skillsLeft,
         createSplitter({
           axis: 'x',
           onMove: (event) => {
@@ -1535,19 +1541,21 @@
     panel.querySelector('.pa-git-root').textContent = `‎${view.status?.root ?? view.dir ?? ''}`;
     const isFiles = view.dock === 'files';
     const isPages = view.dock === 'pages';
-    const isGit = !isFiles && !isPages;
+    const isSkills = view.dock === 'skills';
+    const isGit = !isFiles && !isPages && !isSkills;
     const holder = activeTab()?.kind ?? 'empty';
     panel.dataset.sideCollapsed = String(sideState.isCollapsed);
     panel.querySelector('.pa-git-branch').hidden = !isGit;
     // 「檔案」「頁面」「變更」是左邊側欄；「Graph」是檢視區的一個分頁
-    const sideTab = isFiles ? 'files' : isPages ? 'pages' : 'changes';
+    const sideTab = isFiles ? 'files' : isPages ? 'pages' : isSkills ? 'skills' : 'changes';
     panel.querySelectorAll('.pa-git-tab').forEach((button) => button.setAttribute('aria-selected', String(button.dataset.tab === 'graph' ? holder === 'graph' : button.dataset.tab === sideTab)));
     panel.querySelector('.pa-git-head-button').hidden = holder !== 'graph';
     panel.querySelectorAll('.pa-git-remote-button').forEach((button) => (button.hidden = !isGit));
-    const changesLeft = panel.querySelector('.pa-git-body > .pa-git-left:not(.pa-files-left):not(.pa-pages-left)');
+    const changesLeft = panel.querySelector('.pa-git-body > .pa-git-left:not(.pa-files-left):not(.pa-pages-left):not(.pa-skills-left)');
     changesLeft.style.display = isGit ? '' : 'none';
     filesRef.tab.left.style.display = isFiles ? '' : 'none';
     panel.querySelector('.pa-pages-left').style.display = isPages ? '' : 'none';
+    panel.querySelector('.pa-skills-left').style.display = isSkills ? '' : 'none';
     panel.querySelectorAll('.pa-git-editor > [data-holder]').forEach((el) => {
       const display = el.dataset.holder === holder ? '' : 'none';
       if (el.style.display !== display) el.style.display = display;
@@ -1556,6 +1564,7 @@
     if (isFiles || holder === 'file') renderFiles();
     if (isGit) renderChangesSidebar(panel);
     if (isPages) renderPagesSidebar(panel);
+    if (isSkills) window.__paSkills?.mount({ list: panel.querySelector('.pa-skills-list'), dir: view.dir });
     if (holder === 'change') renderChangeDiff(panel);
     if (holder === 'graph') renderGraph(panel);
     if (holder === 'commit') renderCommitDiff(panel);
@@ -1573,7 +1582,7 @@
 
   // 標題列頁籤：「檔案」「頁面」「變更」切換左邊側欄，「Graph」打開 Git Graph 分頁。
   // 像 VS Code 的活動列：再點一次目前的側欄頁籤就收起側欄；收著時點任何一個都會展開
-  const SIDE_DOCKS = { files: 'files', pages: 'pages', changes: 'git' };
+  const SIDE_DOCKS = { files: 'files', pages: 'pages', skills: 'skills', changes: 'git' };
   const selectMode = (id) => {
     if (id === 'graph') return openEditorTab({ tab: GRAPH_TAB });
     const dockId = SIDE_DOCKS[id] ?? 'git';
@@ -1603,6 +1612,8 @@
     const shown = activeTab();
     list.replaceChildren(pages.listElement({ agentId: view.agentId, openPaths: new Set(pagePathsOf(view.agentId)), activePath: shown?.kind === 'page' ? shown.path : null, onOpen: openPageTab }));
   };
+  // 指令面板的「🧩 技能」：打開這個 session 的檔案面板、切到技能頁籤
+  app().dockSkills = { open: (agentId) => openDock({ agentId, id: 'skills' }) };
   app().dockPages = {
     // Claude 產生了新頁面、或從別處（首頁工作區、終端機裡的路徑）要開：檔案面板沒開就開在「頁面」側欄，頁面開成固定分頁
     open: ({ agentId, path }) => {
@@ -2211,7 +2222,7 @@
         : baseRect.top + TOGGLE_EDGE_GAP;
     Object.assign(pills.container.style, { left: `${left}px`, top: `${top}px` });
     pills.pure.setAttribute('aria-pressed', String(!dockView));
-    pills.files.setAttribute('aria-pressed', String(dockView === 'files' || dockView === 'pages'));
+    pills.files.setAttribute('aria-pressed', String(dockView === 'files' || dockView === 'pages' || dockView === 'skills'));
     pills.git.setAttribute('aria-pressed', String(dockView === 'git'));
     // 面板開著時 refreshNow 也會更新 peeks，小標要跟著變（值沒變就不碰 DOM）
     updateToggleBadges({ toggle: pills.git, peek: peeks.get(shownAgentId) });

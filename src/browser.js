@@ -30,7 +30,7 @@
   const COVER_CHECK_MS = 250;
   const ZOOM_KEY = 'pixel-agents-app:page-zoom';
   // 會浮在畫面上、可能蓋到右欄的東西（原生網頁永遠在最上面，蓋到時要先把右欄藏起來）
-  const OVERLAY_SELECTOR = '#pa-term-bg-popover, #pa-desktop-confirm, #pa-bmad-popover, #pa-shell-popover, #pa-html-ask-pop, #pa-ask-me-pop, #pa-browser-ask-pop, [role="dialog"], [data-testid*="modal"], [role="menu"], [role="listbox"]';
+  const OVERLAY_SELECTOR = '#pa-term-bg-popover, #pa-desktop-confirm, #pa-shell-popover, #pa-html-ask-pop, #pa-ask-me-pop, #pa-browser-ask-pop, [role="dialog"], [data-testid*="modal"], [role="menu"], [role="listbox"]';
 
   const app = () => window.__pixelAgentsApp;
   const reportError = (prefix) => (error) => window.__paDownloadNotice?.({ path: '', success: false, kind: 'error', error: `${prefix}：${window.__paUi.friendlyError(error)}` });
