@@ -215,7 +215,8 @@ fn verify_setup_skill(project: &Path) -> Result<(), String> {
 }
 
 /// 跑 BMAD 官方的 setup.py 建立 _bmad（用預設答案）。需要 uv；沒有 uv、或腳本失敗就回錯誤訊息，由使用者改用 Claude 設定。
-/// 只跑跟內建版本完全相同的腳本（見 verify_setup_skill）
+/// 只跑跟內建版本完全相同的腳本（見 verify_setup_skill）。
+/// 家目錄底下的專案：setup 會合併上層（全局 ~/_bmad）的設定，兩題已經算答過，帶答案會被拒絕，這時不帶答案再跑一次
 fn run_setup(project: &Path) -> Result<String, String> {
     let skills = project.join(SKILLS_DIR);
     let skill_root = skills.join("bmad");
@@ -224,37 +225,62 @@ fn run_setup(project: &Path) -> Result<String, String> {
         return Err("這個專案裡找不到 BMAD 的 setup 腳本（.claude/skills/bmad），請先安裝".to_string());
     }
     verify_setup_skill(project)?;
-    // Python 的位元組碼快取改放全新的暫存資料夾：不讀專案裡（可能是 repo 自帶的）__pycache__，也不在專案裡留下快取
-    let pycache = std::env::temp_dir().join(format!("pa-bmad-pycache-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)));
     let answers = std::env::temp_dir().join(format!("pa-bmad-answers-{}.toml", std::process::id()));
     std::fs::write(&answers, SETUP_ANSWERS).map_err(|e| format!("寫入設定答案失敗：{e}"))?;
+    let first = setup_once(SetupRun { project, script: &script, skill_root: &skill_root, skills: &skills, answers: Some(&answers) });
+    std::fs::remove_file(&answers).ok();
+    match first {
+        Err(reason) if is_already_answered(&reason) => setup_once(SetupRun { project, script: &script, skill_root: &skill_root, skills: &skills, answers: None })?,
+        other => other?,
+    };
+    Ok(if project.join("_bmad").is_dir() { "已完成設定（_bmad 已建立）。".to_string() } else { "設定腳本跑完了，但沒看到 _bmad 資料夾。".to_string() })
+}
+
+/// setup 拒絕預先填好的答案，是因為那幾題已經有值了（上層的 _bmad 已經設定過）（純計算）
+fn is_already_answered(reason: &str) -> bool {
+    reason.contains("which is not a pending question")
+}
+
+struct SetupRun<'a> {
+    project: &'a Path,
+    script: &'a Path,
+    skill_root: &'a Path,
+    skills: &'a Path,
+    answers: Option<&'a Path>,
+}
+
+/// 跑一次 setup.py；失敗回錯誤（附輸出的結尾）
+fn setup_once(SetupRun { project, script, skill_root, skills, answers }: SetupRun) -> Result<(), String> {
+    // Python 的位元組碼快取改放全新的暫存資料夾：不讀專案裡（可能是 repo 自帶的）__pycache__，也不在專案裡留下快取
+    let pycache = std::env::temp_dir().join(format!("pa-bmad-pycache-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)));
     let mut command = std::process::Command::new("uv");
     command
         .args(["run", "--no-cache"])
-        .arg(&script)
+        .arg(script)
         .arg("--project-root")
         .arg(project)
         .arg("--skill")
-        .arg(&skill_root)
+        .arg(skill_root)
         .arg("--root")
-        .arg(&skills)
-        .arg("--module-answers")
-        .arg(&answers)
+        .arg(skills)
         .env("PYTHONPYCACHEPREFIX", &pycache)
         .env("PYTHONDONTWRITEBYTECODE", "1")
         .current_dir(project);
+    if let Some(answers) = answers {
+        command.arg("--module-answers").arg(answers);
+    }
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
     let output = command.output();
-    std::fs::remove_file(&answers).ok();
     std::fs::remove_dir_all(&pycache).ok();
     let output = output.map_err(|e| format!("找不到 uv（BMAD 的設定需要它，可以到 https://docs.astral.sh/uv/ 安裝）：{e}"))?;
-    if !output.status.success() {
-        let text = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
-        let tail: String = text.chars().rev().take(SETUP_OUTPUT_TAIL).collect::<Vec<_>>().into_iter().rev().collect();
-        return Err(format!("BMAD 設定失敗：\n{tail}"));
+    if output.status.success() {
+        return Ok(());
     }
-    Ok(if project.join("_bmad").is_dir() { "已完成設定（_bmad 已建立）。".to_string() } else { "設定腳本跑完了，但沒看到 _bmad 資料夾。".to_string() })
+    let text = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    let tail: String = text.chars().rev().take(SETUP_OUTPUT_TAIL).collect::<Vec<_>>().into_iter().rev().collect();
+    Err(format!("BMAD 設定失敗：
+{tail}"))
 }
 
 /// 把內建的 BMAD（中文 description）寫進專案：已存在的檔案不覆蓋；回傳（新增幾個、略過幾個）
