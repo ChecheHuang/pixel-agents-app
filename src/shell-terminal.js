@@ -17,6 +17,8 @@
   const AVATAR_ADD_ID = 'pa-avatar-add';
   // 「+」下面的「💬」：一按就開新對話（不用打開選單再選）
   const AVATAR_CHAT_ID = 'pa-avatar-chat';
+  // 開新的 BMAD 角色 Claude（選單在 bmad-launcher.js 的 __paBmad.toggleNew）
+  const AVATAR_BMAD_ID = 'pa-avatar-bmad';
   // 頭像欄有「+」時 <html> 上的記號；官方「+」那一組（launchGroup）上的記號（CSS 靠它們收起下方重複的按鈕）
   const HAS_AVATAR_ADD_ATTRIBUTE = 'data-pa-avatar-add';
   const LAUNCH_GROUP_ATTRIBUTE = 'data-pa-launch-group';
@@ -68,15 +70,16 @@
     /* 頭像欄有「+」時，下方的「+」「💬」「▲」「>_」功能重複就收起來（元素還在，指令面板照樣點得到）；
        還沒有 agent 時頭像欄不存在，下方的「+」要留著，不然第一個 agent 沒地方開 */
     html[${HAS_AVATAR_ADD_ATTRIBUTE}] [${LAUNCH_GROUP_ATTRIBUTE}], html[${HAS_AVATAR_ADD_ATTRIBUTE}] #${CHAT_ID}, html[${HAS_AVATAR_ADD_ATTRIBUTE}] #${HISTORY_ID}, html[${HAS_AVATAR_ADD_ATTRIBUTE}] #${BUTTON_ID} { display: none !important; }
-    #${AVATAR_ADD_ID}, #${AVATAR_CHAT_ID} {
+    #${AVATAR_ADD_ID}, #${AVATAR_CHAT_ID}, #${AVATAR_BMAD_ID} {
       flex: none; width: 44px; height: 36px; margin: 4px 0 8px; display: flex; align-items: center; justify-content: center;
       cursor: pointer; user-select: none; pointer-events: auto; font: inherit; font-size: 22px; line-height: 1;
       border: 2px dashed var(--color-border, #4a4a6a); background: transparent; color: var(--color-text-muted, #ffffffb3);
     }
-    #${AVATAR_ADD_ID}:hover, #${AVATAR_ADD_ID}[aria-expanded="true"], #${AVATAR_CHAT_ID}:hover { background: var(--color-panel-hover, #3a3a52); color: var(--color-text, #ffffffe6); }
-    /* 「+」跟「💬」上下緊貼成一組 */
+    #${AVATAR_ADD_ID}:hover, #${AVATAR_ADD_ID}[aria-expanded="true"], #${AVATAR_CHAT_ID}:hover, #${AVATAR_BMAD_ID}:hover, #${AVATAR_BMAD_ID}[aria-expanded="true"] { background: var(--color-panel-hover, #3a3a52); color: var(--color-text, #ffffffe6); }
+    /* 「+」「💬」「🎭」上下緊貼成一組（都是開新的） */
     #${AVATAR_ADD_ID} { margin-bottom: 4px; }
-    #${AVATAR_CHAT_ID} { margin-top: 0; font-size: 18px; }
+    #${AVATAR_CHAT_ID} { margin-top: 0; margin-bottom: 4px; font-size: 18px; }
+    #${AVATAR_BMAD_ID} { margin-top: 0; font-size: 18px; }
     #${AVATAR_CHAT_ID}[aria-busy="true"] { opacity: .5; cursor: progress; }
     #${POPOVER_ID} {
       position: fixed; z-index: 1000; min-width: 220px; max-width: 360px; max-height: calc(100vh - 16px); overflow-y: auto; padding: 6px 0; box-sizing: border-box;
@@ -433,22 +436,33 @@
     return button;
   };
 
-  // 頭像欄（pixel-agents 的元件）最後一張卡片下面放「+」和「💬」：新 agent 開出來，卡片往下長、這兩顆跟著往下推。
-  // 還沒有任何 agent 時 pixel-agents 不畫這一欄，那時只有下方的「+」。React 加新卡片會接在我們後面，所以每次都檢查是不是最後兩個
+  const createAvatarBmadButton = () => {
+    const button = Object.assign(document.createElement('button'), { id: AVATAR_BMAD_ID, type: 'button', textContent: '🎭', title: '開新的 BMAD 角色 Claude：選專案、選角色（分析師、產品經理、架構師…），開一個新的 agent\n（要叫角色進目前這段對話，用終端機右下角的 🎭）' });
+    button.setAttribute('aria-label', '開新的 BMAD 角色');
+    button.setAttribute('aria-haspopup', 'menu');
+    button.setAttribute('aria-expanded', 'false');
+    button.addEventListener('click', () => window.__paBmad?.toggleNew(button));
+    return button;
+  };
+
+  // 頭像欄（pixel-agents 的元件）最後一張卡片下面放「+」「💬」「🎭」：新 agent 開出來，卡片往下長、這幾顆跟著往下推。
+  // 還沒有任何 agent 時 pixel-agents 不畫這一欄，那時只有下方的「+」。React 加新卡片會接在我們後面，所以每次都檢查是不是最後三個
   const ensureAvatarAddButton = () => {
     const card = [...document.querySelectorAll(AVATAR_CARD)].find((el) => el.querySelector('canvas'));
     const column = card?.closest('.overflow-y-auto');
     const add = document.getElementById(AVATAR_ADD_ID);
     const chat = document.getElementById(AVATAR_CHAT_ID);
+    const bmad = document.getElementById(AVATAR_BMAD_ID);
     const root = document.documentElement;
     if (!column) {
       root.removeAttribute(HAS_AVATAR_ADD_ATTRIBUTE);
       add?.remove();
+      bmad?.remove();
       return chat?.remove();
     }
     if (!root.hasAttribute(HAS_AVATAR_ADD_ATTRIBUTE)) root.setAttribute(HAS_AVATAR_ADD_ATTRIBUTE, '');
-    if (add?.parentElement === column && column.lastElementChild === chat && chat.previousElementSibling === add) return;
-    column.append(add ?? createAvatarAddButton(), chat ?? createAvatarChatButton());
+    if (add?.parentElement === column && column.lastElementChild === bmad && bmad.previousElementSibling === chat && chat?.previousElementSibling === add) return;
+    column.append(add ?? createAvatarAddButton(), chat ?? createAvatarChatButton(), bmad ?? createAvatarBmadButton());
   };
 
   const onPointerDown = (event) => {
