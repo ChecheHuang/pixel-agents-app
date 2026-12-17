@@ -162,15 +162,22 @@ fn app_link(topic: &str) -> String {
     format!("ntfy://ntfy.sh/{topic}?display={}", percent_encode(APP_DISPLAY_NAME))
 }
 
+// 訂閱助手頁（repo 的 docs/ntfy.html，GitHub Pages）：主題放在 # 後面，瀏覽器不會送給 GitHub
+const HELPER_PAGE: &str = "https://chechehuang.github.io/pixel-agents-app/ntfy.html";
+
+/// QR Code 的內容（純計算）：手機相機只肯打開 https 網址（ntfy:// 的 App 連結、純文字都會說「不支援」），
+/// 所以先開訂閱助手頁，在那頁的瀏覽器裡按「在 ntfy App 訂閱」就會交給 App
+fn helper_url(topic: &str) -> String {
+    format!("{HELPER_PAGE}#{topic}")
+}
+
 /// 設定視窗要的：設定、LINE 能不能用、ntfy 的訂閱網址與它的 QR Code（手機掃了直接打開主題）
 #[tauri::command]
 pub async fn phone_push_config() -> Result<Value, String> {
     let config = read_config();
     let url = ready_url(&config);
-    // QR Code 放主題的 https 網址：手機相機只肯打開網址（ntfy:// 的 App 連結、純文字都會說「不支援」），
-    // 打開的 ntfy 網頁標題就是主題名稱，複製後到 App 貼上
     let link = url.as_ref().map(|_| app_link(&config.ntfy_topic));
-    let qr = url.as_deref().map(crate::lan::qr_svg).transpose()?;
+    let qr = url.as_ref().map(|_| crate::lan::qr_svg(&helper_url(&config.ntfy_topic))).transpose()?;
     Ok(json!({ "config": config, "isLineReady": crate::line::can_push(), "subscribeUrl": url, "appLink": link, "subscribeQr": qr }))
 }
 
@@ -239,6 +246,11 @@ mod tests {
     fn app_link_subscribes_with_an_encoded_display_name() {
         assert_eq!(app_link("pa_abc"), "ntfy://ntfy.sh/pa_abc?display=%E5%B7%A5%E5%9D%8A");
         assert_eq!(percent_encode("a b-c"), "a%20b-c");
+    }
+
+    #[test]
+    fn helper_url_keeps_the_topic_after_the_hash() {
+        assert_eq!(helper_url("pa_abc"), "https://chechehuang.github.io/pixel-agents-app/ntfy.html#pa_abc");
     }
 
     #[test]

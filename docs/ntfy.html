@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>工坊・訂閱手機通知</title>
+<!-- 工坊（pixel-agents-app）手機通知的訂閱助手：電腦上「手機通知」的 QR Code 打開這一頁，網址 # 後面是 ntfy 主題名稱。
+     # 後面的內容瀏覽器不會送到伺服器（GitHub Pages 看不到主題）；這一頁不載入任何外部程式、不追蹤。
+     「在 ntfy App 訂閱」是 ntfy:// 連結：在瀏覽器裡點，ntfy App 會直接訂閱（Android 官方支援）；不行就複製主題名稱到 App 貼上。 -->
+<style>
+  :root { color-scheme: light dark; --bg: #f6f7fb; --card: #ffffff; --text: #1d1f27; --muted: #5c6070; --accent: #338574; --border: #d9dce6; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #16171f; --card: #22242f; --text: #eceef5; --muted: #a2a6b6; --accent: #4fb39c; --border: #3a3d4c; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 20px 16px 40px; background: var(--bg); color: var(--text); font: 17px/1.6 -apple-system, "Segoe UI", "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", sans-serif; }
+  main { max-width: 460px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+  h1 { margin: 0; font-size: 22px; }
+  .card { padding: 16px; background: var(--card); border: 1px solid var(--border); border-radius: 14px; }
+  .muted { color: var(--muted); font-size: 15px; margin: 6px 0 0; }
+  .topic { display: block; margin-top: 8px; padding: 10px 12px; font: 15px ui-monospace, Consolas, monospace; overflow-wrap: anywhere; user-select: all; background: color-mix(in srgb, var(--text) 7%, transparent); border-radius: 8px; }
+  .button { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 52px; margin-top: 12px; padding: 0 16px; font: inherit; font-weight: 700; text-decoration: none; border-radius: 12px; cursor: pointer; }
+  .primary { color: #fff; background: var(--accent); border: 0; }
+  .secondary { color: var(--text); background: transparent; border: 1px solid var(--border); }
+  .stores { display: flex; gap: 10px; margin-top: 10px; }
+  .stores a { flex: 1; color: var(--accent); }
+  #result { min-height: 1.6em; margin: 8px 0 0; color: var(--accent); font-size: 15px; }
+  .error { color: #d9480f; }
+</style>
+</head>
+<body>
+<main>
+  <h1>🔔 訂閱工坊的手機通知</h1>
+  <div id="content"></div>
+</main>
+<script>
+  (() => {
+    // 跟工坊的 phone_push.rs 一樣：主題只能用英數、底線、減號（最多 64 字）
+    const TOPIC_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+    const APP_DISPLAY_NAME = '工坊';
+    const topic = decodeURIComponent(location.hash.slice(1));
+    const content = document.getElementById('content');
+    const make = (tag, props = {}) => Object.assign(document.createElement(tag), props);
+    const card = (...children) => {
+      const element = make('section', { className: 'card' });
+      element.append(...children);
+      return element;
+    };
+
+    if (!TOPIC_PATTERN.test(topic)) {
+      content.append(card(make('p', { className: 'error', textContent: '網址裡沒有主題名稱。請回到電腦上工坊的「設定 → 手機通知」，用手機相機重新掃 QR Code。' })));
+      return;
+    }
+
+    const result = make('p', { id: 'result' });
+    // https 頁面通常可以用 navigator.clipboard；不行時用選取文字再複製的舊方法
+    const copyTopic = async () => {
+      const isCopied =
+        (await navigator.clipboard?.writeText(topic).then(() => true, () => false)) ||
+        (() => {
+          const field = make('textarea', { value: topic, readOnly: true });
+          Object.assign(field.style, { position: 'fixed', top: '0', opacity: '0' });
+          document.body.append(field);
+          field.select();
+          field.setSelectionRange(0, topic.length);
+          const isDone = document.execCommand('copy');
+          field.remove();
+          return isDone;
+        })();
+      result.textContent = isCopied ? '已複製。打開 ntfy App 按右下角「＋」，貼上、按「訂閱」。' : '不能自動複製，請長按上面的主題名稱複製。';
+    };
+
+    const subscribe = make('a', { className: 'button primary', href: `ntfy://ntfy.sh/${topic}?display=${encodeURIComponent(APP_DISPLAY_NAME)}`, textContent: '在 ntfy App 訂閱' });
+    const copy = make('button', { type: 'button', className: 'button secondary', textContent: '複製主題名稱' });
+    copy.addEventListener('click', copyTopic);
+    const stores = make('div', { className: 'stores' });
+    stores.append(
+      make('a', { href: 'https://apps.apple.com/app/id1625396347', textContent: 'App Store（iPhone）', rel: 'noopener' }),
+      make('a', { href: 'https://play.google.com/store/apps/details?id=io.heckel.ntfy', textContent: 'Google Play（Android）', rel: 'noopener' }),
+    );
+
+    content.append(
+      card(make('strong', { textContent: '1. 先裝 ntfy App（裝過就跳過）' }), make('p', { className: 'muted', textContent: '免費、不用註冊帳號。' }), stores),
+      card(
+        make('strong', { textContent: '2. 訂閱' }),
+        make('p', { className: 'muted', textContent: '按下面的按鈕，ntfy App 會直接訂閱好。沒反應的話（iPhone 可能不支援），按「複製主題名稱」，到 App 按「＋」貼上、伺服器用預設的 ntfy.sh。' }),
+        subscribe,
+        copy,
+        make('code', { className: 'topic', textContent: topic }),
+        result,
+      ),
+      card(make('strong', { textContent: '3. 回到電腦按「傳測試通知」' }), make('p', { className: 'muted', textContent: '手機跳出一則「工坊」的通知就完成了。主題名稱就是密碼，不要給別人。' })),
+    );
+  })();
+</script>
+</body>
+</html>
