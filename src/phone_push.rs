@@ -167,9 +167,10 @@ fn app_link(topic: &str) -> String {
 pub async fn phone_push_config() -> Result<Value, String> {
     let config = read_config();
     let url = ready_url(&config);
-    // QR Code 只放主題名稱：手機相機多半不認 ntfy:// 這種 App 連結（會說不支援），純文字掃了可以直接複製，再到 App 貼上
+    // QR Code 放主題的 https 網址：手機相機只肯打開網址（ntfy:// 的 App 連結、純文字都會說「不支援」），
+    // 打開的 ntfy 網頁標題就是主題名稱，複製後到 App 貼上
     let link = url.as_ref().map(|_| app_link(&config.ntfy_topic));
-    let qr = url.as_ref().map(|_| crate::lan::qr_svg(&config.ntfy_topic)).transpose()?;
+    let qr = url.as_deref().map(crate::lan::qr_svg).transpose()?;
     Ok(json!({ "config": config, "isLineReady": crate::line::can_push(), "subscribeUrl": url, "appLink": link, "subscribeQr": qr }))
 }
 
