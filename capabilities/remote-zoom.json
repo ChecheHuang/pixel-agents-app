@@ -41,6 +41,7 @@
     "allow-sync-agent-names",
     "allow-desktop-confirm-settings",
     "allow-set-desktop-confirm-settings",
+    "allow-image-preview",
     "allow-agent-handoff-preview",
     "allow-agent-handoff-send",
     "allow-agent-relay",

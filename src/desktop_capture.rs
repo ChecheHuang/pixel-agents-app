@@ -5,8 +5,12 @@
 
 use serde_json::Value;
 
-/// 長邊最多幾像素：超過就縮小（多螢幕或 4K 的整桌面太大，agent 讀圖也用不到那麼細）
-const MAX_SIDE_PX: u32 = 2560;
+/// 截圖預設長邊最多幾像素：agent 讀圖的 token 約跟像素數成正比，1280 比 2560 省約四分之三；
+/// 要看小字用 region 放大那一塊，或用 max_side 明確要大圖
+pub(crate) const DEFAULT_MAX_SIDE_PX: u32 = 1280;
+/// max_side 能設的範圍：太小看不清楚，太大 OCR 與 token 都吃不消
+const MIN_MAX_SIDE_PX: u32 = 320;
+const MAX_MAX_SIDE_PX: u32 = 2560;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct WindowInfo {
@@ -108,6 +112,8 @@ pub(crate) struct Shot {
     pub window_handle: Option<i64>,
     pub desktop_origin: (i32, i32),
     pub scale: f64,
+    /// 只截視窗的一塊區域時，這塊在視窗裡的位置（視窗被搬動後要靠它找回圖的左上角）；桌面截圖的 desktop_origin 已經包含位移，這裡是 (0, 0)
+    pub crop_offset: (i32, i32),
 }
 
 static LAST_SHOT: std::sync::Mutex<Option<Shot>> = std::sync::Mutex::new(None);
@@ -133,30 +139,103 @@ pub(crate) fn current_origin(shot: &Shot) -> Result<(i32, i32), String> {
         Some(handle) => sys::list_windows()?
             .iter()
             .find(|window| window.handle == handle)
-            .map(|window| (window.left, window.top))
+            .map(|window| (window.left + shot.crop_offset.0, window.top + shot.crop_offset.1))
             .ok_or_else(|| "上次截圖的視窗已經不在了，請重新截圖".to_string()),
         None => Ok(shot.desktop_origin),
     }
 }
 
+/// 存下來的圖怎麼呈現：crop_offset 是這塊畫面在視窗裡的位置（沒裁切是 (0, 0)），zoom 是放大倍數（1＝原尺寸）
+pub(crate) struct View {
+    pub crop_offset: (i32, i32),
+    pub zoom: f64,
+    pub max_side: u32,
+}
+
 /// 把擷取到的畫面存成 PNG（太大會縮小）、記下座標對照，回傳給 agent 的說明
 pub(crate) fn save_shot(frame: &Frame, target: &Option<WindowInfo>) -> Result<String, String> {
+    save_shot_with(frame, target, View { crop_offset: (0, 0), zoom: 1.0, max_side: DEFAULT_MAX_SIDE_PX })
+}
+
+/// 不存圖，只記下座標對照（scale 1、沒裁切）：desktop_read 給的座標是原尺寸像素，之後 desktop_input 的 x、y 就照它換算
+pub(crate) fn remember_native_shot(frame: &Frame, target: &Option<WindowInfo>) {
+    remember_shot(Shot { window_handle: target.as_ref().map(|window| window.handle), desktop_origin: frame.origin, scale: 1.0, crop_offset: (0, 0) });
+}
+
+/// max_side 參數：沒給用預設，給了夾在合理範圍（純計算）
+fn parse_max_side(args: &Value) -> u32 {
+    args.get("max_side").and_then(Value::as_u64).map_or(DEFAULT_MAX_SIDE_PX, |side| side.clamp(u64::from(MIN_MAX_SIDE_PX), u64::from(MAX_MAX_SIDE_PX)) as u32)
+}
+
+/// 同 save_shot，但可以是裁切過的一塊（放大看小字）：之後 desktop_input 的座標照這張圖算，要把裁切與放大一起換算回螢幕
+pub(crate) fn save_shot_with(frame: &Frame, target: &Option<WindowInfo>, View { crop_offset, zoom, max_side }: View) -> Result<String, String> {
     let what = match target {
         Some(window) => format!("視窗「{}」，原本在螢幕座標 ({}, {})", window.title, window.left, window.top),
         None => "整個桌面（所有螢幕）".to_string(),
     };
-    let (shown_width, shown_height) = fit_size(frame.width, frame.height, MAX_SIDE_PX);
+    let zoomed = (((f64::from(frame.width) * zoom).round() as u32).max(1), ((f64::from(frame.height) * zoom).round() as u32).max(1));
+    let (shown_width, shown_height) = fit_size(zoomed.0, zoomed.1, max_side);
     let path = save_png(frame, (shown_width, shown_height))?;
     let scale = f64::from(shown_width) / f64::from(frame.width);
-    remember_shot(Shot { window_handle: target.as_ref().map(|window| window.handle), desktop_origin: frame.origin, scale });
-    let scaled = if (shown_width, shown_height) == (frame.width, frame.height) { String::new() } else { format!("，已縮小成 {shown_width}×{shown_height}（比例 {scale:.3}）") };
-    Ok(format!("已擷取{what}，原尺寸 {}×{}{scaled}，存在：{}\n用 Read 工具打開這個檔案就能看到。要點擊時 desktop_input 的 x、y 直接用圖上看到的像素座標，工具會換算。", frame.width, frame.height, path.to_string_lossy()))
+    remember_shot(Shot { window_handle: target.as_ref().map(|window| window.handle), desktop_origin: frame.origin, scale, crop_offset });
+    let resized = if (shown_width, shown_height) == (frame.width, frame.height) { String::new() } else { format!("，圖片大小 {shown_width}×{shown_height}（比例 {scale:.3}）") };
+    let region = if crop_offset == (0, 0) && zoom == 1.0 { String::new() } else { "的一塊區域".to_string() };
+    Ok(format!("已擷取{what}{region}，原尺寸 {}×{}{resized}，存在：{}\n（用 Read 看；desktop_input 的 x、y 直接用圖上的像素座標）", frame.width, frame.height, path.to_string_lossy()))
 }
 
-/// desktop_screenshot：window（編號）或 title（標題片段）指定視窗；都沒給就是整個桌面（所有螢幕）。存成 PNG 並回傳說明
+/// 把畫面存成 PNG（太大會縮小）但不動座標對照：給「操作前」的存證用，不能蓋掉 agent 目前依據的那張圖
+pub(crate) fn save_frame(frame: &Frame) -> Result<std::path::PathBuf, String> {
+    save_png(frame, fit_size(frame.width, frame.height, DEFAULT_MAX_SIDE_PX))
+}
+
+/// 要截的區域（視窗或桌面的原尺寸像素）：x、y、寬、高
+pub(crate) type Area = (i32, i32, u32, u32);
+
+fn parse_area(args: &Value) -> Result<Option<Area>, String> {
+    let Some(region) = args.get("region") else { return Ok(None) };
+    let number = |key: &str| region.get(key).and_then(Value::as_f64).ok_or_else(|| format!("region 要有 {key}（數字）"));
+    let (x, y, width, height) = (number("x")?, number("y")?, number("width")?, number("height")?);
+    if width < 1.0 || height < 1.0 {
+        return Err("region 的 width、height 要大於 0".to_string());
+    }
+    Ok(Some((x.round() as i32, y.round() as i32, width.round() as u32, height.round() as u32)))
+}
+
+/// 沒指定 zoom 時自動放大：區域越小放越大，讓長邊約 1200 像素，最多 4 倍、不縮小（純計算）
+fn auto_zoom(width: u32, height: u32) -> f64 {
+    (1200.0 / f64::from(width.max(height).max(1))).clamp(1.0, 4.0)
+}
+
+/// 從整張畫面裁出一塊（純計算）：超出邊界的部分切掉；完全在外面就回錯誤。回傳裁出來的畫面與它在原畫面裡的左上角
+pub(crate) fn crop_frame(frame: &Frame, (x, y, width, height): Area) -> Result<(Frame, (i32, i32)), String> {
+    let left = x.clamp(0, frame.width as i32) as u32;
+    let top = y.clamp(0, frame.height as i32) as u32;
+    let right = (i64::from(x) + i64::from(width)).clamp(0, i64::from(frame.width)) as u32;
+    let bottom = (i64::from(y) + i64::from(height)).clamp(0, i64::from(frame.height)) as u32;
+    if right <= left || bottom <= top {
+        return Err(format!("region 在畫面外面（畫面大小 {}×{}）", frame.width, frame.height));
+    }
+    let (cropped_width, cropped_height) = (right - left, bottom - top);
+    let bgra = (top..bottom).flat_map(|row| {
+        let from = (row as usize * frame.width as usize + left as usize) * 4;
+        frame.bgra[from..from + cropped_width as usize * 4].iter().copied()
+    });
+    let cropped = Frame { origin: (frame.origin.0 + left as i32, frame.origin.1 + top as i32), width: cropped_width, height: cropped_height, bgra: bgra.collect() };
+    Ok((cropped, (left as i32, top as i32)))
+}
+
+/// desktop_screenshot：window（編號）或 title（標題片段）指定視窗；都沒給就是整個桌面（所有螢幕）。存成 PNG 並回傳說明。
+/// 有 region 時只截那一塊並放大（zoom 可指定，沒給自動），看小字用
 pub fn screenshot(args: &Value) -> Result<String, String> {
     let target = resolve_target(args)?;
-    save_shot(&capture_frame(&target)?, &target)
+    let frame = capture_frame(&target)?;
+    let max_side = parse_max_side(args);
+    let Some(area) = parse_area(args)? else { return save_shot_with(&frame, &target, View { crop_offset: (0, 0), zoom: 1.0, max_side }) };
+    let (cropped, offset) = crop_frame(&frame, area)?;
+    let zoom = args.get("zoom").and_then(Value::as_f64).map_or_else(|| auto_zoom(cropped.width, cropped.height), |zoom| zoom.clamp(1.0, 8.0));
+    // 桌面截圖的 origin 已經包含裁切位移；視窗截圖要另外記，視窗被搬動後才找得回來
+    let crop_offset = if target.is_some() { offset } else { (0, 0) };
+    save_shot_with(&cropped, &target, View { crop_offset, zoom, max_side })
 }
 
 pub(crate) fn save_png(frame: &Frame, (width, height): (u32, u32)) -> Result<std::path::PathBuf, String> {
@@ -315,6 +394,58 @@ mod tests {
 
     fn window(handle: i64, title: &str, size: (i32, i32)) -> WindowInfo {
         WindowInfo { handle, title: title.to_string(), left: 0, top: 0, width: size.0, height: size.1, is_minimized: false }
+    }
+
+    fn gray_frame(width: u32, height: u32) -> Frame {
+        // 每個像素的藍色分量記它的位置，裁切後才認得出拿到哪一塊
+        let bgra = (0..width * height).flat_map(|at| [(at % 251) as u8, 0, 0, 255]).collect();
+        Frame { origin: (100, 200), width, height, bgra }
+    }
+
+    #[test]
+    fn crop_takes_the_right_block_and_shifts_the_origin() {
+        let frame = gray_frame(10, 10);
+        let (cropped, offset) = crop_frame(&frame, (2, 3, 4, 2)).unwrap();
+        assert_eq!((cropped.width, cropped.height, offset, cropped.origin), (4, 2, (2, 3), (102, 203)));
+        assert_eq!(cropped.bgra[0], (3 * 10 + 2) as u8);
+        assert_eq!(cropped.bgra.len(), 4 * 2 * 4);
+    }
+
+    #[test]
+    fn crop_is_clamped_to_the_frame_and_rejects_outside_regions() {
+        let frame = gray_frame(10, 10);
+        let (cropped, offset) = crop_frame(&frame, (-5, 8, 100, 100)).unwrap();
+        assert_eq!((cropped.width, cropped.height, offset), (10, 2, (0, 8)));
+        assert!(crop_frame(&frame, (20, 20, 5, 5)).is_err());
+        assert!(crop_frame(&frame, (-9, 0, 5, 5)).is_err());
+    }
+
+    #[test]
+    fn max_side_defaults_small_and_is_clamped() {
+        assert_eq!(parse_max_side(&serde_json::json!({})), 1280);
+        assert_eq!(parse_max_side(&serde_json::json!({ "max_side": 2000 })), 2000);
+        assert_eq!(parse_max_side(&serde_json::json!({ "max_side": 99999 })), 2560);
+        assert_eq!(parse_max_side(&serde_json::json!({ "max_side": 10 })), 320);
+        // 預設把 4K 桌面縮到 1280 長邊
+        assert_eq!(fit_size(3840, 2160, DEFAULT_MAX_SIDE_PX), (1280, 720));
+    }
+
+    #[test]
+    fn region_args_and_auto_zoom() {
+        assert_eq!(parse_area(&serde_json::json!({})), Ok(None));
+        assert_eq!(parse_area(&serde_json::json!({ "region": { "x": 1.4, "y": 2, "width": 30, "height": 40 } })), Ok(Some((1, 2, 30, 40))));
+        assert!(parse_area(&serde_json::json!({ "region": { "x": 1, "y": 2, "width": 0, "height": 40 } })).is_err());
+        assert!(parse_area(&serde_json::json!({ "region": { "x": 1 } })).is_err());
+        assert_eq!(auto_zoom(300, 100), 4.0);
+        assert_eq!(auto_zoom(2000, 100), 1.0);
+        assert_eq!(auto_zoom(600, 200), 2.0);
+    }
+
+    #[test]
+    fn crop_and_zoom_convert_back_to_the_same_screen_point() {
+        // 視窗在 (50, 60)，裁切從視窗內 (10, 20) 開始，放大 2 倍：圖上 (30, 40) → 螢幕 (50+10+15, 60+20+20)
+        let origin = (50 + 10, 60 + 20);
+        assert_eq!(to_screen((30.0, 40.0), origin, 2.0), (75, 100));
     }
 
     #[test]

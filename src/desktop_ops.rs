@@ -26,6 +26,14 @@ use crate::{handoff, terminal};
 /// 要讀長腳本的請求可以用 timeoutSecs 要求更久（上限 MAX_CONFIRM_SECS，MCP 那邊要等得更久才對得上）
 const DEFAULT_CONFIRM_SECS: u64 = 40;
 const MAX_CONFIRM_SECS: u64 = 180;
+const MAX_VETO_SECS: u64 = 30;
+const SAVED_MARKS: [&str; 2] = ["存在：", "操作後截圖："];
+const INPUT_BANNER: &str = "agent 正在操作你的電腦…按 Esc 兩下可以中止";
+const WATCH_BANNER: &str = "agent 正在監看你的畫面…按 Esc 兩下可以中止";
+const MAX_LOG_IMAGES: usize = 4;
+// 縮圖 toast 最多送這麼大的圖進頁面（截圖已經縮到最長邊 MAX_SIDE_PX 以內，通常遠小於這個）
+const MAX_PREVIEW_BYTES: usize = 6 * 1024 * 1024;
+const MAX_PREVIEW_FILE_BYTES: u64 = 15 * 1024 * 1024;
 const QUERY_TIMEOUT: Duration = Duration::from_secs(10);
 // 一次交代好幾個 agent 時，每一段的預覽加起來會比較長
 const MAX_TEXT_CHARS: usize = 3000;
@@ -54,7 +62,9 @@ fn confirm(app: &AppHandle, args: &Value) -> Result<String, String> {
         let body = clipped(&detail, NOTICE_BODY_CHARS);
         crate::notify::notify_confirm(app, &crate::notify::ConfirmNotice { id, title: &title, body: &body });
     }
-    let request = json!({ "id": id, "title": title, "detail": detail, "grantLabel": grant_label, "timeoutMs": (timeout_secs - 2) * 1000 });
+    // vetoSecs 有值＝不跳確認視窗，改跳 toast 倒數，沒按「拒絕」就算允許
+    let veto_ms = args.get("vetoSecs").and_then(Value::as_u64).map(|secs| secs.clamp(1, MAX_VETO_SECS) * 1000);
+    let request = json!({ "id": id, "title": title, "detail": detail, "grantLabel": grant_label, "timeoutMs": (timeout_secs - 2) * 1000, "vetoMs": veto_ms });
     let body = format!("return await window.__paDesktop.confirm({request});");
     let answer = run_in_main(app, &body, Duration::from_secs(timeout_secs))?;
     Ok(answer_of(&answer).to_string())
@@ -69,6 +79,53 @@ fn answer_of(page_answer: &str) -> &'static str {
     }
 }
 
+fn is_dry_run(args: &Value) -> bool {
+    args.get("dry_run").and_then(Value::as_bool).unwrap_or(false)
+}
+
+/// 執行桌面操作的期間，工坊右上角顯示「正在操作你的電腦，按 Esc 兩下中止」，做完就拿掉
+fn with_banner<T>(app: &AppHandle, text: &str, task: impl FnOnce() -> T) -> T {
+    let _ = run_in_main(app, &format!("return window.__paDesktop?.banner({}) ?? false;", json!(text)), QUERY_TIMEOUT);
+    let result = task();
+    let _ = run_in_main(app, "return window.__paDesktop?.banner(null) ?? false;", QUERY_TIMEOUT);
+    result
+}
+
+/// 遙控紀錄附的截圖（[{ label, path }]，最多 MAX_LOG_IMAGES 張，欄位不是字串的略過）（純計算）
+fn log_images(args: &Value) -> Vec<Value> {
+    args.get("images")
+        .and_then(Value::as_array)
+        .map(|images| {
+            images
+                .iter()
+                .filter_map(|image| Some(json!({ "label": image.get("label")?.as_str()?, "path": image.get("path")?.as_str()? })))
+                .take(MAX_LOG_IMAGES)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// 截圖回報文字裡的檔案路徑（純計算）：「…存在：路徑」或「操作後截圖：路徑」，後面接換行或句末
+fn saved_path(result: &str) -> Option<&str> {
+    SAVED_MARKS.iter().find_map(|mark| {
+        let path = result.split_once(mark)?.1.lines().next()?.trim();
+        path.to_ascii_lowercase().ends_with(".png").then_some(path)
+    })
+}
+
+/// 截好的圖在右上角跳 toast 給使用者看縮圖。純顯示：讀不到、太大、頁面沒回應都直接略過，不影響截圖本身
+fn show_preview(app: &AppHandle, result: &str) {
+    use base64::Engine;
+    let Some(path) = saved_path(result) else { return };
+    let Ok(bytes) = std::fs::read(path) else { return };
+    if bytes.len() > MAX_PREVIEW_BYTES {
+        return;
+    }
+    let data_url = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes));
+    let preview = json!({ "title": "桌面截圖", "path": path, "dataUrl": data_url });
+    let _ = run_in_main(app, &format!("return window.__paDesktop?.preview({preview}) ?? false;"), QUERY_TIMEOUT);
+}
+
 pub fn handle(app: &AppHandle, op: &str, args: &Value) -> Result<String, String> {
     match op {
         "confirm" => confirm(app, args),
@@ -77,7 +134,8 @@ pub fn handle(app: &AppHandle, op: &str, args: &Value) -> Result<String, String>
                 "title": clipped(text_arg(args, "title")?, MAX_TEXT_CHARS),
                 "detail": clipped(text_arg(args, "detail")?, MAX_TEXT_CHARS),
                 "isAllowed": text_arg(args, "answer")? == "allow",
-                "place": "desktop",
+                "place": args.get("place").and_then(Value::as_str).filter(|place| *place == "toast").unwrap_or("desktop"),
+                "images": log_images(args),
             });
             run_in_main(app, &format!("return window.__paDesktop.log({entry});"), QUERY_TIMEOUT).map(|_| "ok".to_string())
         }
@@ -85,10 +143,14 @@ pub fn handle(app: &AppHandle, op: &str, args: &Value) -> Result<String, String>
         "phone_camera_snapshot" => crate::lan::camera_snapshot(app),
         // 桌面視窗清單與截圖（只讀；MCP 那邊已經請使用者確認過）
         "desktop_windows" => crate::desktop_capture::windows_list(),
-        "desktop_screenshot" => crate::desktop_capture::screenshot(args),
-        // 動手與長時間監看：MCP 那邊已經把整批步驟或監看條件給使用者確認過
-        "desktop_input" => crate::desktop_input::run(args),
-        "desktop_watch" => crate::desktop_watch::run(args),
+        "desktop_screenshot" => crate::desktop_capture::screenshot(args).inspect(|result| show_preview(app, result)),
+        // 用文字讀視窗（元件或 OCR），不傳圖，給 agent 省 token
+        "desktop_read" => crate::desktop_read::run(args),
+        // 動手與長時間監看：MCP 那邊已經把整批步驟或監看條件給使用者看過 toast
+        // dry_run 只是算說明給 toast 用，不動任何東西，不用顯示「執行中」
+        "desktop_input" if is_dry_run(args) => crate::desktop_input::run(args),
+        "desktop_input" => with_banner(app, INPUT_BANNER, || crate::desktop_input::run(args)).inspect(|result| show_preview(app, result)),
+        "desktop_watch" => with_banner(app, WATCH_BANNER, || crate::desktop_watch::run(args)).inspect(|result| show_preview(app, result)),
         // 誰把東西送給了誰：卡片徽章顯示「→ 去向」「← 來源」；from 缺或 null＝不是小程式裡的 agent（Claude Desktop）
         "link_agents" => {
             let to = args.get("to").and_then(Value::as_u64).ok_or("缺少 to")?;
@@ -105,16 +167,45 @@ pub fn handle(app: &AppHandle, op: &str, args: &Value) -> Result<String, String>
     }
 }
 
+/// 終端機裡 Ctrl+點圖片路徑的快速預覽：回傳 data URL。只讀圖片副檔名的檔案，不管在哪個資料夾（截圖存在小程式資料夾，不在專案裡）
+#[tauri::command]
+pub async fn image_preview(path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || read_image_data_url(std::path::Path::new(&path))).await.map_err(|e| e.to_string())?
+}
+
+/// 圖片副檔名對應的 MIME（純計算）；不是圖片回 None
+fn image_mime(path: &std::path::Path) -> Option<&'static str> {
+    match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        "bmp" => Some("image/bmp"),
+        _ => None,
+    }
+}
+
+fn read_image_data_url(path: &std::path::Path) -> Result<String, String> {
+    use base64::Engine;
+    let mime = image_mime(path).ok_or("不是圖片檔（只預覽 png、jpg、gif、webp、bmp）")?;
+    let size = std::fs::metadata(path).map_err(|e| format!("讀不到檔案：{e}"))?.len();
+    if size > MAX_PREVIEW_FILE_BYTES {
+        return Err(format!("圖片太大（{} MB），不預覽", size / 1024 / 1024));
+    }
+    let bytes = std::fs::read(path).map_err(|e| format!("讀不到檔案：{e}"))?;
+    Ok(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
+}
+
 /// 設定面板：Claude Desktop 的確認要出現在哪裡
 #[tauri::command]
 pub fn desktop_confirm_settings() -> Value {
     let settings = mcp_bridge::read_desktop_confirm();
-    json!({ "notify": settings.notify, "inDesktop": settings.in_desktop, "skipReadOnly": settings.skip_read_only })
+    json!({ "notify": settings.notify, "inDesktop": settings.in_desktop, "sendToast": settings.is_send_toast })
 }
 
 #[tauri::command]
-pub fn set_desktop_confirm_settings(notify: bool, in_desktop: bool, skip_read_only: bool) -> Result<(), String> {
-    mcp_bridge::write_desktop_confirm(DesktopConfirm { notify, in_desktop, skip_read_only })
+pub fn set_desktop_confirm_settings(notify: bool, in_desktop: bool, send_toast: bool) -> Result<(), String> {
+    mcp_bridge::write_desktop_confirm(DesktopConfirm { notify, in_desktop, is_send_toast: send_toast })
 }
 
 fn agent_status(agent_id: u64) -> Result<(Status, bool), String> {
@@ -209,7 +300,34 @@ pub async fn agent_detail(session_id: Option<String>, folder: Option<String>, ki
 
 #[cfg(test)]
 mod tests {
-    use super::answer_of;
+    use super::{answer_of, image_mime, log_images, saved_path};
+    use serde_json::json;
+    use std::path::Path;
+
+    #[test]
+    fn log_images_keep_only_well_formed_entries() {
+        let args = json!({ "images": [{ "label": "操作前", "path": "C:\\a.png" }, { "label": 1, "path": "x" }, { "path": "y" }, "z"] });
+        assert_eq!(log_images(&args), vec![json!({ "label": "操作前", "path": "C:\\a.png" })]);
+        assert!(log_images(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn only_image_extensions_are_previewed() {
+        assert_eq!(image_mime(Path::new("C:\\a\\x.PNG")), Some("image/png"));
+        assert_eq!(image_mime(Path::new("y.jpeg")), Some("image/jpeg"));
+        assert_eq!(image_mime(Path::new("secrets.txt")), None);
+        assert_eq!(image_mime(Path::new("noext")), None);
+    }
+
+    #[test]
+    fn saved_path_is_read_from_the_report_text() {
+        let report = "已擷取整個桌面，原尺寸 1×1，存在：C:\\tmp\\a b.png\n用 Read 工具打開。";
+        assert_eq!(saved_path(report), Some("C:\\tmp\\a b.png"));
+        assert_eq!(saved_path("畫面有變化。已擷取視窗，存在：D:\\x.PNG"), Some("D:\\x.PNG"));
+        assert_eq!(saved_path("畫面變化約 2%。\n操作後截圖：E:\\after.png\n操作前截圖：E:\\before.png"), Some("E:\\after.png"));
+        assert_eq!(saved_path("逾時，沒有路徑"), None);
+        assert_eq!(saved_path("存在：C:\\notes.txt"), None);
+    }
 
     #[test]
     fn page_answers_map_to_allow_session_or_deny() {

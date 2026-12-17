@@ -1,41 +1,93 @@
-//! 桌面視窗清單與截圖的工具：只讀不動手。視窗標題與畫面內容可能很私密，所以每次都先請使用者確認，同意了才轉給小程式做（src/desktop_capture.rs）。
-
-use std::sync::atomic::{AtomicBool, Ordering};
+//! 桌面工具：視窗清單、截圖、點擊打字、監看。每次先在工坊右上角跳 toast 說明要做什麼，倒數 5 秒內使用者沒按「拒絕」才轉給小程式做（src/desktop_capture.rs 等）。
 
 use serde_json::{json, Value};
 
-use crate::{browser, mcp_bridge, tools};
+use crate::{browser, tools};
 
 const WINDOWS_TOOL: &str = "desktop_windows";
 const SCREENSHOT_TOOL: &str = "desktop_screenshot";
 const INPUT_TOOL: &str = "desktop_input";
 const WATCH_TOOL: &str = "desktop_watch";
-const DEFAULT_CONFIRM_SECS: u64 = 40;
-// 確認視窗要讓使用者讀完整批步驟
-const INPUT_CONFIRM_SECS: u64 = 120;
+const READ_TOOL: &str = "desktop_read";
+const HELP_TOOL: &str = "desktop_help";
+// toast 倒數多久：這段時間內按「拒絕」就不執行
+const VETO_SECS: u64 = 5;
+
+/// 工具說明刻意寫短：每個 session 的每次請求都會帶著這些定義，長說明很貴。
+/// 完整用法放在 desktop_help（要用到才呼叫一次）
+const HELP_TEXT: &str = "\
+【桌面工具用法】
+省 token 順序：desktop_read（文字，幾百 token）→ desktop_screenshot 的 region／max_side（小圖）→ 整張截圖（一張幾千 token，最後才用）。
+desktop_read：window 或 title 指定一個視窗，回元件名稱或 OCR 文字加座標；source 可選 auto（預設）、ui、ocr；ocr_language 如 zh-Hans-CN。座標是視窗內原尺寸像素，之後 desktop_input 的 x、y 直接用。UI 只列有名字的元件，文字框、文件本文的內容讀不到，要讀這些用 source: ocr。
+desktop_screenshot：存成 PNG 回路徑，用 Read 看。預設長邊縮到 1280；region{x,y,width,height}（原尺寸像素）只截一塊並放大，zoom 指定倍數；max_side（320 到 2560）要大圖時才調高。
+desktop_input：steps 一次交一批（最多 30 步），使用者在右上角 5 秒內可拒絕；有步驟失敗就停，前面的已經做了。
+  focus {window|title}＝把視窗帶到前景（最小化的會還原）
+  click {x,y,button?:left|right|middle,double?,expect_name?}＝點擊；x、y 是最近一次截圖或 desktop_read 的座標，工具會換算縮放、裁切與視窗位置；expect_name＝預期該位置的元件名稱（UI Automation），不符或讀不到就不點，危險按鈕務必加
+  click_text {text,ocr_language?,button?,double?}＝用 OCR 找畫面上的文字再點中心；找不到或有好幾處都不點（簡體字用 ocr_language: zh-Hans-CN）
+  type {text}＝逐字打字（最多 2000 字；全形標點【】（）「」可能被輸入法吃掉，要打這些用 paste）
+  paste {text}＝經剪貼簿貼上（最多 20000 字，貼完還原使用者的剪貼簿）
+  key {key}＝按鍵或組合鍵，像 Enter、Tab、Control+C、Alt+F4
+  wait {ms}＝等一下（最多 10000）
+  scroll {dy,x?,y?}＝滾輪，dy 正數往下、負數往上（一格約三行）；x、y 是要捲的位置，不給就在游標現在的位置
+  drag {x,y,to_x,to_y}＝按住左鍵從起點拖到終點
+  window {op,window?|title?,left?,top?,width?,height?}＝op 是 maximize、minimize、restore、close、move（要 left、top）、resize（要 width、height）；沒指定視窗就用目前操作的；close 會另外請使用者按允許
+  做完附什麼由 report 決定：text（預設）附視窗裡的元件或文字與座標；none 只回畫面變化；image 附結果截圖（真的要看畫面才用）。
+  回報若寫「畫面幾乎沒有變化」，代表這批可能沒生效：先 desktop_read 或看圖再決定，不要直接重送（危險按鈕會被點兩次）。
+  前後截圖路徑只供事後稽核，不必讀。
+安全：使用者按 Esc 兩下或自己動了滑鼠就中止這批；同時只能有一批；點擊前會確認座標底下是目標視窗，不是就停下。
+限制：UAC 安全桌面碰不到；對方是系統管理員權限的程式時工坊也要用系統管理員執行；不能啟動程式（用 Bash）。刷機的「執行」、格式化、刪除、付款這類危險操作單獨一批、先說清楚後果。
+desktop_watch：until_text（OCR 等文字出現）或 until_change（等畫面變化），逾時回傳最後一張圖；ocr_language 指定語言，逾時會列出這台電腦裝了哪些 OCR 語言。";
 
 pub fn definitions() -> Vec<Value> {
     vec![
         json!({
+            "name": HELP_TOOL,
+            "title": "桌面工具的完整用法",
+            "description": "桌面工具（desktop_*）的完整用法：desktop_input 的動作清單、座標規則、安全機制、省 token 的順序。第一次用 desktop_input 前呼叫一次。",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "annotations": { "readOnlyHint": true, "openWorldHint": false }
+        }),
+        json!({
             "name": WINDOWS_TOOL,
             "title": "列出使用者電腦上的視窗",
-            "description": "列出使用者 Windows 桌面上可見的視窗：編號、標題、大小與位置、是否最小化（由上層到下層）。\
-每次都會先請使用者在工坊確認。要看畫面用 desktop_screenshot；這個工具只給清單，不動任何視窗。",
+            "description": "列出桌面上可見的視窗（編號、標題、位置、大小）。工坊會先在右上角提醒，使用者 5 秒內可拒絕。",
             "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "annotations": { "readOnlyHint": true, "openWorldHint": false }
+        }),
+        json!({
+            "name": READ_TOOL,
+            "title": "用文字讀一個視窗",
+            "description": "用文字讀一個視窗：元件名稱與位置，沒有的話用 OCR 讀字與位置。不傳圖，比截圖省很多 token；座標可直接給 desktop_input。要看畫面長相才用 desktop_screenshot。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "window": { "type": "integer", "description": "視窗編號" },
+                    "title": { "type": "string", "description": "標題片段，要剛好符合一個" },
+                    "source": { "type": "string", "enum": ["auto", "ui", "ocr"] },
+                    "ocr_language": { "type": "string", "description": "如 zh-Hans-CN" }
+                },
+                "additionalProperties": false
+            },
             "annotations": { "readOnlyHint": true, "openWorldHint": false }
         }),
         json!({
             "name": SCREENSHOT_TOOL,
             "title": "截取使用者電腦的畫面",
-            "description": "截取使用者 Windows 電腦的畫面，存成 PNG 並回傳路徑，再用 Read 工具打開就能看到。\
-用 window（desktop_windows 的編號，最可靠）或 title（標題的一段文字，不分大小寫，只能剛好符合一個視窗）指定一個視窗，連被別的視窗擋住的部分也抓得到；兩個都不給就抓整個桌面（所有螢幕）。\
-最小化的視窗抓不到；UAC 的安全桌面（變暗的確認視窗）系統不讓擷取，要請使用者自己處理。\
-每次都會先請使用者在工坊確認；這個工具只看不動手，不能點擊或輸入。畫面太大會縮小，回傳會說明比例。",
+            "description": "截圖存成 PNG 回路徑（用 Read 看）。圖很貴（一張幾千 token），能用 desktop_read 就先用。預設長邊縮到 1280；小字用 region 放大一塊，要大圖才調高 max_side。不給 window、title 就是整個桌面。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "window": { "type": "integer", "description": "視窗編號（desktop_windows 給的）" },
-                    "title": { "type": "string", "description": "視窗標題的一段文字；要剛好符合一個視窗，符合好幾個會回清單請你改用 window 編號" }
+                    "window": { "type": "integer", "description": "視窗編號" },
+                    "title": { "type": "string", "description": "標題片段，要剛好符合一個" },
+                    "region": {
+                        "type": "object",
+                        "description": "只截一塊並放大（原尺寸像素）",
+                        "properties": { "x": { "type": "number" }, "y": { "type": "number" }, "width": { "type": "number" }, "height": { "type": "number" } },
+                        "required": ["x", "y", "width", "height"],
+                        "additionalProperties": false
+                    },
+                    "zoom": { "type": "number", "minimum": 1, "maximum": 8, "description": "region 的放大倍數，不給自動" },
+                    "max_side": { "type": "integer", "minimum": 320, "maximum": 2560, "description": "圖的長邊上限，預設 1280" }
                 },
                 "additionalProperties": false
             },
@@ -43,13 +95,8 @@ pub fn definitions() -> Vec<Value> {
         }),
         json!({
             "name": INPUT_TOOL,
-            "title": "操作使用者的電腦（點擊、打字、按鍵）",
-            "description": "替使用者操作 Windows 桌面：一次交一批 steps，工坊會把整批步驟列給使用者確認，同意才照順序執行（每批都要確認；有任何一步失敗就停，前面的已經做了）。\
-步驟：{action:'focus', window 或 title}＝把視窗帶到前景（最小化的會還原）；{action:'click', x, y, button?:'left|right|middle', double?:true}＝點擊，x、y 是最近一次 desktop_screenshot 圖上看到的像素座標，工具自動換算縮放與視窗位置；\
-{action:'type', text}＝打字（中文也可以）；{action:'key', key}＝按鍵或組合鍵，像 Enter、Tab、Control+C、Alt+F4、F2；{action:'wait', ms}＝等一下（最多 10000）。\
-流程：desktop_screenshot 看畫面 → desktop_input 操作 → 再 desktop_screenshot 確認結果，不要憑感覺連點。\
-限制：UAC 的安全桌面碰不到，要請使用者自己按；對方是系統管理員權限的程式時，工坊也得以系統管理員執行才送得進去。\
-危險操作（刷機的「執行」、格式化、刪除、付款）不要放進同一批，單獨一批並在步驟前說清楚後果。",
+            "title": "操作使用者的電腦（點擊、打字、按鍵等）",
+            "description": "操作桌面：一次交一批 steps（focus、click、click_text、type、paste、key、wait、scroll、drag、window）。使用者在右上角 5 秒內可拒絕，按 Esc 兩下或動滑鼠會中止。動作清單與規則先呼叫 desktop_help。危險按鈕單獨一批並加 expect_name；做完預設附視窗文字與座標（report 可改 none、image）。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -60,21 +107,32 @@ pub fn definitions() -> Vec<Value> {
                         "items": {
                             "type": "object",
                             "properties": {
-                                "action": { "type": "string", "enum": ["focus", "click", "type", "key", "wait"] },
+                                "action": { "type": "string", "enum": ["focus", "click", "click_text", "type", "paste", "key", "wait", "scroll", "drag", "window"] },
                                 "window": { "type": "integer" },
                                 "title": { "type": "string" },
                                 "x": { "type": "number" },
                                 "y": { "type": "number" },
                                 "button": { "type": "string", "enum": ["left", "right", "middle"] },
                                 "double": { "type": "boolean" },
-                                "text": { "type": "string", "maxLength": 2000 },
+                                "text": { "type": "string", "maxLength": 20000 },
                                 "key": { "type": "string" },
-                                "ms": { "type": "integer", "minimum": 0, "maximum": 10000 }
+                                "ms": { "type": "integer", "minimum": 0, "maximum": 10000 },
+                                "expect_name": { "type": "string" },
+                                "ocr_language": { "type": "string" },
+                                "dy": { "type": "integer", "minimum": -50, "maximum": 50 },
+                                "to_x": { "type": "number" },
+                                "to_y": { "type": "number" },
+                                "op": { "type": "string", "enum": ["maximize", "minimize", "restore", "close", "move", "resize"] },
+                                "left": { "type": "integer" },
+                                "top": { "type": "integer" },
+                                "width": { "type": "integer", "minimum": 1 },
+                                "height": { "type": "integer", "minimum": 1 }
                             },
                             "required": ["action"],
                             "additionalProperties": false
                         }
-                    }
+                    },
+                    "report": { "type": "string", "enum": ["text", "none", "image"], "description": "做完附什麼：text（預設）、none、image（貴）" }
                 },
                 "required": ["steps"],
                 "additionalProperties": false
@@ -84,17 +142,15 @@ pub fn definitions() -> Vec<Value> {
         json!({
             "name": WATCH_TOOL,
             "title": "等螢幕出現某段文字或畫面變化",
-            "description": "監看一個視窗（window／title 指定，都不給是整個桌面），每隔幾秒看一次，等到條件成立就回傳那一刻的截圖路徑；逾時也會回傳最後一張。\
-用來取代「請使用者說『好了』」：例如等刷機工具出現「下载完成」、等安裝完成、等程式重開。\
-until_text＝畫面上出現這段文字（Windows 內建 OCR，不分大小寫、忽略空白，電腦要裝對應語言的 OCR）；until_change＝畫面跟剛開始比有變化（change_percent 是變化面積的百分比，預設 1）。兩個可以一起給，任一成立就結束。\
-timeout_secs 預設 120、最多 600；interval_ms 預設 2000、最少 1000。監看期間這次呼叫會一直等著，使用者只需要在開始前確認一次。視窗暫時最小化不會中斷。",
+            "description": "監看視窗（不給就是整個桌面），等 until_text（OCR 文字）出現或 until_change（畫面變化），成立或逾時才回傳，使用者只需在開始前確認一次。逾時會附 OCR 讀到的文字與可用語言。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "window": { "type": "integer", "description": "視窗編號（desktop_windows 給的）" },
-                    "title": { "type": "string", "description": "視窗標題的一段文字" },
-                    "until_text": { "type": "string", "description": "等畫面上出現這段文字（OCR）" },
-                    "until_change": { "type": "boolean", "description": "等畫面跟剛開始比有變化" },
+                    "window": { "type": "integer" },
+                    "title": { "type": "string" },
+                    "until_text": { "type": "string" },
+                    "ocr_language": { "type": "string", "description": "如 zh-Hans-CN（簡體）、zh-Hant-TW、en-US" },
+                    "until_change": { "type": "boolean" },
                     "change_percent": { "type": "number", "minimum": 0.1, "maximum": 100 },
                     "timeout_secs": { "type": "integer", "minimum": 1, "maximum": 600 },
                     "interval_ms": { "type": "integer", "minimum": 1000, "maximum": 10000 }
@@ -106,8 +162,8 @@ timeout_secs 預設 120、最多 600；interval_ms 預設 2000、最少 1000。�
     ]
 }
 
-/// 要請使用者確認的內容：誰要做什麼、範圍多大、最久等多久
-fn confirm_text(name: &str, arguments: &Value) -> Result<(String, String, u64), String> {
+/// toast 的內容：誰要做什麼、範圍多大
+fn confirm_text(name: &str, arguments: &Value) -> Result<(String, String), String> {
     let who = tools::caller_label();
     let target_of = |arguments: &Value| match (arguments.get("window").and_then(Value::as_i64), arguments.get("title").and_then(Value::as_str).filter(|title| !title.trim().is_empty())) {
         (Some(handle), _) => format!("視窗編號 {handle}"),
@@ -115,57 +171,90 @@ fn confirm_text(name: &str, arguments: &Value) -> Result<(String, String, u64), 
         (None, None) => "整個桌面（所有螢幕）".to_string(),
     };
     match name {
-        WINDOWS_TOOL => Ok((format!("{who} 想看你電腦上開了哪些視窗"), "只列出視窗的標題、大小與位置，不會看畫面內容。".to_string(), DEFAULT_CONFIRM_SECS)),
-        SCREENSHOT_TOOL => Ok((format!("{who} 想截取你電腦的畫面"), format!("範圍：{}\n只截一張圖給這個 agent 看，不會點擊或輸入。", target_of(arguments)), DEFAULT_CONFIRM_SECS)),
+        WINDOWS_TOOL => Ok((format!("{who} 要看你電腦上開了哪些視窗"), "只列出視窗的標題、大小與位置，不會看畫面內容。".to_string())),
+        READ_TOOL => Ok((format!("{who} 要讀你電腦上一個視窗的內容"), format!("範圍：{}\n用文字讀出元件名稱與畫面上的字（不傳圖），不會點擊或輸入。", target_of(arguments)))),
+        SCREENSHOT_TOOL => Ok((format!("{who} 要截取你電腦的畫面"), format!("範圍：{}\n只截一張圖給這個 agent 看，不會點擊或輸入。", target_of(arguments)))),
         WATCH_TOOL => {
             let text = arguments.get("until_text").and_then(Value::as_str).map(|text| format!("等出現文字「{text}」"));
             let change = arguments.get("until_change").and_then(Value::as_bool).filter(|is_on| *is_on).map(|_| "等畫面變化".to_string());
             let wanted = text.into_iter().chain(change).collect::<Vec<_>>().join("、");
             let secs = arguments.get("timeout_secs").and_then(Value::as_u64).unwrap_or(120).clamp(1, 600);
-            Ok((format!("{who} 想監看你電腦的畫面"), format!("範圍：{}\n條件：{wanted}\n最久 {secs} 秒，期間每隔幾秒看一次，只在符合條件或逾時時給 agent 一張截圖。", target_of(arguments)), DEFAULT_CONFIRM_SECS))
+            Ok((format!("{who} 要監看你電腦的畫面"), format!("範圍：{}\n條件：{wanted}\n最久 {secs} 秒，期間每隔幾秒看一次，只在符合條件或逾時時給 agent 一張截圖。", target_of(arguments))))
         }
         _ => {
             // desktop_input：請小程式把每一步翻成白話（點擊位置現在是哪個視窗），使用者才看得懂會點到哪
             let mut preview_args = arguments.clone();
             preview_args["dry_run"] = json!(true);
             let steps = browser::request(INPUT_TOOL, preview_args)?;
-            Ok((format!("{who} 想操作你的電腦（會動到滑鼠鍵盤）"), format!("將依序執行：\n{steps}"), INPUT_CONFIRM_SECS))
+            Ok((format!("{who} 要操作你的電腦（會動到滑鼠鍵盤）"), format!("將依序執行：\n{steps}")))
         }
     }
 }
 
-// 使用者按了「這個 session 內不再問」：只管只讀的三個工具；desktop_input 會動到電腦，永遠每批都問。
-// 記在這個 MCP 程序裡（每個 agent 的 session 各有一個），agent 結束就失效
-static IS_READ_ONLY_GRANTED: AtomicBool = AtomicBool::new(false);
-const READ_ONLY_GRANT_LABEL: &str = "允許，這個 session 內截圖、列視窗、監看不再問（點擊與打字仍會問）";
-
-/// 只讀工具不用問：設定裡永久不問，或這個 session 已經按過「記住」
-fn is_read_only_allowed() -> bool {
-    IS_READ_ONLY_GRANTED.load(Ordering::Relaxed) || mcp_bridge::read_desktop_confirm().skip_read_only
-}
-
-/// 請使用者確認；只讀工具有「記住」按鈕，記住之後直接放行
-fn ask(name: &str, title: &str, detail: &str, timeout_secs: u64) -> Result<(), String> {
-    if name == INPUT_TOOL {
-        return tools::ask_user_permission_within(title, detail, timeout_secs);
-    }
-    if is_read_only_allowed() {
-        return Ok(());
-    }
-    if tools::ask_user_permission_with_grant(title, detail, Some(READ_ONLY_GRANT_LABEL), timeout_secs)? == tools::Allowed::ForSession {
-        IS_READ_ONLY_GRANTED.store(true, Ordering::Relaxed);
-    }
-    Ok(())
-}
-
-/// 是桌面工具就先請使用者確認、再執行並回傳結果；不是回 None
+/// 是桌面工具就先在工坊右上角跳 toast 說明要做什麼，倒數 VETO_SECS 秒內使用者沒按「拒絕」才執行並回傳結果；不是回 None
 pub fn call(name: &str, arguments: &Value) -> Option<Result<String, String>> {
-    matches!(name, WINDOWS_TOOL | SCREENSHOT_TOOL | INPUT_TOOL | WATCH_TOOL).then(|| {
-        // 已經記住的只讀工具不必先算確認文字（desktop_input 的預覽要問小程式，其他是純字串）
-        if name == INPUT_TOOL || !is_read_only_allowed() {
-            let (title, detail, timeout_secs) = confirm_text(name, arguments)?;
-            ask(name, &title, &detail, timeout_secs)?;
+    if name == HELP_TOOL {
+        return Some(Ok(HELP_TEXT.to_string()));
+    }
+    matches!(name, WINDOWS_TOOL | READ_TOOL | SCREENSHOT_TOOL | INPUT_TOOL | WATCH_TOOL).then(|| {
+        let (title, detail) = confirm_text(name, arguments)?;
+        tools::notify_with_veto(&title, &detail, VETO_SECS)?;
+        // 關閉視窗可能丟掉沒存檔的資料：5 秒 toast 不夠，要使用者明確按允許
+        if name == INPUT_TOOL && closes_a_window(arguments) {
+            tools::ask_user_permission(&title, &format!("{detail}\n\n這批操作包含「關閉視窗」，可能丟掉沒存檔的資料，請確認。"))?;
         }
-        browser::request(name, arguments.clone())
+        let result = browser::request(name, arguments.clone())?;
+        if name == INPUT_TOOL {
+            log_result(&title, &detail, &result);
+        }
+        Ok(result)
     })
+}
+
+/// 步驟裡有沒有 window close（純計算）
+fn closes_a_window(arguments: &Value) -> bool {
+    arguments.get("steps").and_then(Value::as_array).is_some_and(|steps| {
+        steps.iter().any(|step| step.get("action").and_then(Value::as_str) == Some("window") && step.get("op").and_then(Value::as_str) == Some("close"))
+    })
+}
+
+/// 結果文字裡的前後截圖路徑（純計算）：「操作前截圖：路徑」與「操作後截圖：」（image 模式是「存在：」）各一行，各是一個 { label, path }
+fn shot_paths(result: &str) -> Vec<Value> {
+    [(&["操作前截圖："][..], "操作前"), (&["操作後截圖：", "存在："][..], "操作後")]
+        .iter()
+        .filter_map(|(marks, label)| {
+            let path = marks.iter().find_map(|mark| result.split_once(mark)?.1.lines().next())?.trim();
+            (!path.is_empty()).then(|| json!({ "label": label, "path": path }))
+        })
+        .collect()
+}
+
+/// 操作做完把前後截圖記進工坊的遙控紀錄，使用者事後在收件匣看得到 agent 實際做了什麼；記不進去不影響結果
+fn log_result(title: &str, detail: &str, result: &str) {
+    let images = shot_paths(result);
+    if images.is_empty() {
+        return;
+    }
+    let _ = browser::request("desktop_log", json!({ "title": format!("{title}（已完成）"), "detail": detail, "answer": "allow", "place": "toast", "images": images }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn close_steps_are_detected() {
+        assert!(closes_a_window(&json!({ "steps": [{ "action": "wait", "ms": 1 }, { "action": "window", "op": "close" }] })));
+        assert!(!closes_a_window(&json!({ "steps": [{ "action": "window", "op": "maximize" }] })));
+        assert!(!closes_a_window(&json!({})));
+    }
+
+    #[test]
+    fn before_and_after_shots_are_read_from_the_result() {
+        let result = "已照順序做完 1 個步驟。畫面變化約 3.0%。已擷取整個桌面，存在：C:\\a\\after.png\n用 Read 工具打開。\n操作前截圖：C:\\a\\before.png";
+        assert_eq!(shot_paths(result), vec![json!({ "label": "操作前", "path": "C:\\a\\before.png" }), json!({ "label": "操作後", "path": "C:\\a\\after.png" })]);
+        let text_mode = "已照順序做完 1 個步驟。畫面變化約 3.0%。\n操作前截圖：C:\\a\\before.png\n操作後截圖：C:\\a\\after.png\n（前後截圖只供事後稽核，不必讀）";
+        assert_eq!(shot_paths(text_mode), vec![json!({ "label": "操作前", "path": "C:\\a\\before.png" }), json!({ "label": "操作後", "path": "C:\\a\\after.png" })]);
+        assert!(shot_paths("沒有路徑").is_empty());
+    }
 }

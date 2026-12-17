@@ -19,7 +19,7 @@
   const STATUS_TEXT = { ...KIND_TEXT, working: '工作中', idle: '閒置' };
   // 最後一則回覆在清單裡最多顯示這麼多字（點進去看完整的）
   const REPLY_PREVIEW_CHARS = 140;
-  const PLACE_TEXT = { app: '在工坊', notify: '在系統通知', desktop: '在 Claude Desktop 對話裡', timeout: '沒人回應（逾時）' };
+  const PLACE_TEXT = { app: '在工坊', notify: '在系統通知', desktop: '在 Claude Desktop 對話裡', toast: '右上角提醒（倒數內沒拒絕就執行）', timeout: '沒人回應（逾時）' };
 
   const invoke = window.__TAURI_INTERNALS__?.invoke;
   const app = () => window.__pixelAgentsApp;
@@ -325,13 +325,25 @@ const lineItems = () => window.__paLine?.inboxItems?.() ?? [];
     clearButton.style.alignSelf = 'flex-end';
     const toolbar = make({ className: 'pa-ib-row' });
     toolbar.append(clearButton);
-    const rows = entries.map(({ at, title, detail, isAllowed, place }) => {
+    const showImage = (path) =>
+      window.__TAURI_INTERNALS__
+        ?.invoke('image_preview', { path })
+        .then((dataUrl) => window.__paDesktop?.lightbox?.(dataUrl))
+        .catch((error) => console.error('圖片預覽失敗', path, error));
+    const rows = entries.map(({ at, title, detail, isAllowed, place, images = [] }) => {
       const row = make({ className: 'pa-ib-row' });
       const line = make({ className: 'pa-ib-line' });
       const badge = make({ className: 'pa-ib-badge', text: isAllowed ? '允許' : '拒絕' });
       badge.dataset.allowed = String(isAllowed);
       line.append(make({ className: 'pa-ib-name', text: title }), badge);
       row.append(line, make({ className: 'pa-ib-sub', text: `${clockText(at)}　${PLACE_TEXT[place] ?? ''}` }), make({ className: 'pa-ib-detail', text: detail }));
+      // 桌面操作留的前後截圖：點了放大看
+      images.forEach(({ label, path }) => {
+        const button = make({ className: 'pa-ib-detail', text: `🖼 看${label}截圖` });
+        button.style.cursor = 'pointer';
+        button.addEventListener('click', () => showImage(path));
+        row.append(button);
+      });
       return row;
     });
     return [toolbar, ...rows];

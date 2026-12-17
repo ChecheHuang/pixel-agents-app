@@ -60,8 +60,8 @@ pub struct DesktopConfirm {
     pub notify: bool,
     /// 先在 Claude Desktop 的對話裡問（MCP elicitation），不支援或沒回應就退回工坊
     pub in_desktop: bool,
-    /// 桌面工具裡只讀的（列視窗、截圖、監看）永遠不問；點擊與打字不受影響
-    pub skip_read_only: bool,
+    /// 對其他 agent 送字、交接：不先問，改在右上角跳 toast，倒數內沒按「拒絕」才送
+    pub is_send_toast: bool,
 }
 
 /// 讀不到或格式不對都當成預設值：只在工坊確認
@@ -72,7 +72,7 @@ pub fn read_desktop_confirm() -> DesktopConfirm {
         .map(|saved| DesktopConfirm {
             notify: saved["notify"].as_bool().unwrap_or(false),
             in_desktop: saved["inDesktop"].as_bool().unwrap_or(false),
-            skip_read_only: saved["skipReadOnly"].as_bool().unwrap_or(false),
+            is_send_toast: saved["sendToast"].as_bool().unwrap_or(false),
         })
         .unwrap_or_default()
 }
@@ -80,7 +80,7 @@ pub fn read_desktop_confirm() -> DesktopConfirm {
 pub fn write_desktop_confirm(settings: DesktopConfirm) -> Result<(), String> {
     let dir = app_dir().ok_or("找不到小程式資料夾")?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let text = json!({ "notify": settings.notify, "inDesktop": settings.in_desktop, "skipReadOnly": settings.skip_read_only }).to_string();
+    let text = json!({ "notify": settings.notify, "inDesktop": settings.in_desktop, "sendToast": settings.is_send_toast }).to_string();
     write_atomically(&dir.join(DESKTOP_CONFIRM_FILE), &text)
 }
 

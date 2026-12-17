@@ -5,7 +5,11 @@ mod bmad;
 mod chats;
 mod claude_sessions;
 mod desktop_capture;
+mod desktop_guard;
 mod desktop_input;
+mod desktop_ocr;
+mod desktop_read;
+mod desktop_uia;
 mod desktop_watch;
 mod desktop_ops;
 mod downloads;
@@ -1248,6 +1252,7 @@ fn main() {
             notify::notify_agent,
             mcp_bridge::sync_agent_names,
             desktop_ops::desktop_confirm_settings,
+            desktop_ops::image_preview,
             desktop_ops::set_desktop_confirm_settings,
             desktop_ops::agent_handoff_preview,
             desktop_ops::agent_handoff_send,

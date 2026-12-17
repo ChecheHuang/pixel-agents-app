@@ -98,9 +98,18 @@
     window.__paShare?.openInBrowser?.(url).catch((error) => console.error('內建瀏覽器開不了網址', url, error));
   };
 
+  // 圖片路徑（agent 回報的截圖等）直接放大預覽：截圖存在小程式資料夾、不在專案裡，檔案面板看不到
+  const IMAGE_FILE = /\.(?:png|jpe?g|gif|webp|bmp)$/i;
+  const invoke = window.__TAURI_INTERNALS__?.invoke;
+  const previewImage = (path) =>
+    invoke?.('image_preview', { path })
+      .then((dataUrl) => window.__paDesktop?.lightbox?.(dataUrl))
+      .catch((error) => console.error('圖片預覽失敗', path, error));
+
   // 檔案路徑跟網址一樣，按住 Ctrl（Mac 是 ⌘）才打開
   const openFile = (event, path) => {
     if (!(event.ctrlKey || event.metaKey)) return;
+    if (IMAGE_FILE.test(path)) return void previewImage(path);
     app().openInFiles?.(path);
   };
 

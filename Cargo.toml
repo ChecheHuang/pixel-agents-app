@@ -64,7 +64,7 @@ time = "0.3"
 webview2-com = "0.39"
 windows-core = "0.62"
 # 瀏覽器框選截圖：WebView2 原生截圖要用的記憶體串流（版本跟 webview2-com 用的一致）
-windows = { version = "0.62", features = ["Devices_Geolocation", "Foundation", "Graphics_Imaging", "Media_Ocr", "Storage_Streams", "Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Diagnostics_ToolHelp", "Win32_System_SystemInformation", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62", features = ["Devices_Geolocation", "Foundation", "Foundation_Collections", "Globalization", "Graphics_Imaging", "Media_Ocr", "Storage_Streams", "Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Diagnostics_ToolHelp", "Win32_System_SystemInformation", "Win32_UI_Accessibility", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 win32job = "2"
 # 系統通知：要能收到點擊（tauri-plugin-notification 桌面版沒有點擊回呼）
 tauri-winrt-notification = "0.8"

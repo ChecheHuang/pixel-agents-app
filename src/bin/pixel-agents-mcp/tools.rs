@@ -287,9 +287,26 @@ pub(crate) fn ask_user_permission(title: &str, detail: &str) -> Result<(), Strin
     ask_user_permission_with_grant(title, detail, None, DEFAULT_CONFIRM_SECS).map(|_| ())
 }
 
-/// 同 ask_user_permission，但確認視窗等使用者的秒數可以指定（要讓人讀完長內容或整批步驟）
-pub(crate) fn ask_user_permission_within(title: &str, detail: &str, timeout_secs: u64) -> Result<(), String> {
-    ask_user_permission_with_grant(title, detail, None, timeout_secs).map(|_| ())
+/// 對其他 agent 送字、交接：設定勾了「改用右上角提醒」就跳 toast 倒數，沒勾照舊先問
+fn ask_before_send(title: &str, detail: &str) -> Result<(), String> {
+    if mcp_bridge::read_desktop_confirm().is_send_toast {
+        return notify_with_veto(title, detail, SEND_VETO_SECS);
+    }
+    ask_user_permission(title, detail)
+}
+
+const SEND_VETO_SECS: u64 = 5;
+
+/// 不先問、改在工坊右上角跳 toast 說明要做什麼，倒數 veto_secs 秒內使用者沒按「拒絕」就執行。
+/// 工坊沒回應（沒開、卡住）時為了安全不執行
+pub(crate) fn notify_with_veto(title: &str, detail: &str, veto_secs: u64) -> Result<(), String> {
+    // 比 toast 倒數多等一些：前面還有別的 toast 在排隊時，輪到這個才開始倒數
+    let wait_secs = DEFAULT_CONFIRM_SECS;
+    match browser::request("confirm", json!({ "title": title, "detail": detail, "vetoSecs": veto_secs, "timeoutSecs": wait_secs })) {
+        Ok(answer) if answer == "allow" => Ok(()),
+        Ok(_) => Err(DENIED.into()),
+        Err(error) => Err(format!("沒辦法通知使用者（{error}），為了安全沒有執行")),
+    }
 }
 
 /// 使用者怎麼答應的：只這一次，還是「這個 session 內同一個網域都允許」
@@ -435,7 +452,7 @@ fn send_to_agents(arguments: &Value) -> Result<String, String> {
         .map(|item| format!("→ {}（agent {}）\n{}", item.target, item.agent_id, preview_within(&item.text, BATCH_PREVIEW_CHARS)))
         .collect::<Vec<_>>()
         .join("\n\n");
-    ask_user_permission(&format!("{} 想一次交代 {} 個 agent", sender.label(), items.len()), &detail)?;
+    ask_before_send(&format!("{} 想一次交代 {} 個 agent", sender.label(), items.len()), &detail)?;
     let results: Vec<(u64, Result<(), String>)> = items
         .iter()
         .map(|item| (item.agent_id, send_if_free(item.agent_id, &handoff::envelope(handoff::Message { sender, body: &item.text }))))
@@ -506,7 +523,7 @@ fn handoff_agent(arguments: &Value) -> Result<String, String> {
     let text = terminal::sanitize_input(&handoff::compose(handoff::Handoff { from_name: &from_name, from_id, output: &output, note }))?;
     let task = if note.trim().is_empty() { "（沒有另外交代，請它接手繼續做）" } else { note.trim() };
     let caller = caller_agent(&office, &names);
-    ask_user_permission(
+    ask_before_send(
         &format!("{} 想把「{from_name}」的成果交給「{to_name}」接手", sender_of(&caller).label()),
         &format!("交代：{}\n\n會附上「{from_name}」最後的回覆（讀不到對話紀錄時用終端機最後 {} 行）。", preview(task), handoff::HANDOFF_LINES),
     )?;
@@ -572,7 +589,7 @@ fn send_to_agent(arguments: &Value) -> Result<String, String> {
     let was_working = agent.status() == Status::Working;
     let target = display_name(agent, &names);
     let sender = sender_of(&caller);
-    ask_user_permission(&format!("{} 想對「{target}」送出這段話", sender.label()), &preview(&text))?;
+    ask_before_send(&format!("{} 想對「{target}」送出這段話", sender.label()), &preview(&text))?;
     send_if_free(agent_id, &handoff::envelope(handoff::Message { sender, body: &text }))?;
     record_link(caller.as_ref().map(|agent| agent.id), agent_id);
     let note = if was_working { "（它正在工作中，Claude Code 會排到目前這輪之後處理）" } else { "" };

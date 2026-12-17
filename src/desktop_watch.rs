@@ -7,6 +7,7 @@ use serde_json::Value;
 use std::time::{Duration, Instant};
 
 use crate::desktop_capture::{self, Frame, WindowInfo};
+use crate::{desktop_guard, desktop_ocr};
 
 const DEFAULT_TIMEOUT_SECS: u64 = 120;
 const MAX_TIMEOUT_SECS: u64 = 600;
@@ -19,9 +20,11 @@ const GRID_HEIGHT: usize = 36;
 // 一格的平均亮度差到這麼多才算「這格變了」
 const CELL_CHANGE_THRESHOLD: u8 = 12;
 const DEFAULT_CHANGE_PERCENT: f64 = 1.0;
+// 逾時回報裡 OCR 文字最多附這麼多字
+const MAX_READ_CHARS: usize = 400;
 
 /// 縮成 GRID_WIDTH×GRID_HEIGHT 的亮度圖（純計算）：每一格取範圍內像素亮度的平均
-fn thumbnail(frame: &Frame) -> Vec<u8> {
+pub(crate) fn thumbnail(frame: &Frame) -> Vec<u8> {
     let (width, height) = (frame.width as usize, frame.height as usize);
     if width == 0 || height == 0 {
         return vec![0; GRID_WIDTH * GRID_HEIGHT];
@@ -42,7 +45,7 @@ fn thumbnail(frame: &Frame) -> Vec<u8> {
 }
 
 /// 兩張縮圖有多少比例的格子變了（純計算）
-fn changed_percent(before: &[u8], after: &[u8]) -> f64 {
+pub(crate) fn changed_percent(before: &[u8], after: &[u8]) -> f64 {
     if before.is_empty() || before.len() != after.len() {
         return 0.0;
     }
@@ -63,6 +66,8 @@ struct Watch {
     change_percent: f64,
     timeout: Duration,
     interval: Duration,
+    /// OCR 語言（BCP-47 標籤）；不給就用使用者設定的語言
+    language: Option<String>,
 }
 
 fn parse_watch(args: &Value) -> Result<Watch, String> {
@@ -74,23 +79,27 @@ fn parse_watch(args: &Value) -> Result<Watch, String> {
     let timeout_secs = args.get("timeout_secs").and_then(Value::as_u64).unwrap_or(DEFAULT_TIMEOUT_SECS).clamp(1, MAX_TIMEOUT_SECS);
     let interval_ms = args.get("interval_ms").and_then(Value::as_u64).unwrap_or(DEFAULT_INTERVAL_MS).clamp(MIN_INTERVAL_MS, MAX_INTERVAL_MS);
     let change_percent = args.get("change_percent").and_then(Value::as_f64).unwrap_or(DEFAULT_CHANGE_PERCENT).clamp(0.1, 100.0);
-    Ok(Watch { wanted_text, is_change_watched, change_percent, timeout: Duration::from_secs(timeout_secs), interval: Duration::from_millis(interval_ms) })
+    let language = args.get("ocr_language").and_then(Value::as_str).filter(|tag| !tag.trim().is_empty()).map(|tag| tag.trim().to_owned());
+    Ok(Watch { wanted_text, is_change_watched, change_percent, timeout: Duration::from_secs(timeout_secs), interval: Duration::from_millis(interval_ms), language })
 }
 
-/// 這一輪有沒有達成條件；達成回原因說明
-fn check(watch: &Watch, baseline: &[u8], frame: &Frame) -> Result<Option<String>, String> {
+/// 這一輪的結果：達成條件的原因說明（沒達成是 None），以及這一輪 OCR 讀到的文字（沒做 OCR 是 None）
+struct Checked {
+    reason: Option<String>,
+    read: Option<String>,
+}
+
+fn check(watch: &Watch, baseline: &[u8], frame: &Frame) -> Result<Checked, String> {
     if watch.is_change_watched {
         let percent = changed_percent(baseline, &thumbnail(frame));
         if percent >= watch.change_percent {
-            return Ok(Some(format!("畫面有變化（約 {percent:.1}% 的區域跟剛開始不一樣）")));
+            return Ok(Checked { reason: Some(format!("畫面有變化（約 {percent:.1}% 的區域跟剛開始不一樣）")), read: None });
         }
     }
-    if let Some(wanted) = &watch.wanted_text {
-        if contains_text(&ocr::recognize(frame)?, wanted) {
-            return Ok(Some(format!("畫面上出現了「{wanted}」")));
-        }
-    }
-    Ok(None)
+    let Some(wanted) = &watch.wanted_text else { return Ok(Checked { reason: None, read: None }) };
+    let read = desktop_ocr::text_of(&desktop_ocr::recognize(frame, watch.language.as_deref())?);
+    let reason = contains_text(&read, wanted).then(|| format!("畫面上出現了「{wanted}」"));
+    Ok(Checked { reason, read: Some(read) })
 }
 
 /// desktop_watch：window／title 指定視窗（都不給是整個桌面）。阻塞到條件成立或逾時，回傳說明與那一刻的截圖路徑
@@ -100,29 +109,42 @@ pub fn run(args: &Value) -> Result<String, String> {
     let first = desktop_capture::capture_frame(&target)?;
     let baseline = thumbnail(&first);
     // 一開始就能用 OCR 的話，要先確認電腦有 OCR 語言，免得等了十分鐘才說不能用
-    if watch.wanted_text.is_some() {
-        ocr::recognize(&first)?;
-    }
+    let guard = desktop_guard::Guard::watching();
+    let mut last_read = watch.wanted_text.as_ref().map(|_| desktop_ocr::recognize(&first, watch.language.as_deref()).map(|lines| desktop_ocr::text_of(&lines))).transpose()?;
     let started = Instant::now();
     let mut latest = first;
     let mut last_problem: Option<String> = None;
     while started.elapsed() < watch.timeout {
         std::thread::sleep(watch.interval);
+        if guard.check().is_err() {
+            return finish(&latest, &format!("{}（等了 {} 秒）", desktop_guard::STOPPED_BY_ESC, started.elapsed().as_secs()), &target);
+        }
         let next = refresh_target(&target).and_then(|window| desktop_capture::capture_frame(&window));
         match next {
             Ok(frame) => {
                 last_problem = None;
                 latest = frame;
-                if let Some(reason) = check(&watch, &baseline, &latest)? {
+                let checked = check(&watch, &baseline, &latest)?;
+                if let Some(reason) = checked.reason {
                     return finish(&latest, &format!("{reason}（等了 {} 秒）", started.elapsed().as_secs()), &target);
                 }
+                last_read = checked.read.or(last_read);
             }
             // 視窗暫時最小化、換標題、重開：不當成失敗，繼續等到逾時
             Err(problem) => last_problem = Some(problem),
         }
     }
     let note = last_problem.map(|problem| format!("；最後一次擷取的狀況：{problem}")).unwrap_or_default();
-    finish(&latest, &format!("逾時（{} 秒內條件沒成立）{note}", watch.timeout.as_secs()), &target)
+    let read = last_read.map(|read| format!("；{}。{}", desktop_ocr::read_note(&read, MAX_READ_CHARS), languages_note(&desktop_ocr::available_languages()))).unwrap_or_default();
+    finish(&latest, &format!("逾時（{} 秒內條件沒成立）{read}{note}", watch.timeout.as_secs()), &target)
+}
+
+/// 逾時時告訴 agent 這台電腦能辨識哪些語言：簡體字讀不出來時，多半是沒裝簡體 OCR，要換 ocr_language 或請使用者安裝
+fn languages_note(languages: &[String]) -> String {
+    if languages.is_empty() {
+        return "這台電腦沒有裝任何 OCR 語言".to_string();
+    }
+    format!("這台電腦可用的 OCR 語言：{}（要辨識別的語言可以用 ocr_language 指定）", languages.join("、"))
 }
 
 /// 視窗可能在等的時候被搬動或縮放，每輪重查位置；桌面不用
@@ -134,40 +156,6 @@ fn refresh_target(target: &Option<WindowInfo>) -> Result<Option<WindowInfo>, Str
 fn finish(frame: &Frame, reason: &str, target: &Option<WindowInfo>) -> Result<String, String> {
     let shot = desktop_capture::save_shot(frame, target)?;
     Ok(format!("{reason}。{shot}"))
-}
-
-#[cfg(windows)]
-mod ocr {
-    use super::Frame;
-    use windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
-    use windows::Media::Ocr::OcrEngine;
-    use windows::Storage::Streams::DataWriter;
-
-    const NO_LANGUAGE: &str = "這台電腦沒有可用的 OCR 語言：到「設定 → 時間與語言 → 語言與區域」，替要辨識的語言（例如繁體中文）安裝「光學字元辨識」";
-
-    pub fn recognize(frame: &Frame) -> Result<String, String> {
-        let engine = OcrEngine::TryCreateFromUserProfileLanguages().map_err(|_| NO_LANGUAGE.to_string())?;
-        let max_side = OcrEngine::MaxImageDimension().map_err(|e| e.to_string())?;
-        if frame.width.max(frame.height) > max_side {
-            return Err(format!("畫面太大（{}×{}），OCR 最大 {max_side}；請改指定一個視窗", frame.width, frame.height));
-        }
-        let as_error = |e: windows::core::Error| format!("OCR 失敗：{e}");
-        let writer = DataWriter::new().map_err(as_error)?;
-        writer.WriteBytes(&frame.bgra).map_err(as_error)?;
-        let buffer = writer.DetachBuffer().map_err(as_error)?;
-        let bitmap = SoftwareBitmap::CreateCopyFromBuffer(&buffer, BitmapPixelFormat::Bgra8, frame.width as i32, frame.height as i32).map_err(as_error)?;
-        let result = engine.RecognizeAsync(&bitmap).map_err(as_error)?.join().map_err(as_error)?;
-        Ok(result.Text().map_err(as_error)?.to_string())
-    }
-}
-
-#[cfg(not(windows))]
-mod ocr {
-    use super::Frame;
-
-    pub fn recognize(_frame: &Frame) -> Result<String, String> {
-        Err("OCR 目前只支援 Windows".to_string())
-    }
 }
 
 #[cfg(test)]
@@ -211,6 +199,12 @@ mod tests {
         assert!(contains_text("Boot Success", "bootsuccess"));
         assert!(!contains_text("下载中", "下载完成"));
         assert!(!contains_text("anything", "  "));
+    }
+
+    #[test]
+    fn language_note_lists_installed_languages() {
+        assert!(languages_note(&["zh-Hant-TW".to_string(), "en-US".to_string()]).contains("zh-Hant-TW、en-US"));
+        assert!(languages_note(&[]).contains("沒有裝"));
     }
 
     #[test]
