@@ -56,7 +56,6 @@
   #notify .hint { margin: 4px 0 0; font-size: 14px; color: var(--muted); line-height: 1.6; }
   #notify .topic { display: block; margin-top: 6px; padding: 10px; font: 15px ui-monospace, Consolas, monospace; overflow-wrap: anywhere; user-select: all; background: #00000050; border-radius: 8px; }
   #notify a { color: #b9adff; }
-  #notify a.button-link { display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; color: #fff; text-decoration: none; background: var(--accent); border: 1px solid #8b7bff; border-radius: 8px; }
   #notify-result { margin-top: 8px; font-size: 14px; color: #ffd27a; }
   #progress { display: none; position: sticky; top: 0; z-index: 1; margin-bottom: 10px; padding: 10px 12px; background: #2a3a5a; border-left: 3px solid #8b7bff; }
   #camera-video { width: 100%; max-height: 50vh; margin-top: 8px; background: #000; border-radius: 8px; object-fit: contain; }
@@ -513,7 +512,7 @@
       notifyResult.textContent = isCopied ? '已複製主題名稱，到 ntfy App 按「＋」貼上。' : '這個瀏覽器不能自動複製，請長按上面的主題名稱複製。';
     });
     // 一點就訂閱：ntfy App 打開 ntfy:// 連結會直接訂閱（Android 官方支援；iPhone 沒反應就用複製）
-    const subscribe = make('a', { href: status.appLink, className: 'button-link', textContent: '在 ntfy App 訂閱' });
+    const subscribe = make('a', { href: status.appLink, textContent: '直接在 App 訂閱（Android 可以試試）' });
     const link = make('a', { href: status.url, target: '_blank', rel: 'noopener', textContent: '打開主題網址' });
     const test = make('button', { type: 'button', className: 'primary', textContent: '傳測試通知' });
     test.addEventListener('click', async () => {
@@ -525,7 +524,7 @@
       }
     });
     const copyRow = make('div', { className: 'actions' });
-    copyRow.append(subscribe, copy);
+    copyRow.append(copy);
     const testRow = make('div', { className: 'actions' });
     testRow.append(test);
     notifyBody.replaceChildren(
@@ -533,9 +532,14 @@
       notifyStep({
         title: '2. 訂閱你的主題',
         children: [
-          make('p', { className: 'hint', textContent: '裝好 App 後按「在 ntfy App 訂閱」就訂閱好了。沒反應的話（iPhone 可能不支援）：按「複製主題名稱」，到 App 按「＋」貼上、伺服器用預設的 ntfy.sh，按「訂閱」。' }),
+          make('p', { className: 'hint', textContent: '按「複製主題名稱」，打開 ntfy App 按「＋」貼上、伺服器用預設的 ntfy.sh，按「訂閱」。' }),
           make('code', { className: 'topic', textContent: status.topic }),
           copyRow,
+          (() => {
+            const line = make('p', { className: 'hint' });
+            line.append(subscribe, '：點了會問要不要用 ntfy 打開；不支援就用上面的複製。');
+            return line;
+          })(),
           make('p', { className: 'hint', textContent: '主題名稱就是密碼，不要給別人。' }),
         ],
       }),

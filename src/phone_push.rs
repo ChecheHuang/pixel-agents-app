@@ -156,8 +156,8 @@ fn percent_encode(text: &str) -> String {
     text.bytes().map(|byte| if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) { (byte as char).to_string() } else { format!("%{byte:02X}") }).collect()
 }
 
-/// 一點就訂閱的連結（純計算）：ntfy App 打開它會直接訂閱這個主題（Android 官方支援；iPhone 未確認），
-/// 手機掃 QR Code 或在手機連線的網頁按一下，不用自己打主題名稱
+/// 一點就訂閱的連結（純計算）：在手機的瀏覽器點它，ntfy App 會直接訂閱這個主題（Android 官方支援；iPhone 未確認）。
+/// 手機連線的網頁用；QR Code 不用它（相機多半不認這種連結）
 fn app_link(topic: &str) -> String {
     format!("ntfy://ntfy.sh/{topic}?display={}", percent_encode(APP_DISPLAY_NAME))
 }
@@ -167,9 +167,9 @@ fn app_link(topic: &str) -> String {
 pub async fn phone_push_config() -> Result<Value, String> {
     let config = read_config();
     let url = ready_url(&config);
-    // QR Code 放一點就訂閱的連結：Android 用相機掃了直接打開 ntfy 並訂閱好
+    // QR Code 只放主題名稱：手機相機多半不認 ntfy:// 這種 App 連結（會說不支援），純文字掃了可以直接複製，再到 App 貼上
     let link = url.as_ref().map(|_| app_link(&config.ntfy_topic));
-    let qr = link.as_deref().map(crate::lan::qr_svg).transpose()?;
+    let qr = url.as_ref().map(|_| crate::lan::qr_svg(&config.ntfy_topic)).transpose()?;
     Ok(json!({ "config": config, "isLineReady": crate::line::can_push(), "subscribeUrl": url, "appLink": link, "subscribeQr": qr }))
 }
 
