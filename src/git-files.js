@@ -433,6 +433,94 @@
       });
     };
 
+    // ```mermaid 區塊畫成圖。函式庫 3 MB 多，第一次遇到 mermaid 區塊才向 Rust 要（載入失敗會清掉快取，下次再試）；
+    // mermaid 同時只能畫一張，所以全部排成一條佇列。主題換了會整份重讀（見 paletteMark），所以每次畫之前依當下的淺色／深色設定即可
+    let mermaidLoading = null;
+    let mermaidQueue = Promise.resolve();
+    let mermaidCounter = 0;
+    const loadMermaid = () => {
+      mermaidLoading ??= invoke('files_mermaid_source')
+        .then((source) => {
+          const script = document.createElement('script');
+          script.textContent = source;
+          document.head.append(script);
+          script.remove();
+          if (!window.mermaid) throw new Error('mermaid 沒有載入');
+          return window.mermaid;
+        })
+        .catch((error) => {
+          mermaidLoading = null;
+          throw error;
+        });
+      return mermaidLoading;
+    };
+    // 圖 → PNG bytes：用畫面上的尺寸、放大 2 倍；底色照主題補上（透明底貼到別處會看不見字）
+    const MERMAID_PNG_SCALE = 2;
+    const mermaidPng = async ({ svg, isLight }) => {
+      const { width, height } = svg.getBoundingClientRect();
+      const copy = svg.cloneNode(true);
+      copy.setAttribute('width', width);
+      copy.setAttribute('height', height);
+      copy.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+      const image = new Image();
+      image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(copy))}`;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.ceil(width * MERMAID_PNG_SCALE);
+      canvas.height = Math.ceil(height * MERMAID_PNG_SCALE);
+      const context = canvas.getContext('2d');
+      context.fillStyle = isLight ? '#ffffff' : '#1e1e2e';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+      if (!blob) throw new Error('轉不成圖片');
+      return new Uint8Array(await blob.arrayBuffer());
+    };
+    const copyMermaidImage = async ({ diagram, isLight }) => {
+      try {
+        // 用原生剪貼簿（跟頁面面板的「複製成圖片」同一個指令），不受網頁焦點限制
+        await invoke('copy_image_to_clipboard', await mermaidPng({ svg: diagram.querySelector('svg'), isLight }));
+        showToast('已複製圖片');
+      } catch (error) {
+        showToast(`複製圖片失敗：${error?.message ?? error}`);
+      }
+    };
+    const drawMermaid = async ({ block, source }) => {
+      try {
+        const mermaid = await loadMermaid();
+        // 檢視已經換成別份檔案就不用畫了
+        if (!block.isConnected) return;
+        const isLight = document.documentElement.dataset.paLight === 'true';
+        mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: isLight ? 'default' : 'dark' });
+        mermaidCounter += 1;
+        const { svg } = await mermaid.render(`pa-mermaid-${mermaidCounter}`, source);
+        if (!block.isConnected) return;
+        const diagram = element({ tag: 'div', className: 'pa-md-mermaid' });
+        // svg 是 mermaid 在 strict 模式下產出的（標籤已用 DOMPurify 清過）
+        diagram.innerHTML = svg;
+        const toolbar = element({ tag: 'div', className: 'pa-md-mermaid-tools' });
+        const copyImage = element({ tag: 'button', className: 'pa-md-copy', text: '複製圖片', attributes: { type: 'button', title: '把這張圖複製成圖片' } });
+        copyImage.addEventListener('click', () => copyMermaidImage({ diagram, isLight }));
+        const copySource = element({ tag: 'button', className: 'pa-md-copy', text: '複製原始碼', attributes: { type: 'button', title: '複製 mermaid 原始碼' } });
+        copySource.addEventListener('click', () => copyToClipboard({ text: source, label: 'mermaid 原始碼' }));
+        toolbar.append(copyImage, copySource);
+        diagram.prepend(toolbar);
+        block.querySelector('pre').hidden = true;
+        block.classList.add('pa-has-diagram');
+        block.append(diagram);
+      } catch (error) {
+        // 解析失敗：保留原始文字，補上錯誤訊息；mermaid 失敗時會在 body 留下暫存節點，順手清掉
+        document.getElementById(`dpa-mermaid-${mermaidCounter}`)?.remove();
+        if (block.isConnected) block.append(element({ tag: 'div', className: 'pa-md-mermaid-error', text: `mermaid 畫不出來：${error?.message ?? error}` }));
+      }
+    };
+    const renderMermaidBlocks = (article) => {
+      article.querySelectorAll('.pa-md-code[data-lang="mermaid"]').forEach((block) => {
+        const source = block.querySelector('pre').textContent;
+        mermaidQueue = mermaidQueue.then(() => drawMermaid({ block, source }));
+      });
+    };
+
     // 右側目錄：列出標題，點了捲到該處。標題不到 MIN_TOC_HEADINGS 個回 null；視窗太窄時由 CSS 藏起來（不佔內文的寬度）
     const buildToc = (article) => {
       const headings = [...article.querySelectorAll(TOC_HEADING_SELECTOR)];
@@ -464,6 +552,7 @@
       });
       if (isDocx) return article;
       addCopyButtons(article);
+      renderMermaidBlocks(article);
       const layout = element({ tag: 'div', className: 'pa-md-layout' });
       layout.append(article);
       const toc = buildToc(article);

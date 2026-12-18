@@ -448,6 +448,12 @@ fn read_text_bytes(target: &Path) -> Result<(Vec<u8>, bool), String> {
     Ok((bytes, is_truncated))
 }
 
+/// Markdown 預覽畫 ```mermaid 區塊用的 mermaid（MIT，3 MB 多）；前端遇到 mermaid 區塊才第一次要，不是每個視窗啟動都載
+#[tauri::command]
+pub async fn files_mermaid_source() -> &'static str {
+    include_str!("../vendor/mermaid/mermaid.min.js")
+}
+
 /// files_read 回了 highlightPending 的大檔案：上色後的 lines（格式同 files_read）。
 /// signature 是 files_read 給的；檔案在這之間改過就回 { stale: true }（前端會重新讀檔）。上色要幾百毫秒，放到 blocking 執行緒
 #[tauri::command]

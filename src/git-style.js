@@ -448,6 +448,14 @@
     }
     #${PANEL_ID} .pa-md-code:hover .pa-md-copy, #${PANEL_ID} .pa-md-copy:focus-visible { opacity: 1; }
     #${PANEL_ID} .pa-md-code:hover::before { opacity: 0; }
+    /* mermaid 圖：畫好後取代原始文字（原始文字只是藏起來，複製鈕仍複製原始碼） */
+    #${PANEL_ID} .pa-md-code.pa-has-diagram::before, #${PANEL_ID} .pa-md-code.pa-has-diagram > .pa-md-copy { display: none; }
+    #${PANEL_ID} .pa-md-mermaid { position: relative; padding: 14px 16px; overflow: auto; text-align: center; background: var(--pa-md-tint); border: 1px solid var(--pa-md-line); border-radius: 6px; }
+    #${PANEL_ID} .pa-md-mermaid-tools { position: absolute; top: 5px; right: 8px; z-index: 1; display: flex; gap: 6px; }
+    #${PANEL_ID} .pa-md-mermaid-tools .pa-md-copy { position: static; opacity: 0.75; }
+    #${PANEL_ID} .pa-md-mermaid:hover .pa-md-copy, #${PANEL_ID} .pa-md-mermaid-tools .pa-md-copy:focus-visible { opacity: 1; }
+    #${PANEL_ID} .pa-md-mermaid svg { max-width: 100%; height: auto; }
+    #${PANEL_ID} .pa-md-mermaid-error { margin-top: 6px; font: 12px/1.5 ${UI_FONT}; color: #e5534b; white-space: pre-wrap; }
     /* 內文置中，右側欄放目錄；容器夠寬（內文＋兩側各 TOC 寬）才顯示，不夠就藏起來、內文維持置中 */
     #${PANEL_ID} .pa-md-layout { container-type: inline-size; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 820px) minmax(0, 1fr); align-items: start; }
     #${PANEL_ID} .pa-md-layout > .pa-files-markdown { grid-column: 2; grid-row: 1; width: 100%; margin: 0; }

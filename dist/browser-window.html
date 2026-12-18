@@ -337,6 +337,15 @@
             state.isSending = false;
           }
         };
+        // Ctrl+V 貼上剪貼簿裡的圖片：跟截圖一樣變成一個附件；只有文字就照常貼（不攔）
+        message.addEventListener('paste', async (event) => {
+          const file = [...(event.clipboardData?.items ?? [])].find((item) => item.kind === 'file' && item.type.startsWith('image/'))?.getAsFile();
+          if (!file) return;
+          event.preventDefault();
+          if (state.attachments.length >= MAX_ATTACHMENTS) return showNotice(`最多附 ${MAX_ATTACHMENTS} 個選取`);
+          state.attachments.push({ kind: 'region', dom: null, url: '', title: '', image: new Uint8Array(await file.arrayBuffer()), note: '' });
+          renderChips();
+        });
         message.addEventListener('keydown', (event) => event.key === 'Enter' && !event.isComposing && send());
         document.querySelector('.send').addEventListener('click', send);
 

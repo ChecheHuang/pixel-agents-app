@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-files-mermaid-source"
+description = "Enables the files_mermaid_source command without any pre-configured scope."
+commands.allow = ["files_mermaid_source"]
+
+[[permission]]
+identifier = "deny-files-mermaid-source"
+description = "Denies the files_mermaid_source command without any pre-configured scope."
+commands.deny = ["files_mermaid_source"]

@@ -262,9 +262,18 @@
     else app().terminalOf?.(shown.xterm)?.focus();
   };
 
+  // 放大終端機：檔案／Git 面板開著時，終端機佔滿右邊整個區塊（等於按面板上的「▭ 檢視」收合鈕，像 VS Code 的最大化面板）。
+  // 純 Claude 模式沒有那顆鈕，回傳 null 就不顯示放大鈕
+  const maximizeState = () => {
+    const toggle = document.querySelector('#pa-git-panel .pa-git-viewtoggle');
+    if (!toggle || toggle.getClientRects().length === 0) return null;
+    return { toggle, isMaximized: toggle.getAttribute('aria-pressed') === 'true' };
+  };
+
   const renderStrip = (session) => {
     const shareCount = window.__paShare?.count() ?? 0;
-    const key = JSON.stringify([shown.agentId, session.active, session.error, shareCount, session.groups.map((group) => [group.id, group.panes.map((pane) => [pane.id, pane.title, pane.isExited])])]);
+    const maximize = maximizeState();
+    const key = JSON.stringify([shown.agentId, session.active, session.error, shareCount, maximize?.isMaximized ?? null, session.groups.map((group) => [group.id, group.panes.map((pane) => [pane.id, pane.title, pane.isExited])])]);
     if (key === shown.stripKey) return;
     shown.stripKey = key;
     const group = activeGroupOf(session);
@@ -277,6 +286,14 @@
     split.disabled = !group || group.panes.length >= MAX_PANES;
     split.title = !group ? '分割：先切到一個 shell 分頁（Claude 的終端機不能分割）' : group.panes.length >= MAX_PANES ? `一個分頁最多並排 ${MAX_PANES} 個` : '分割：在右邊再開一個終端機，左右並排';
     split.addEventListener('click', () => group && openShell({ group }));
+    const maximizeButton = maximize
+      ? Object.assign(document.createElement('button'), {
+          type: 'button',
+          textContent: maximize.isMaximized ? '❐' : '⛶',
+          title: maximize.isMaximized ? '還原：把上面的檢視（檔案內容、diff）顯示回來' : '放大：終端機佔滿右邊整個區塊（再按一次還原）',
+        })
+      : null;
+    maximizeButton?.addEventListener('click', () => maximize.toggle.click());
     stripOf().replaceChildren(
       tabOf({ label: `✦ ${app().agentNameOf?.(shown.agentId) || 'Claude'}`, isSelected: session.active === CLAUDE, onSelect: () => select({ session, active: CLAUDE }) }),
       ...session.groups.map((candidate) =>
@@ -307,6 +324,8 @@
             ),
           ]
         : []),
+      // 放在最右邊（跟 VS Code 一樣）；沒有公開網址分頁時由它自己推到右邊
+      ...(maximizeButton ? [Object.assign(maximizeButton, { style: window.__paShare ? '' : 'margin-left: auto;' })] : []),
       ...(session.error ? [Object.assign(document.createElement('div'), { className: 'pa-sh-error', textContent: session.error, title: session.error })] : []),
     );
   };

@@ -1233,6 +1233,7 @@ fn main() {
             files::files_list_many,
             files::files_read,
             files::files_highlight,
+            files::files_mermaid_source,
             files::files_search,
             files::files_watch,
             files::files_delete,

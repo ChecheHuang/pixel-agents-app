@@ -82,6 +82,7 @@
     if (agentId == null) return toast('找不到 Claude agent，先開一個 Claude 再送');
     try {
       await pasteToClaude({ agentId, message: composeMessage({ attachments, imagePaths, text }) });
+      toast(`✓ 已送出給 ${app().agentNameOf?.(agentId) || 'Claude'}`);
     } catch (error) {
       toast(`送出失敗：${window.__paUi.friendlyError(error)}`);
     }
@@ -89,7 +90,7 @@
 
   const css = `
     #pa-browser-toast {
-      position: fixed; z-index: 1001; left: 50%; bottom: 24px; transform: translateX(-50%); padding: 8px 16px; max-width: 70vw;
+      position: fixed; z-index: 1001; top: 16px; right: 16px; padding: 8px 16px; max-width: 70vw;
       background: var(--color-bg, #1e1e2e); color: var(--color-text, #ffffffe6); border: 2px solid var(--color-border, #4a4a6a); box-shadow: 4px 4px 0 var(--color-shadow, #0008);
       font: 14px system-ui, "Microsoft JhengHei", sans-serif;
     }
