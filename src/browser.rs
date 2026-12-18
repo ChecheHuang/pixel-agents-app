@@ -1087,7 +1087,11 @@ fn open_dock(app: &AppHandle, show: Option<(u64, u64)>) -> Result<(), String> {
 fn close_window_only(app: &AppHandle, keep_bars: bool) -> Result<(), String> {
     set_host(HostPlacement::Hidden);
     ANNOTATING.store(false, Ordering::SeqCst);
-    let main = app.get_window(MAIN_WINDOW).ok_or("找不到主視窗")?;
+    // 主視窗已經關了：分頁沒地方搬，直接把瀏覽器視窗關掉（不然 ✕ 按了沒反應，程式也結束不了）
+    let Some(main) = app.get_window(MAIN_WINDOW) else {
+        close_with_main(app);
+        return Ok(());
+    };
     if keep_bars {
         pop_bar(app).into_iter().chain(pop_chat(app)).for_each(|webview| {
             let _ = webview.reparent(&main);
@@ -1100,6 +1104,15 @@ fn close_window_only(app: &AppHandle, keep_bars: bool) -> Result<(), String> {
         let _ = window.destroy();
     }
     Ok(())
+}
+
+/// 主視窗關掉時一起關瀏覽器視窗：主視窗就是程式本體，瀏覽器視窗留著會讓程式一直在背景結束不了。
+/// destroy 不會再觸發 CloseRequested，所以不會走回「搬回主視窗」那條路
+pub fn close_with_main(app: &AppHandle) {
+    set_host(HostPlacement::Hidden);
+    if let Some(window) = browser_window(app) {
+        let _ = window.destroy();
+    }
 }
 
 /// 收起右欄：分頁藏著（agent 照樣在背景操作）。keep_bars：換到獨立視窗時工具列留著，等一下搬過去；收起來就關掉

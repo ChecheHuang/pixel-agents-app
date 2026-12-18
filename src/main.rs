@@ -69,7 +69,7 @@ use std::{
 
 use tauri::{
     menu::{Menu, MenuBuilder},
-    AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 
 const PORT: u16 = 3100;
@@ -1412,6 +1412,12 @@ fn main() {
             let _ = window.remove_menu();
             #[cfg(windows)]
             file_drop::listen_dropped_file_paths(&window);
+            let for_close = window.app_handle().clone();
+            window.on_window_event(move |event| {
+                if let WindowEvent::Destroyed = event {
+                    browser::close_with_main(&for_close);
+                }
+            });
             thread::spawn(move || start_and_open(window));
             Ok(())
         })
