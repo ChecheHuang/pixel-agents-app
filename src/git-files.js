@@ -38,6 +38,15 @@
     '.gitignore': ['GI', '#f05033'], 'readme.md': ['MD', '#519aba'], 'tauri.conf.json': ['TA', '#ffc131', '#1e1e1e'],
   };
   const GENERIC_ICON = ['≡', '#8a8f98'];
+  const extensionOf = (name) => (name.includes('.') ? name.slice(name.lastIndexOf('.') + 1).toLowerCase() : '');
+  // 依檔名做出彩色小圖示；「變更」清單（git.js）也用，所以放在模組層級、由 element 建立函式帶進來
+  const fileIconOf = ({ name, element }) => {
+    const [label, background, foreground] = FILE_NAME_ICONS[name.toLowerCase()] ?? FILE_ICONS[extensionOf(name)] ?? GENERIC_ICON;
+    const icon = element({ tag: 'span', className: 'pa-files-icon pa-files-file', text: label, attributes: { 'aria-hidden': 'true' } });
+    icon.style.background = background;
+    icon.style.color = foreground ?? '#ffffff';
+    return icon;
+  };
 
   // Git 狀態的強弱：資料夾底下有多個變更時取最強的顏色
   const STATUS_RANK = { conflict: 4, modified: 3, deleted: 2, added: 1 };
@@ -72,7 +81,6 @@
     // ---- 格式 ----
 
     const formatSize = (bytes) => (bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
-    const extensionOf = (name) => (name.includes('.') ? name.slice(name.lastIndexOf('.') + 1).toLowerCase() : '');
     const parentOf = (path) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
     const joinPath = (folder, name) => (folder ? `${folder}/${name}` : name);
 
@@ -290,13 +298,7 @@
       icon.dataset.open = String(isOpen);
       return icon;
     };
-    const fileIcon = (name) => {
-      const [label, background, foreground] = FILE_NAME_ICONS[name.toLowerCase()] ?? FILE_ICONS[extensionOf(name)] ?? GENERIC_ICON;
-      const icon = element({ tag: 'span', className: 'pa-files-icon pa-files-file', text: label, attributes: { 'aria-hidden': 'true' } });
-      icon.style.background = background;
-      icon.style.color = foreground ?? '#ffffff';
-      return icon;
-    };
+    const fileIcon = (name) => fileIconOf({ name, element });
 
     // ---- 檔案樹 ----
 
@@ -1074,5 +1076,5 @@
     };
   };
 
-  window.__paGitFiles = { create };
+  window.__paGitFiles = { create, fileIconOf };
 })();

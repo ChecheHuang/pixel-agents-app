@@ -741,7 +741,7 @@
         ],
       });
     });
-    row.append(...renderFileLabel({ path: file.path }));
+    row.append(window.__paGitFiles.fileIconOf({ name: splitPath(file.path).name, element }), ...renderFileLabel({ path: file.path }));
     if (view.confirming === confirmKey) {
       const confirm = element({ tag: 'span', className: 'pa-git-confirm' });
       const question = kind === 'untracked' ? '移到資源回收筒？' : '捨棄這個檔案的變更？';
