@@ -44,6 +44,9 @@ pub enum Kind {
 pub struct Item {
     pub name: String,
     pub kind: Kind,
+    /// 具體內容：做完 → 回覆開頭；問問題、等核准 → 問題文字或要執行的工具。讀不到就沒有（頁面 phone-push.js 從對話紀錄讀）
+    #[serde(default)]
+    pub detail: Option<String>,
 }
 
 /// ntfy 的主題只收英數、底線、減號（網址的一部分）
@@ -58,13 +61,29 @@ fn is_wanted(kind: Kind, config: &Config) -> bool {
     }
 }
 
-fn line_of(Item { name, kind }: &Item) -> String {
+/// 推播裡每則內容最多這麼多字：手機通知只露前面幾行，太長沒意義
+const DETAIL_MAX_CHARS: usize = 80;
+
+/// 內容壓成一行並截短（純計算）；空白的回 None
+fn clipped_detail(detail: &str) -> Option<String> {
+    let one_line = detail.split_whitespace().collect::<Vec<_>>().join(" ");
+    if one_line.is_empty() {
+        return None;
+    }
+    let clipped: String = one_line.chars().take(DETAIL_MAX_CHARS).collect();
+    Some(if one_line.chars().count() > DETAIL_MAX_CHARS { format!("{clipped}…") } else { clipped })
+}
+
+fn line_of(Item { name, kind, detail }: &Item) -> String {
     let what = match kind {
         Kind::Done => "做完了",
         Kind::Question => "在問你問題",
         Kind::Permission => "在等你核准權限",
     };
-    format!("• {name} {what}")
+    match detail.as_deref().and_then(clipped_detail) {
+        Some(detail) => format!("• {name} {what}：{detail}"),
+        None => format!("• {name} {what}"),
+    }
 }
 
 /// 同一個 agent 同時有「做完」和「在等你」時只留「在等你」（那才是它現在需要你的事）；依設定濾掉不要的種類。
@@ -262,7 +281,19 @@ mod tests {
     }
 
     fn item(name: &str, kind: Kind) -> Item {
-        Item { name: name.to_string(), kind }
+        Item { name: name.to_string(), kind, detail: None }
+    }
+
+    #[test]
+    fn detail_is_appended_on_one_line_and_clipped() {
+        let with = |detail: &str| Item { detail: Some(detail.to_string()), ..item("甲", Kind::Done) };
+        assert_eq!(line_of(&with("改好了
+共 3 個檔案")), "• 甲 做完了：改好了 共 3 個檔案");
+        // 空白內容等於沒有
+        assert_eq!(line_of(&with("  
+ ")), "• 甲 做完了");
+        let long = "字".repeat(DETAIL_MAX_CHARS + 5);
+        assert_eq!(line_of(&with(&long)), format!("• 甲 做完了：{}…", "字".repeat(DETAIL_MAX_CHARS)));
     }
 
     #[test]
