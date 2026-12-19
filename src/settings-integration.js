@@ -110,7 +110,7 @@
       template,
       attribute: 'data-pa-advisor-mode',
       label: '省額度模式',
-      title: '勾：之後新開的 Claude 用 Sonnet 做事，遇到難題才請教 Opus（顧問），比較省額度（需要 Claude Code v2.1.260 以上）。不勾：沿用你自己 ~/.claude 的模型設定。已經開著的 agent 不受影響',
+      title: '勾：之後新開的 Claude 用 Sonnet 做事，遇到難題才請教 Opus（顧問），思考強度設 medium，並關掉閒置時的下一句建議與回顧，比較省額度（需要 Claude Code v2.1.260 以上）。不勾：沿用你自己 ~/.claude 的模型設定。已經開著的 agent 不受影響',
       read: () => invoke('advisor_mode'),
       write: (enabled) => invoke('set_advisor_mode', { enabled }),
     });

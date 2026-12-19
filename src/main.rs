@@ -151,6 +151,7 @@ const CLAUDE_LANGUAGE: &str = "Traditional Chinese (Taiwan)";
 const ADVISOR_MODE_FILE: &str = "advisor-mode";
 const ADVISOR_MAIN_MODEL: &str = "sonnet";
 const ADVISOR_MODEL: &str = "opus";
+const ADVISOR_EFFORT_LEVEL: &str = "medium";
 
 fn is_advisor_mode() -> bool {
     platform::app_dir()
@@ -196,6 +197,11 @@ fn claude_settings_json(theme: &str) -> String {
     if is_advisor_mode() {
         settings["model"] = serde_json::json!(ADVISOR_MAIN_MODEL);
         settings["advisorModel"] = serde_json::json!(ADVISOR_MODEL);
+        // thinking token 算輸出 token；medium 對一般寫程式夠用。idle compaction 刻意保留（使用者認為重要）
+        settings["effortLevel"] = serde_json::json!(ADVISOR_EFFORT_LEVEL);
+        // 閒置時 Claude Code 會自己送請求產生「下一句建議」與「回來時的一行回顧」，省額度模式下關掉
+        settings["promptSuggestionEnabled"] = serde_json::json!(false);
+        settings["awaySummaryEnabled"] = serde_json::json!(false);
     }
     settings.to_string()
 }
