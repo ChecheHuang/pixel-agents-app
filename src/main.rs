@@ -1300,6 +1300,7 @@ fn main() {
         // 檔案拖進終端機：Tauri 攔下作業系統拖放，轉給頁面的 file-drop.js
         .on_webview_event(file_drop::on_webview_event)
         .register_uri_scheme_protocol(BACKGROUND_SCHEME, |_ctx, request| serve_background(request.uri().path()))
+        .register_asynchronous_uri_scheme_protocol(files::pdf::SCHEME, |_ctx, request, responder| files::pdf::serve_async(request, responder))
         .register_asynchronous_uri_scheme_protocol(line::MEDIA_SCHEME, |_ctx, request, responder| line::serve_media(request, responder))
         .menu(build_menu)
         .setup(|app| {
@@ -1396,6 +1397,7 @@ fn main() {
                     .initialization_script(include_str!("notify.js"))
                     .initialization_script(include_str!("card-callout.js"))
                     .initialization_script(include_str!("mcp-bridge.js"))
+                    .initialization_script(include_str!("image-gallery.js"))
                     .initialization_script(include_str!("desktop-ops.js"))
                     .initialization_script(include_str!("inbox.js"))
                     .initialization_script(include_str!("line.js"))

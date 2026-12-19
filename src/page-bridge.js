@@ -175,7 +175,6 @@
       const color = getComputedStyle(document.body).backgroundColor;
       return !color || color === 'rgba(0, 0, 0, 0)' ? '#ffffff' : color;
     };
-    const MAX_CANVAS_PX = 16000;
     const MIN_REGION_PX = 8;
     const isHostNode = (node) => node instanceof Element && node.hasAttribute(INJECTED);
     // 截圖時略過的元素：自己加的工具，以及沒有畫面的影片／canvas（藏起來、寬高 0）。
@@ -203,16 +202,26 @@
       return blob ? toBase64(blob) : '';
     };
 
-    // 框選一塊：整頁畫成圖再裁出選的範圍（rect 是視窗座標）
+    // 框選一塊：把「目前看到的畫面」畫成圖再裁出選的範圍（rect 是視窗座標）。
+    // 不能整頁畫：畫布變成整頁那麼大，vh 單位與 position: fixed／sticky 的東西（工具列、側邊導覽）都會跑到別的位置，
+    // 凍結在畫面上的截圖就跟實際畫面對不起來（看起來像跑版）。所以畫布只開視窗那麼大，內容用負的 margin 捲到目前位置，
+    // fixed 的東西照原本的視窗位置畫
     const imageOfRegion = async (rect) => {
       if (!window.htmlToImage) return '';
       const root = document.documentElement;
-      const ratio = Math.min(pixelRatio(), MAX_CANVAS_PX / Math.max(root.scrollWidth, root.scrollHeight));
-      const canvas = await window.htmlToImage.toCanvas(root, { pixelRatio: ratio, backgroundColor: backgroundColor(), width: root.scrollWidth, height: root.scrollHeight, filter: skipInShot });
+      const ratio = pixelRatio();
+      const canvas = await window.htmlToImage.toCanvas(root, {
+        pixelRatio: ratio,
+        backgroundColor: backgroundColor(),
+        width: window.innerWidth,
+        height: window.innerHeight,
+        style: { marginTop: `${-window.scrollY}px`, marginLeft: `${-window.scrollX}px` },
+        filter: skipInShot,
+      });
       const cropped = document.createElement('canvas');
       cropped.width = Math.max(1, Math.round(rect.width * ratio));
       cropped.height = Math.max(1, Math.round(rect.height * ratio));
-      cropped.getContext('2d').drawImage(canvas, Math.round((rect.x + window.scrollX) * ratio), Math.round((rect.y + window.scrollY) * ratio), cropped.width, cropped.height, 0, 0, cropped.width, cropped.height);
+      cropped.getContext('2d').drawImage(canvas, Math.round(rect.x * ratio), Math.round(rect.y * ratio), cropped.width, cropped.height, 0, 0, cropped.width, cropped.height);
       const blob = await new Promise((resolve) => cropped.toBlob(resolve, 'image/png'));
       return blob ? toBase64(blob) : '';
     };

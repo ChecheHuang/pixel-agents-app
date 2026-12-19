@@ -3,7 +3,7 @@
 //   請求有 grantLabel 時多一顆「允許，本 session 此網域不再問」，按了回 'session'（記住的事在 MCP 那邊做，這裡只回答案）；
 //   請求有 timeoutMs 時用它當等待時間（長腳本要讓人讀完）
 //   請求有 vetoMs 時不跳確認視窗，改在右上角跳 toast：倒數結束沒按「拒絕」就算允許（桌面工具用）
-// - preview：桌面截圖完成後在右上角跳縮圖（點圖放大）；lightbox：把一張圖放大顯示（終端機點圖片路徑也用它）
+// - preview：桌面截圖完成後在右上角跳縮圖（點圖開圖片面板 image-gallery.js）
 // - banner：桌面操作執行期間的「正在操作你的電腦，按 Esc 兩下中止」提示（傳 null 拿掉）
 //   每個請求有 id：系統通知上的「允許／拒絕」按鈕（notify.rs）用 answer({ id }) 答同一個請求，答到的才算
 // - log／entries／onChange：遙控紀錄。每一次確認（在這裡、在通知、在 Claude Desktop 對話裡）都記下來，
@@ -60,7 +60,6 @@
 
   // 截圖縮圖提醒：截完才跳（看得到 agent 實際看到什麼）；點縮圖放大，點空白或 Esc 關掉
   const PREVIEW_ID = 'pa-desktop-preview';
-  const LIGHTBOX_ID = 'pa-desktop-lightbox';
   const PREVIEW_SHOW_MS = 10000;
   const previewCss = `
     #${PREVIEW_ID} {
@@ -74,23 +73,7 @@
     #${PREVIEW_ID} .pa-dp-close { cursor: pointer; border: 0; background: none; color: inherit; font: inherit; padding: 0 4px; }
     #${PREVIEW_ID} img { width: 100%; max-height: 240px; object-fit: contain; background: #000; cursor: zoom-in; }
     #${PREVIEW_ID} .pa-dp-path { font-size: 12px; color: var(--color-text-muted, #ffffff80); overflow-wrap: anywhere; user-select: text; }
-    #${LIGHTBOX_ID} { position: fixed; inset: 0; z-index: 3200; display: flex; align-items: center; justify-content: center; background: #000c; cursor: zoom-out; }
-    #${LIGHTBOX_ID} img { max-width: 96vw; max-height: 96vh; object-fit: contain; }
   `;
-
-  const openLightbox = (src) => {
-    document.getElementById(LIGHTBOX_ID)?.remove();
-    const box = Object.assign(document.createElement('div'), { id: LIGHTBOX_ID });
-    box.append(Object.assign(document.createElement('img'), { src }));
-    const close = () => {
-      box.remove();
-      document.removeEventListener('keydown', onKey, true);
-    };
-    const onKey = (event) => event.key === 'Escape' && close();
-    box.addEventListener('click', close);
-    document.addEventListener('keydown', onKey, true);
-    document.body.append(box);
-  };
 
   // 同時只留一張：新的截圖直接換掉舊的
   const preview = ({ title, path, dataUrl }) => {
@@ -108,7 +91,8 @@
       timer = setTimeout(() => card.remove(), PREVIEW_SHOW_MS);
     });
     close.addEventListener('click', () => card.remove());
-    image.addEventListener('click', () => openLightbox(dataUrl));
+    // 放大改開圖片面板（image-gallery.js）；縮圖已經有 data URL，不用再讀一次
+    image.addEventListener('click', () => window.__paGallery?.show({ items: [{ path, label: title, src: dataUrl }] }));
     document.body.append(card);
     return true;
   };
@@ -269,7 +253,7 @@
   };
 
   const currentId = () => current.id;
-  window.__paDesktop = { confirm, answer, currentId, log, clearLog, entries, onChange, projects, nameAgent, preview, lightbox: openLightbox, banner };
+  window.__paDesktop = { confirm, answer, currentId, log, clearLog, entries, onChange, projects, nameAgent, preview, banner };
 
   const start = () => {
     const style = document.createElement('style');

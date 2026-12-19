@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use serde_json::{json, Value};
 
 use crate::{
-    browser, caller, desktop, handoff, line, mcp_bridge, phone,
+    browser, caller, desktop, handoff, images, line, mcp_bridge, phone,
     office::{self, Agent, Office, Status},
     rpc, terminal, transcript,
 };
@@ -183,6 +183,7 @@ pub fn definitions() -> Value {
     all.extend(line::definitions());
     all.extend(phone::definitions());
     all.extend(desktop::definitions());
+    all.extend(images::definitions());
     Value::Array(all)
 }
 
@@ -783,7 +784,7 @@ fn report_issue(arguments: &Value) -> Result<String, String> {
 pub fn call(params: &Value) -> Value {
     let name = params.get("name").and_then(Value::as_str).unwrap_or_default();
     let arguments = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
-    let result = match browser::call(name, &arguments).or_else(|| line::call(name, &arguments)).or_else(|| phone::call(name, &arguments)).or_else(|| desktop::call(name, &arguments)) {
+    let result = match browser::call(name, &arguments).or_else(|| line::call(name, &arguments)).or_else(|| phone::call(name, &arguments)).or_else(|| desktop::call(name, &arguments)).or_else(|| images::call(name, &arguments)) {
         Some(result) => result,
         None => match name {
             "list_agents" => list_agents(),

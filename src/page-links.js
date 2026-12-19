@@ -100,16 +100,29 @@
 
   // 圖片路徑（agent 回報的截圖等）直接放大預覽：截圖存在小程式資料夾、不在專案裡，檔案面板看不到
   const IMAGE_FILE = /\.(?:png|jpe?g|gif|webp|bmp)$/i;
-  const invoke = window.__TAURI_INTERNALS__?.invoke;
-  const previewImage = (path) =>
-    invoke?.('image_preview', { path })
-      .then((dataUrl) => window.__paDesktop?.lightbox?.(dataUrl))
-      .catch((error) => console.error('圖片預覽失敗', path, error));
+  // 開在圖片面板（image-gallery.js）。終端機最近出現過的圖片路徑一起放進同一批，面板裡用 ← → 就能看下一張；
+  // 只在點的當下掃一次，不常駐
+  const imagePathsIn = (terminal) => {
+    const buffer = terminal.buffer.active;
+    const last = buffer.length - 1;
+    const found = [];
+    for (let row = Math.max(0, last - SCAN_LINES); row <= last; row += 1) {
+      if (isContinuation({ terminal, row })) continue;
+      const { text } = logicalLineAt({ terminal, y: row + 1 });
+      [...text.matchAll(FILE_PATH)].map((match) => match[0].replace(LINE_SUFFIX, '')).filter((path) => IMAGE_FILE.test(path)).forEach((path) => found.push(normalizePath(path)));
+    }
+    return [...new Set(found)];
+  };
+  const previewImage = ({ terminal, path }) => {
+    const paths = imagePathsIn(terminal);
+    const items = (paths.includes(path) ? paths : [...paths, path]).map((entry) => ({ path: entry }));
+    window.__paGallery?.show({ items, index: items.findIndex((item) => item.path === path) });
+  };
 
   // 檔案路徑跟網址一樣，按住 Ctrl（Mac 是 ⌘）才打開
-  const openFile = (event, path) => {
+  const openFile = ({ event, terminal, path }) => {
     if (!(event.ctrlKey || event.metaKey)) return;
-    if (IMAGE_FILE.test(path)) return void previewImage(path);
+    if (IMAGE_FILE.test(path)) return void previewImage({ terminal, path });
     app().openInFiles?.(path);
   };
 
@@ -132,7 +145,7 @@
       .map(({ value, start, end }) => ({
         range: { start, end },
         text: value,
-        activate: (event) => openFile(event, value.replace(LINE_SUFFIX, '')),
+        activate: (event) => openFile({ event, terminal, path: normalizePath(value.replace(LINE_SUFFIX, '')) }),
       }));
     return [...pages, ...urls, ...files];
   };

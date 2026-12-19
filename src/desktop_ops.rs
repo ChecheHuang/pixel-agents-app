@@ -36,6 +36,8 @@ const MAX_LOG_IMAGES: usize = 4;
 const MAX_PREVIEW_BYTES: usize = 6 * 1024 * 1024;
 const MAX_PREVIEW_FILE_BYTES: u64 = 15 * 1024 * 1024;
 const QUERY_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_GALLERY_IMAGES: usize = 20;
+const MAX_LABEL_CHARS: usize = 40;
 // 一次交代好幾個 agent 時，每一段的預覽加起來會比較長
 const MAX_TEXT_CHARS: usize = 3000;
 // 詳細內容（例如 browser_eval 的完整腳本）要讓使用者看完整份，上限跟腳本長度上限一致再留一點給標頭
@@ -141,6 +143,7 @@ pub fn handle(app: &AppHandle, op: &str, args: &Value) -> Result<String, String>
             run_in_main(app, &format!("return window.__paDesktop.log({entry});"), QUERY_TIMEOUT).map(|_| "ok".to_string())
         }
         "projects" => run_in_main(app, "return window.__paDesktop.projects();", QUERY_TIMEOUT),
+        "show_images" => show_images(app, args),
         "phone_camera_snapshot" => crate::lan::camera_snapshot(app),
         // 桌面視窗清單與截圖（只讀）：視窗清單 MCP 那邊已經請使用者確認過；截圖不先倒數，截完在右上角顯示縮圖
         "desktop_windows" => crate::desktop_capture::windows_list(),
@@ -204,6 +207,43 @@ fn read_image_data_url(path: &std::path::Path) -> Result<String, String> {
     }
     let bytes = std::fs::read(path).map_err(|e| format!("讀不到檔案：{e}"))?;
     Ok(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
+}
+
+/// agent 叫出圖片面板（image-gallery.js）：paths 是圖片檔路徑，labels 是對應的標題（可少給），index 是先看哪一張。
+/// 只是把使用者自己電腦上的圖顯示給使用者看，不用確認；圖本身由頁面切到時才讀（image_preview）
+fn show_images(app: &AppHandle, args: &Value) -> Result<String, String> {
+    let request = gallery_request(args)?;
+    let count = request["items"].as_array().map_or(0, Vec::len);
+    run_in_main(app, &format!("return window.__paGallery?.show({request}) ?? false;"), QUERY_TIMEOUT)?;
+    Ok(format!("已在工坊顯示圖片面板（{count} 張），使用者可以用 ← → 切換。"))
+}
+
+/// show_images 的參數 → 交給頁面的 { items: [{ path, label? }], index }（純計算）。
+/// 路徑要是存在的圖片檔，不然直接回錯誤讓 agent 看得到原因，不要讓使用者看到一個空面板
+fn gallery_request(args: &Value) -> Result<Value, String> {
+    let paths: Vec<&str> = args.get("paths").and_then(Value::as_array).map(|paths| paths.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    if paths.is_empty() {
+        return Err("缺少 paths（圖片檔的完整路徑，至少一張）".to_string());
+    }
+    if paths.len() > MAX_GALLERY_IMAGES {
+        return Err(format!("一次最多 {MAX_GALLERY_IMAGES} 張，請分批"));
+    }
+    let labels = args.get("labels").and_then(Value::as_array);
+    let items = paths
+        .iter()
+        .enumerate()
+        .map(|(at, path)| {
+            let file = std::path::Path::new(path);
+            image_mime(file).ok_or_else(|| format!("不是圖片檔（只顯示 png、jpg、gif、webp、bmp）：{path}"))?;
+            if !file.is_file() {
+                return Err(format!("找不到檔案：{path}"));
+            }
+            let label = labels.and_then(|labels| labels.get(at)).and_then(Value::as_str).map(|label| clipped(label, MAX_LABEL_CHARS));
+            Ok(json!({ "path": path, "label": label }))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let index = args.get("index").and_then(Value::as_u64).map_or(0, |index| (index as usize).min(items.len() - 1));
+    Ok(json!({ "items": items, "index": index }))
 }
 
 /// 設定面板：Claude Desktop 的確認要出現在哪裡
@@ -310,9 +350,35 @@ pub async fn agent_detail(session_id: Option<String>, folder: Option<String>, ki
 
 #[cfg(test)]
 mod tests {
-    use super::{answer_of, image_mime, log_images, saved_path};
+    use super::{answer_of, gallery_request, image_mime, log_images, saved_path};
     use serde_json::json;
     use std::path::Path;
+
+    #[test]
+    fn gallery_request_rejects_bad_input_and_clamps_index() {
+        assert!(gallery_request(&json!({})).is_err());
+        assert!(gallery_request(&json!({ "paths": [] })).is_err());
+        assert!(gallery_request(&json!({ "paths": ["C:\\nope\\a.txt"] })).unwrap_err().contains("不是圖片檔"));
+        assert!(gallery_request(&json!({ "paths": ["C:\\nope\\a.png"] })).unwrap_err().contains("找不到檔案"));
+        let too_many: Vec<String> = (0..21).map(|n| format!("{n}.png")).collect();
+        assert!(gallery_request(&json!({ "paths": too_many })).unwrap_err().contains("最多"));
+    }
+
+    #[test]
+    fn gallery_request_keeps_order_labels_and_clamps_index() {
+        let dir = std::env::temp_dir().join(format!("pa-gallery-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (first, second) = (dir.join("a.png"), dir.join("b.JPG"));
+        std::fs::write(&first, b"x").unwrap();
+        std::fs::write(&second, b"x").unwrap();
+        let paths = [first.to_str().unwrap(), second.to_str().unwrap()];
+        let request = gallery_request(&json!({ "paths": paths, "labels": ["操作前"], "index": 9 })).unwrap();
+        assert_eq!(request["index"], 1);
+        assert_eq!(request["items"][0]["label"], "操作前");
+        assert!(request["items"][1]["label"].is_null());
+        assert_eq!(request["items"][1]["path"], paths[1]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn log_images_keep_only_well_formed_entries() {

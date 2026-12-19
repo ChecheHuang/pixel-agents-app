@@ -391,6 +391,8 @@
       background: repeating-conic-gradient(var(--pa-git-pill) 0% 25%, transparent 0% 50%) 50% / 20px 20px;
     }
     #${PANEL_ID} .pa-files-image { max-width: 100%; height: auto; align-self: flex-start; }
+    /* PDF：WebView2 內建檢視器，自己有捲動與工具列，鋪滿右邊檢視 */
+    #${PANEL_ID} .pa-files-pdf { display: block; width: 100%; height: 100%; min-height: 420px; border: 0; background: #fff; }
     /* Markdown 預覽（參考 HackMD）：置中的舒適欄寬與行距、標題底線、行內程式碼用紅色系、程式碼區塊有框、
        引用區塊彩色左邊條、表格表頭底色＋斑馬紋、任務清單勾選框。顏色全走主題變數，深色／淺色／自訂主題都跟著變 */
     #${PANEL_ID} .pa-files-markdown {
