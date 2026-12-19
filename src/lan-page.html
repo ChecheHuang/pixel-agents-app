@@ -50,7 +50,6 @@
   .ctl { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 6px; }
   .ctl button { min-width: 0; padding: 0 4px; font-size: 14px; }
   .ctl .danger { background: #5a2a2a; border-color: #a04040; }
-  .ctl-common { grid-template-columns: repeat(3, 1fr); }
   .more-keys { margin-top: 6px; }
   .more-keys summary { padding: 6px 0; font-size: 13px; color: var(--muted); cursor: pointer; }
   #new { margin-bottom: 10px; }
@@ -201,11 +200,15 @@
   // 終端機摘錄前面可能夾著之前的對話：只留最後一條分隔線（────）之後的選單
   const menuOnly = (menu) => (menu ?? '').split(/\n[─━]{8,}\n/).pop().trim();
 
-  // 選單裡看得到的選項編號（「❯ 1. Yes」「  2. No」）；看不出來就給 1～3
+  // 選單裡看得到的選項（「❯ 1. Yes」「  2. No」）→ [{ digit, label }]；同一個編號只留第一個；看不出來就給 1～3（沒有文字）
   const optionsOf = (menu) => {
-    const found = [...new Set([...(menu ?? '').matchAll(/^\s*(?:[❯>›]\s*)?([1-9])[.)]\s/gm)].map((match) => match[1]))];
-    return found.length ? found : ['1', '2', '3'];
+    const found = new Map();
+    [...(menu ?? '').matchAll(/^\s*(?:[❯>›]\s*)?([1-9])[.)]\s+(.*)$/gm)].forEach((match) => found.has(match[1]) || found.set(match[1], match[2].trim()));
+    return found.size ? [...found].map(([digit, label]) => ({ digit, label })) : ['1', '2', '3'].map((digit) => ({ digit, label: '' }));
   };
+  // 按鈕上的字：「1. Yes」；選項文字太長就截短，完整的放在 title
+  const OPTION_LABEL_MAX_CHARS = 24;
+  const optionText = ({ digit, label }) => (label ? `${digit}. ${label.length > OPTION_LABEL_MAX_CHARS ? `${label.slice(0, OPTION_LABEL_MAX_CHARS)}…` : label}` : digit);
 
   const act = async (request) => {
     if (state.isBusy) return;
@@ -267,14 +270,12 @@
     return button;
   };
 
-  // ---- 即時終端機：GET /api/agents/{id}/stream 一行一則（replay、output、exit），用 xterm.js 畫；打字 POST /input 原樣送進去 ----
+  // ---- 即時終端機：GET /api/agents/{id}/stream 一行一則（replay、output、exit），用 xterm.js 畫（唯讀；要傳話用下面共用的輸入列、要按鍵用按鍵區） ----
   // 欄寬跟著電腦上的終端機（不改它的大小，免得電腦那邊亂掉），字縮到塞得下，太寬就左右捲
   const LIVE_FONT_MIN = 7;
   const LIVE_FONT_MAX = 14;
   const CHAR_WIDTH_RATIO = 0.6;
   const RECONNECT_MS = 2000;
-  // Claude Code 收到「文字＋Enter」同一包會當成貼上、Enter 變換行：隔一下再按 Enter（跟電腦端 terminal.rs 一樣）
-  const ENTER_DELAY_MS = 150;
   const live = new Map();
   const xtermLoad = { promise: null };
   const loadXterm = () =>
@@ -289,7 +290,6 @@
       };
       document.head.append(script);
     }));
-  const sendInput = (agentId, data) => api({ path: `/api/agents/${agentId}/input`, body: { data } }).catch((error) => showError(error.message));
   const fitFont = (view) => {
     const width = view.host.clientWidth || window.innerWidth - 40;
     const size = Math.max(LIVE_FONT_MIN, Math.min(LIVE_FONT_MAX, Math.floor(width / (view.term.cols * CHAR_WIDTH_RATIO))));
@@ -300,7 +300,6 @@
       view.term ??= (() => {
         const term = new window.Terminal({ cols: frame.cols, rows: frame.rows, scrollback: 3000, disableStdin: true, cursorBlink: false, fontFamily: 'ui-monospace, Consolas, monospace' });
         term.open(view.host);
-        term.onData((data) => sendInput(view.agentId, data));
         return term;
       })();
       view.term.reset();
@@ -356,6 +355,73 @@
   // 手機鎖屏、切走：斷線省電；回來時重連（會重新拿一次整個畫面）
   document.addEventListener('visibilitychange', () => live.forEach((view) => (document.visibilityState === 'visible' ? connectLive(view) : stopLive(view))));
   window.addEventListener('resize', () => live.forEach((view) => view.term && fitFont(view)));
+  // ---- 傳訊息給 agent 的附件與「問我」：對話那排與終端機那排共用 ----
+  const filesOf = (agent) => {
+    const files = make('div', { className: 'files', id: `files-${agent.agentId}` });
+    files.redraw = () =>
+      files.replaceChildren(
+        ...(attachments.get(agent.agentId) ?? []).map((file, index) => {
+          const chip = make('span', { className: 'file' });
+          const remove = make('button', { type: 'button', textContent: '✕', title: '拿掉' });
+          remove.setAttribute('aria-label', `拿掉 ${file.name}`);
+          remove.addEventListener('click', () => {
+            attachments.set(agent.agentId, (attachments.get(agent.agentId) ?? []).filter((_, at) => at !== index));
+            files.redraw();
+          });
+          chip.append(make('span', { textContent: `${file.type.startsWith('video/') ? '🎬' : '🖼'} ${file.name}（${sizeText(file.size)}）` }), remove);
+          return chip;
+        }),
+      );
+    files.redraw();
+    return files;
+  };
+  const attachButtonOf = (agent) => {
+    const attach = make('button', { type: 'button', className: 'attach', textContent: '📎', title: '附上圖片或影片' });
+    attach.setAttribute('aria-label', '附上圖片或影片');
+    attach.addEventListener('click', () => {
+      picker.agentId = agent.agentId;
+      picker.click();
+    });
+    return attach;
+  };
+  // ❓ 問我：跟電腦上的 ❓ 一樣（voice-input.js），用斜線指令叫內建的 ask-me skill；輸入框寫的當作要討論什麼，留白就問剛剛的內容。只有 Claude 有
+  const askButtonOf = ({ agent, textOf }) => {
+    const ask = make('button', { type: 'button', className: 'attach', textContent: '❓', title: '請 Claude 把不確定的地方拿出來問你（可以先在輸入框寫要討論什麼）' });
+    ask.setAttribute('aria-label', '請 Claude 問我');
+    ask.addEventListener('click', async () => {
+      const request = textOf().trim() || ASK_DEFAULT_REQUEST;
+      drafts.delete(agent.agentId);
+      await act({ path: `/api/agents/${agent.agentId}/text`, body: { text: `${ASK_SKILL_COMMAND} ${request}` } });
+    });
+    return ask;
+  };
+  // 把附件先一個一個傳到電腦，拿到路徑後接在文字後面送給 agent（Claude 會自己去讀）；有送出回 true，沒內容、忙碌中、上傳失敗回 false
+  const sendMessage = async ({ agent, text }) => {
+    const picked = attachments.get(agent.agentId) ?? [];
+    if ((!text && !picked.length) || state.isBusy) return false;
+    state.isUploading = true;
+    const uploaded = await picked
+      .reduce(async (done, file, index) => {
+        const list = await done;
+        const result = await upload({ file, onProgress: (ratio) => showProgress(`上傳中 ${index + 1}/${picked.length}：${file.name}　${Math.round(ratio * 100)}%`) });
+        return [...list, result];
+      }, Promise.resolve([]))
+      .catch((error) => {
+        showError(error.message);
+        return null;
+      })
+      .finally(() => {
+        state.isUploading = false;
+        showProgress('');
+      });
+    if (!uploaded) return false;
+    const message = [text, ...uploaded.map(({ kind, path }) => `${MEDIA_NOTE[kind]} ${path}`)].filter(Boolean).join('\n');
+    drafts.delete(agent.agentId);
+    attachments.delete(agent.agentId);
+    await act({ path: `/api/agents/${agent.agentId}/text`, body: { text: message } });
+    return true;
+  };
+
   // 終端機的節點跨重畫沿用（重建會斷線、清掉畫面）；第一次打開才建
   const liveViewOf = (agent) => {
     const existing = live.get(agent.agentId);
@@ -364,50 +430,20 @@
     const host = make('div', { className: 'live' });
     const note = make('div', { className: 'live-note' });
     const view = { agentId: agent.agentId, box, host, note, term: null, controller: null };
-    const form = make('form');
-    const input = make('textarea', { rows: 1, placeholder: '直接輸入到終端機…' });
-    input.dataset.agentId = `live-${agent.agentId}`;
-    // 多行用 bracketed paste 包起來，不然每個換行都會被當成 Enter
-    const typed = (text) => (text.includes('\n') ? `\u001b[200~${text}\u001b[201~` : text);
-    const typeOnly = make('button', { type: 'button', textContent: '只打字', title: '送進去但不按 Enter' });
-    typeOnly.addEventListener('click', async () => {
-      if (!input.value) return;
-      const text = input.value;
-      input.value = '';
-      await sendInput(agent.agentId, typed(text));
-    });
-    form.addEventListener('submit', async (event) => {
-      event.preventDefault();
-      const text = input.value;
-      input.value = '';
-      if (text) await sendInput(agent.agentId, typed(text));
-      await new Promise((resolve) => setTimeout(resolve, text ? ENTER_DELAY_MS : 0));
-      await sendInput(agent.agentId, '\r');
-    });
-    const keyboard = make('button', { type: 'button', textContent: '⌨', title: '點終端機直接用鍵盤打字（中文輸入法可能不穩，建議用輸入框）' });
-    keyboard.setAttribute('aria-label', '直接用鍵盤打字');
-    keyboard.addEventListener('click', () => {
-      if (!view.term) return;
-      view.term.options.disableStdin = false;
-      view.term.focus();
-    });
-    form.append(micButton({ textarea: input }), input, make('button', { type: 'submit', className: 'primary', textContent: '⏎', title: '送出並按 Enter' }), typeOnly, keyboard);
-    box.append(host, note, form);
+    box.append(host, note);
     live.set(agent.agentId, view);
     connectLive(view);
     return box;
   };
 
   // 直接按鍵（看著終端機畫面操作）：Ctrl+C 會中斷 agent，先確認
-  // 常用的三顆一直顯示；其他（選單移動、補完、選第幾項）收在「更多按鍵」，遇到數字選不到的選單時才用
-  const COMMON_KEYS = [
+  // 所有按鍵都收在「更多按鍵」裡讓畫面簡潔。選第幾項的數字在等回答的卡片頂端，這裡不重複
+  const MORE_KEYS = [
+    { key: 'up', text: '↑' }, { key: 'down', text: '↓' }, { key: 'enter', text: 'Enter' }, { key: 'tab', text: 'Tab' },
+    { key: 'left', text: '←' }, { key: 'right', text: '→' },
     { key: 'esc', text: 'Esc 中斷', title: '中斷正在做的事、取消選單（不會關掉 session）' },
     { key: 'shift-tab', text: '⇧Tab 切模式', title: '切換 auto mode／plan mode' },
     { key: 'ctrl-c', text: 'Ctrl+C', title: '強制中斷', isDanger: true },
-  ];
-  const MORE_KEYS = [
-    { key: 'up', text: '↑' }, { key: 'down', text: '↓' }, { key: 'enter', text: 'Enter' }, { key: 'tab', text: 'Tab' },
-    { key: 'left', text: '←' }, { key: 'right', text: '→' }, { key: '1', text: '1' }, { key: '2', text: '2' }, { key: '3', text: '3' },
   ];
   // 「更多按鍵」展開的 agent：重畫後維持展開
   const moreKeysOpen = new Set();
@@ -426,9 +462,9 @@
   const controlsOf = (agent) => {
     const box = make('div');
     const more = make('details', { className: 'more-keys', open: moreKeysOpen.has(agent.agentId) });
-    more.append(make('summary', { textContent: '更多按鍵（選單上下移動、Enter、Tab、選第幾項）' }), keyGrid({ agent, keys: MORE_KEYS, className: 'ctl' }));
+    more.append(make('summary', { textContent: '更多按鍵（Esc 中斷、⇧Tab 切模式、Ctrl+C、選單移動）' }), keyGrid({ agent, keys: MORE_KEYS, className: 'ctl' }));
     more.addEventListener('toggle', () => (more.open ? moreKeysOpen.add(agent.agentId) : moreKeysOpen.delete(agent.agentId)));
-    box.append(keyGrid({ agent, keys: COMMON_KEYS, className: 'ctl ctl-common' }), more);
+    box.append(more);
     return box;
   };
 
@@ -510,8 +546,9 @@
     if (isWaiting && agent.hasTerminal) {
       if (agent.menu) card.append(make('pre', { textContent: menuOnly(agent.menu) }));
       const keys = make('div', { className: 'keys' });
-      optionsOf(agent.menu).forEach((digit) => {
-        const button = make('button', { type: 'button', className: 'primary', textContent: digit });
+      optionsOf(agent.menu).forEach((option) => {
+        const { digit } = option;
+        const button = make('button', { type: 'button', className: 'primary', textContent: optionText(option), title: option.label });
         button.addEventListener('click', () => act({ path: `/api/agents/${agent.agentId}/key`, body: { key: digit } }));
         keys.append(button);
       });
@@ -563,70 +600,19 @@
       card.append(chat);
     }
 
+    // 對話、終端機只是看的方式不同，傳話的輸入列是同一條
     if (!isWaiting && agent.hasTerminal) {
       const form = make('form');
       const input = make('textarea', { rows: 1, placeholder: '傳一句話給它…', value: drafts.get(agent.agentId) ?? '' });
       input.dataset.agentId = String(agent.agentId);
       input.addEventListener('input', () => drafts.set(agent.agentId, input.value));
-      const attach = make('button', { type: 'button', className: 'attach', textContent: '📎', title: '附上圖片或影片' });
-      attach.setAttribute('aria-label', '附上圖片或影片');
-      attach.addEventListener('click', () => {
-        picker.agentId = agent.agentId;
-        picker.click();
-      });
-      const files = make('div', { className: 'files', id: `files-${agent.agentId}` });
-      files.redraw = () =>
-        files.replaceChildren(
-          ...(attachments.get(agent.agentId) ?? []).map((file, index) => {
-            const chip = make('span', { className: 'file' });
-            const remove = make('button', { type: 'button', textContent: '✕', title: '拿掉' });
-            remove.setAttribute('aria-label', `拿掉 ${file.name}`);
-            remove.addEventListener('click', () => {
-              attachments.set(agent.agentId, (attachments.get(agent.agentId) ?? []).filter((_, at) => at !== index));
-              files.redraw();
-            });
-            chip.append(make('span', { textContent: `${file.type.startsWith('video/') ? '🎬' : '🖼'} ${file.name}（${sizeText(file.size)}）` }), remove);
-            return chip;
-          }),
-        );
-      files.redraw();
+      const files = filesOf(agent);
       const send = make('button', { type: 'submit', className: 'primary', textContent: '送出' });
       form.addEventListener('submit', async (event) => {
         event.preventDefault();
-        const text = input.value.trim();
-        const picked = attachments.get(agent.agentId) ?? [];
-        if ((!text && !picked.length) || state.isBusy) return;
-        // 先把檔案一個一個傳到電腦，拿到路徑後接在訊息後面，Claude 會自己去讀
-        state.isUploading = true;
-        const uploaded = await picked
-          .reduce(async (done, file, index) => {
-            const list = await done;
-            const result = await upload({ file, onProgress: (ratio) => showProgress(`上傳中 ${index + 1}/${picked.length}：${file.name}　${Math.round(ratio * 100)}%`) });
-            return [...list, result];
-          }, Promise.resolve([]))
-          .catch((error) => {
-            showError(error.message);
-            return null;
-          })
-          .finally(() => {
-            state.isUploading = false;
-            showProgress('');
-          });
-        if (!uploaded) return;
-        const message = [text, ...uploaded.map(({ kind, path }) => `${MEDIA_NOTE[kind]} ${path}`)].filter(Boolean).join('\n');
-        drafts.delete(agent.agentId);
-        attachments.delete(agent.agentId);
-        await act({ path: `/api/agents/${agent.agentId}/text`, body: { text: message } });
+        await sendMessage({ agent, text: input.value.trim() });
       });
-      // ❓ 問我：跟電腦上的 ❓ 一樣（voice-input.js），用斜線指令叫內建的 ask-me skill；輸入框寫的當作要討論什麼，留白就問剛剛的內容。只有 Claude 有
-      const ask = make('button', { type: 'button', className: 'attach', textContent: '❓', title: '請 Claude 把不確定的地方拿出來問你（可以先在輸入框寫要討論什麼）' });
-      ask.setAttribute('aria-label', '請 Claude 問我');
-      ask.addEventListener('click', async () => {
-        const request = input.value.trim() || ASK_DEFAULT_REQUEST;
-        drafts.delete(agent.agentId);
-        await act({ path: `/api/agents/${agent.agentId}/text`, body: { text: `${ASK_SKILL_COMMAND} ${request}` } });
-      });
-      form.append(attach, micButton({ textarea: input, onChange: (value) => drafts.set(agent.agentId, value) }), input, ...(agent.sessionId ? [ask] : []), send);
+      form.append(attachButtonOf(agent), micButton({ textarea: input, onChange: (value) => drafts.set(agent.agentId, value) }), input, ...(agent.sessionId ? [askButtonOf({ agent, textOf: () => input.value })] : []), send);
       card.append(form, files);
     }
     return card;
