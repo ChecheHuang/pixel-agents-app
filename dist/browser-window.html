@@ -198,6 +198,8 @@
         };
         // browser.rs 在分頁或「送給」選單有變時呼叫
         window.__paWindowRefresh = () => render();
+        // 使用者開新分頁後 browser.rs 呼叫：游標放到網址列，可以直接打網址
+        window.__paFocusAddress = () => isTop && address.focus();
         address.addEventListener('focus', () => address.select());
         address.addEventListener('keydown', async (event) => {
           if (event.key !== 'Enter' || !address.value.trim()) return;

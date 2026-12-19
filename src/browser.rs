@@ -1290,7 +1290,15 @@ pub async fn browser_window_new_tab(app: AppHandle, url: Option<String>, dock: O
         HostPlacement::Window => false,
         HostPlacement::Hidden => dock.unwrap_or(false),
     };
-    show_browser(&app, Some(shown), dock)
+    show_browser(&app, Some(shown), dock)?;
+    // 新分頁是空的（首頁），使用者下一步多半是輸入網址：先讓工具列拿到焦點，再把游標放進網址列
+    if url.is_none() {
+        if let Some(bar) = pop_bar(&app) {
+            let _ = bar.set_focus();
+            let _ = bar.eval("window.__paFocusAddress?.()");
+        }
+    }
+    Ok(())
 }
 
 /// 瀏覽器視窗的分頁列點了某一頁：看那一頁，它也變成那一組的目前分頁（Claude 之後操作這一頁，跟主畫面點分頁一樣）
