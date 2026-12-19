@@ -1,8 +1,8 @@
-// 語音輸入（所有 agent 通用）：終端機右下角的「🎤」（離輸入框近）按一下開始／停止聽，或「按住」快捷鍵（預設右 Ctrl）說話、放開結束，旁邊的「⏎」按鈕等於按 Enter 送出，說的話轉成文字（固定正體中文），
+// 語音輸入（所有 agent 通用）：終端機右下角的「🎤」（離輸入框近）按一下開始／停止聽，或「按住」快捷鍵（預設右 Alt）說話、放開結束，旁邊的「⏎」按鈕等於按 Enter 送出，說的話轉成文字（固定正體中文），
 // 貼進目前正在顯示的終端機的輸入框，但不按 Enter —— 語音辨識常有錯字（尤其是英文詞），讓使用者看過、改過再自己送出。
 // 用瀏覽器內建的語音辨識（SpeechRecognition）：要連網、第一次可能會問麥克風權限；環境不支援時整顆按鈕不出現。
 // 按住說話鍵游標在輸入框（📄 彈窗、網址列、頁面對話列…，見 voice-field.js）裡時，是對那個輸入框說話，不貼進終端機。
-// 按住說話鍵可以自訂（左下「設定」面板的「按住說話鍵」，記在 localStorage，預設右 Ctrl，也可以清掉不設）；只收右側修飾鍵與 F 鍵，一般字元鍵會讓打字觸發語音。
+// 按住說話鍵可以自訂（左下「設定」面板的「按住說話鍵」，記在 localStorage，預設右 Alt，也可以清掉不設）；只收右側修飾鍵與 F 鍵，一般字元鍵會讓打字觸發語音。
 // 麥克風旁還有一顆「📄」：請這個 Claude 用內建的 answer-me-with-html skill 直接做一頁 HTML（見 askForHtml）。
 // 「❓」：請這個 Claude 用內建的 ask-me skill，把不確定的地方拿出來問你（見 askForQuestions）。
 // 說話中的暫時結果顯示在畫面下方的小字幕，辨識完成的句子才貼進終端機。換到別的 agent 就自動停止，免得貼錯地方。
@@ -13,7 +13,7 @@
 
   // 儲存名稱換過：舊版存的是 Ctrl+Shift+M 這種組合鍵格式，沿用同一個名稱會被誤讀成單一按鍵
   const HOTKEY_KEY = 'pixel-agents-app:voice-hold-key';
-  const DEFAULT_HOTKEY = { code: 'ControlRight' };
+  const DEFAULT_HOTKEY = { code: 'AltRight' };
   const TOGGLE_ID = 'pa-voice-fab';
   const SEND_ID = 'pa-voice-send';
   const HTML_ID = 'pa-html-ask';
@@ -145,7 +145,8 @@
 
   // 只收右側修飾鍵與 F 鍵：左側修飾鍵天天在按組合鍵，一般字元鍵會讓打字觸發語音
   const HOLD_KEY_NAMES = { ControlRight: '右 Ctrl', AltRight: '右 Alt', ShiftRight: '右 Shift', MetaRight: '右 Win' };
-  const MODIFIER_CODES = /^(Control|Shift|Alt|Meta)(Left|Right)$/;
+  // 這些修飾鍵按住時不擋預設行為（擋了怕影響跟別的鍵的組合）；Alt 要擋：Windows 在 Alt 單獨按下又放開時會喚起視窗選單
+  const PASS_THROUGH_CODES = /^(Control|Shift|Meta)(Left|Right)$/;
   const FUNCTION_KEY_CODES = /^F([1-9]|1\d|2[0-4])$/;
   const isAllowedHoldKey = (code) => code in HOLD_KEY_NAMES || FUNCTION_KEY_CODES.test(code);
   const labelOf = (value) => (value ? HOLD_KEY_NAMES[value.code] ?? value.code : '未設定');
@@ -207,7 +208,7 @@
     say({ text: '' });
   };
 
-  // 按住中又按了別的鍵（例如右 Ctrl+C）：那是組合鍵不是要說話，直接丟掉這次的辨識（abort 不會再送結果回來）
+  // 按住中又按了別的鍵（例如右 Alt+Tab）：那是組合鍵不是要說話，直接丟掉這次的辨識（abort 不會再送結果回來）
   const cancel = () => {
     const { recognition } = state;
     state.recognition = null;
@@ -519,11 +520,11 @@
   `;
 
   // 按住說話：在最前面（capture）攔，終端機有游標時也收得到（正在錄新的按鍵時不觸發）。
-  // 修飾鍵（右 Ctrl 等）不擋預設行為，不然組合鍵會壞掉；F 鍵才擋，免得同時觸發別的功能
+  // Ctrl／Shift／Win 不擋預設行為；Alt 與 F 鍵要擋，免得喚起視窗選單或同時觸發別的功能
   // field：按下去那一刻游標所在的語音輸入框（voice-field.js 登記的）；有就對它說話，沒有才貼進終端機
   const hold = { isDown: false, field: null };
-  const swallowUnlessModifier = (event) => {
-    if (MODIFIER_CODES.test(event.code)) return;
+  const swallowUnlessPassThrough = (event) => {
+    if (PASS_THROUGH_CODES.test(event.code)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
   };
@@ -544,7 +545,7 @@
         if (hold.isDown) endHold({ isCancel: true });
         return;
       }
-      swallowUnlessModifier(event);
+      swallowUnlessPassThrough(event);
       // 長按時作業系統會一直重複送 keydown，只有第一次算
       if (event.repeat || hold.isDown) return;
       hold.isDown = true;
@@ -559,7 +560,7 @@
     'keyup',
     (event) => {
       if (!isHoldKey(event) || !hold.isDown) return;
-      swallowUnlessModifier(event);
+      swallowUnlessPassThrough(event);
       const wasField = hold.field !== null;
       endHold({ isCancel: false });
       if (!wasField) focusTerminal();

@@ -411,7 +411,7 @@
     row.setAttribute(VOICE_ROW_ATTRIBUTE, 'true');
     const label = document.createElement('span');
     const show = () => {
-      label.textContent = `按住說話鍵：${window.__paVoice?.label() ?? '右 Ctrl'}`;
+      label.textContent = `按住說話鍵：${window.__paVoice?.label() ?? '右 Alt'}`;
     };
     show();
     row.append(label);
