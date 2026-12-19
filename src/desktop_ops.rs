@@ -29,6 +29,7 @@ const MAX_CONFIRM_SECS: u64 = 180;
 const MAX_VETO_SECS: u64 = 30;
 const SAVED_MARKS: [&str; 2] = ["存在：", "操作後截圖："];
 const INPUT_BANNER: &str = "agent 正在操作你的電腦…按 Esc 兩下可以中止";
+const WAIT_IDLE_BANNER: &str = "agent 想操作你的電腦，等你放開滑鼠鍵盤幾秒後才會動手…";
 const WATCH_BANNER: &str = "agent 正在監看你的畫面…按 Esc 兩下可以中止";
 const MAX_LOG_IMAGES: usize = 4;
 // 縮圖 toast 最多送這麼大的圖進頁面（截圖已經縮到最長邊 MAX_SIDE_PX 以內，通常遠小於這個）
@@ -149,7 +150,16 @@ pub fn handle(app: &AppHandle, op: &str, args: &Value) -> Result<String, String>
         // 動手與長時間監看：MCP 那邊已經把整批步驟或監看條件給使用者看過 toast
         // dry_run 只是算說明給 toast 用，不動任何東西，不用顯示「執行中」
         "desktop_input" if is_dry_run(args) => crate::desktop_input::run(args),
-        "desktop_input" => with_banner(app, INPUT_BANNER, || crate::desktop_input::run(args)).inspect(|result| show_preview(app, result)),
+        "desktop_input" => {
+            // 使用者正在用電腦就先等他放開滑鼠鍵盤，免得動手時打斷他；等太久就放棄（錯誤會回給 agent）
+            if !crate::desktop_guard::is_idle() {
+                with_banner(app, WAIT_IDLE_BANNER, crate::desktop_guard::wait_for_user_idle)?;
+            }
+            let result = with_banner(app, INPUT_BANNER, || crate::desktop_input::run(args));
+            // 不管成功失敗都記：做到一半失敗也已經送過輸入了
+            crate::desktop_guard::mark_batch_finished();
+            result.inspect(|result| show_preview(app, result))
+        }
         "desktop_watch" => with_banner(app, WATCH_BANNER, || crate::desktop_watch::run(args)).inspect(|result| show_preview(app, result)),
         // 誰把東西送給了誰：卡片徽章顯示「→ 去向」「← 來源」；from 缺或 null＝不是小程式裡的 agent（Claude Desktop）
         "link_agents" => {

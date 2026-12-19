@@ -20,6 +20,8 @@ const EVAL_RESPONSE_TIMEOUT: Duration = Duration::from_secs(70);
 const CONFIRM_RESPONSE_TIMEOUT: Duration = Duration::from_secs(190);
 // desktop_watch 最長監看 10 分鐘（desktop_watch.rs 的 MAX_TIMEOUT_SECS），再留一點餘裕
 const WATCH_RESPONSE_TIMEOUT: Duration = Duration::from_secs(630);
+// desktop_input：先等使用者放開滑鼠鍵盤（最久 30 秒，desktop_guard.rs 的 IDLE_MAX_WAIT），再執行一批（原本的 45 秒）
+const INPUT_RESPONSE_TIMEOUT: Duration = Duration::from_secs(90);
 // 停止錄影要等影片合成（第一次還可能在等 ffmpeg 下載完）
 const RECORD_STOP_TIMEOUT: Duration = Duration::from_secs(600);
 
@@ -52,6 +54,7 @@ pub fn request(op: &str, args: Value) -> Result<String, String> {
             "eval" => EVAL_RESPONSE_TIMEOUT,
             "confirm" => CONFIRM_RESPONSE_TIMEOUT,
             "desktop_watch" => WATCH_RESPONSE_TIMEOUT,
+            "desktop_input" => INPUT_RESPONSE_TIMEOUT,
             _ => RESPONSE_TIMEOUT,
         }))
         .map_err(|e| e.to_string())?;
