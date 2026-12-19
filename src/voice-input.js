@@ -1,7 +1,7 @@
-// 語音輸入（所有 agent 通用）：終端機右下角的「🎤」（離輸入框近）或快捷鍵 Ctrl+Shift+M 開始／停止聽，旁邊的「⏎」按鈕等於按 Enter 送出，說的話轉成文字（固定正體中文），
+// 語音輸入（所有 agent 通用）：終端機右下角的「🎤」（離輸入框近）按一下開始／停止聽，或「按住」快捷鍵（預設右 Ctrl）說話、放開結束，旁邊的「⏎」按鈕等於按 Enter 送出，說的話轉成文字（固定正體中文），
 // 貼進目前正在顯示的終端機的輸入框，但不按 Enter —— 語音辨識常有錯字（尤其是英文詞），讓使用者看過、改過再自己送出。
 // 用瀏覽器內建的語音辨識（SpeechRecognition）：要連網、第一次可能會問麥克風權限；環境不支援時整顆按鈕不出現。
-// 快捷鍵可以自訂（左下「設定」面板的「語音快捷鍵」，記在 localStorage，預設 Ctrl+Shift+M，也可以清掉不設）。
+// 按住說話鍵可以自訂（左下「設定」面板的「按住說話鍵」，記在 localStorage，預設右 Ctrl，也可以清掉不設）；只收右側修飾鍵與 F 鍵，一般字元鍵會讓打字觸發語音。
 // 麥克風旁還有一顆「📄」：請這個 Claude 用內建的 answer-me-with-html skill 直接做一頁 HTML（見 askForHtml）。
 // 「❓」：請這個 Claude 用內建的 ask-me skill，把不確定的地方拿出來問你（見 askForQuestions）。
 // 說話中的暫時結果顯示在畫面下方的小字幕，辨識完成的句子才貼進終端機。換到別的 agent 就自動停止，免得貼錯地方。
@@ -10,8 +10,9 @@
   const Recognition = window.SpeechRecognition ?? window.webkitSpeechRecognition ?? null;
   if (!Recognition) return;
 
-  const HOTKEY_KEY = 'pixel-agents-app:voice-hotkey';
-  const DEFAULT_HOTKEY = { ctrlKey: true, shiftKey: true, altKey: false, metaKey: false, code: 'KeyM' };
+  // 儲存名稱換過：舊版存的是 Ctrl+Shift+M 這種組合鍵格式，沿用同一個名稱會被誤讀成單一按鍵
+  const HOTKEY_KEY = 'pixel-agents-app:voice-hold-key';
+  const DEFAULT_HOTKEY = { code: 'ControlRight' };
   const TOGGLE_ID = 'pa-voice-fab';
   const SEND_ID = 'pa-voice-send';
   const HTML_ID = 'pa-html-ask';
@@ -141,28 +142,26 @@
     refreshTitle();
   };
 
-  // KeyM → M、Digit1 → 1，其他（F5、Space、ArrowUp…）照 code 的名字
-  const keyNameOf = (code) => code.replace(/^Key/, '').replace(/^Digit/, '');
+  // 只收右側修飾鍵與 F 鍵：左側修飾鍵天天在按組合鍵，一般字元鍵會讓打字觸發語音
+  const HOLD_KEY_NAMES = { ControlRight: '右 Ctrl', AltRight: '右 Alt', ShiftRight: '右 Shift', MetaRight: '右 Win' };
   const MODIFIER_CODES = /^(Control|Shift|Alt|Meta)(Left|Right)$/;
-  const labelOf = (value) =>
-    value ? [value.ctrlKey && 'Ctrl', value.altKey && 'Alt', value.shiftKey && 'Shift', value.metaKey && (/Mac/.test(navigator.platform) ? 'Cmd' : 'Win'), keyNameOf(value.code)].filter(Boolean).join('+') : '未設定';
-  const matches = ({ event, value }) =>
-    Boolean(value) && event.code === value.code && event.ctrlKey === value.ctrlKey && event.shiftKey === value.shiftKey && event.altKey === value.altKey && event.metaKey === value.metaKey;
+  const FUNCTION_KEY_CODES = /^F([1-9]|1\d|2[0-4])$/;
+  const isAllowedHoldKey = (code) => code in HOLD_KEY_NAMES || FUNCTION_KEY_CODES.test(code);
+  const labelOf = (value) => (value ? HOLD_KEY_NAMES[value.code] ?? value.code : '未設定');
+  const isHoldKey = (event) => Boolean(hotkey.value) && event.code === hotkey.value.code;
 
-  // 設定面板用：等使用者按下一個組合，回傳 { hotkey, label }；Esc 取消（hotkey 不變）、Backspace 清掉。
-  // 沒按修飾鍵（Ctrl／Alt／Cmd／Win）的單一按鍵不收，不然打字就會觸發語音
+  // 設定面板用：等使用者按下一個鍵，回傳 { label, note }；Esc 取消（不變）、Backspace 清掉
   let isRecording = false;
   const record = () =>
     new Promise((resolve) => {
       isRecording = true;
       const onKey = (event) => {
-        if (MODIFIER_CODES.test(event.code)) return;
         event.preventDefault();
         event.stopImmediatePropagation();
         if (event.code === 'Escape') return finish({ hotkey: hotkey.value, note: '已取消' });
-        if (event.code === 'Backspace') return finish({ hotkey: null, note: '已清除，不設快捷鍵' });
-        if (!(event.ctrlKey || event.altKey || event.metaKey)) return void say({ text: '快捷鍵要搭配 Ctrl、Alt 或 Cmd／Win 其中一個' });
-        finish({ hotkey: { ctrlKey: event.ctrlKey, shiftKey: event.shiftKey, altKey: event.altKey, metaKey: event.metaKey, code: event.code }, note: '' });
+        if (event.code === 'Backspace') return finish({ hotkey: null, note: '已清除，不設按住說話鍵' });
+        if (!isAllowedHoldKey(event.code)) return void say({ text: '只能用右側的 Ctrl／Alt／Shift／Win，或 F1～F24' });
+        finish({ hotkey: { code: event.code }, note: '' });
       };
       const finish = ({ hotkey: next, note }) => {
         window.removeEventListener('keydown', onKey, true);
@@ -175,7 +174,7 @@
 
   const refreshTitle = () => {
     const button = document.getElementById(TOGGLE_ID);
-    if (button) button.title = `語音輸入${hotkey.value ? `（${labelOf(hotkey.value)}）` : ''}：說的話會貼進終端機的輸入框，不會自動送出`;
+    if (button) button.title = `語音輸入${hotkey.value ? `（按住 ${labelOf(hotkey.value)} 說話）` : ''}：說的話會貼進終端機的輸入框，不會自動送出`;
   };
   window.__paVoice = { label: () => labelOf(hotkey.value), record };
 
@@ -206,7 +205,16 @@
     say({ text: '' });
   };
 
-  const start = () => {
+  // 按住中又按了別的鍵（例如右 Ctrl+C）：那是組合鍵不是要說話，直接丟掉這次的辨識（abort 不會再送結果回來）
+  const cancel = () => {
+    const { recognition } = state;
+    state.recognition = null;
+    recognition?.abort();
+    updateToggle();
+    say({ text: '' });
+  };
+
+  const start = ({ stopHint = '再按一次停止' } = {}) => {
     const agentId = shownAgentId();
     if (agentId == null || !visibleXterm()) return say({ text: '先進到一個 agent 的終端機，才能用語音輸入' });
     const recognition = new Recognition();
@@ -225,7 +233,7 @@
         terminal?.focus();
       }
       // 按停止後，辨識還會把最後一段話送回來一次：那時候已經不在聽了，不要再把「聆聽中」的提示叫出來
-      if (state.recognition === recognition) say({ text: interimText ? `🎤 ${interimText}` : '🎤 聆聽中…（再按一次停止）', isSticky: true });
+      if (state.recognition === recognition) say({ text: interimText ? `🎤 ${interimText}` : `🎤 聆聽中…（${stopHint}）`, isSticky: true });
     };
     recognition.onerror = (event) => {
       // no-speech：一陣子沒人說話，辨識自己結束，不算錯誤
@@ -239,7 +247,7 @@
     try {
       recognition.start();
       updateToggle();
-      say({ text: '🎤 聆聽中…（再按一次停止）', isSticky: true });
+      say({ text: `🎤 聆聽中…（${stopHint}）`, isSticky: true });
     } catch (error) {
       state.recognition = null;
       say({ text: `語音輸入無法開始：${error.message ?? error}` });
@@ -506,17 +514,52 @@
     #${CAPTION_ID}[hidden] { display: none; }
   `;
 
-  // 快捷鍵：在最前面（capture）攔，終端機有游標時也收得到（正在錄新的快捷鍵時不觸發）
+  // 按住說話：在最前面（capture）攔，終端機有游標時也收得到（正在錄新的按鍵時不觸發）。
+  // 修飾鍵（右 Ctrl 等）不擋預設行為，不然組合鍵會壞掉；F 鍵才擋，免得同時觸發別的功能
+  const hold = { isDown: false };
+  const swallowUnlessModifier = (event) => {
+    if (MODIFIER_CODES.test(event.code)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
   window.addEventListener(
     'keydown',
     (event) => {
-      if (isRecording || !matches({ event, value: hotkey.value })) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      toggle();
+      if (isRecording) return;
+      if (!isHoldKey(event)) {
+        if (hold.isDown) {
+          hold.isDown = false;
+          cancel();
+        }
+        return;
+      }
+      swallowUnlessModifier(event);
+      // 長按時作業系統會一直重複送 keydown，只有第一次算
+      if (event.repeat || hold.isDown) return;
+      hold.isDown = true;
+      if (!state.recognition) start({ stopHint: '放開結束' });
+      focusTerminal();
     },
     true,
   );
+  window.addEventListener(
+    'keyup',
+    (event) => {
+      if (!isHoldKey(event) || !hold.isDown) return;
+      swallowUnlessModifier(event);
+      hold.isDown = false;
+      // 啟動失敗時（例如沒有終端機）沒有辨識在跑，不要呼叫 stop，免得把剛顯示的錯誤提示清掉
+      if (state.recognition) stop();
+      focusTerminal();
+    },
+    true,
+  );
+  // 視窗失焦（切去別的 webview、被系統搶走焦點）時收不到放開事件，不處理麥克風會一直開著
+  window.addEventListener('blur', () => {
+    if (!hold.isDown) return;
+    hold.isDown = false;
+    if (state.recognition) stop();
+  });
 
   const init = () => {
     const style = document.createElement('style');
