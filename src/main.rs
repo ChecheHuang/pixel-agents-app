@@ -208,10 +208,11 @@ fn claude_settings_json(theme: &str) -> String {
 const PLUGIN_DIR: &str = "plugin";
 
 /// plugin 內容編進執行檔，啟動時寫出，不必另外打包檔案
-const PLUGIN_FILES: [(&str, &str); 17] = [
+const PLUGIN_FILES: [(&str, &str); 18] = [
     (".claude-plugin/plugin.json", include_str!("../plugin/.claude-plugin/plugin.json")),
     ("hooks/hooks.json", include_str!("../plugin/hooks/hooks.json")),
     ("hooks/zh-tw-context.js", include_str!("../plugin/hooks/zh-tw-context.js")),
+    ("hooks/trim-build-output.js", include_str!("../plugin/hooks/trim-build-output.js")),
     ("skills/ask-me/SKILL.md", include_str!("../plugin/skills/ask-me/SKILL.md")),
     ("skills/connect-browser/SKILL.md", include_str!("../plugin/skills/connect-browser/SKILL.md")),
     (
