@@ -200,12 +200,12 @@ fn read_image_data_url(path: &std::path::Path) -> Result<String, String> {
 #[tauri::command]
 pub fn desktop_confirm_settings() -> Value {
     let settings = mcp_bridge::read_desktop_confirm();
-    json!({ "notify": settings.notify, "inDesktop": settings.in_desktop, "sendToast": settings.is_send_toast })
+    json!({ "notify": settings.notify, "inDesktop": settings.in_desktop, "sendToast": settings.is_send_toast, "vetoSecs": settings.veto_secs, "desktopEnabled": settings.is_desktop_enabled })
 }
 
 #[tauri::command]
-pub fn set_desktop_confirm_settings(notify: bool, in_desktop: bool, send_toast: bool) -> Result<(), String> {
-    mcp_bridge::write_desktop_confirm(DesktopConfirm { notify, in_desktop, is_send_toast: send_toast })
+pub fn set_desktop_confirm_settings(notify: bool, in_desktop: bool, send_toast: bool, veto_secs: u64, desktop_enabled: bool) -> Result<(), String> {
+    mcp_bridge::write_desktop_confirm(DesktopConfirm { notify, in_desktop, is_send_toast: send_toast, veto_secs, is_desktop_enabled: desktop_enabled })
 }
 
 fn agent_status(agent_id: u64) -> Result<(Status, bool), String> {

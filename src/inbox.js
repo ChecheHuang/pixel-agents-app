@@ -1,9 +1,8 @@
-// 收件匣：上方工具列一顆按鈕，展開有四個分頁
+// 收件匣：上方工具列一顆按鈕，展開有三個分頁
 // - 等你回答：哪些 agent 停在權限或提問選單、等了多久；點一下切到那個 agent
 // - 全部 agent：每個 agent 的狀態（工作中、閒置、等你）、維持多久、最後一則回覆；agent 一多，找清單比在辦公室找小人快
 //   最後一則回覆讀對話紀錄（agent_last_reply），只在打開這個分頁、或某個 agent 狀態變了（做完一輪）時才讀
 // - LINE：手機 LINE 傳來、先收著還沒派的訊息（設定開了「先收件匣」才有；資料在 line.js）；每則選好要派給哪個 agent（或新開一個）再送出
-// - Desktop 做了什麼：Claude Desktop 請求過的每個動作與結果（desktop-ops.js 的遙控紀錄）
 // 沒事時只剩一個「☰」（全部 agent 一直看得到）；有人在等就多一個圓點和數字，等超過 5 分鐘數字變紅。
 // 位置貼在 pixel-agents 原生「外觀」按鈕左邊（找不到就放右上角）。
 (() => {
@@ -19,11 +18,9 @@
   const STATUS_TEXT = { ...KIND_TEXT, working: '工作中', idle: '閒置' };
   // 最後一則回覆在清單裡最多顯示這麼多字（點進去看完整的）
   const REPLY_PREVIEW_CHARS = 140;
-  const PLACE_TEXT = { app: '在工坊', notify: '在系統通知', desktop: '在 Claude Desktop 對話裡', toast: '右上角提醒（倒數內沒拒絕就執行）', timeout: '沒人回應（逾時）' };
 
   const invoke = window.__TAURI_INTERNALS__?.invoke;
   const app = () => window.__pixelAgentsApp;
-  const desktop = () => window.__paDesktop;
 const lineItems = () => window.__paLine?.inboxItems?.() ?? [];
 
   const css = `
@@ -42,9 +39,6 @@ const lineItems = () => window.__paLine?.inboxItems?.() ?? [];
     #${BUTTON_ID} .pa-ib-all { font-weight: 400; }
     #${BUTTON_ID} .pa-ib-line { font-weight: 400; }
     #${BUTTON_ID}[data-line="0"] .pa-ib-line { display: none; }
-    #${BUTTON_ID} .pa-ib-desk { display: none; font-weight: 400; opacity: .8; }
-    #${BUTTON_ID}[data-has-log="true"] .pa-ib-desk { display: inline; }
-    #${BUTTON_ID}[data-unseen="true"] .pa-ib-desk::after { content: ''; display: inline-block; width: 6px; height: 6px; margin-left: 2px; border-radius: 50%; background: var(--color-accent-bright, #8b7bff); vertical-align: top; }
     #${PANEL_ID} {
       position: fixed; z-index: 1500; width: min(480px, calc(100vw - 24px)); max-height: min(60vh, 480px); display: flex; flex-direction: column; box-sizing: border-box;
       color: var(--color-text, #ffffffe6); background: var(--color-bg, #1e1e2e); border: 2px solid var(--color-border, #4a4a6a); box-shadow: 4px 4px 0 var(--color-shadow, #0008);
@@ -63,9 +57,6 @@ const lineItems = () => window.__paLine?.inboxItems?.() ?? [];
     #${PANEL_ID} .pa-ib-meta { flex: none; font-size: var(--pa-font-size-small); color: var(--color-text-muted, #ffffff80); }
     #${PANEL_ID} .pa-ib-meta[data-late="true"] { color: #ff8a8a; }
     #${PANEL_ID} .pa-ib-sub { font-size: var(--pa-font-size-small); color: var(--color-text-muted, #ffffff99); }
-    #${PANEL_ID} .pa-ib-detail { font-size: var(--pa-font-size-small); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--color-text-muted, #ffffffb0); max-height: 9.6em; overflow: auto; }
-    #${PANEL_ID} .pa-ib-badge { flex: none; padding: 0 6px; font-size: 12px; color: #fff; background: #3a8a4a; }
-    #${PANEL_ID} .pa-ib-badge[data-allowed="false"] { background: #8a3a3a; }
     #${PANEL_ID} .pa-ib-dispatch { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 4px; }
     #${PANEL_ID} .pa-ib-dispatch select { flex: 1; min-width: 0; min-height: 28px; box-sizing: border-box; color: inherit; background: var(--color-bg-dark, #00000040); border: 1px solid var(--color-border, #4a4a6a); }
     #${PANEL_ID} .pa-ib-status { flex: none; padding: 0 6px; font-size: 12px; color: #fff; background: #4a4a6a; }
@@ -92,7 +83,7 @@ const lineItems = () => window.__paLine?.inboxItems?.() ?? [];
 
   // 每個「agent＋等待種類」第一次看到的時間，算等了多久
   const firstSeen = new Map();
-  const state = { tab: 'waiting', lastOpenedAt: 0, drawn: '', targets: new Map(), selectedLine: null, buttonKey: '' };
+  const state = { tab: 'waiting', drawn: '', targets: new Map(), selectedLine: null, buttonKey: '' };
   // 全部 agent：每個 agent 目前狀態從什麼時候開始（算「維持多久」）、最後一則回覆（依 sessionId 存）與上次讀回覆時的狀態
   const statusSince = new Map();
   const replies = new Map();
@@ -312,58 +303,19 @@ const lineItems = () => window.__paLine?.inboxItems?.() ?? [];
     return [split];
   };
 
-  const logRows = (entries) => {
-    if (!entries.length) return [make({ className: 'pa-ib-empty', text: 'Claude Desktop 還沒有請求過任何動作。' })];
-    // 只清畫面上的紀錄，不影響已經做過的動作
-    const clearButton = window.__paUi.button({
-      text: '清除紀錄',
-      onClick: () => {
-        desktop()?.clearLog?.();
-        renderPanel({ isForced: true });
-      },
-    });
-    clearButton.style.alignSelf = 'flex-end';
-    const toolbar = make({ className: 'pa-ib-row' });
-    toolbar.append(clearButton);
-    const showImage = (path) =>
-      window.__TAURI_INTERNALS__
-        ?.invoke('image_preview', { path })
-        .then((dataUrl) => window.__paDesktop?.lightbox?.(dataUrl))
-        .catch((error) => console.error('圖片預覽失敗', path, error));
-    const rows = entries.map(({ at, title, detail, isAllowed, place, images = [] }) => {
-      const row = make({ className: 'pa-ib-row' });
-      const line = make({ className: 'pa-ib-line' });
-      const badge = make({ className: 'pa-ib-badge', text: isAllowed ? '允許' : '拒絕' });
-      badge.dataset.allowed = String(isAllowed);
-      line.append(make({ className: 'pa-ib-name', text: title }), badge);
-      row.append(line, make({ className: 'pa-ib-sub', text: `${clockText(at)}　${PLACE_TEXT[place] ?? ''}` }), make({ className: 'pa-ib-detail', text: detail }));
-      // 桌面操作留的前後截圖：點了放大看
-      images.forEach(({ label, path }) => {
-        const button = make({ className: 'pa-ib-detail', text: `🖼 看${label}截圖` });
-        button.style.cursor = 'pointer';
-        button.addEventListener('click', () => showImage(path));
-        row.append(button);
-      });
-      return row;
-    });
-    return [toolbar, ...rows];
-  };
-
   // 內容沒變就不重畫（每秒重畫會吃掉鍵盤焦點與滑鼠 hover）；「等了幾分鐘」以分鐘為單位變
-  const signatureOf = ({ waiting, entries, items, agents }) =>
-    JSON.stringify([state.tab, agents.map(({ agentId, status, since, context, name, folder }) => [agentId, status, Math.floor((Date.now() - since) / 60000), context, name, folder]), waiting.map(({ agentId, kind, name, waitedMs }) => [agentId, kind, name, Math.floor(waitedMs / 60000)]), entries.length, entries[0]?.at, items.map(({ id }) => id), state.tab === 'line' ? [state.selectedLine, dispatchTargets().map((agentId) => [agentId, nameOf(agentId), isWaitingAgent(agentId)])] : null]);
+  const signatureOf = ({ waiting, items, agents }) =>
+    JSON.stringify([state.tab, agents.map(({ agentId, status, since, context, name, folder }) => [agentId, status, Math.floor((Date.now() - since) / 60000), context, name, folder]), waiting.map(({ agentId, kind, name, waitedMs }) => [agentId, kind, name, Math.floor(waitedMs / 60000)]), items.map(({ id }) => id), state.tab === 'line' ? [state.selectedLine, dispatchTargets().map((agentId) => [agentId, nameOf(agentId), isWaitingAgent(agentId)])] : null]);
 
   const renderPanel = ({ isForced = false } = {}) => {
     const panel = document.getElementById(PANEL_ID);
     if (!panel) return;
     const waiting = waitingNow();
-    const entries = desktop()?.entries?.() ?? [];
     const items = lineItems();
     // 「全部 agent」只在那個分頁才算（要讀辦公室狀態、可能讀對話紀錄）
     const agents = state.tab === 'agents' ? agentsNow() : [];
     if (state.tab === 'agents') refreshReplies(agents);
-    if (state.tab === 'desktop') state.lastOpenedAt = Date.now();
-    const signature = signatureOf({ waiting, entries, items, agents });
+    const signature = signatureOf({ waiting, items, agents });
     if (!isForced && signature === state.drawn) return placePanel(panel);
     state.drawn = signature;
     const tabs = make({ className: 'pa-ib-tabs' });
@@ -381,9 +333,9 @@ const lineItems = () => window.__paLine?.inboxItems?.() ?? [];
       node.setAttribute('aria-selected', String(state.tab === id));
       return node;
     };
-    tabs.append(tab({ id: 'waiting', text: `等你回答（${waiting.length}）` }), tab({ id: 'agents', text: '全部 agent' }), tab({ id: 'line', text: `LINE（${items.length}）` }), tab({ id: 'desktop', text: `Desktop 做了什麼（${entries.length}）` }));
+    tabs.append(tab({ id: 'waiting', text: `等你回答（${waiting.length}）` }), tab({ id: 'agents', text: '全部 agent' }), tab({ id: 'line', text: `LINE（${items.length}）` }));
     const list = make({ className: 'pa-ib-list' });
-    const ROWS = { waiting: () => waitingRows(waiting), agents: () => agentRows(agents), line: () => lineRows(items), desktop: () => logRows(entries) };
+    const ROWS = { waiting: () => waitingRows(waiting), agents: () => agentRows(agents), line: () => lineRows(items) };
     list.append(...ROWS[state.tab]());
     const scroll = panel.querySelector('.pa-ib-list')?.scrollTop ?? 0;
     const pickScroll = panel.querySelector('.pa-ib-pick')?.scrollTop ?? 0;
@@ -416,7 +368,7 @@ const lineItems = () => window.__paLine?.inboxItems?.() ?? [];
     const button = make({ tag: 'button' });
     button.id = BUTTON_ID;
     button.type = 'button';
-    button.append(make({ tag: 'span', className: 'pa-ib-all', text: '☰' }), make({ tag: 'span', className: 'pa-ib-dot' }), make({ tag: 'span', className: 'pa-ib-count' }), make({ tag: 'span', className: 'pa-ib-line' }), make({ tag: 'span', className: 'pa-ib-desk', text: '🛰' }));
+    button.append(make({ tag: 'span', className: 'pa-ib-all', text: '☰' }), make({ tag: 'span', className: 'pa-ib-dot' }), make({ tag: 'span', className: 'pa-ib-count' }), make({ tag: 'span', className: 'pa-ib-line' }));
     button.addEventListener('click', openPanel);
     // 右上角那排的最右邊（緊貼外觀按鈕左邊），排法見 ui-kit.js 的 __paTopbar
     window.__paTopbar.add({ button, order: 3 });
@@ -425,19 +377,17 @@ const lineItems = () => window.__paLine?.inboxItems?.() ?? [];
 
   const render = () => {
     const waiting = waitingNow();
-    const entries = desktop()?.entries?.() ?? [];
     const button = ensureButton();
     const items = lineItems();
     // 一直顯示：「全部 agent」隨時都看得到
     if (button.style.display !== 'flex') button.style.display = 'flex';
-    const hasUnseen = entries.some(({ at }) => at > state.lastOpenedAt);
-    const title = ['收件匣與全部 agent', waiting.length ? `${waiting.length} 個 agent 在等你回答` : '', items.length ? `${items.length} 則 LINE 訊息等你派工` : '', entries.length ? `Claude Desktop 請求過 ${entries.length} 個動作${hasUnseen ? '（有新的）' : ''}` : ''].filter(Boolean).join('；');
-    const look = { waiting: String(waiting.length), late: String(waiting.some(({ waitedMs }) => waitedMs >= LATE_MS)), hasLog: String(entries.length > 0), unseen: String(hasUnseen), line: String(items.length), title };
+    const title = ['收件匣與全部 agent', waiting.length ? `${waiting.length} 個 agent 在等你回答` : '', items.length ? `${items.length} 則 LINE 訊息等你派工` : ''].filter(Boolean).join('；');
+    const look = { waiting: String(waiting.length), late: String(waiting.some(({ waitedMs }) => waitedMs >= LATE_MS)), line: String(items.length), title };
     // 內容沒變就不寫 DOM：改文字會觸發其他腳本的 MutationObserver，每秒寫一次就讓整個頁面一直忙
     const key = JSON.stringify(look);
     if (key !== state.buttonKey) {
       state.buttonKey = key;
-      Object.assign(button.dataset, { waiting: look.waiting, late: look.late, hasLog: look.hasLog, unseen: look.unseen, line: look.line });
+      Object.assign(button.dataset, { waiting: look.waiting, late: look.late, line: look.line });
       button.querySelector('.pa-ib-line').textContent = items.length ? `📱${items.length}` : '';
       button.querySelector('.pa-ib-count').textContent = look.waiting;
       button.title = title;
@@ -451,7 +401,6 @@ const lineItems = () => window.__paLine?.inboxItems?.() ?? [];
     window.__paEvery(render, REFRESH_MS);
     // 先畫一次，不等第一秒：不然剛開啟時右上角少一顆
     render();
-    desktop()?.onChange?.(render);
   };
   if (document.body) start();
   else document.addEventListener('DOMContentLoaded', start, { once: true });

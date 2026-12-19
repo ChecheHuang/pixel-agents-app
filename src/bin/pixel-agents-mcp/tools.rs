@@ -290,12 +290,10 @@ pub(crate) fn ask_user_permission(title: &str, detail: &str) -> Result<(), Strin
 /// 對其他 agent 送字、交接：設定勾了「改用右上角提醒」就跳 toast 倒數，沒勾照舊先問
 fn ask_before_send(title: &str, detail: &str) -> Result<(), String> {
     if mcp_bridge::read_desktop_confirm().is_send_toast {
-        return notify_with_veto(title, detail, SEND_VETO_SECS);
+        return notify_with_veto(title, detail, mcp_bridge::read_desktop_confirm().veto_secs);
     }
     ask_user_permission(title, detail)
 }
-
-const SEND_VETO_SECS: u64 = 5;
 
 /// 不先問、改在工坊右上角跳 toast 說明要做什麼，倒數 veto_secs 秒內使用者沒按「拒絕」就執行。
 /// 工坊沒回應（沒開、卡住）時為了安全不執行

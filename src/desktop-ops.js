@@ -53,6 +53,8 @@
     #${TOAST_ID} .pa-dt-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
     #${TOAST_ID} .pa-dt-hint { font-size: 13px; color: var(--color-text-muted, #ffffff80); }
     #${TOAST_ID} button { cursor: pointer; padding: 6px 16px; border: 0; color: #fff; font: inherit; font-weight: 600; background: #c0392b; }
+    #${TOAST_ID} .pa-dt-stepper { display: flex; align-items: center; gap: 4px; }
+    #${TOAST_ID} .pa-dt-stepper button { padding: 2px 9px; background: var(--color-btn-bg, #3a3a52); }
     #${TOAST_ID} .pa-dt-bar { position: absolute; left: 0; bottom: 0; height: 3px; width: 100%; background: var(--color-accent, #5b4bd5); transform-origin: left; }
   `;
 
@@ -149,6 +151,19 @@
     earlyAnswers.set(id, Boolean(isAllowed));
   };
 
+  // 倒數秒數可以在 toast 上調：範圍跟 src/mcp_bridge.rs 的 MIN_VETO_SECS／MAX_VETO_SECS 一致
+  const MIN_VETO_SECS = 1;
+  const MAX_VETO_SECS = 30;
+  const clampSecs = (secs) => Math.min(MAX_VETO_SECS, Math.max(MIN_VETO_SECS, secs));
+  // 存進設定檔，之後每一次提醒都用這個秒數；失敗只影響「記住」，這次的倒數照樣用新秒數
+  const saveVetoSecs = async (vetoSecs) => {
+    const invoke = window.__TAURI_INTERNALS__?.invoke;
+    if (!invoke) return;
+    const saved = await invoke('desktop_confirm_settings');
+    if (saved.vetoSecs === vetoSecs) return;
+    await invoke('set_desktop_confirm_settings', { notify: saved.notify, inDesktop: saved.inDesktop, sendToast: saved.sendToast, vetoSecs, desktopEnabled: saved.desktopEnabled });
+  };
+
   // 同一時間只跳一個確認；後面來的排隊（Desktop 連續呼叫時不會疊出一堆視窗）
   let queue = Promise.resolve();
   const toastOnce = ({ id, title, detail, vetoMs }) =>
@@ -156,11 +171,15 @@
       const toast = Object.assign(document.createElement('div'), { id: TOAST_ID });
       const heading = Object.assign(document.createElement('div'), { className: 'pa-dt-title', textContent: title });
       const body = Object.assign(document.createElement('div'), { className: 'pa-dt-detail', textContent: detail });
-      const hint = Object.assign(document.createElement('div'), { className: 'pa-dt-hint', textContent: `${Math.round(vetoMs / 1000)} 秒後自動執行` });
+      const hint = Object.assign(document.createElement('div'), { className: 'pa-dt-hint' });
+      const less = Object.assign(document.createElement('button'), { type: 'button', textContent: '−', title: '倒數少 1 秒（之後每次提醒都用這個秒數）' });
+      const more = Object.assign(document.createElement('button'), { type: 'button', textContent: '＋', title: '倒數多 1 秒（之後每次提醒都用這個秒數）' });
+      const stepper = Object.assign(document.createElement('div'), { className: 'pa-dt-stepper' });
+      stepper.append(less, hint, more);
       const reject = Object.assign(document.createElement('button'), { type: 'button', textContent: '拒絕' });
       const bar = Object.assign(document.createElement('div'), { className: 'pa-dt-bar' });
       const row = Object.assign(document.createElement('div'), { className: 'pa-dt-row' });
-      row.append(hint, reject);
+      row.append(stepper, reject);
       toast.append(heading, body, row, bar);
       const finish = ({ answer: isAllowed, place }) => {
         clearTimeout(timer);
@@ -170,11 +189,28 @@
         resolve(isAllowed);
       };
       Object.assign(current, { id, finish });
-      const timer = setTimeout(() => finish({ answer: true, place: 'toast' }), vetoMs);
+      let timer = null;
+      // 開始（或按 −／＋ 後重新開始）倒數：倒數條從滿到空，剛好對上自動執行的時間
+      const startCountdown = (secs) => {
+        clearTimeout(timer);
+        hint.textContent = `${secs} 秒後自動執行`;
+        timer = setTimeout(() => finish({ answer: true, place: 'toast' }), secs * 1000);
+        bar.getAnimations().forEach((animation) => animation.cancel());
+        bar.animate([{ transform: 'scaleX(1)' }, { transform: 'scaleX(0)' }], { duration: secs * 1000, easing: 'linear', fill: 'forwards' });
+      };
+      const state = { secs: clampSecs(Math.round(vetoMs / 1000)) };
+      const adjust = (step) => {
+        const secs = clampSecs(state.secs + step);
+        if (secs === state.secs) return;
+        state.secs = secs;
+        startCountdown(secs);
+        saveVetoSecs(secs).catch((error) => console.warn('記不住倒數秒數', error));
+      };
+      less.addEventListener('click', () => adjust(-1));
+      more.addEventListener('click', () => adjust(1));
       reject.addEventListener('click', () => finish({ answer: false, place: 'toast' }));
       document.body.append(toast);
-      // 倒數條：從滿到空，剛好對上自動執行的時間
-      bar.animate([{ transform: 'scaleX(1)' }, { transform: 'scaleX(0)' }], { duration: vetoMs, easing: 'linear', fill: 'forwards' });
+      startCountdown(state.secs);
     });
 
   const confirmOnce = ({ id, title, detail, grantLabel, timeoutMs, vetoMs }) =>

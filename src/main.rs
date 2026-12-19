@@ -1397,6 +1397,7 @@ fn main() {
                     .initialization_script(include_str!("page-zoom.js"))
                     .initialization_script(include_str!("worktree.js"))
                     .initialization_script(include_str!("lan.js"))
+                    .initialization_script(include_str!("desktop-panel.js"))
                     .initialization_script(include_str!("update-check.js"))
                     .initialization_script(include_str!("phone-push.js"))
                     .initialization_script(include_str!("phone-camera.js"))

@@ -2,7 +2,7 @@
 // 這裡組成訊息、切到選定的 Claude agent，貼進它的終端機並按 Enter。
 // - 訊息：每個選取的來源網頁、範圍中心元素的 CSS 選擇器、標籤、文字、主要屬性、截圖路徑（@路徑），最後是使用者打的字
 // - 送給誰：對話列「送給」選的；沒選（或那個 session 已經不在）就送給那一頁屬於的 session，再沒有就是最近看過的 Claude
-// 掛在 window.__paBrowserSelect：deliver(id, payload)、claudeAgents()、defaultTarget()（browser.js 組「送給」選單用）
+// 掛在 window.__paBrowserSelect：deliver(id, payload)、claudeAgents()、defaultTarget()（browser.js 組「送給」選單用）、pasteToClaude({ agentId, message })（desktop-panel.js 也用）
 (() => {
   if (location.hostname !== '127.0.0.1') return;
   const invoke = window.__TAURI_INTERNALS__?.invoke;
@@ -97,7 +97,7 @@
     #pa-browser-toast[hidden] { display: none; }
   `;
 
-  window.__paBrowserSelect = { deliver, claudeAgents, defaultTarget };
+  window.__paBrowserSelect = { deliver, claudeAgents, defaultTarget, pasteToClaude };
 
   const start = () => {
     const style = document.createElement('style');
