@@ -335,7 +335,8 @@
       if (agentId != null) stateOf(agentId).draft = input.value;
     });
     const micButton = element({ tag: 'button', className: 'pa-pg-btn pa-pg-mic', text: '🎤', attributes: { type: 'button', title: '語音輸入（說完會自動轉成文字）' } });
-    micButton.addEventListener('click', toggleVoice);
+    // 語音輸入共用 voice-field.js（面板是延遲建立的，那時它已經載入）；不支援語音辨識時按鈕在 renderComposer 隱藏
+    window.__paVoiceField?.attach({ input, button: micButton, onError: (message) => showToast(message) });
     const sendButton = element({ tag: 'button', className: 'pa-pg-send', text: '送出', attributes: { type: 'button', title: '送給 Claude（Enter）' } });
     sendButton.addEventListener('click', sendToClaude);
     const row = element({ tag: 'div', className: 'pa-pg-composer-row' });
@@ -815,7 +816,7 @@
       pasteAndSubmit({ terminal, message: composeMessage({ pageTitle: titleOf(state.active), replyText, attachments: [], imagePaths: [], text, isClaude: isClaudeAgent(agentId) }) });
       Object.assign(state, { draft: '' });
       ui.input.value = '';
-      stopVoice();
+      window.__paVoiceField?.stop();
       touch();
       showToast('已送給 Claude');
     } catch (error) {
@@ -825,39 +826,8 @@
     }
   }
 
-  // 語音輸入：瀏覽器內建的語音辨識（中文），說完轉成文字接在輸入框後面；不支援的環境整顆麥克風鍵隱藏
+  // 不支援語音辨識的環境整顆麥克風鍵隱藏（辨識本身在 voice-field.js）
   const SpeechRecognitionApi = window.SpeechRecognition ?? window.webkitSpeechRecognition ?? null;
-  let recognition = null;
-  function stopVoice() {
-    recognition?.stop();
-    recognition = null;
-    ui.micButton?.setAttribute('aria-pressed', 'false');
-  }
-  function toggleVoice() {
-    if (!SpeechRecognitionApi) return;
-    if (recognition) return stopVoice();
-    const base = ui.input.value ? `${ui.input.value} ` : '';
-    const next = new SpeechRecognitionApi();
-    next.lang = 'zh-TW';
-    next.interimResults = true;
-    next.continuous = false;
-    next.onresult = (event) => {
-      ui.input.value = base + [...event.results].map((result) => result[0].transcript).join('');
-      ui.input.dispatchEvent(new Event('input'));
-    };
-    next.onerror = (event) => showToast(`語音輸入失敗：${event.error}`);
-    next.onend = () => {
-      if (recognition === next) stopVoice();
-    };
-    recognition = next;
-    ui.micButton.setAttribute('aria-pressed', 'true');
-    try {
-      next.start();
-    } catch (error) {
-      showToast(`語音輸入無法開始：${error.message ?? error}`);
-      stopVoice();
-    }
-  }
 
   // ✂ 截圖標註：頁面把自己畫成一張圖交過來，在 iframe 上原位標註（annotator.js），完成的圖送回頁面，
   // 由頁面加上中心點的面板／節點資訊後，照原本的 paSelect 送回來變成一個選取

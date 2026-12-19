@@ -1,6 +1,7 @@
 // 語音輸入（所有 agent 通用）：終端機右下角的「🎤」（離輸入框近）按一下開始／停止聽，或「按住」快捷鍵（預設右 Ctrl）說話、放開結束，旁邊的「⏎」按鈕等於按 Enter 送出，說的話轉成文字（固定正體中文），
 // 貼進目前正在顯示的終端機的輸入框，但不按 Enter —— 語音辨識常有錯字（尤其是英文詞），讓使用者看過、改過再自己送出。
 // 用瀏覽器內建的語音辨識（SpeechRecognition）：要連網、第一次可能會問麥克風權限；環境不支援時整顆按鈕不出現。
+// 按住說話鍵游標在輸入框（📄 彈窗、網址列、頁面對話列…，見 voice-field.js）裡時，是對那個輸入框說話，不貼進終端機。
 // 按住說話鍵可以自訂（左下「設定」面板的「按住說話鍵」，記在 localStorage，預設右 Ctrl，也可以清掉不設）；只收右側修飾鍵與 F 鍵，一般字元鍵會讓打字觸發語音。
 // 麥克風旁還有一顆「📄」：請這個 Claude 用內建的 answer-me-with-html skill 直接做一頁 HTML（見 askForHtml）。
 // 「❓」：請這個 Claude 用內建的 ask-me skill，把不確定的地方拿出來問你（見 askForQuestions）。
@@ -176,7 +177,8 @@
     const button = document.getElementById(TOGGLE_ID);
     if (button) button.title = `語音輸入${hotkey.value ? `（按住 ${labelOf(hotkey.value)} 說話）` : ''}：說的話會貼進終端機的輸入框，不會自動送出`;
   };
-  window.__paVoice = { label: () => labelOf(hotkey.value), record };
+  // stop 給 voice-field.js 用：輸入框那邊開始聽時，終端機這邊要停掉
+  window.__paVoice = { label: () => labelOf(hotkey.value), record, stop: () => stop() };
 
   const caption = () => {
     const existing = document.getElementById(CAPTION_ID);
@@ -217,6 +219,8 @@
   const start = ({ stopHint = '再按一次停止' } = {}) => {
     const agentId = shownAgentId();
     if (agentId == null || !visibleXterm()) return say({ text: '先進到一個 agent 的終端機，才能用語音輸入' });
+    // 輸入框那套（voice-field.js）也停掉，免得兩邊同時在聽
+    window.__paVoiceField?.stop();
     const recognition = new Recognition();
     recognition.lang = LANGUAGE;
     recognition.interimResults = true;
@@ -516,27 +520,36 @@
 
   // 按住說話：在最前面（capture）攔，終端機有游標時也收得到（正在錄新的按鍵時不觸發）。
   // 修飾鍵（右 Ctrl 等）不擋預設行為，不然組合鍵會壞掉；F 鍵才擋，免得同時觸發別的功能
-  const hold = { isDown: false };
+  // field：按下去那一刻游標所在的語音輸入框（voice-field.js 登記的）；有就對它說話，沒有才貼進終端機
+  const hold = { isDown: false, field: null };
   const swallowUnlessModifier = (event) => {
     if (MODIFIER_CODES.test(event.code)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
+  };
+  // isCancel：按住中又按了別的鍵，丟掉這次；否則是正常放開，說的話留下來
+  const endHold = ({ isCancel }) => {
+    const { field } = hold;
+    Object.assign(hold, { isDown: false, field: null });
+    if (field) return isCancel ? window.__paVoiceField.cancel() : window.__paVoiceField.stop();
+    // 啟動失敗時（例如沒有終端機）沒有辨識在跑，不要呼叫 stop，免得把剛顯示的錯誤提示清掉
+    if (!state.recognition) return;
+    return isCancel ? cancel() : stop();
   };
   window.addEventListener(
     'keydown',
     (event) => {
       if (isRecording) return;
       if (!isHoldKey(event)) {
-        if (hold.isDown) {
-          hold.isDown = false;
-          cancel();
-        }
+        if (hold.isDown) endHold({ isCancel: true });
         return;
       }
       swallowUnlessModifier(event);
       // 長按時作業系統會一直重複送 keydown，只有第一次算
       if (event.repeat || hold.isDown) return;
       hold.isDown = true;
+      hold.field = window.__paVoiceField?.fieldOf(document.activeElement) ?? null;
+      if (hold.field) return window.__paVoiceField.start({ ...hold.field, isHold: true });
       if (!state.recognition) start({ stopHint: '放開結束' });
       focusTerminal();
     },
@@ -547,18 +560,15 @@
     (event) => {
       if (!isHoldKey(event) || !hold.isDown) return;
       swallowUnlessModifier(event);
-      hold.isDown = false;
-      // 啟動失敗時（例如沒有終端機）沒有辨識在跑，不要呼叫 stop，免得把剛顯示的錯誤提示清掉
-      if (state.recognition) stop();
-      focusTerminal();
+      const wasField = hold.field !== null;
+      endHold({ isCancel: false });
+      if (!wasField) focusTerminal();
     },
     true,
   );
   // 視窗失焦（切去別的 webview、被系統搶走焦點）時收不到放開事件，不處理麥克風會一直開著
   window.addEventListener('blur', () => {
-    if (!hold.isDown) return;
-    hold.isDown = false;
-    if (state.recognition) stop();
+    if (hold.isDown) endHold({ isCancel: false });
   });
 
   const init = () => {
