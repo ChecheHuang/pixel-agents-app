@@ -1,4 +1,4 @@
-//! 桌面工具：視窗清單、截圖、點擊打字、監看。每次先在工坊右上角跳 toast 說明要做什麼，倒數（使用者在 toast 上設定，預設 5 秒）內使用者沒按「拒絕」才轉給小程式做（src/desktop_capture.rs 等）。
+//! 桌面工具：視窗清單、截圖、點擊打字、監看。除了截圖，每次先在工坊右上角跳 toast 說明要做什麼，倒數（使用者在 toast 上設定，預設 5 秒）內使用者沒按「拒絕」才轉給小程式做（src/desktop_capture.rs 等）。截圖直接做，截完在右上角顯示縮圖。
 
 use serde_json::{json, Value};
 
@@ -172,7 +172,6 @@ fn confirm_text(name: &str, arguments: &Value) -> Result<(String, String), Strin
     match name {
         WINDOWS_TOOL => Ok((format!("{who} 要看你電腦上開了哪些視窗"), "只列出視窗的標題、大小與位置，不會看畫面內容。".to_string())),
         READ_TOOL => Ok((format!("{who} 要讀你電腦上一個視窗的內容"), format!("範圍：{}\n用文字讀出元件名稱與畫面上的字（不傳圖），不會點擊或輸入。", target_of(arguments)))),
-        SCREENSHOT_TOOL => Ok((format!("{who} 要截取你電腦的畫面"), format!("範圍：{}\n只截一張圖給這個 agent 看，不會點擊或輸入。", target_of(arguments)))),
         WATCH_TOOL => {
             let text = arguments.get("until_text").and_then(Value::as_str).map(|text| format!("等出現文字「{text}」"));
             let change = arguments.get("until_change").and_then(Value::as_bool).filter(|is_on| *is_on).map(|_| "等畫面變化".to_string());
@@ -192,7 +191,7 @@ fn confirm_text(name: &str, arguments: &Value) -> Result<(String, String), Strin
 
 const DISABLED: &str = "使用者在工坊右上角關閉了「電腦操作」，沒有執行。請不要重試，先問使用者要不要打開。";
 
-/// 是桌面工具就先在工坊右上角跳 toast 說明要做什麼，倒數（使用者設定的秒數）內使用者沒按「拒絕」才執行並回傳結果；不是回 None
+/// 是桌面工具就先在工坊右上角跳 toast 說明要做什麼，倒數（使用者設定的秒數）內使用者沒按「拒絕」才執行並回傳結果（截圖例外，直接做）；不是回 None
 pub fn call(name: &str, arguments: &Value) -> Option<Result<String, String>> {
     if name == HELP_TOOL {
         return Some(Ok(HELP_TEXT.to_string()));
@@ -200,6 +199,11 @@ pub fn call(name: &str, arguments: &Value) -> Option<Result<String, String>> {
     matches!(name, WINDOWS_TOOL | READ_TOOL | SCREENSHOT_TOOL | INPUT_TOOL | WATCH_TOOL).then(|| {
         if !crate::mcp_bridge::read_desktop_confirm().is_desktop_enabled {
             return Err(DISABLED.to_string());
+        }
+        // 截圖只讀，而且截完會在右上角顯示縮圖讓使用者看到 agent 看了什麼（desktop_ops.rs 的 show_preview），不先倒數；
+        // 「電腦操作」總開關仍然有效（上面已檢查）
+        if name == SCREENSHOT_TOOL {
+            return browser::request(name, arguments.clone());
         }
         let (title, detail) = confirm_text(name, arguments)?;
         tools::notify_with_veto(&title, &detail, crate::mcp_bridge::read_desktop_confirm().veto_secs)?;

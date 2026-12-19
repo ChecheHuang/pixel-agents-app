@@ -142,7 +142,7 @@ pub fn handle(app: &AppHandle, op: &str, args: &Value) -> Result<String, String>
         }
         "projects" => run_in_main(app, "return window.__paDesktop.projects();", QUERY_TIMEOUT),
         "phone_camera_snapshot" => crate::lan::camera_snapshot(app),
-        // 桌面視窗清單與截圖（只讀；MCP 那邊已經請使用者確認過）
+        // 桌面視窗清單與截圖（只讀）：視窗清單 MCP 那邊已經請使用者確認過；截圖不先倒數，截完在右上角顯示縮圖
         "desktop_windows" => crate::desktop_capture::windows_list(),
         "desktop_screenshot" => crate::desktop_capture::screenshot(args).inspect(|result| show_preview(app, result)),
         // 用文字讀視窗（元件或 OCR），不傳圖，給 agent 省 token
