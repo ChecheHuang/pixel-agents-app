@@ -134,7 +134,7 @@ fn switch_theme(app: &AppHandle, theme: &str) {
 
 /// 頁面上「外觀」面板選主題：存檔、通知頁面
 #[tauri::command]
-fn set_theme(app: AppHandle, theme: String) -> Result<(), String> {
+async fn set_theme(app: AppHandle, theme: String) -> Result<(), String> {
     if !THEMES.iter().any(|(id, _)| *id == theme) {
         return Err(format!("不認得的主題：{theme}"));
     }
@@ -442,7 +442,7 @@ async fn pick_folder() -> Option<String> {
 
 /// 拖進視窗的路徑裡挑出資料夾（拖資料夾進來＝加進清單並啟動 agent，見 file-drop.js）
 #[tauri::command]
-fn existing_directories(paths: Vec<String>) -> Vec<String> {
+async fn existing_directories(paths: Vec<String>) -> Vec<String> {
     paths.into_iter().filter(|path| std::path::Path::new(path).is_dir()).collect()
 }
 
@@ -1100,7 +1100,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 /// 再開一個工坊視窗（Ctrl+Shift+N／設定面板）：同一支程式再跑一次，
 /// 多開的視窗共用同一個 pixel-agents server，看到的是同一批 agent（見 instances.rs）
 #[tauri::command]
-fn open_new_window() -> Result<(), String> {
+async fn open_new_window() -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     std::process::Command::new(exe).spawn().map(|_| ()).map_err(|e| format!("開不了新視窗：{e}"))
 }
@@ -1136,7 +1136,7 @@ fn claude_desktop_status() -> serde_json::Value {
 
 /// 頁面「設定」面板裡的「安裝到 Claude Desktop」；結果文字由頁面顯示
 #[tauri::command]
-fn install_claude_desktop_mcp() -> Result<String, String> {
+async fn install_claude_desktop_mcp() -> Result<String, String> {
     mcp_bridge::install_to_claude_desktop()
 }
 
@@ -1439,7 +1439,11 @@ fn main() {
             if let RunEvent::ExitRequested { api, code: None, .. } = &event {
                 if owns_server() && instances::others_alive() {
                     api.prevent_exit();
+                    // 視窗都關了就不該還有人能從外面連進來：公開網址、手機連線、LINE、IDE 橋接一起關
                     tunnels::close_all();
+                    lan::shutdown();
+                    line::shutdown();
+                    ide::shutdown();
                     let app = app.clone();
                     thread::spawn(move || {
                         while instances::others_alive() {
@@ -1453,6 +1457,7 @@ fn main() {
                 instances::unregister();
                 // 公開網址不留在外面
                 tunnels::close_all();
+                lan::shutdown();
                 line::shutdown();
                 ide::shutdown();
                 stop_owned_server();

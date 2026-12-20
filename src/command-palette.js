@@ -91,13 +91,13 @@
     const agentId = app().terminalState().shownAgentId;
     const card = app().cardOf?.(agentId);
     const rect = card?.getBoundingClientRect() ?? { right: innerWidth / 2, top: innerHeight / 3 };
-    window.__paAgentMenu({ agentId, x: rect.right, y: rect.top, rename: () => {} });
+    window.__paAgentMenu({ agentId, x: rect.right, y: rect.top, rename: () => app().openRename?.({ agentId, anchor: card ?? document.body }) });
   };
 
   const agentCommands = () => {
     const characters = [...(app().officeView?.()?.props.officeState.characters.values() ?? [])];
     return characters.map(({ id }) => {
-      const name = app().agentNameOf?.(id) ?? `agent ${id}`;
+      const name = app().agentNameOf?.(id) || `agent ${id}`;
       const folder = app().directoryNameOf?.(id) ?? '';
       const isExternal = app().isExternalAgent?.(id) ?? false;
       return {
@@ -187,7 +187,7 @@
   };
 
   const css = `
-    #${ROOT_ID} { position: fixed; inset: 0; z-index: 1900; display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh; background: #0005; }
+    #${ROOT_ID} { position: fixed; inset: 0; z-index: 2147483647; display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh; background: #0005; }
     #${ROOT_ID}, #${ROOT_ID} * { font-family: var(--pa-font) !important; box-sizing: border-box; }
     #${ROOT_ID} .pa-pl-box {
       width: min(620px, calc(100vw - 32px)); max-height: 70vh; display: flex; flex-direction: column;

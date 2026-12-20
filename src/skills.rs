@@ -229,12 +229,12 @@ fn folder_to_delete(skill_file: &Path, roots: &[PathBuf]) -> Result<PathBuf, Str
 }
 
 #[tauri::command]
-pub fn skill_open(path: String) -> Result<(), String> {
+pub async fn skill_open(path: String) -> Result<(), String> {
     crate::git::open_url(&skill_file(&path)?.to_string_lossy())
 }
 
 #[tauri::command]
-pub fn skill_reveal(path: String) -> Result<(), String> {
+pub async fn skill_reveal(path: String) -> Result<(), String> {
     crate::pages::reveal_in_folder(&skill_file(&path)?)
 }
 

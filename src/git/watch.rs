@@ -75,10 +75,11 @@ struct Watched {
 static WATCHED: Mutex<Vec<Watched>> = Mutex::new(Vec::new());
 
 /// 開始監看 root；on_change 會在變動安靜下來之後呼叫一次（在另一條執行緒）。已經在監看就什麼都不做
-pub fn start(root: &Path, on_change: impl Fn() + Send + 'static) -> Result<(), String> {
+/// 回傳因為超過上限而被擠掉的舊 repo（呼叫端要通知前端它不再被監看了）
+pub fn start(root: &Path, on_change: impl Fn() + Send + 'static) -> Result<Option<PathBuf>, String> {
     let mut watched = WATCHED.lock().map_err(|e| e.to_string())?;
     if watched.iter().any(|entry| entry.root == root) {
-        return Ok(());
+        return Ok(None);
     }
     let (sender, receiver) = mpsc::channel::<()>();
     let base = root.to_path_buf();
@@ -113,10 +114,7 @@ pub fn start(root: &Path, on_change: impl Fn() + Send + 'static) -> Result<(), S
         }
     });
     watched.push(Watched { root: root.to_path_buf(), _watcher: watcher });
-    if watched.len() > MAX_WATCHED {
-        watched.remove(0);
-    }
-    Ok(())
+    Ok((watched.len() > MAX_WATCHED).then(|| watched.remove(0).root))
 }
 
 #[cfg(test)]

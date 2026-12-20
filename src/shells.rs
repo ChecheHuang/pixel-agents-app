@@ -31,7 +31,8 @@ const MAX_WRITE_BYTES: usize = 1024 * 1024;
 
 struct Shell {
     master: Box<dyn MasterPty + Send>,
-    writer: Box<dyn Write + Send>,
+    // 各自一把鎖：寫入可能卡住（子程序不讀輸入），不能讓它扣著全域的 SHELLS 鎖
+    writer: std::sync::Arc<Mutex<Box<dyn Write + Send>>>,
     killer: Box<dyn ChildKiller + Send + Sync>,
 }
 
@@ -79,7 +80,7 @@ fn display_name(program: &std::path::Path) -> String {
 
 /// 在 dir 開一個 shell，回傳 { id, name }。輸出與結束都用事件通知
 #[tauri::command]
-pub fn shell_open(app: AppHandle, dir: String, cols: u16, rows: u16) -> Result<Value, String> {
+pub async fn shell_open(app: AppHandle, dir: String, cols: u16, rows: u16) -> Result<Value, String> {
     let directory = PathBuf::from(&dir);
     if !directory.is_dir() {
         return Err(format!("找不到資料夾：{dir}"));
@@ -99,7 +100,7 @@ pub fn shell_open(app: AppHandle, dir: String, cols: u16, rows: u16) -> Result<V
     let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
     let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
     let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
-    with_shells(|shells| shells.insert(id, Shell { master: pair.master, writer, killer: child.clone_killer() }))?;
+    with_shells(|shells| shells.insert(id, Shell { master: pair.master, writer: std::sync::Arc::new(Mutex::new(writer)), killer: child.clone_killer() }))?;
 
     // 讀輸出的執行緒只管讀；另一條把一小段時間內的輸出合併成一包，只送給主視窗（emit 會廣播給每個 webview，包括內建瀏覽器的分頁）
     let (chunks, received) = std::sync::mpsc::channel::<Vec<u8>>();
@@ -130,14 +131,18 @@ pub fn shell_open(app: AppHandle, dir: String, cols: u16, rows: u16) -> Result<V
 
 /// 鍵盤輸入、貼上的文字
 #[tauri::command]
-pub fn shell_write(id: u64, data: String) -> Result<(), String> {
+pub async fn shell_write(id: u64, data: String) -> Result<(), String> {
     if data.len() > MAX_WRITE_BYTES {
         return Err("一次貼太多了".to_string());
     }
-    with_shells(|shells| match shells.get_mut(&id) {
-        Some(shell) => shell.writer.write_all(data.as_bytes()).and_then(|()| shell.writer.flush()).map_err(|e| e.to_string()),
-        None => Err("這個終端機已經結束了".to_string()),
-    })?
+    let writer = with_shells(|shells| shells.get(&id).map(|shell| shell.writer.clone()))?.ok_or("這個終端機已經結束了")?;
+    // 寫入放到背景執行緒：子程序不讀輸入時會卡住，不能卡住畫面
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut writer = writer.lock().map_err(|e| e.to_string())?;
+        writer.write_all(data.as_bytes()).and_then(|()| writer.flush()).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// 面板大小變了：通知 shell 新的欄列數
@@ -178,7 +183,7 @@ mod tests {
 
     #[test]
     fn unknown_shell_is_reported_on_write_but_ignored_on_resize() {
-        assert!(shell_write(u64::MAX, "x".to_string()).is_err());
+        assert!(tauri::async_runtime::block_on(shell_write(u64::MAX, "x".to_string())).is_err());
         assert!(shell_resize(u64::MAX, 80, 24).is_ok());
         assert!(shell_close(u64::MAX).is_ok());
     }

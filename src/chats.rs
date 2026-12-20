@@ -98,7 +98,7 @@ pub async fn chat_list() -> Vec<Value> {
 
 /// 把一段對話的紀錄從 from（對話資料夾）搬到 to（專案資料夾）。搬完回傳 to，前端再用 pixel-agents 的「繼續對話」在那裡接著聊
 #[tauri::command]
-pub fn chat_move(session_id: String, from: String, to: String) -> Result<String, String> {
+pub async fn chat_move(session_id: String, from: String, to: String) -> Result<String, String> {
     if !is_session_id(&session_id) {
         return Err("對話編號不正確".to_string());
     }
@@ -117,7 +117,10 @@ pub fn chat_move(session_id: String, from: String, to: String) -> Result<String,
     // 對話用到的附件（工具結果等）放在同名資料夾，有的話一起搬
     let attachments = source.with_extension("");
     if attachments.is_dir() {
-        let _ = move_file(&attachments, &destination.with_extension(""));
+        // 紀錄本身已經搬好了，附件搬不動不算失敗，但要看得到原因
+        if let Err(e) = move_file(&attachments, &destination.with_extension("")) {
+            eprintln!("對話附件搬移失敗：{e}");
+        }
     }
     Ok(to)
 }
@@ -235,7 +238,7 @@ mod tests {
 
     #[test]
     fn rejects_bad_session_ids() {
-        assert!(chat_move("../../etc".to_string(), "x".to_string(), ".".to_string()).is_err());
+        assert!(tauri::async_runtime::block_on(chat_move("../../etc".to_string(), "x".to_string(), ".".to_string())).is_err());
         assert!(is_session_id("c1bb1d11-6858-4d7e-b2ce-92651a234e04"));
     }
 }

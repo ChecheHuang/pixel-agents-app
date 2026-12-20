@@ -153,9 +153,13 @@
       shown.stripKey = '';
       return;
     }
+    // 開成功之後畫面這一段才出錯的話，要把已經開好的 shell 與 DOM 收掉，不然 Rust 端留著沒人用的 shell
+    const opened = { id: null, host: null };
     try {
       const { id, name } = await invoke('shell_open', { dir, cols: DEFAULT_COLS, rows: DEFAULT_ROWS });
+      opened.id = id;
       const host = Object.assign(document.createElement('div'), { className: HOST_CLASS });
+      opened.host = host;
       const close = Object.assign(document.createElement('button'), { type: 'button', className: 'pa-sh-pane-close', textContent: '✕', title: '關閉這一個（並排的其他終端機留著）' });
       host.append(close);
       document.body.append(host);
@@ -191,6 +195,8 @@
       render();
       term.focus();
     } catch (error) {
+      if (opened.id != null) invoke('shell_close', { id: opened.id }).catch(() => {});
+      opened.host?.remove();
       session.error = String(error);
       shown.stripKey = '';
       render();

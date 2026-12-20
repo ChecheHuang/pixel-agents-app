@@ -262,7 +262,10 @@
     if (sync.isRunning || !app()?.launchDirectories || !window.__paEnsureDirectoryListed) return;
     sync.isRunning = true;
     try {
-      const wanted = (await invoke('chat_list').catch(() => [])).slice(0, MAX_LISTED_CHATS);
+      // 讀不到就整輪跳過：不能把失敗當成「沒有任何對話」，不然下面會把所有對話資料夾從清單移除
+      const chats = await invoke('chat_list').catch(() => null);
+      if (!chats) return;
+      const wanted = chats.slice(0, MAX_LISTED_CHATS);
       const wantedKeys = new Set(wanted.map((chat) => normalizeDir(chat.directory)));
       const listed = app().launchDirectories();
       listed.filter((folder) => chatsRootOf(folder.path) && !wantedKeys.has(normalizeDir(folder.path))).forEach((folder) => app().sendToServer({ type: 'removeDirectory', path: folder.path }));
@@ -307,7 +310,13 @@
     [${COLLAPSED_ATTR}] > [${SECTION_ATTR}] { display: none !important; }
     #${GROUP_ID} button { width: 100%; }
   `;
-  const isCollapsed = () => localStorage.getItem(COLLAPSED_KEY) !== '0';
+  const isCollapsed = () => {
+    try {
+      return localStorage.getItem(COLLAPSED_KEY) !== '0';
+    } catch {
+      return true;
+    }
+  };
 
   const groupChatFolders = () => {
     const heads = [...document.querySelectorAll(FOLDER_HEAD)];

@@ -35,7 +35,10 @@ const MAX_TUNNELS: usize = 8;
 /// 小伺服器等連線的間隔（要能被叫停，所以不是一直卡著等）
 const ACCEPT_POLL: Duration = Duration::from_millis(100);
 // 留言可能帶截圖（幾 MB），經過通道傳得比較慢
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// 一個請求從開始到收齊的總時間上限（不是每次 read 重算，不然每隔幾秒送 1 byte 就能一直佔著）
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+/// 同時處理的連線數上限
+const MAX_CONNECTIONS: usize = 32;
 const MAX_REQUEST_HEAD_BYTES: usize = 8 * 1024;
 const MAX_PAGE_BYTES: u64 = 16 * 1024 * 1024;
 /// 留言：一則最多多少位元組（含 JSON 外殼）、名字與內容最多幾個字、總共最多留幾則（超過就不收，免得被灌爆）
@@ -552,7 +555,7 @@ pub async fn page_share(app: AppHandle, path: String, head: Option<String>, prov
 
 /// 關掉一個公開網址（已經不在的當作成功）
 #[tauri::command]
-pub fn tunnel_close(id: u64) -> Result<(), String> {
+pub async fn tunnel_close(id: u64) -> Result<(), String> {
     if let Some(tunnel) = with_tunnels(|tunnels| tunnels.remove(&id))? {
         drop(stop(tunnel));
     }
@@ -678,8 +681,13 @@ fn read_request(stream: &mut TcpStream) -> (String, Vec<u8>) {
     let mut data = Vec::new();
     let mut buffer = [0u8; 4096];
     let limit = MAX_REQUEST_HEAD_BYTES + MAX_FEEDBACK_BODY_BYTES;
+    let deadline = std::time::Instant::now() + REQUEST_TIMEOUT;
+    // 只從上次讀到的位置往前 3 byte 開始找標頭結尾，不必每次重掃整份
+    let mut searched = 0usize;
     loop {
-        let head_end = data.windows(4).position(|window| window == b"\r\n\r\n");
+        let scan_from = searched.saturating_sub(3);
+        let head_end = data[scan_from..].windows(4).position(|window| window == b"\r\n\r\n").map(|at| at + scan_from);
+        searched = data.len();
         if let Some(end) = head_end {
             let head = String::from_utf8_lossy(&data[..end]).into_owned();
             let length = head
@@ -699,6 +707,10 @@ fn read_request(stream: &mut TcpStream) -> (String, Vec<u8>) {
         if data.len() > limit {
             return (String::from_utf8_lossy(&data).into_owned(), Vec::new());
         }
+        let Some(remaining) = deadline.checked_duration_since(std::time::Instant::now()) else {
+            return (String::from_utf8_lossy(&data).into_owned(), Vec::new());
+        };
+        let _ = stream.set_read_timeout(Some(remaining));
         match stream.read(&mut buffer) {
             Ok(count) if count > 0 => data.extend_from_slice(&buffer[..count]),
             _ => return (String::from_utf8_lossy(&data).into_owned(), Vec::new()),
@@ -787,7 +799,6 @@ fn accept_feedback(body: &[u8], page: &Path, app: Option<&AppHandle>) -> bool {
 }
 
 fn handle(mut stream: TcpStream, page: &Path, head_scripts: &str, app: Option<&AppHandle>) {
-    let _ = stream.set_read_timeout(Some(REQUEST_TIMEOUT));
     let _ = stream.set_nonblocking(false);
     let (head, body) = read_request(&mut stream);
     match wanted(&head) {
@@ -810,12 +821,24 @@ fn serve_page(listener: TcpListener, page: &Path, head_scripts: &str, stop: &Ato
     if listener.set_nonblocking(true).is_err() {
         return;
     }
-    while !stop.load(Ordering::SeqCst) {
-        match listener.accept() {
-            Ok((stream, _)) => handle(stream, page, head_scripts, app),
-            Err(_) => std::thread::sleep(ACCEPT_POLL),
+    // 一條連線一條執行緒：慢速連線只佔自己那條，不會擋住其他訪客與關閉的檢查
+    let active = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        while !stop.load(Ordering::SeqCst) {
+            match listener.accept() {
+                Ok((stream, _)) if active.load(Ordering::SeqCst) >= MAX_CONNECTIONS => drop(stream),
+                Ok((stream, _)) => {
+                    active.fetch_add(1, Ordering::SeqCst);
+                    let active = &active;
+                    scope.spawn(move || {
+                        handle(stream, page, head_scripts, app);
+                        active.fetch_sub(1, Ordering::SeqCst);
+                    });
+                }
+                Err(_) => std::thread::sleep(ACCEPT_POLL),
+            }
         }
-    }
+    });
 }
 
 #[cfg(test)]

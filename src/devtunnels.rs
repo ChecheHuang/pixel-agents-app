@@ -271,6 +271,8 @@ fn list() -> Result<Vec<Listed>, String> {
     parse_list(&String::from_utf8_lossy(&output.stdout))
 }
 
+const DELETE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// 刪掉一條通道（已經不在的也當作成功）
 pub fn delete(id: &str) {
     let Some(binary) = find_binary() else {
@@ -278,10 +280,24 @@ pub fn delete(id: &str) {
     };
     let mut command = Command::new(binary);
     command.args(["delete", id, "--force"]).stdin(Stdio::null());
-    match quiet(&mut command).output() {
-        Ok(output) if !output.status.success() => eprintln!("[devtunnels] 刪不掉通道 {id}：{}", String::from_utf8_lossy(&output.stderr).trim()),
-        Err(e) => eprintln!("[devtunnels] 刪不掉通道 {id}：{e}"),
-        _ => {}
+    // 結束程式時也會呼叫：斷網或 CLI 卡住不能讓程式永遠退不出去，所以有逾時
+    command.stdout(Stdio::null()).stderr(Stdio::null());
+    let mut child = match quiet(&mut command).spawn() {
+        Ok(child) => child,
+        Err(e) => return eprintln!("[devtunnels] 刪不掉通道 {id}：{e}"),
+    };
+    let started = std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if !status.success() => return eprintln!("[devtunnels] 刪不掉通道 {id}（結束碼 {status}）"),
+            Ok(Some(_)) => return,
+            Ok(None) if started.elapsed() > DELETE_TIMEOUT => {
+                let _ = child.kill();
+                return eprintln!("[devtunnels] 刪除通道 {id} 逾時，已放棄");
+            }
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(100)),
+            Err(e) => return eprintln!("[devtunnels] 刪不掉通道 {id}：{e}"),
+        }
     }
 }
 

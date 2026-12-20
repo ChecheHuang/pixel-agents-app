@@ -119,7 +119,9 @@ fn sanitize_names(names: BTreeMap<u64, String>) -> BTreeMap<u64, String> {
 fn write_atomically(path: &Path, content: &str) -> Result<(), String> {
     let parent = path.parent().ok_or("檔案路徑沒有上層資料夾")?;
     std::fs::create_dir_all(parent).map_err(|e| format!("建立資料夾 {} 失敗：{e}", parent.display()))?;
-    let temp = path.with_extension("tmp");
+    // 暫存檔名每次不同：啟動時的更新執行緒與設定面板的指令可能同時寫同一個檔
+    static WRITE_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let temp = path.with_extension(format!("tmp{}", WRITE_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     std::fs::write(&temp, content).map_err(|e| format!("寫入 {} 失敗：{e}", temp.display()))?;
     std::fs::rename(&temp, path).map_err(|e| format!("取代 {} 失敗：{e}", path.display()))
 }

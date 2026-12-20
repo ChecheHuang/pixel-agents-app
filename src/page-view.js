@@ -381,6 +381,12 @@
   // 每個頁面分頁一個 iframe，只顯示目前那一頁的；內容變了（簽章不同）才換新的 iframe。分頁關掉了就把它的 iframe 拿掉
   const renderFrames = (agentId) => {
     const state = stateOf(agentId);
+    // 已經關掉的 agent 留下的 iframe 也一起拿掉（不然永遠留在畫面外，腳本還在跑）
+    const liveIds = new Set(app().terminalState().agentIds.map(String));
+    [...frames].filter(([key]) => !liveIds.has(key.split('|')[0])).forEach(([key, frame]) => {
+      frame.remove();
+      frames.delete(key);
+    });
     [...frames].filter(([key]) => key.startsWith(`${agentId}|`) && !state.paths.includes(key.slice(`${agentId}|`.length))).forEach(([key, frame]) => {
       frame.remove();
       frames.delete(key);
@@ -586,6 +592,8 @@
       const copied = await window.__paGitMenu?.copyText?.(text);
       return showToast(copied ? '已複製' : '複製失敗');
     }
+    // 普通終端機（不是 Claude）會把貼進去的字當指令執行，不能送
+    if (!isClaudeAgent(shownAgentId())) return showToast('目前看的不是 Claude，沒有送出');
     const xterm = visibleXterm();
     const terminal = xterm ? app().terminalOf(xterm) : null;
     if (!terminal) return showToast('找不到終端機，沒有送出');
@@ -885,12 +893,19 @@
       touch();
       return;
     }
-    if (typeof message.paReply === 'string') return pendingReplies.get(message.requestId)?.(message.paReply);
+    if (typeof message.paReply === 'string') {
+      const answer = pendingReplies.get(message.requestId);
+      pendingReplies.delete(message.requestId);
+      return answer?.(message.paReply);
+    }
     if (typeof message.paImage === 'string' && message.paImage) {
       // 圖片走原生剪貼簿，瀏覽器「要有使用者操作」的限制管不到：只收畫面上這一頁的
       if (!isFrameShown(frame)) return showToast('不是畫面上這一頁送來的，沒有複製');
       return handleImage({ data: message.paImage, mime: String(message.mime || 'image/png') });
     }
+    // 藏起來（切到別的 agent、腳本還在跑）的頁面不能跳存檔對話框或叫外部瀏覽器，跟上面的圖片、剪貼簿一樣只收畫面上這一頁
+    const isDownloadOrPrint = typeof message.paDownload?.data === 'string' || message.paPrint === true;
+    if (isDownloadOrPrint && !isFrameShown(frame)) return showToast('不是畫面上這一頁送來的，沒有處理');
     if (typeof message.paDownload?.data === 'string') return handleDownload({ name: String(message.paDownload.name || 'download'), data: message.paDownload.data });
     if (message.paPrint === true) return handleDownload({ isPrint: true, path: frame.dataset.path });
     const text = message.paClipboard;

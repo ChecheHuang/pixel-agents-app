@@ -104,7 +104,10 @@ fn jobs() -> mpsc::Sender<Job> {
         std::thread::spawn(move || {
             for job in receiver {
                 match job {
-                    Job::Webhook(webhook) => handle_webhook(webhook),
+                    Job::Webhook(webhook) => {
+                        handle_webhook(webhook);
+                        PENDING_WEBHOOKS.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                    }
                     Job::Waiting { agent_id, kind } => handle_waiting(agent_id, &kind),
                 }
             }
@@ -116,7 +119,15 @@ fn jobs() -> mpsc::Sender<Job> {
     .clone()
 }
 
+/// 排隊等處理的 webhook 數量上限：驗簽在處理那一端做，偽造的請求不能無限堆積、把真正的訊息擠到後面
+const MAX_PENDING_WEBHOOKS: usize = 32;
+static PENDING_WEBHOOKS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 fn enqueue(job: Job) {
+    if matches!(job, Job::Webhook(_)) && PENDING_WEBHOOKS.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= MAX_PENDING_WEBHOOKS {
+        PENDING_WEBHOOKS.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        return eprintln!("[line] 排隊的請求太多，略過一筆");
+    }
     if jobs().send(job).is_err() {
         record_error("LINE 的處理佇列停了");
     }

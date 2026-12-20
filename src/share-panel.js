@@ -471,7 +471,14 @@
   // 貼上與 Enter 之間留一點時間，Claude 的輸入框收完整段貼上才送出（同頁面面板）
   const SUBMIT_DELAY_MS = 150;
   // 把留言送給目前這個 Claude session：貼進輸入框並按 Enter。前面的 FEEDBACK_PREFIX 提醒它這是外面的人寫的
+  // 「終端機 N」「瀏覽器 N」是普通 shell／瀏覽器，不是 Claude：外面的人寫的字不能貼進去再按 Enter（會被當成指令執行）
+  const NON_CLAUDE_NAME = /^(終端機|瀏覽器)( \d+)?$/;
+  const isClaudeShown = () => {
+    const agentId = app().terminalState?.().shownAgentId;
+    return agentId != null && (Boolean(app().sessionOf?.(agentId)) || !NON_CLAUDE_NAME.test(app().agentNameOf?.(agentId) ?? ''));
+  };
   const sendToClaude = async (item) => {
+    if (!isClaudeShown()) return toast('目前看的不是 Claude（是終端機），先切到一個 Claude session 再送');
     const xterm = [...document.querySelectorAll('.xterm')].find((el) => el.offsetParent !== null && !el.closest('.pa-shell-host'));
     const terminal = xterm ? app().terminalOf?.(xterm) : null;
     if (!terminal) return toast('先切到一個 Claude session 再貼');
@@ -501,9 +508,12 @@
     const key = JSON.stringify([state.installed, state.canInstall, state.dev, state.tunnels, state.feedback, state.isBusy, state.error, [...sentFeedback]]);
     if (key === state.key) return;
     state.key = key;
-    const portInput = Object.assign(make({ tag: 'input' }), { type: 'text', inputMode: 'numeric', maxLength: 5, placeholder: '例如 5173' });
+    // 整個面板每次都重畫：打到一半的連接埠要帶過去，不然收到留言就被清掉
+    const typedPort = viewOf().querySelector('[data-pa-port-input]')?.value ?? '';
+    const portInput = Object.assign(make({ tag: 'input' }), { type: 'text', inputMode: 'numeric', maxLength: 5, placeholder: '例如 5173', value: typedPort });
+    portInput.dataset.paPortInput = 'true';
     portInput.addEventListener('input', () => {
-      const digits = portInput.value.replace(/D/g, '');
+      const digits = portInput.value.replace(/\D/g, '');
       if (digits !== portInput.value) portInput.value = digits;
     });
     const submitPort = () => openPort(Number(portInput.value));

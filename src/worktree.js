@@ -44,10 +44,14 @@
 
   // 關掉 agent，等它從清單消失（Claude 程序結束、放開資料夾）
   const closeAgent = async (agentId) => {
-    app().officeView?.()?.props.onCloseAgent?.(agentId);
+    const onCloseAgent = app().officeView?.()?.props.onCloseAgent;
+    if (!onCloseAgent) throw new Error('現在關不了這個 agent（辦公室畫面還沒準備好）');
+    onCloseAgent(agentId);
     const deadline = Date.now() + CLOSE_WAIT_MS;
     const isGone = () => !app().terminalState().agentIds.includes(agentId);
     while (!isGone() && Date.now() < deadline) await sleep(CLOSE_POLL_MS);
+    // 沒關成功就不能繼續：後面會把它的工作樹刪掉，它還在跑的話會一起丟掉它的檔案
+    if (!isGone()) throw new Error('這個 agent 還沒關掉');
   };
 
   const removeWorktree = async ({ command, path }) => {

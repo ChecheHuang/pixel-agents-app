@@ -397,12 +397,17 @@ fn write_response(stream: &mut dyn Wire, response: Response) {
 fn read_head(stream: &mut dyn Wire) -> Result<(Head, Vec<u8>), String> {
     let mut buffer = Vec::new();
     let mut chunk = [0u8; 2048];
+    // 標頭要在總時限內收齊：每次 read 的逾時是各自重算的，每隔幾秒送 1 byte 就能一直佔著連線名額
+    let started = std::time::Instant::now();
     let head_end = loop {
         if let Some(end) = buffer.windows(4).position(|w| w == b"\r\n\r\n") {
             break end;
         }
         if buffer.len() > MAX_HEAD_BYTES {
             return Err("標頭太長".into());
+        }
+        if started.elapsed() > REQUEST_TIMEOUT {
+            return Err("等標頭等太久".into());
         }
         let read = stream.read(&mut chunk).map_err(|e| e.to_string())?;
         if read == 0 {
@@ -587,7 +592,9 @@ fn stream_terminal(app: &AppHandle, stream: &mut dyn Wire, agent_id: u64) {
     let head = "HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n";
     let mut send = |text: &str| stream.write_all(text.as_bytes()).and_then(|_| stream.flush()).is_ok();
     if send(head) {
-        let result = terminal::follow(agent_id, STREAM_IDLE, |frame| send(&format!("{}\n", frame.unwrap_or_default())));
+        // 手機連線關掉（lan_stop）後，已經開著的即時終端機也要跟著結束，不能繼續送畫面
+        let is_running = || SERVER.lock().is_ok_and(|server| server.is_some());
+        let result = terminal::follow(agent_id, STREAM_IDLE, |frame| is_running() && send(&format!("{}\n", frame.unwrap_or_default())));
         if let Err(error) = result {
             send(&format!("{}\n", json!({ "type": "error", "message": error })));
         }
@@ -894,6 +901,14 @@ pub async fn lan_stop(app: AppHandle) -> Result<(), String> {
     // 關掉手機連線就沒有取景了：放走手機的等待，也收掉主畫面的小窗（要等主畫面回覆，所以放到背景執行緒，不卡住指令執行緒）
     MAILBOX.close();
     tauri::async_runtime::spawn_blocking(move || tell_app_to_stop_camera(&app)).await.map_err(|e| e.to_string())
+}
+
+/// 結束程式、或程式留在背景只等別的視窗時：關掉手機連線（不經過前端）
+pub fn shutdown() {
+    if let Some(server) = SERVER.lock().ok().and_then(|mut server| server.take()) {
+        server.stop.store(true, Ordering::Relaxed);
+    }
+    MAILBOX.close();
 }
 
 #[cfg(test)]

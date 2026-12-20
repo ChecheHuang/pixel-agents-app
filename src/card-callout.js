@@ -217,6 +217,8 @@
     const tip = settings.badge ? tipOf({ callouts, detailFor: detailOf }) : null;
     if (badge !== attention.badge || tip !== attention.tip) {
       Object.assign(attention, { badge, tip });
+      window.__paAttentionTip = tip;
+      window.__paWindowTitleSync?.();
       callInvoke('attention_badge', { kind: badge, tip }).catch((error) => console.warn('工作列徽章失敗', error));
     }
     callouts.forEach(detailOf);
@@ -239,11 +241,11 @@
       if (!invoke) throw new Error('沒有 Tauri');
       await invoke('external_focus', { session: app().sessionOf?.(agentId) ?? null, folder: app().directoryNameOf?.(agentId) ?? null });
     } catch (error) {
-      // 叫不出來：帶出主視窗（可能是從工作列的泡泡點進來的，主視窗不在前面）切到它的卡片，並說明為什麼（不然看起來像點了沒反應）
-      await callInvoke('attention_show_main', { agentId }).catch(() => app().activateAgent?.(agentId));
-      // 卡在這裡多半是它已經結束了：確定結束（Claude 程序已經不在）就直接拿掉，卡片消失就是結果；
-      // 還在跑（只是找不到視窗）才問，免得把還在跑的拿掉
+      // 叫不出來，多半是它已經結束了：確定結束（Claude 程序已經不在）就直接拿掉，卡片消失就是結果，
+      // 不必先帶出主視窗（先前這裡先等帶出視窗才拿掉，會看起來卡住）
       if (await window.__paExternalAgents?.isEnded(agentId)) return window.__paExternalAgents.remove(agentId);
+      // 還在跑（只是找不到視窗）：帶出主視窗（可能是從工作列的泡泡點進來的，主視窗不在前面）切到它的卡片，並問要不要拿掉
+      await callInvoke('attention_show_main', { agentId }).catch(() => app().activateAgent?.(agentId));
       const isRemoving = await window.__paUi?.confirm({ title: '叫不出它所在的視窗', lines: [String(error?.message ?? error)], okText: '從辦公室拿掉', cancelText: '知道了' });
       if (isRemoving) window.__paExternalAgents?.remove(agentId);
     }
@@ -303,9 +305,14 @@
       if (dot.dataset.dotAgentId !== agentId) dot.dataset.dotAgentId = agentId;
       if (dot.dataset.kind !== kind) dot.dataset.kind = kind;
       Object.entries(position).filter(([key, value]) => dot.style[key] !== value).forEach(([key, value]) => (dot.style[key] = value));
-      const title = `${app().agentNameOf?.(agentId) ?? `Agent ${agentId}`}：${MESSAGES[kind]}`;
+      const title = `${nameOf(agentId)}：${MESSAGES[kind]}`;
       if (dot.title !== title) dot.title = title;
     });
+  };
+
+  const syncAttentionOnly = () => {
+    if (!app()?.waitingAgents) return;
+    syncAttention(calloutsOf({ waiting: app().waitingAgents(), feedback: unseenFeedback, done: unseenDone, shownId: shownAgentId() }));
   };
 
   const render = () => {
@@ -357,7 +364,7 @@
       const canHandOff = kind === 'done' && app().terminalState().agentIds.includes(agentId);
       const handoffButton = bubble.querySelector('.pa-callout-act');
       if (handoffButton.hidden === canHandOff) handoffButton.hidden = !canHandOff;
-      bubble.title = `${app().agentNameOf?.(agentId) ?? `Agent ${agentId}`}：${kind === 'feedback' ? '點一下看留言' : '點一下切過去'}`;
+      bubble.title = `${nameOf(agentId)}：${kind === 'feedback' ? '點一下看留言' : '點一下切過去'}`;
       placeBeside({ bubble, card });
     });
   };
@@ -422,7 +429,9 @@
     app().notifyFeedback = (agentId) => {
       if (agentId != null) unseenFeedback.add(agentId);
     };
-    window.__paEvery(render, REFRESH_MS);
+    // 視窗最小化、被蓋住時也要發「做完了」的系統通知與工作列徽章（人不在電腦前正是最需要的時候），所以用 setInterval：
+    // 看得到時整個重畫；看不到時只做通知那一段，不碰畫面
+    setInterval(() => (document.hidden ? syncAttentionOnly() : render()), REFRESH_MS);
     // 點頭像卡片也算看過「做完了」：外部 agent 點卡片不會切過去（shownId 不變），不清的話提示一直留著。
     // capture 階段才收得到（卡片自己的點擊處理可能擋掉冒泡）
     document.addEventListener(

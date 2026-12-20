@@ -21,7 +21,8 @@
   };
 
   // 純計算：原本的標題＋目前 agent 的名字 → 要顯示的標題
-  const titleOf = ({ baseTitle, name }) => (name ? `${name}${SEPARATOR}${baseTitle}` : baseTitle);
+  // 提示（card-callout.js 的「誰在等你」）接在最後：滑到工作列圖示上看得到，不用點進去
+  const titleOf = ({ baseTitle, name, tip }) => `${name ? `${name}${SEPARATOR}${baseTitle}` : baseTitle}${tip?.trim() ? ` · ${tip.trim()}` : ''}`;
 
   // 只在標題真的變了才問系統（每半秒看一次，絕大多數時候什麼都不做）
   const sync = async () => {
@@ -30,7 +31,7 @@
     try {
       // 原本的標題（正式版「工坊」、開發版「工坊（開發版）」）第一次用到才問，之後都在它前面加名字
       state.baseTitle ??= await internals.invoke('plugin:window|title', { label: windowLabel });
-      const next = titleOf({ baseTitle: state.baseTitle, name: nameOf(app().terminalState().shownAgentId) });
+      const next = titleOf({ baseTitle: state.baseTitle, name: nameOf(app().terminalState().shownAgentId), tip: window.__paAttentionTip ?? null });
       if (next === state.lastTitle) return;
       await internals.invoke('plugin:window|set_title', { label: windowLabel, value: next });
       state.lastTitle = next;
@@ -43,5 +44,7 @@
     }
   };
 
+  // 提示變了馬上寫（視窗看不到時 __paEvery 不跑，但工作列上正需要看到提示）
+  window.__paWindowTitleSync = sync;
   window.__paEvery(sync, CHECK_MS);
 })();

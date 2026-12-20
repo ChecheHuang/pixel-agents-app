@@ -64,6 +64,12 @@
   const onAgentStatus = (message) => {
     if (message.type !== 'agentStatus') return;
     const agentId = Number(message.id);
+    // 關掉的 agent 不會再有狀態：配對、進行中的旗標留著的話，另一邊的卡片會一直顯示「⇄」
+    const liveIds = new Set(app().terminalState?.().agentIds ?? []);
+    if (liveIds.size > 0) {
+      state.pairs = state.pairs.filter(({ a, b }) => liveIds.has(a) && liveIds.has(b));
+      [state.running, state.driven, state.relaying].forEach((set) => [...set].filter((id) => !liveIds.has(id)).forEach((id) => set.delete(id)));
+    }
     if (message.status === 'active') {
       state.running.add(agentId);
       return;

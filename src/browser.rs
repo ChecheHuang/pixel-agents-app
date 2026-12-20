@@ -18,7 +18,6 @@
 
 use std::{
     collections::HashMap,
-    hash::{BuildHasher, Hasher},
     io::{BufRead, BufReader, Write},
     net::{SocketAddr, TcpListener, TcpStream},
     path::Path,
@@ -597,7 +596,14 @@ fn is_web_navigation(url: &tauri::Url) -> bool {
 }
 
 /// 在這個瀏覽器角色開一個新分頁（藏著），並設成目前分頁；url 沒給就開首頁。回傳分頁編號
+/// 一組瀏覽器最多幾個分頁：每個分頁是一個 webview（約 +230 MB），網頁不停 window.open 或 agent 失控不能開到記憶體爆掉
+const MAX_TABS_PER_GROUP: usize = 20;
+
 fn create_tab(app: &AppHandle, id: u64, url: Option<tauri::Url>) -> Result<u64, String> {
+    let open_count = with_tabs(|tabs| tabs.get(&id).map_or(0, |entry| entry.order.len())).unwrap_or(0);
+    if open_count >= MAX_TABS_PER_GROUP {
+        return Err(format!("這組瀏覽器已經開了 {MAX_TABS_PER_GROUP} 個分頁，先關掉幾個"));
+    }
     let window = host_window(app)?;
     let tab = NEXT_TAB.fetch_add(1, Ordering::SeqCst);
     let url = match url {
@@ -970,10 +976,30 @@ fn close_group(app: &AppHandle, id: u64) -> Result<(), String> {
     }
     // 這一組的所有分頁一起收掉
     let tabs = with_tabs(|tabs| tabs.remove(&id).map(|t| t.order)).flatten().unwrap_or_default();
-    let closed = tabs.into_iter().try_for_each(|tab| match app.get_webview(&label_of(id, tab)) {
-        Some(webview) => webview.close().map_err(|e| e.to_string()),
-        None => Ok(()),
-    });
+    // 一個關不掉不能讓後面的變孤兒：全部都試過，回報第一個錯誤
+    let closed = tabs
+        .into_iter()
+        .map(|tab| {
+            crate::browser_devtools::forget(&label_of(id, tab));
+            match app.get_webview(&label_of(id, tab)) {
+                Some(webview) => webview.close().map_err(|e| e.to_string()),
+                None => Ok(()),
+            }
+        })
+        .fold(Ok(()), |first, result| first.and(result));
+    // 這一組留在各個表裡的資料（彈出視窗的擁有者、頭像、標題）也一起忘掉
+    if let Ok(mut owners) = POP_OWNERS.lock() {
+        owners.as_mut().map(|all| all.remove(&id));
+    }
+    if let Ok(mut avatars) = POP_AVATARS.lock() {
+        avatars.as_mut().map(|all| all.remove(&id));
+    }
+    if let Ok(mut targets) = POP_TARGETS.lock() {
+        targets.as_mut().map(|all| all.remove(&id));
+    }
+    if let Ok(mut titles) = TITLES.lock() {
+        titles.as_mut().map(|all| all.retain(|(group, _), _| *group != id));
+    }
     // 畫面上的分頁清單要拿掉這一組；瀏覽器視窗改看別的分頁
     notify_tabs(&app, id);
     closed
@@ -1340,7 +1366,7 @@ pub async fn browser_window_state(app: AppHandle) -> Value {
 
 /// 彈出視窗的對話列按「送出」：選取（截圖已存成檔）與打的字交給主畫面組成訊息、貼給 Claude（browser-select.js 的 deliver）
 #[tauri::command]
-pub fn browser_pop_send(app: AppHandle, id: u64, payload: Value) {
+pub async fn browser_pop_send(app: AppHandle, id: u64, payload: Value) {
     eval_main(&app, format!("window.__paBrowserSelect?.deliver?.({id}, {payload})"));
 }
 
@@ -1395,16 +1421,25 @@ pub async fn browser_tab_close(app: AppHandle, id: u64, tab: u64) -> Result<(), 
         let entry = tabs.get_mut(&id)?;
         let position = entry.order.iter().position(|&other| other == tab)?;
         entry.order.remove(position);
-        if entry.active == tab {
-            entry.active = *entry.order.get(position.min(entry.order.len().saturating_sub(1)))?;
+        // 空了就不必挑新的目前分頁（下面整組收掉）
+        if entry.active == tab && !entry.order.is_empty() {
+            entry.active = entry.order[position.min(entry.order.len() - 1)];
         }
         Some(entry.order.len())
     })
     .flatten();
+    // 找不到這個分頁（例如雙擊 ✕、agent 剛關掉）：什麼都不動，不能當成「最後一個分頁」把整組收掉
+    let Some(remaining) = remaining else {
+        return Ok(());
+    };
+    crate::browser_devtools::forget(&label_of(id, tab));
+    if let Ok(mut titles) = TITLES.lock() {
+        titles.as_mut().map(|all| all.remove(&(id, tab)));
+    }
     if let Some(webview) = app.get_webview(&label_of(id, tab)) {
         webview.close().map_err(|e| e.to_string())?;
     }
-    if remaining.is_none() {
+    if remaining == 0 {
         // 最後一個分頁關掉：整組收掉（錄影也一起）
         return close_group(&app, id);
     }
@@ -2591,13 +2626,19 @@ fn dispatch(app: &AppHandle, op: &str, args: &Value) -> Result<String, String> {
     }
 }
 
+/// 控制埠讀一行請求的等待上限與長度上限
+const CONTROL_READ_TIMEOUT: Duration = Duration::from_secs(10);
+const CONTROL_MAX_LINE_BYTES: u64 = 4 * 1024 * 1024;
+
 fn handle_connection(app: &AppHandle, token: &str, stream: TcpStream) {
     let Ok(writer) = stream.try_clone() else {
         return;
     };
     let mut writer = writer;
     let mut line = String::new();
-    if BufReader::new(stream).read_line(&mut line).is_err() {
+    // 本機任何程序都連得上這個埠：不送資料的連線不能永遠佔著一條執行緒，一行也不能無限長
+    let _ = stream.set_read_timeout(Some(CONTROL_READ_TIMEOUT));
+    if BufReader::new(std::io::Read::take(stream, CONTROL_MAX_LINE_BYTES)).read_line(&mut line).is_err() {
         return;
     }
     let request: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
@@ -2633,14 +2674,10 @@ fn handle_connection(app: &AppHandle, token: &str, stream: TcpStream) {
 }
 
 fn random_token() -> String {
-    let state = std::collections::hash_map::RandomState::new();
-    (0..2)
-        .map(|i| {
-            let mut hasher = state.build_hasher();
-            hasher.write_u64(i ^ u64::from(std::process::id()));
-            format!("{:016x}", hasher.finish())
-        })
-        .collect()
+    // 用作業系統的亂數（跟 lan.rs、ide.rs 一樣），不用雜湊表的種子湊
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).expect("作業系統給不出亂數");
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// 控制檔指到的埠連不上（另一個工坊關掉時留下的）就是過期的（要連到本機，所以逾時設短）

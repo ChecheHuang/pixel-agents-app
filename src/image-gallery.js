@@ -200,6 +200,8 @@
 
   const onKey = (event) => {
     if (!state.isActive || event.ctrlKey || event.metaKey || event.altKey) return;
+    // 在輸入框（例如 Ctrl+P 面板）打字時不搶按鍵：0、+、-、方向鍵、Home、End、Esc 都要留給輸入框
+    if (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable="true"]')) return;
     const actions = {
       ArrowLeft: () => go(state.index - 1),
       ArrowRight: () => go(state.index + 1),

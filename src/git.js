@@ -353,6 +353,9 @@
     watch.listening ??= (async () => {
       const handler = window.__TAURI_INTERNALS__.transformCallback((event) => onGitChanged(event.payload));
       await invoke('plugin:event|listen', { event: GIT_CHANGED_EVENT, target: { kind: 'Any' }, handler });
+      // 監看數有上限，被擠掉的資料夾改回定時輪詢（不然會一直以為有在監看、永遠不更新）
+      const lostHandler = window.__TAURI_INTERNALS__.transformCallback((event) => watch.dirs.set(event.payload, false));
+      await invoke('plugin:event|listen', { event: 'git-watch-lost', target: { kind: 'Any' }, handler: lostHandler });
       return true;
     })();
     return watch.listening;

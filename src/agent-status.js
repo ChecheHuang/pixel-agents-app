@@ -495,6 +495,8 @@
   const start = () => {
     // shell-terminal.js 開的終端機要自動取名
     app().setAgentName = setName;
+    // 指令面板開的 agent 選單，「取名字」要用它
+    app().openRename = openRename;
     app().waitingAgents = waitingAgents;
     app().agentSummaries = agentSummaries;
     // 給 pets.js：辦公室容器、疊加層 props、世界→畫面座標換算，以及「?」「!」狀態判斷
