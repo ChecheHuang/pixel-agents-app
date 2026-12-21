@@ -29,7 +29,7 @@ You can also download an installer from [Releases](https://github.com/ChecheHuan
 
 Every character in the office is one Claude agent. Click a character or its avatar card to jump into that agent's terminal. Cards show the agent's name and status, and a speech bubble tells you when an agent is done, asking a question, or waiting for a permission.
 
-<!-- TODO: docs/media/office-overview.gif -->
+![Two agents working at their desks in the pixel office](docs/media/office-overview.gif)
 
 ### Files and Git, like VS Code
 
