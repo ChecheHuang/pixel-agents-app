@@ -25,6 +25,10 @@ Claude Code 的工作狀態會變成像素辦公室裡的小人；在這之上�
 - 左下「>_」開普通終端機（Windows 是 Git Bash，沒有才用 PowerShell），不跑 Claude，可以打 git、npm。
 - 終端機背景可以換成內建的風景照或自己的圖片，並加天氣動畫（雨、雪、櫻花、螢火蟲…）。
 
+  <img src="docs/media/terminal-background.jpg" alt="終端機疊在富士山背景上，有櫻花瓣飄落的天氣特效" width="560">
+
+  <img src="docs/media/appearance.png" alt="外觀選單：配色主題與風景背景" width="240">
+
 **檔案與 Git（像 VS Code）**
 - 終端機上方工具列有「✦ 純 Claude」「📁 檔案」「⎇ Git」三顆切換鈕。
 - 檔案／Git 模式：左邊全高側欄（頁籤「檔案｜變更｜圖譜」），右上是檢視，終端機縮到右下照常使用；兩條分隔線都能拖曳，大小會記住。
@@ -61,9 +65,13 @@ Claude Code 的工作狀態會變成像素辦公室裡的小人；在這之上�
 - **用 HTML 回答**：內建 [answer-me-with-html](https://github.com/QingYunA/answer-me-with-html)（MIT，釘在 v0.6.4）。Claude 產生的互動頁面自動在終端機右邊開成分頁（左右並排，每個 agent 各自一排分頁，路徑也可以直接點）；頁面在隔離的沙箱裡執行，其「下載」「複製成圖片」「列印」由外層代為處理。跟 Claude 說話不走 skill 的「複製回覆」：頁面上框選一塊畫面（截圖）、點一個面板／節點／表格列、或反白文字，選到的東西連同打字或語音的內容，由面板底下的對話列直接送進 agent 的終端機。
 - 設定面板可把 MCP server 安裝到 Claude Desktop，讓 Claude Desktop 也能查看各 agent 的狀態、讀終端機內容。
 - **指令面板**（<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>，Mac 是 <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>）：所有功能入口集中在一個可以搜尋的清單（打「錄影」「分享」「交接」、agent 名字、資料夾名稱），現在不能用的也會列出來並說明要先做什麼；裡面有「快捷鍵一覽」。
+
+  <img src="docs/media/command-palette.png" alt="指令面板：所有功能集中在一個可搜尋的清單" width="480">
 - 設定面板最上面可以搜尋設定。
 - 收件匣（右上角「☰」）多了「全部 agent」分頁：每個 agent 的狀態、維持多久、context 用量、最後一則回覆，點一下切過去。
 - **開在獨立分支（git worktree）**：「+」資料夾清單右鍵或指令面板「在 X 開 Claude（獨立分支）」，新 agent 在 `<repo>/.claude/worktrees/<名字>`、分支 `agent/<名字>` 上改，不會跟其他 agent 互相蓋掉。做完在頭像卡片右鍵「合併回原分支」（有衝突就還原並列出衝突檔案，不自動解）或「丟棄這個分支」。
+
+  <img src="docs/media/worktree.png" alt="指令面板中「在資料夾開 Claude（獨立分支 worktree）」" width="480">
 - **手機連線（同一個 Wi‑Fi）**：設定或指令面板打開後掃 QR Code，手機上看 agent 狀態、展開「💬 對話」看完整對話（你說的話、AI 的回覆，工具步驟縮成一行，每 2 秒更新）、回答問題或核准權限、傳一句話給 agent，也能按 📎 附圖片或影片（單檔 200 MB 內，存在電腦上 7 天後自動清掉，路徑接在訊息後面交給 agent）；展開「終端機＋按鍵」看畫面並直接按 Enter、方向鍵、Tab、⇧Tab、Ctrl+C；「＋ 開新」在「+」清單的資料夾開新 agent，卡片上可以關掉 agent；有 agent 開始等你時手機震動、嗶一聲（頁面開著時）。第一支掃描的手機會被綁定，別台裝置拿到同一個 QR Code 也連不上，換手機就關掉再打開。預設關、每次打開換新的連線碼、只接受區網連線；區網走 http 不加密，只在信任的 Wi‑Fi 開。
 - **手機即時取景**：手機連線頁按「📷 開啟取景」（切到 https，第一次要接受憑證警告、允許相機；Android 與 iPhone 都可以，取景中能切換前後鏡頭，也能按「📸 截圖」加備註後直接傳給某個 agent），電腦主視窗右下角的小窗（可拖曳）即時顯示手機相機；Claude 用 `phone_camera_snapshot` 向工坊要畫面。畫面用 WebRTC 在區網內直連，沒有經過任何第三方；手機沒開「取景中」時 Claude 拿不到畫面。
 - **電腦操作（右上角 🖥 總開關）**：agent 可以用 `desktop_*` 工具列出視窗、截圖、讀螢幕上的文字、點擊與打字。除了截圖，每個動作都會先在右上角跳出倒數提醒，倒數內可以按「拒絕」；總開關關掉就全部被擋下。

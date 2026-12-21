@@ -52,8 +52,14 @@ Claude's interactive HTML pages open as tabs next to the terminal. Select a regi
 ## More features
 
 - **Terminals**: a plain terminal (Git Bash on Windows, PowerShell as a fallback), multiple shell tabs and split panes, right-click to paste, voice input, backgrounds with weather effects.
+
+  <img src="docs/media/terminal-background.jpg" alt="A terminal over a Mount Fuji photo background with falling cherry petals" width="560">
 - **Command palette** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>, <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> on Mac): every feature in one searchable list.
+
+  <img src="docs/media/command-palette.png" alt="The command palette listing every action in one searchable list" width="480">
 - **Git worktree launcher**: start an agent on its own branch so agents never overwrite each other, then merge back or discard from the avatar card.
+
+  <img src="docs/media/worktree.png" alt="Command palette entries that start Claude on its own worktree branch" width="480">
 - **Phone remote** (same Wi-Fi): scan a QR code to watch agents, read the conversation, answer questions, approve permissions, and send messages. Off by default, LAN only, and the first phone to scan is bound to the session.
 
   <img src="docs/media/phone.png" alt="The phone remote page: one card per agent with a terminal button and a message box" width="260">
@@ -67,6 +73,8 @@ Claude's interactive HTML pages open as tabs next to the terminal. Select a regi
 - **Screen recording** (Windows): record the built-in browser to MP4.
 - **Low idle cost**: idle browser tabs are suspended, polling stops when the window is hidden, and there is a power-saving mode.
 - 8 color themes (including light), page zoom, and system notifications.
+
+  <img src="docs/media/appearance.png" alt="The appearance menu: color themes and photo backgrounds" width="240">
 
 The full list is in the [Traditional Chinese README](README.zh-TW.md).
 
