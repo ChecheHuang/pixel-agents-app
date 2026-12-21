@@ -58,6 +58,9 @@ Claude's interactive HTML pages open as tabs next to the terminal. Select a regi
 
   <img src="docs/media/phone.png" alt="The phone remote page: one card per agent with a terminal button and a message box" width="260">
 - **Phone camera**: let Claude grab a frame from your phone camera over WebRTC, peer to peer on your LAN.
+- **Computer use** (top-right 🖥 switch): agents can list windows, take screenshots, read on-screen text, and click or type through `desktop_*` tools. Every action except screenshots shows a countdown toast first and you can reject it; one switch turns the whole thing off.
+
+  <img src="docs/media/computer-use.png" alt="The Computer use panel: a master switch, a countdown note, and a box to hand a task to an agent" width="320">
 - **Public URLs**: share an HTML page or forward a local port through a Cloudflare quick tunnel, no account needed.
 - **BMAD role launcher**: one click to start a BMAD agent role in a project.
 - **Claude Desktop link**: install the bundled MCP server so Claude Desktop can see each agent's status and read its terminal.
