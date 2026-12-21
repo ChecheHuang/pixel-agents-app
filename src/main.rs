@@ -134,7 +134,7 @@ fn switch_theme(app: &AppHandle, theme: &str) {
 
 /// 頁面上「外觀」面板選主題：存檔、通知頁面
 #[tauri::command]
-fn set_theme(app: AppHandle, theme: String) -> Result<(), String> {
+async fn set_theme(app: AppHandle, theme: String) -> Result<(), String> {
     if !THEMES.iter().any(|(id, _)| *id == theme) {
         return Err(format!("不認得的主題：{theme}"));
     }
@@ -151,6 +151,7 @@ const CLAUDE_LANGUAGE: &str = "Traditional Chinese (Taiwan)";
 const ADVISOR_MODE_FILE: &str = "advisor-mode";
 const ADVISOR_MAIN_MODEL: &str = "sonnet";
 const ADVISOR_MODEL: &str = "opus";
+const ADVISOR_EFFORT_LEVEL: &str = "medium";
 
 fn is_advisor_mode() -> bool {
     platform::app_dir()
@@ -196,16 +197,22 @@ fn claude_settings_json(theme: &str) -> String {
     if is_advisor_mode() {
         settings["model"] = serde_json::json!(ADVISOR_MAIN_MODEL);
         settings["advisorModel"] = serde_json::json!(ADVISOR_MODEL);
+        // thinking token 算輸出 token；medium 對一般寫程式夠用。idle compaction 刻意保留（使用者認為重要）
+        settings["effortLevel"] = serde_json::json!(ADVISOR_EFFORT_LEVEL);
+        // 閒置時 Claude Code 會自己送請求產生「下一句建議」與「回來時的一行回顧」，省額度模式下關掉
+        settings["promptSuggestionEnabled"] = serde_json::json!(false);
+        settings["awaySummaryEnabled"] = serde_json::json!(false);
     }
     settings.to_string()
 }
 const PLUGIN_DIR: &str = "plugin";
 
 /// plugin 內容編進執行檔，啟動時寫出，不必另外打包檔案
-const PLUGIN_FILES: [(&str, &str); 17] = [
+const PLUGIN_FILES: [(&str, &str); 18] = [
     (".claude-plugin/plugin.json", include_str!("../plugin/.claude-plugin/plugin.json")),
     ("hooks/hooks.json", include_str!("../plugin/hooks/hooks.json")),
     ("hooks/zh-tw-context.js", include_str!("../plugin/hooks/zh-tw-context.js")),
+    ("hooks/trim-build-output.js", include_str!("../plugin/hooks/trim-build-output.js")),
     ("skills/ask-me/SKILL.md", include_str!("../plugin/skills/ask-me/SKILL.md")),
     ("skills/connect-browser/SKILL.md", include_str!("../plugin/skills/connect-browser/SKILL.md")),
     (
@@ -435,7 +442,7 @@ async fn pick_folder() -> Option<String> {
 
 /// 拖進視窗的路徑裡挑出資料夾（拖資料夾進來＝加進清單並啟動 agent，見 file-drop.js）
 #[tauri::command]
-fn existing_directories(paths: Vec<String>) -> Vec<String> {
+async fn existing_directories(paths: Vec<String>) -> Vec<String> {
     paths.into_iter().filter(|path| std::path::Path::new(path).is_dir()).collect()
 }
 
@@ -1093,7 +1100,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 /// 再開一個工坊視窗（Ctrl+Shift+N／設定面板）：同一支程式再跑一次，
 /// 多開的視窗共用同一個 pixel-agents server，看到的是同一批 agent（見 instances.rs）
 #[tauri::command]
-fn open_new_window() -> Result<(), String> {
+async fn open_new_window() -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     std::process::Command::new(exe).spawn().map(|_| ()).map_err(|e| format!("開不了新視窗：{e}"))
 }
@@ -1129,7 +1136,7 @@ fn claude_desktop_status() -> serde_json::Value {
 
 /// 頁面「設定」面板裡的「安裝到 Claude Desktop」；結果文字由頁面顯示
 #[tauri::command]
-fn install_claude_desktop_mcp() -> Result<String, String> {
+async fn install_claude_desktop_mcp() -> Result<String, String> {
     mcp_bridge::install_to_claude_desktop()
 }
 
@@ -1293,6 +1300,7 @@ fn main() {
         // 檔案拖進終端機：Tauri 攔下作業系統拖放，轉給頁面的 file-drop.js
         .on_webview_event(file_drop::on_webview_event)
         .register_uri_scheme_protocol(BACKGROUND_SCHEME, |_ctx, request| serve_background(request.uri().path()))
+        .register_asynchronous_uri_scheme_protocol(files::pdf::SCHEME, |_ctx, request, responder| files::pdf::serve_async(request, responder))
         .register_asynchronous_uri_scheme_protocol(line::MEDIA_SCHEME, |_ctx, request, responder| line::serve_media(request, responder))
         .menu(build_menu)
         .setup(|app| {
@@ -1389,6 +1397,7 @@ fn main() {
                     .initialization_script(include_str!("notify.js"))
                     .initialization_script(include_str!("card-callout.js"))
                     .initialization_script(include_str!("mcp-bridge.js"))
+                    .initialization_script(include_str!("image-gallery.js"))
                     .initialization_script(include_str!("desktop-ops.js"))
                     .initialization_script(include_str!("inbox.js"))
                     .initialization_script(include_str!("line.js"))
@@ -1397,6 +1406,7 @@ fn main() {
                     .initialization_script(include_str!("page-zoom.js"))
                     .initialization_script(include_str!("worktree.js"))
                     .initialization_script(include_str!("lan.js"))
+                    .initialization_script(include_str!("desktop-panel.js"))
                     .initialization_script(include_str!("update-check.js"))
                     .initialization_script(include_str!("phone-push.js"))
                     .initialization_script(include_str!("phone-camera.js"))
@@ -1429,7 +1439,11 @@ fn main() {
             if let RunEvent::ExitRequested { api, code: None, .. } = &event {
                 if owns_server() && instances::others_alive() {
                     api.prevent_exit();
+                    // 視窗都關了就不該還有人能從外面連進來：公開網址、手機連線、LINE、IDE 橋接一起關
                     tunnels::close_all();
+                    lan::shutdown();
+                    line::shutdown();
+                    ide::shutdown();
                     let app = app.clone();
                     thread::spawn(move || {
                         while instances::others_alive() {
@@ -1443,6 +1457,7 @@ fn main() {
                 instances::unregister();
                 // 公開網址不留在外面
                 tunnels::close_all();
+                lan::shutdown();
                 line::shutdown();
                 ide::shutdown();
                 stop_owned_server();

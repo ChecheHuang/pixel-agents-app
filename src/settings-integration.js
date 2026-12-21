@@ -110,7 +110,7 @@
       template,
       attribute: 'data-pa-advisor-mode',
       label: '省額度模式',
-      title: '勾：之後新開的 Claude 用 Sonnet 做事，遇到難題才請教 Opus（顧問），比較省額度（需要 Claude Code v2.1.260 以上）。不勾：沿用你自己 ~/.claude 的模型設定。已經開著的 agent 不受影響',
+      title: '勾：之後新開的 Claude 用 Sonnet 做事，遇到難題才請教 Opus（顧問），思考強度設 medium，並關掉閒置時的下一句建議與回顧，比較省額度（需要 Claude Code v2.1.260 以上）。不勾：沿用你自己 ~/.claude 的模型設定。已經開著的 agent 不受影響',
       read: () => invoke('advisor_mode'),
       write: (enabled) => invoke('set_advisor_mode', { enabled }),
     });
@@ -405,20 +405,20 @@
     true,
   );
 
-  // 語音快捷鍵列：點一下進入「等你按新組合」，按下去就存起來（Esc 取消、Backspace 清掉）
+  // 按住說話鍵列：點一下進入「等你按新的鍵」，按下去就存起來（Esc 取消、Backspace 清掉）
   const createVoiceKeyRow = (template) => {
     const row = template.cloneNode(false);
     row.setAttribute(VOICE_ROW_ATTRIBUTE, 'true');
     const label = document.createElement('span');
     const show = () => {
-      label.textContent = `語音快捷鍵：${window.__paVoice?.label() ?? 'Ctrl+Shift+M'}`;
+      label.textContent = `按住說話鍵：${window.__paVoice?.label() ?? '右 Alt'}`;
     };
     show();
     row.append(label);
-    row.title = '點一下，再按下想要的組合（要搭配 Ctrl、Alt 或 Cmd／Win）；Esc 取消、Backspace 不設快捷鍵';
+    row.title = '按住這個鍵說話、放開就結束。點一下，再按下想要的鍵（只能用右側的 Ctrl／Alt／Shift／Win，或 F1～F24）；Esc 取消、Backspace 不設';
     row.addEventListener('click', async () => {
       if (!window.__paVoice) return;
-      label.textContent = '請按下新的快捷鍵…（Esc 取消、Backspace 清除）';
+      label.textContent = '請按下想用的鍵…（Esc 取消、Backspace 清除）';
       const { note } = await window.__paVoice.record();
       show();
       if (note) label.textContent += `（${note}）`;

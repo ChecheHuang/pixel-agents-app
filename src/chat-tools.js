@@ -158,18 +158,16 @@
     closeMenu();
     const folderName = app().folderNameOf?.(to) ?? to;
     const collisions = collidingNames({ to, folders: app().launchDirectories?.() ?? [] });
-    const isConfirmed = await confirmDialog({
-      title: `把這段對話搬到「${folderName}」？`,
-      lines: [
-        ...(agentId != null ? ['這段對話會先關掉，搬好後在專案裡重新打開。'] : []),
-        '之後它就屬於那個專案，不會再出現在「以前的對話」裡。',
-      ],
-      warning: collisions.length
-        ? `「${folderName}」跟清單裡的「${collisions.join('」「')}」在 Claude Code 會存進同一個紀錄資料夾（名稱只差在中文字時會撞在一起）：對話清單會混在一起，Claude 上方的標頭也可能顯示成別的資料夾。資料夾名稱加上英文或數字（例如「${folderName}-1」）就不會撞。`
-        : '',
-      okText: '搬過去',
-    });
-    if (!isConfirmed) return;
+    // 選好資料夾就直接搬、直接接著聊，不再多問一次。只有資料夾名稱會撞到別的資料夾的紀錄時才停下來確認（搬了會混在一起）
+    if (collisions.length) {
+      const isConfirmed = await confirmDialog({
+        title: `把這段對話搬到「${folderName}」？`,
+        lines: ['之後它就屬於那個專案，不會再出現在「以前的對話」裡。'],
+        warning: `「${folderName}」跟清單裡的「${collisions.join('」「')}」在 Claude Code 會存進同一個紀錄資料夾（名稱只差在中文字時會撞在一起）：對話清單會混在一起，Claude 上方的標頭也可能顯示成別的資料夾。資料夾名稱加上英文或數字（例如「${folderName}-1」）就不會撞。`,
+        okText: '搬過去',
+      });
+      if (!isConfirmed) return;
+    }
     try {
       if (agentId != null) await closeAgent(agentId);
       await invoke('chat_move', { sessionId, from, to });
@@ -264,7 +262,10 @@
     if (sync.isRunning || !app()?.launchDirectories || !window.__paEnsureDirectoryListed) return;
     sync.isRunning = true;
     try {
-      const wanted = (await invoke('chat_list').catch(() => [])).slice(0, MAX_LISTED_CHATS);
+      // 讀不到就整輪跳過：不能把失敗當成「沒有任何對話」，不然下面會把所有對話資料夾從清單移除
+      const chats = await invoke('chat_list').catch(() => null);
+      if (!chats) return;
+      const wanted = chats.slice(0, MAX_LISTED_CHATS);
       const wantedKeys = new Set(wanted.map((chat) => normalizeDir(chat.directory)));
       const listed = app().launchDirectories();
       listed.filter((folder) => chatsRootOf(folder.path) && !wantedKeys.has(normalizeDir(folder.path))).forEach((folder) => app().sendToServer({ type: 'removeDirectory', path: folder.path }));
@@ -309,7 +310,13 @@
     [${COLLAPSED_ATTR}] > [${SECTION_ATTR}] { display: none !important; }
     #${GROUP_ID} button { width: 100%; }
   `;
-  const isCollapsed = () => localStorage.getItem(COLLAPSED_KEY) !== '0';
+  const isCollapsed = () => {
+    try {
+      return localStorage.getItem(COLLAPSED_KEY) !== '0';
+    } catch {
+      return true;
+    }
+  };
 
   const groupChatFolders = () => {
     const heads = [...document.querySelectorAll(FOLDER_HEAD)];

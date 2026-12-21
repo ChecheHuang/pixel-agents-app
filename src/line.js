@@ -51,7 +51,11 @@
     inbox.items = await invoke('line_inbox_remove', { itemId: id });
   };
   // agentId 是 null 就用 LINE 設定選的專案資料夾新開一個 agent。送成功才從收件匣拿掉，失敗訊息留著
+  // 派送中的訊息 id：連點「派送」不能派出兩次（等的是 launchChatWith，要好幾秒）
+  const dispatching = new Set();
   const dispatchItem = async ({ item, agentId }) => {
+    if (dispatching.has(item.id)) return;
+    dispatching.add(item.id);
     try {
       if (agentId == null) {
         const status = await invoke('line_status');
@@ -61,9 +65,17 @@
         await invoke('agent_handoff_send', { to: agentId, text: item.text });
         app().activateAgent?.(agentId);
       }
+    } catch (error) {
+      dispatching.delete(item.id);
+      return ui().notice({ title: '沒派出去', lines: [errorText(error), '訊息還留在收件匣。'] });
+    }
+    // 已經派出去了：從收件匣拿掉失敗不能說「沒派出去」（使用者會重派、變成送兩次）
+    try {
       await removeFromInbox(item.id);
     } catch (error) {
-      ui().notice({ title: '沒派出去', lines: [errorText(error), '訊息還留在收件匣。'] });
+      ui().notice({ title: '已派出去，但收件匣沒清掉', lines: [errorText(error), '這則已經送出，不用再派一次，可以手動刪掉。'] });
+    } finally {
+      dispatching.delete(item.id);
     }
   };
   const dismissItem = async (item) => {

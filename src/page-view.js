@@ -335,7 +335,8 @@
       if (agentId != null) stateOf(agentId).draft = input.value;
     });
     const micButton = element({ tag: 'button', className: 'pa-pg-btn pa-pg-mic', text: '🎤', attributes: { type: 'button', title: '語音輸入（說完會自動轉成文字）' } });
-    micButton.addEventListener('click', toggleVoice);
+    // 語音輸入共用 voice-field.js（面板是延遲建立的，那時它已經載入）；不支援語音辨識時按鈕在 renderComposer 隱藏
+    window.__paVoiceField?.attach({ input, button: micButton, onError: (message) => showToast(message) });
     const sendButton = element({ tag: 'button', className: 'pa-pg-send', text: '送出', attributes: { type: 'button', title: '送給 Claude（Enter）' } });
     sendButton.addEventListener('click', sendToClaude);
     const row = element({ tag: 'div', className: 'pa-pg-composer-row' });
@@ -380,6 +381,12 @@
   // 每個頁面分頁一個 iframe，只顯示目前那一頁的；內容變了（簽章不同）才換新的 iframe。分頁關掉了就把它的 iframe 拿掉
   const renderFrames = (agentId) => {
     const state = stateOf(agentId);
+    // 已經關掉的 agent 留下的 iframe 也一起拿掉（不然永遠留在畫面外，腳本還在跑）
+    const liveIds = new Set(app().terminalState().agentIds.map(String));
+    [...frames].filter(([key]) => !liveIds.has(key.split('|')[0])).forEach(([key, frame]) => {
+      frame.remove();
+      frames.delete(key);
+    });
     [...frames].filter(([key]) => key.startsWith(`${agentId}|`) && !state.paths.includes(key.slice(`${agentId}|`.length))).forEach(([key, frame]) => {
       frame.remove();
       frames.delete(key);
@@ -585,6 +592,8 @@
       const copied = await window.__paGitMenu?.copyText?.(text);
       return showToast(copied ? '已複製' : '複製失敗');
     }
+    // 普通終端機（不是 Claude）會把貼進去的字當指令執行，不能送
+    if (!isClaudeAgent(shownAgentId())) return showToast('目前看的不是 Claude，沒有送出');
     const xterm = visibleXterm();
     const terminal = xterm ? app().terminalOf(xterm) : null;
     if (!terminal) return showToast('找不到終端機，沒有送出');
@@ -815,7 +824,7 @@
       pasteAndSubmit({ terminal, message: composeMessage({ pageTitle: titleOf(state.active), replyText, attachments: [], imagePaths: [], text, isClaude: isClaudeAgent(agentId) }) });
       Object.assign(state, { draft: '' });
       ui.input.value = '';
-      stopVoice();
+      window.__paVoiceField?.stop();
       touch();
       showToast('已送給 Claude');
     } catch (error) {
@@ -825,39 +834,8 @@
     }
   }
 
-  // 語音輸入：瀏覽器內建的語音辨識（中文），說完轉成文字接在輸入框後面；不支援的環境整顆麥克風鍵隱藏
+  // 不支援語音辨識的環境整顆麥克風鍵隱藏（辨識本身在 voice-field.js）
   const SpeechRecognitionApi = window.SpeechRecognition ?? window.webkitSpeechRecognition ?? null;
-  let recognition = null;
-  function stopVoice() {
-    recognition?.stop();
-    recognition = null;
-    ui.micButton?.setAttribute('aria-pressed', 'false');
-  }
-  function toggleVoice() {
-    if (!SpeechRecognitionApi) return;
-    if (recognition) return stopVoice();
-    const base = ui.input.value ? `${ui.input.value} ` : '';
-    const next = new SpeechRecognitionApi();
-    next.lang = 'zh-TW';
-    next.interimResults = true;
-    next.continuous = false;
-    next.onresult = (event) => {
-      ui.input.value = base + [...event.results].map((result) => result[0].transcript).join('');
-      ui.input.dispatchEvent(new Event('input'));
-    };
-    next.onerror = (event) => showToast(`語音輸入失敗：${event.error}`);
-    next.onend = () => {
-      if (recognition === next) stopVoice();
-    };
-    recognition = next;
-    ui.micButton.setAttribute('aria-pressed', 'true');
-    try {
-      next.start();
-    } catch (error) {
-      showToast(`語音輸入無法開始：${error.message ?? error}`);
-      stopVoice();
-    }
-  }
 
   // ✂ 截圖標註：頁面把自己畫成一張圖交過來，在 iframe 上原位標註（annotator.js），完成的圖送回頁面，
   // 由頁面加上中心點的面板／節點資訊後，照原本的 paSelect 送回來變成一個選取
@@ -915,12 +893,19 @@
       touch();
       return;
     }
-    if (typeof message.paReply === 'string') return pendingReplies.get(message.requestId)?.(message.paReply);
+    if (typeof message.paReply === 'string') {
+      const answer = pendingReplies.get(message.requestId);
+      pendingReplies.delete(message.requestId);
+      return answer?.(message.paReply);
+    }
     if (typeof message.paImage === 'string' && message.paImage) {
       // 圖片走原生剪貼簿，瀏覽器「要有使用者操作」的限制管不到：只收畫面上這一頁的
       if (!isFrameShown(frame)) return showToast('不是畫面上這一頁送來的，沒有複製');
       return handleImage({ data: message.paImage, mime: String(message.mime || 'image/png') });
     }
+    // 藏起來（切到別的 agent、腳本還在跑）的頁面不能跳存檔對話框或叫外部瀏覽器，跟上面的圖片、剪貼簿一樣只收畫面上這一頁
+    const isDownloadOrPrint = typeof message.paDownload?.data === 'string' || message.paPrint === true;
+    if (isDownloadOrPrint && !isFrameShown(frame)) return showToast('不是畫面上這一頁送來的，沒有處理');
     if (typeof message.paDownload?.data === 'string') return handleDownload({ name: String(message.paDownload.name || 'download'), data: message.paDownload.data });
     if (message.paPrint === true) return handleDownload({ isPrint: true, path: frame.dataset.path });
     const text = message.paClipboard;

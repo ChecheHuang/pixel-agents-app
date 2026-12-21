@@ -85,7 +85,7 @@ fn remove_old_images(dir: &Path) {
 
 /// body 是 PNG 的原始 bytes（頁面直接傳 Uint8Array）；回傳存檔路徑
 #[tauri::command]
-pub fn save_clipboard_image(request: Request<'_>) -> Result<String, String> {
+pub async fn save_clipboard_image(request: Request<'_>) -> Result<String, String> {
     let InvokeBody::Raw(bytes) = request.body() else {
         return Err("沒有收到圖片資料".into());
     };
@@ -137,7 +137,7 @@ pub fn clipboard_has_only_image() -> bool {
 
 /// 把剪貼簿的圖片存成暫存 PNG 並回傳路徑（給普通終端機貼路徑用）；剪貼簿沒有圖片回 None
 #[tauri::command]
-pub fn clipboard_image_to_file() -> Result<Option<String>, String> {
+pub async fn clipboard_image_to_file() -> Result<Option<String>, String> {
     let mut clipboard = arboard::Clipboard::new().map_err(|e| format!("讀不到剪貼簿：{e}"))?;
     let Ok(image) = clipboard.get_image() else {
         return Ok(None);

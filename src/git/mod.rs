@@ -620,10 +620,34 @@ pub async fn git_commit_diff_fold(dir: String, hash: String, path: String, palet
 pub async fn git_watch(app: tauri::AppHandle, dir: String) -> Result<(), String> {
     use tauri::Emitter;
     let root = repo_root(&dir)?;
-    watch::start(&root, move || {
-        let _ = app.emit("git-changed", &dir);
-    })
+    // 同一個 repo 可能從不同資料夾（例如工作樹、子資料夾）被要求監看；監看本身只建一次，
+    // 所以把每個資料夾都登記起來，變動時對每一個都發事件（前端是拿事件內容跟自己看的 dir 比對）
+    if let Ok(mut all) = WATCH_DIRS.lock() {
+        let dirs = all.entry(root.clone()).or_default();
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    }
+    let watched_root = root.clone();
+    let for_lost = app.clone();
+    let evicted = watch::start(&root, move || {
+        let dirs = WATCH_DIRS.lock().ok().and_then(|all| all.get(&watched_root).cloned()).unwrap_or_default();
+        dirs.iter().for_each(|dir| {
+            let _ = app.emit("git-changed", dir);
+        });
+    })?;
+    // 監看數有上限：被擠掉的 repo 不再有事件，要告訴前端改回輪詢，不然它會一直以為有在監看
+    if let Some(lost_root) = evicted {
+        let lost = WATCH_DIRS.lock().ok().and_then(|mut all| all.remove(&lost_root)).unwrap_or_default();
+        lost.iter().for_each(|dir| {
+            let _ = for_lost.emit("git-watch-lost", dir);
+        });
+    }
+    Ok(())
 }
+
+/// repo 根目錄 → 要求監看它的資料夾們
+static WATCH_DIRS: std::sync::Mutex<std::collections::BTreeMap<std::path::PathBuf, Vec<String>>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
 
 // ---- 寫入：只開這幾個固定動作（暫存、取消暫存、提交、捨棄），不提供任意 git 指令 ----
 
@@ -983,6 +1007,16 @@ fn claude_command() -> Command {
     command
 }
 
+/// 結束 claude：Windows 上實際跑的是 `cmd /C claude`，只殺 cmd 的話 claude 會殘留，所以連子程序一起結束
+fn kill_tree(child: &mut std::process::Child) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = Command::new("taskkill").args(["/T", "/F", "/PID", &child.id().to_string()]).creation_flags(CREATE_NO_WINDOW).output();
+    }
+    let _ = child.kill();
+}
+
 /// 把 prompt 從標準輸入交給 `claude -p`，等它回答；逾時就結束它
 fn ask_claude(prompt: &str) -> Result<String, String> {
     use std::io::{Read, Write};
@@ -997,21 +1031,31 @@ fn ask_claude(prompt: &str) -> Result<String, String> {
     stdin.write_all(prompt.as_bytes()).map_err(|e| format!("無法把變更交給 claude：{e}"))?;
     // 關掉輸入，claude 才知道內容送完了
     drop(stdin);
+    // 輸出邊跑邊讀：等結束才讀的話，輸出超過管道緩衝 claude 會卡在寫入、白等到逾時
+    let read_all = |pipe: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut text = String::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_string(&mut text);
+            }
+            text
+        })
+    };
+    let stdout_reader = read_all(child.stdout.take().map(|out| Box::new(out) as Box<dyn Read + Send>));
+    let stderr_reader = read_all(child.stderr.take().map(|err| Box::new(err) as Box<dyn Read + Send>));
     let started = std::time::Instant::now();
     let status = loop {
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
             break status;
         }
         if started.elapsed() > CLAUDE_TIMEOUT {
-            let _ = child.kill();
+            kill_tree(&mut child);
             return Err(format!("claude 超過 {} 秒沒有回應，已取消", CLAUDE_TIMEOUT.as_secs()));
         }
         std::thread::sleep(CLAUDE_POLL);
     };
-    let mut stdout = String::new();
-    let mut stderr = String::new();
-    child.stdout.take().map(|mut out| out.read_to_string(&mut stdout));
-    child.stderr.take().map(|mut err| err.read_to_string(&mut stderr));
+    let stdout = stdout_reader.join().unwrap_or_default();
+    let stderr = stderr_reader.join().unwrap_or_default();
     if !status.success() {
         let detail = if stderr.trim().is_empty() { stdout } else { stderr };
         return Err(format!("claude 執行失敗：{}", detail.trim()));

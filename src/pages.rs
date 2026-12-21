@@ -392,7 +392,7 @@ pub async fn page_read(path: String, known: Option<String>) -> Result<Value, Str
 /// 把 PNG（請求的原始 bytes）放進系統剪貼簿。頁面裡按「複製成圖片」後由外層呼叫；
 /// 用原生剪貼簿，不受網頁「文件要有焦點、要有使用者操作」的限制（點在 iframe 裡，外層頁面沒有焦點）
 #[tauri::command]
-pub fn copy_image_to_clipboard(request: tauri::ipc::Request<'_>) -> Result<(), String> {
+pub async fn copy_image_to_clipboard(request: tauri::ipc::Request<'_>) -> Result<(), String> {
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
         return Err("沒有收到圖片資料".into());
     };
@@ -454,7 +454,7 @@ pub async fn save_page_download(name: String, data: String) -> Result<Option<Str
 
 /// 右鍵「刪除」：移到資源回收筒（刪錯了還拿得回來）；只動頁面資料夾裡的 .html
 #[tauri::command]
-pub fn page_delete(path: String) -> Result<(), String> {
+pub async fn page_delete(path: String) -> Result<(), String> {
     let (root, page) = resolve_in(&page_roots()?, &path)?;
     trash::delete(&page).map_err(|e| format!("移到資源回收筒失敗：{e}"))?;
     // 專案資料夾的記錄跟著刪（只是小檔案，不必進回收筒；刪不掉也不影響）
@@ -466,7 +466,7 @@ pub fn page_delete(path: String) -> Result<(), String> {
 
 /// 右鍵「在資料夾中顯示」：開檔案總管（Mac 是 Finder）並選到這個檔案
 #[tauri::command]
-pub fn page_reveal(path: String) -> Result<(), String> {
+pub async fn page_reveal(path: String) -> Result<(), String> {
     reveal_in_folder(&resolve_in(&page_roots()?, &path)?.1)
 }
 
@@ -497,7 +497,7 @@ pub(crate) fn reveal_in_folder(page: &Path) -> Result<(), String> {
 
 /// 用預設瀏覽器開這個頁面（頁面在沙箱裡不能列印成 PDF，請瀏覽器代勞）；只開頁面資料夾裡的 .html
 #[tauri::command]
-pub fn page_open_external(path: String) -> Result<(), String> {
+pub async fn page_open_external(path: String) -> Result<(), String> {
     resolve_in(&page_roots()?, &path)?;
     // 用呼叫端給的原路徑（canonicalize 後的 Windows 路徑帶 \? 前綴，系統開啟指令不一定認得）
     crate::git::open_url(&path)

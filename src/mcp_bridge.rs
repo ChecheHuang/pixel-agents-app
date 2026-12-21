@@ -54,7 +54,17 @@ pub fn read_names() -> BTreeMap<u64, String> {
 /// Claude Desktop 的確認要出現在哪裡（設定面板的兩個勾選列）；小程式寫、MCP 讀
 const DESKTOP_CONFIRM_FILE: &str = "desktop-confirm.json";
 
-#[derive(Debug, Default, Clone, Copy, PartialEq)]
+/// 右上角 toast 倒數秒數：預設、可調範圍。最短仍有 1 秒可以按「拒絕」，不提供關閉
+pub const DEFAULT_VETO_SECS: u64 = 5;
+pub const MIN_VETO_SECS: u64 = 1;
+pub const MAX_VETO_SECS: u64 = 30;
+
+/// 把任何秒數收進可調範圍（純計算）
+pub fn clamp_veto_secs(secs: u64) -> u64 {
+    secs.clamp(MIN_VETO_SECS, MAX_VETO_SECS)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DesktopConfirm {
     /// 工坊跳確認時也發系統通知（視窗不在前面時才看得到）
     pub notify: bool,
@@ -62,6 +72,16 @@ pub struct DesktopConfirm {
     pub in_desktop: bool,
     /// 對其他 agent 送字、交接：不先問，改在右上角跳 toast，倒數內沒按「拒絕」才送
     pub is_send_toast: bool,
+    /// 桌面工具與送字的 toast 倒數幾秒，時間內沒按「拒絕」就執行
+    pub veto_secs: u64,
+    /// 右上角的總開關：關著時所有 desktop_* 工具直接被擋下，不跳 toast
+    pub is_desktop_enabled: bool,
+}
+
+impl Default for DesktopConfirm {
+    fn default() -> Self {
+        Self { notify: false, in_desktop: false, is_send_toast: false, veto_secs: DEFAULT_VETO_SECS, is_desktop_enabled: true }
+    }
 }
 
 /// 讀不到或格式不對都當成預設值：只在工坊確認
@@ -73,6 +93,8 @@ pub fn read_desktop_confirm() -> DesktopConfirm {
             notify: saved["notify"].as_bool().unwrap_or(false),
             in_desktop: saved["inDesktop"].as_bool().unwrap_or(false),
             is_send_toast: saved["sendToast"].as_bool().unwrap_or(false),
+            veto_secs: clamp_veto_secs(saved["vetoSecs"].as_u64().unwrap_or(DEFAULT_VETO_SECS)),
+            is_desktop_enabled: saved["desktopEnabled"].as_bool().unwrap_or(true),
         })
         .unwrap_or_default()
 }
@@ -80,7 +102,7 @@ pub fn read_desktop_confirm() -> DesktopConfirm {
 pub fn write_desktop_confirm(settings: DesktopConfirm) -> Result<(), String> {
     let dir = app_dir().ok_or("找不到小程式資料夾")?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let text = json!({ "notify": settings.notify, "inDesktop": settings.in_desktop, "sendToast": settings.is_send_toast }).to_string();
+    let text = json!({ "notify": settings.notify, "inDesktop": settings.in_desktop, "sendToast": settings.is_send_toast, "vetoSecs": clamp_veto_secs(settings.veto_secs), "desktopEnabled": settings.is_desktop_enabled }).to_string();
     write_atomically(&dir.join(DESKTOP_CONFIRM_FILE), &text)
 }
 
@@ -97,7 +119,9 @@ fn sanitize_names(names: BTreeMap<u64, String>) -> BTreeMap<u64, String> {
 fn write_atomically(path: &Path, content: &str) -> Result<(), String> {
     let parent = path.parent().ok_or("檔案路徑沒有上層資料夾")?;
     std::fs::create_dir_all(parent).map_err(|e| format!("建立資料夾 {} 失敗：{e}", parent.display()))?;
-    let temp = path.with_extension("tmp");
+    // 暫存檔名每次不同：啟動時的更新執行緒與設定面板的指令可能同時寫同一個檔
+    static WRITE_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let temp = path.with_extension(format!("tmp{}", WRITE_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     std::fs::write(&temp, content).map_err(|e| format!("寫入 {} 失敗：{e}", temp.display()))?;
     std::fs::rename(&temp, path).map_err(|e| format!("取代 {} 失敗：{e}", path.display()))
 }
@@ -256,6 +280,16 @@ pub fn install_to_claude_desktop() -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn veto_secs_stay_within_range() {
+        assert_eq!(clamp_veto_secs(0), MIN_VETO_SECS);
+        assert_eq!(clamp_veto_secs(5), 5);
+        assert_eq!(clamp_veto_secs(999), MAX_VETO_SECS);
+        assert_eq!(DesktopConfirm::default().veto_secs, DEFAULT_VETO_SECS);
+        // 沒設定過時電腦操作是開著的：不改變原本的行為
+        assert!(DesktopConfirm::default().is_desktop_enabled);
+    }
 
     #[test]
     fn embedded_build_never_uses_a_file_beside_the_exe() {

@@ -638,7 +638,7 @@
       }
       head.hidden = false;
       const { name, dir } = splitPath(file.path);
-      const meta = [file.kind === 'text' ? `${file.language} · ${file.lineCount} 行` : file.kind === 'image' ? '圖片' : file.kind === 'docx' ? 'Word 文件' : file.kind === 'xlsx' ? `Excel · ${file.sheets.length} 張工作表` : '二進位檔', formatSize(file.size)].join(' · ');
+      const meta = [file.kind === 'text' ? `${file.language} · ${file.lineCount} 行` : file.kind === 'image' ? '圖片' : file.kind === 'pdf' ? (file.viaOffice ? 'Office 文件（轉成 PDF 顯示）' : 'PDF') : file.kind === 'docx' ? 'Word 文件' : file.kind === 'xlsx' ? `Excel · ${file.sheets.length} 張工作表` : '二進位檔', formatSize(file.size)].join(' · ');
       const hasPreview = file.kind === 'text' && (file.html || isHtmlFile(file));
       const toggle = element({ tag: 'span', className: 'pa-files-toggle' });
       if (hasPreview) {
@@ -666,6 +666,11 @@
         const box = element({ tag: 'div', className: 'pa-files-imagebox' });
         box.append(image);
         return body.replaceChildren(box);
+      }
+      // PDF 交給 WebView2 內建的檢視器（翻頁、縮放、搜尋），檔案由 pa-pdf 協定提供（files/pdf.rs）
+      if (file.kind === 'pdf') {
+        const base = /Windows/.test(navigator.userAgent) ? 'http://pa-pdf.localhost' : 'pa-pdf://localhost';
+        return body.replaceChildren(element({ tag: 'iframe', className: 'pa-files-pdf', attributes: { src: `${base}/${file.token}.pdf`, title: name } }));
       }
       if (file.kind === 'docx') return body.replaceChildren(renderMarkdown(file));
       if (file.kind === 'xlsx') return body.replaceChildren(...renderSheet(file));

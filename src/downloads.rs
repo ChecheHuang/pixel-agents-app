@@ -62,6 +62,9 @@ const RISKY_EXTENSIONS: [&str; 22] = [
 const RISKY_SUBFOLDER: &str = "工坊";
 
 fn is_risky_download(name: &Path) -> bool {
+    // Windows 建檔時會去掉檔名結尾的點與空白（`x.exe.` 實際落地成 `x.exe`），所以判斷前也要去掉
+    let name = name.to_string_lossy();
+    let name = Path::new(name.trim_end_matches(['.', ' ']));
     name.extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| RISKY_EXTENSIONS.iter().any(|risky| extension.eq_ignore_ascii_case(risky)))
@@ -207,7 +210,7 @@ pub fn list_text() -> String {
 
 /// 提示上的「在資料夾中顯示」：只收下載紀錄裡有的路徑（和錄好的影片），網頁不能拿它打開任意位置
 #[tauri::command]
-pub fn download_reveal(path: String) -> Result<(), String> {
+pub async fn download_reveal(path: String) -> Result<(), String> {
     let is_known = LOG.0.lock().map(|log| log.records.iter().any(|r| r.path.to_string_lossy() == path)).unwrap_or(false)
         || crate::recording::is_saved(&path);
     if !is_known {

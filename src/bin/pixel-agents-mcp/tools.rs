@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use serde_json::{json, Value};
 
 use crate::{
-    browser, caller, desktop, handoff, line, mcp_bridge, phone,
+    browser, caller, desktop, handoff, images, line, mcp_bridge, phone,
     office::{self, Agent, Office, Status},
     rpc, terminal, transcript,
 };
@@ -183,6 +183,7 @@ pub fn definitions() -> Value {
     all.extend(line::definitions());
     all.extend(phone::definitions());
     all.extend(desktop::definitions());
+    all.extend(images::definitions());
     Value::Array(all)
 }
 
@@ -290,12 +291,10 @@ pub(crate) fn ask_user_permission(title: &str, detail: &str) -> Result<(), Strin
 /// 對其他 agent 送字、交接：設定勾了「改用右上角提醒」就跳 toast 倒數，沒勾照舊先問
 fn ask_before_send(title: &str, detail: &str) -> Result<(), String> {
     if mcp_bridge::read_desktop_confirm().is_send_toast {
-        return notify_with_veto(title, detail, SEND_VETO_SECS);
+        return notify_with_veto(title, detail, mcp_bridge::read_desktop_confirm().veto_secs);
     }
     ask_user_permission(title, detail)
 }
-
-const SEND_VETO_SECS: u64 = 5;
 
 /// 不先問、改在工坊右上角跳 toast 說明要做什麼，倒數 veto_secs 秒內使用者沒按「拒絕」就執行。
 /// 工坊沒回應（沒開、卡住）時為了安全不執行
@@ -785,7 +784,7 @@ fn report_issue(arguments: &Value) -> Result<String, String> {
 pub fn call(params: &Value) -> Value {
     let name = params.get("name").and_then(Value::as_str).unwrap_or_default();
     let arguments = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
-    let result = match browser::call(name, &arguments).or_else(|| line::call(name, &arguments)).or_else(|| phone::call(name, &arguments)).or_else(|| desktop::call(name, &arguments)) {
+    let result = match browser::call(name, &arguments).or_else(|| line::call(name, &arguments)).or_else(|| phone::call(name, &arguments)).or_else(|| desktop::call(name, &arguments)).or_else(|| images::call(name, &arguments)) {
         Some(result) => result,
         None => match name {
             "list_agents" => list_agents(),

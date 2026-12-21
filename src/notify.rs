@@ -43,7 +43,8 @@ fn confirm_answer_of(action: &str) -> Option<(u64, bool)> {
 /// 按鈕的答案交給頁面的確認視窗（desktop-ops.js），跟在視窗裡按是同一條路
 #[cfg_attr(not(windows), allow(dead_code))]
 fn answer_confirm(app: &AppHandle, ConfirmAnswer { id, is_allowed }: ConfirmAnswer) {
-    let Some(window) = app.get_webview_window(crate::MAIN_WINDOW) else {
+    // 視窗裡有瀏覽器的子 webview 時 get_webview_window 找不到，所以要用 get_webview／get_window
+    let Some(window) = app.get_webview(crate::MAIN_WINDOW) else {
         return;
     };
     let script = format!("window.__paDesktop?.answer({{ id: {id}, isAllowed: {is_allowed} }})");
@@ -54,7 +55,7 @@ fn answer_confirm(app: &AppHandle, ConfirmAnswer { id, is_allowed }: ConfirmAnsw
 
 /// 發確認通知（只在主視窗不在前面時；使用者正看著工坊就不用再跳）
 pub fn notify_confirm(app: &AppHandle, request: &ConfirmNotice) {
-    let is_focused = app.get_webview_window(crate::MAIN_WINDOW).and_then(|window| window.is_focused().ok()).unwrap_or(false);
+    let is_focused = app.get_window(crate::MAIN_WINDOW).and_then(|window| window.is_focused().ok()).unwrap_or(false);
     if is_focused {
         return;
     }
@@ -65,7 +66,7 @@ pub fn notify_confirm(app: &AppHandle, request: &ConfirmNotice) {
 
 /// 通知的點擊回到頁面：把視窗帶到最前面，再叫前端（notify.js 掛的 activateAgent）切到該 agent
 pub(crate) fn open_agent(app: &AppHandle, agent_id: u32) {
-    let Some(window) = app.get_webview_window(crate::MAIN_WINDOW) else {
+    let Some(window) = app.get_window(crate::MAIN_WINDOW) else {
         return;
     };
     // 最小化時要先還原才有辦法取得焦點
@@ -78,7 +79,10 @@ pub(crate) fn open_agent(app: &AppHandle, agent_id: u32) {
         return;
     }
     let script = format!("window.__pixelAgentsApp?.activateAgent?.({agent_id})");
-    if let Err(e) = window.eval(script) {
+    let Some(webview) = app.get_webview(crate::MAIN_WINDOW) else {
+        return;
+    };
+    if let Err(e) = webview.eval(script) {
         eprintln!("通知點擊後切換 agent 失敗：{e}");
     }
 }
@@ -199,10 +203,10 @@ mod platform {
 /// 發出通知並讓工作列／Dock 圖示提醒。回傳「點通知會不會由原生端切換 agent」：
 /// false 時前端要自己在視窗取得焦點時切換
 #[tauri::command]
-pub fn notify_agent(app: AppHandle, agent_id: u32, title: String, body: String) -> Result<bool, String> {
+pub async fn notify_agent(app: AppHandle, agent_id: u32, title: String, body: String) -> Result<bool, String> {
     platform::show(&app, &Notice { agent_id, title: &title, body: &body })?;
     // 圖示提醒失敗不影響通知本身，但要看得到原因
-    if let Some(window) = app.get_webview_window(crate::MAIN_WINDOW) {
+    if let Some(window) = app.get_window(crate::MAIN_WINDOW) {
         if let Err(e) = window.request_user_attention(Some(UserAttentionType::Informational)) {
             eprintln!("工作列圖示提醒失敗：{e}");
         }

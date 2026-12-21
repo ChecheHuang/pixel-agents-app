@@ -39,16 +39,28 @@
     state.timer = null;
     if (!items.length) return;
     try {
-      const failures = await invoke('phone_push_send', { items });
+      const detailed = await Promise.all(items.map(async ({ agentId, name, kind }) => ({ name, kind, detail: await fetchDetail({ agentId, kind }) })));
+      const failures = await invoke('phone_push_send', { items: detailed });
       if (failures.length) console.warn('手機通知沒送成功：', failures.join('；'));
     } catch (error) {
       console.warn('手機通知失敗：', error);
     }
   };
 
+  // 具體內容（做完 → 回覆開頭；問問題、等核准 → 問題或要執行的工具）：跟卡片氣泡同一個來源（agent_detail）。
+  // 剛發生時對話紀錄可能還沒寫進去，所以等一下再試一次；還是讀不到就只推「某某做完了」，不擋通知
+  const DETAIL_RETRY_MS = 2000;
+  const fetchDetail = async ({ agentId, kind }) => {
+    const sessionId = app()?.sessionOf?.(agentId) ?? null;
+    const folder = app()?.directoryNameOf?.(agentId) ?? null;
+    if (!sessionId && !folder) return null;
+    const read = () => invoke('agent_detail', { sessionId, folder, kind }).catch(() => null);
+    return (await read()) ?? (await new Promise((resolve) => setTimeout(resolve, DETAIL_RETRY_MS)), await read());
+  };
+
   const enqueue = ({ agentId, kind }) => {
     if (!state.isAnyChannelOn) return;
-    state.queue = [...state.queue, { name: nameOf(agentId), kind }];
+    state.queue = [...state.queue, { agentId, name: nameOf(agentId), kind }];
     if (!state.timer) state.timer = setTimeout(flush, FLUSH_MS);
   };
 

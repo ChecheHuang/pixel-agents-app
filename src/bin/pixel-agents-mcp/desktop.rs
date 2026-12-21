@@ -1,4 +1,4 @@
-//! 桌面工具：視窗清單、截圖、點擊打字、監看。每次先在工坊右上角跳 toast 說明要做什麼，倒數 5 秒內使用者沒按「拒絕」才轉給小程式做（src/desktop_capture.rs 等）。
+//! 桌面工具：視窗清單、截圖、點擊打字、監看。除了截圖，每次先在工坊右上角跳 toast 說明要做什麼，倒數（使用者在 toast 上設定，預設 5 秒）內使用者沒按「拒絕」才轉給小程式做（src/desktop_capture.rs 等）。截圖直接做，截完在右上角顯示縮圖。
 
 use serde_json::{json, Value};
 
@@ -10,8 +10,6 @@ const INPUT_TOOL: &str = "desktop_input";
 const WATCH_TOOL: &str = "desktop_watch";
 const READ_TOOL: &str = "desktop_read";
 const HELP_TOOL: &str = "desktop_help";
-// toast 倒數多久：這段時間內按「拒絕」就不執行
-const VETO_SECS: u64 = 5;
 
 /// 工具說明刻意寫短：每個 session 的每次請求都會帶著這些定義，長說明很貴。
 /// 完整用法放在 desktop_help（要用到才呼叫一次）
@@ -20,7 +18,7 @@ const HELP_TEXT: &str = "\
 省 token 順序：desktop_read（文字，幾百 token）→ desktop_screenshot 的 region／max_side（小圖）→ 整張截圖（一張幾千 token，最後才用）。
 desktop_read：window 或 title 指定一個視窗，回元件名稱或 OCR 文字加座標；source 可選 auto（預設）、ui、ocr；ocr_language 如 zh-Hans-CN。座標是視窗內原尺寸像素，之後 desktop_input 的 x、y 直接用。UI 只列有名字的元件，文字框、文件本文的內容讀不到，要讀這些用 source: ocr。
 desktop_screenshot：存成 PNG 回路徑，用 Read 看。預設長邊縮到 1280；region{x,y,width,height}（原尺寸像素）只截一塊並放大，zoom 指定倍數；max_side（320 到 2560）要大圖時才調高。
-desktop_input：steps 一次交一批（最多 30 步），使用者在右上角 5 秒內可拒絕；有步驟失敗就停，前面的已經做了。
+desktop_input：steps 一次交一批（最多 30 步），使用者在右上角倒數內可拒絕（秒數由使用者設定，預設 5 秒）；有步驟失敗就停，前面的已經做了。
   focus {window|title}＝把視窗帶到前景（最小化的會還原）
   click {x,y,button?:left|right|middle,double?,expect_name?}＝點擊；x、y 是最近一次截圖或 desktop_read 的座標，工具會換算縮放、裁切與視窗位置；expect_name＝預期該位置的元件名稱（UI Automation），不符或讀不到就不點，危險按鈕務必加
   click_text {text,ocr_language?,button?,double?}＝用 OCR 找畫面上的文字再點中心；找不到或有好幾處都不點（簡體字用 ocr_language: zh-Hans-CN）
@@ -34,6 +32,7 @@ desktop_input：steps 一次交一批（最多 30 步），使用者在右上角
   做完附什麼由 report 決定：text（預設）附視窗裡的元件或文字與座標；none 只回畫面變化；image 附結果截圖（真的要看畫面才用）。
   回報若寫「畫面幾乎沒有變化」，代表這批可能沒生效：先 desktop_read 或看圖再決定，不要直接重送（危險按鈕會被點兩次）。
   前後截圖路徑只供事後稽核，不必讀。
+使用者正在用電腦時：desktop_input 會先等他放開滑鼠鍵盤約 3 秒才動手，最久等 30 秒；等不到就不執行並回錯誤，這時先問使用者方不方便，不要連續重送。
 安全：使用者按 Esc 兩下或自己動了滑鼠就中止這批；同時只能有一批；點擊前會確認座標底下是目標視窗，不是就停下。
 限制：UAC 安全桌面碰不到；對方是系統管理員權限的程式時工坊也要用系統管理員執行；不能啟動程式（用 Bash）。刷機的「執行」、格式化、刪除、付款這類危險操作單獨一批、先說清楚後果。
 desktop_watch：until_text（OCR 等文字出現）或 until_change（等畫面變化），逾時回傳最後一張圖；ocr_language 指定語言，逾時會列出這台電腦裝了哪些 OCR 語言。";
@@ -50,7 +49,7 @@ pub fn definitions() -> Vec<Value> {
         json!({
             "name": WINDOWS_TOOL,
             "title": "列出使用者電腦上的視窗",
-            "description": "列出桌面上可見的視窗（編號、標題、位置、大小）。工坊會先在右上角提醒，使用者 5 秒內可拒絕。",
+            "description": "列出桌面上可見的視窗（編號、標題、位置、大小）。工坊會先在右上角提醒，使用者在倒數內可拒絕（秒數由使用者設定，預設 5 秒）。",
             "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
             "annotations": { "readOnlyHint": true, "openWorldHint": false }
         }),
@@ -96,7 +95,7 @@ pub fn definitions() -> Vec<Value> {
         json!({
             "name": INPUT_TOOL,
             "title": "操作使用者的電腦（點擊、打字、按鍵等）",
-            "description": "操作桌面：一次交一批 steps（focus、click、click_text、type、paste、key、wait、scroll、drag、window）。使用者在右上角 5 秒內可拒絕，按 Esc 兩下或動滑鼠會中止。動作清單與規則先呼叫 desktop_help。危險按鈕單獨一批並加 expect_name；做完預設附視窗文字與座標（report 可改 none、image）。",
+            "description": "操作桌面：一次交一批 steps（focus、click、click_text、type、paste、key、wait、scroll、drag、window）。使用者在右上角倒數內可拒絕（秒數由使用者設定，預設 5 秒），按 Esc 兩下或動滑鼠會中止。動作清單與規則先呼叫 desktop_help。危險按鈕單獨一批並加 expect_name；做完預設附視窗文字與座標（report 可改 none、image）。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -173,7 +172,6 @@ fn confirm_text(name: &str, arguments: &Value) -> Result<(String, String), Strin
     match name {
         WINDOWS_TOOL => Ok((format!("{who} 要看你電腦上開了哪些視窗"), "只列出視窗的標題、大小與位置，不會看畫面內容。".to_string())),
         READ_TOOL => Ok((format!("{who} 要讀你電腦上一個視窗的內容"), format!("範圍：{}\n用文字讀出元件名稱與畫面上的字（不傳圖），不會點擊或輸入。", target_of(arguments)))),
-        SCREENSHOT_TOOL => Ok((format!("{who} 要截取你電腦的畫面"), format!("範圍：{}\n只截一張圖給這個 agent 看，不會點擊或輸入。", target_of(arguments)))),
         WATCH_TOOL => {
             let text = arguments.get("until_text").and_then(Value::as_str).map(|text| format!("等出現文字「{text}」"));
             let change = arguments.get("until_change").and_then(Value::as_bool).filter(|is_on| *is_on).map(|_| "等畫面變化".to_string());
@@ -191,15 +189,25 @@ fn confirm_text(name: &str, arguments: &Value) -> Result<(String, String), Strin
     }
 }
 
-/// 是桌面工具就先在工坊右上角跳 toast 說明要做什麼，倒數 VETO_SECS 秒內使用者沒按「拒絕」才執行並回傳結果；不是回 None
+const DISABLED: &str = "使用者在工坊右上角關閉了「電腦操作」，沒有執行。請不要重試，先問使用者要不要打開。";
+
+/// 是桌面工具就先在工坊右上角跳 toast 說明要做什麼，倒數（使用者設定的秒數）內使用者沒按「拒絕」才執行並回傳結果（截圖例外，直接做）；不是回 None
 pub fn call(name: &str, arguments: &Value) -> Option<Result<String, String>> {
     if name == HELP_TOOL {
         return Some(Ok(HELP_TEXT.to_string()));
     }
     matches!(name, WINDOWS_TOOL | READ_TOOL | SCREENSHOT_TOOL | INPUT_TOOL | WATCH_TOOL).then(|| {
+        if !crate::mcp_bridge::read_desktop_confirm().is_desktop_enabled {
+            return Err(DISABLED.to_string());
+        }
+        // 截圖只讀，而且截完會在右上角顯示縮圖讓使用者看到 agent 看了什麼（desktop_ops.rs 的 show_preview），不先倒數；
+        // 「電腦操作」總開關仍然有效（上面已檢查）
+        if name == SCREENSHOT_TOOL {
+            return browser::request(name, arguments.clone());
+        }
         let (title, detail) = confirm_text(name, arguments)?;
-        tools::notify_with_veto(&title, &detail, VETO_SECS)?;
-        // 關閉視窗可能丟掉沒存檔的資料：5 秒 toast 不夠，要使用者明確按允許
+        tools::notify_with_veto(&title, &detail, crate::mcp_bridge::read_desktop_confirm().veto_secs)?;
+        // 關閉視窗可能丟掉沒存檔的資料：倒數 toast 不夠，要使用者明確按允許
         if name == INPUT_TOOL && closes_a_window(arguments) {
             tools::ask_user_permission(&title, &format!("{detail}\n\n這批操作包含「關閉視窗」，可能丟掉沒存檔的資料，請確認。"))?;
         }

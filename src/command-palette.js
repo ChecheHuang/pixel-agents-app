@@ -61,7 +61,10 @@
     { id: 'browser-ask', group: '這個 session', title: '請 Claude 用內建瀏覽器查', keywords: 'browser 瀏覽器 查 網頁 搜尋 🔍', ...clickOf('#pa-browser-ask') },
     { id: 'html', group: '這個 session', title: '請 Claude 用 HTML 頁面回答', keywords: 'html 頁面 圖 📄', ...clickOf('#pa-html-ask') },
     { id: 'skills', group: '這個 session', title: '🧩 技能：列出這個資料夾能用的 skill，點了直接用（含 BMAD 角色）', keywords: 'skill 技能 bmad 角色 圓桌 🎭 🧩', isAvailable: () => terminalShown() && Boolean(app()?.dockSkills), run: () => app().dockSkills.open(app().terminalState().shownAgentId) },
-    { id: 'voice', group: '這個 session', title: '語音輸入', keywords: 'voice mic 麥克風 🎤 語音', shortcut: () => window.__paVoice?.label() ?? `${MOD}+Shift+M`, ...clickOf('#pa-voice-fab') },
+    { id: 'voice', group: '這個 session', title: '語音輸入', keywords: 'voice mic 麥克風 🎤 語音', shortcut: () => {
+      const key = window.__paVoice?.label();
+      return key && key !== '未設定' ? `按住 ${key}` : '';
+    }, ...clickOf('#pa-voice-fab') },
     { id: 'handoff', group: '這個 session', title: '交接給另一個 agent…', keywords: 'handoff 交接 交給 🤝', isAvailable: () => terminalShown() && Boolean(window.__paAgentMenu), run: () => openAgentMenu() },
     // 開發版專用（window.__PA_DEV_REPO 只有開發版有值）：驗收完換正式版、發版
     { id: 'dev-swap', group: '開發版', title: '換成新版（編譯後替換桌面正式版，session 不中斷）', keywords: 'swap quick 換版 新版 更新 正式版', isAvailable: () => Boolean(window.__PA_DEV_REPO), run: () => invoke('dev_quick_swap').then((log) => ui().notice({ title: '開始編譯新版', lines: ['編好後會自動開新版、關舊版，過程約幾分鐘。', `紀錄：${log}`] })).catch((error) => ui().notice({ title: '換版失敗', lines: [String(error)] })) },
@@ -88,13 +91,13 @@
     const agentId = app().terminalState().shownAgentId;
     const card = app().cardOf?.(agentId);
     const rect = card?.getBoundingClientRect() ?? { right: innerWidth / 2, top: innerHeight / 3 };
-    window.__paAgentMenu({ agentId, x: rect.right, y: rect.top, rename: () => {} });
+    window.__paAgentMenu({ agentId, x: rect.right, y: rect.top, rename: () => app().openRename?.({ agentId, anchor: card ?? document.body }) });
   };
 
   const agentCommands = () => {
     const characters = [...(app().officeView?.()?.props.officeState.characters.values() ?? [])];
     return characters.map(({ id }) => {
-      const name = app().agentNameOf?.(id) ?? `agent ${id}`;
+      const name = app().agentNameOf?.(id) || `agent ${id}`;
       const folder = app().directoryNameOf?.(id) ?? '';
       const isExternal = app().isExternalAgent?.(id) ?? false;
       return {
@@ -184,7 +187,7 @@
   };
 
   const css = `
-    #${ROOT_ID} { position: fixed; inset: 0; z-index: 1900; display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh; background: #0005; }
+    #${ROOT_ID} { position: fixed; inset: 0; z-index: 2147483647; display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh; background: #0005; }
     #${ROOT_ID}, #${ROOT_ID} * { font-family: var(--pa-font) !important; box-sizing: border-box; }
     #${ROOT_ID} .pa-pl-box {
       width: min(620px, calc(100vw - 32px)); max-height: 70vh; display: flex; flex-direction: column;

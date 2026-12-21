@@ -1,0 +1,340 @@
+// 圖片面板：置中的大面板，一批圖用 ← → 切換，agent 用 MCP 的 show_images 叫出來（desktop_ops.rs），
+// 終端機 Ctrl+點圖片路徑、桌面截圖縮圖也走這裡。window.__paGallery.show({ items, index })，
+// items 是 [{ path, label?, src? }]（有 src 就直接用，沒有就用 path 呼叫 image_preview 讀成 data URL）。
+// - 不搶焦點：agent 叫出來時使用者可能正在終端機打字；點過面板之後 ← → Esc 等鍵才生效
+// - 面板沒有擋住背景的遮罩（才不會擋到終端機），用右上角 ✕ 或啟用後按 Esc 關閉
+// - 面板開著時又來一批新圖：頂部提示，使用者按了才換，不打斷正在看的那張
+// - data URL 只在切到（含左右各預先載一張）才讀，最多留 MAX_CACHED 張；關掉面板就全部丟掉
+(() => {
+  if (location.hostname !== '127.0.0.1') return;
+  const invoke = window.__TAURI_INTERNALS__?.invoke;
+  if (!invoke) return;
+
+  const PANEL_ID = 'pa-gallery';
+  const MAX_CACHED = 5;
+  const MAX_SCALE = 8;
+  const ZOOM_STEP = 1.25;
+
+  const css = `
+    #${PANEL_ID} {
+      position: fixed; z-index: 3150; top: 50%; left: 50%; transform: translate(-50%, -50%);
+      width: min(1000px, 94vw); height: min(80vh, 820px); box-sizing: border-box;
+      display: flex; flex-direction: column; gap: 8px; padding: 10px 12px;
+      background: var(--color-bg, #1e1e2e); color: var(--color-text, #ffffffe6);
+      border: 2px solid var(--color-border, #4a4a6a); box-shadow: 4px 4px 0 var(--color-shadow, #0008);
+      font: 14px system-ui, "Microsoft JhengHei", "PingFang TC", sans-serif;
+    }
+    #${PANEL_ID}[data-active="true"] { border-color: var(--color-accent, #5b4bd5); }
+    #${PANEL_ID} .pa-gl-head { display: flex; align-items: center; gap: 10px; min-height: 28px; }
+    #${PANEL_ID} .pa-gl-count { font-weight: 700; white-space: nowrap; }
+    #${PANEL_ID} .pa-gl-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: copy; }
+    #${PANEL_ID} .pa-gl-hint { font-size: 12px; color: var(--color-text-muted, #ffffff80); white-space: nowrap; }
+    #${PANEL_ID} button { cursor: pointer; border: 0; color: inherit; font: inherit; background: var(--color-btn-bg, #3a3a52); }
+    #${PANEL_ID} button:focus-visible { outline: 2px solid var(--color-accent-bright, #8b7bff); outline-offset: 1px; }
+    #${PANEL_ID} .pa-gl-close { padding: 2px 10px; }
+    #${PANEL_ID} .pa-gl-fresh { padding: 6px 10px; background: var(--color-accent, #5b4bd5); color: #fff; font-weight: 600; }
+    #${PANEL_ID} .pa-gl-stage { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; display: flex; align-items: center; justify-content: center; background: #000; touch-action: none; }
+    #${PANEL_ID} .pa-gl-stage img { max-width: 100%; max-height: 100%; object-fit: contain; user-select: none; -webkit-user-drag: none; cursor: grab; transform-origin: center; }
+    #${PANEL_ID} .pa-gl-stage[data-dragging="true"] img { cursor: grabbing; }
+    #${PANEL_ID} .pa-gl-note { position: absolute; color: var(--color-text-muted, #ffffffa0); text-align: center; padding: 0 16px; overflow-wrap: anywhere; }
+    #${PANEL_ID} .pa-gl-arrow { position: absolute; top: 50%; transform: translateY(-50%); width: 44px; height: 72px; font-size: 24px; background: #000a; }
+    #${PANEL_ID} .pa-gl-arrow:disabled { opacity: .25; cursor: default; }
+    #${PANEL_ID} .pa-gl-prev { left: 6px; }
+    #${PANEL_ID} .pa-gl-next { right: 6px; }
+    #${PANEL_ID} .pa-gl-strip { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+    #${PANEL_ID} .pa-gl-chip { min-width: 28px; max-width: 160px; padding: 3px 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #${PANEL_ID} .pa-gl-chip[aria-current="true"] { background: var(--color-accent, #5b4bd5); color: #fff; }
+  `;
+
+  const make = ({ tag = 'div', className = '', text = '' } = {}) => Object.assign(document.createElement(tag), { className, textContent: text });
+  const fileNameOf = (path) => String(path ?? '').split(/[\\/]/).pop() ?? '';
+
+  const state = {
+    items: [],
+    index: 0,
+    scale: 1,
+    panX: 0,
+    panY: 0,
+    isActive: false,
+    // 面板開著時送來、還沒被使用者接受的那一批
+    pending: null,
+    // path → data URL；Map 依插入順序，最舊的先丟
+    cache: new Map(),
+    // 每次換張加一，載入完成時跟它比對，過期的結果不畫
+    shown: 0,
+    ui: null,
+  };
+
+  const remember = ({ key, src }) => {
+    state.cache.delete(key);
+    state.cache.set(key, src);
+    while (state.cache.size > MAX_CACHED) state.cache.delete(state.cache.keys().next().value);
+  };
+
+  // 讀一張的 data URL（已有 src 或快取就直接用）；失敗丟例外
+  const load = async (item) => {
+    if (item.src) return item.src;
+    const hit = state.cache.get(item.path);
+    if (hit) return hit;
+    const src = await invoke('image_preview', { path: item.path });
+    remember({ key: item.path, src });
+    return src;
+  };
+
+  const applyTransform = () => {
+    const { image } = state.ui;
+    image.style.transform = state.scale === 1 && !state.panX && !state.panY ? '' : `translate(${state.panX}px, ${state.panY}px) scale(${state.scale})`;
+  };
+  const resetView = () => Object.assign(state, { scale: 1, panX: 0, panY: 0 });
+
+  // 以 (cx, cy)（相對舞台中心的座標）為中心縮放：縮放前後游標底下的點不動
+  const zoomAt = ({ factor, cx = 0, cy = 0 }) => {
+    const scale = Math.min(MAX_SCALE, Math.max(1, state.scale * factor));
+    const ratio = scale / state.scale;
+    if (ratio === 1) return;
+    state.panX = scale === 1 ? 0 : cx - (cx - state.panX) * ratio;
+    state.panY = scale === 1 ? 0 : cy - (cy - state.panY) * ratio;
+    state.scale = scale;
+    applyTransform();
+  };
+
+  // 0 鍵與雙擊：符合視窗 ↔ 原尺寸
+  const toggleActualSize = () => {
+    const { image } = state.ui;
+    if (state.scale !== 1 || !image.clientWidth) {
+      resetView();
+    } else {
+      state.scale = Math.min(MAX_SCALE, Math.max(1, image.naturalWidth / image.clientWidth));
+    }
+    applyTransform();
+  };
+
+  const paintChrome = () => {
+    const { panel, count, name, prev, next, strip, fresh, hint } = state.ui;
+    const item = state.items[state.index];
+    count.textContent = `${state.index + 1} / ${state.items.length}`;
+    const title = [item.label, fileNameOf(item.path)].filter(Boolean).join('　');
+    name.textContent = title;
+    name.title = item.path ? `${item.path}（點一下複製路徑）` : '';
+    prev.disabled = state.index === 0;
+    next.disabled = state.index === state.items.length - 1;
+    panel.dataset.active = String(state.isActive);
+    hint.textContent = state.isActive ? '← → 切換　+ − 縮放　0 原尺寸　Esc 關閉' : '點一下面板後可用鍵盤切換';
+    fresh.hidden = !state.pending;
+    if (state.pending) fresh.textContent = `有新的一批圖（${state.pending.items.length} 張）→ 查看`;
+    // 只有一張就不顯示切換列；內容（張數＋標籤）沒變就不重建
+    const stripKey = state.items.length < 2 ? '' : state.items.map((entry, at) => `${at}:${entry.label ?? ''}`).join('|');
+    if (strip.dataset.key !== stripKey) {
+      strip.dataset.key = stripKey;
+      strip.replaceChildren(
+        ...(stripKey
+          ? state.items.map((entry, at) => {
+              const chip = make({ tag: 'button', className: 'pa-gl-chip', text: entry.label || String(at + 1) });
+              chip.type = 'button';
+              chip.title = fileNameOf(entry.path);
+              chip.addEventListener('click', () => go(at));
+              return chip;
+            })
+          : []),
+      );
+    }
+    strip.hidden = !stripKey;
+    [...strip.children].forEach((chip, at) => chip.setAttribute('aria-current', String(at === state.index)));
+    state.ui.live.textContent = `第 ${state.index + 1} 張，共 ${state.items.length} 張`;
+  };
+
+  const prefetch = (at) => {
+    const item = state.items[at];
+    if (item && !item.src && !state.cache.has(item.path)) load(item).catch(() => {});
+  };
+
+  const render = async () => {
+    const { image, note } = state.ui;
+    const item = state.items[state.index];
+    const mine = (state.shown += 1);
+    resetView();
+    applyTransform();
+    paintChrome();
+    image.alt = item.label || fileNameOf(item.path);
+    note.textContent = '載入中…';
+    note.hidden = false;
+    image.hidden = true;
+    try {
+      const src = await load(item);
+      if (mine !== state.shown) return;
+      image.src = src;
+      image.hidden = false;
+      note.hidden = true;
+      // 預先載入左右各一張，切換時不用等
+      prefetch(state.index - 1);
+      prefetch(state.index + 1);
+    } catch (error) {
+      if (mine !== state.shown) return;
+      note.textContent = `載入失敗：${window.__paUi?.friendlyError?.(error) ?? error}`;
+    }
+  };
+
+  const go = (at) => {
+    const target = Math.min(state.items.length - 1, Math.max(0, at));
+    if (target === state.index) return;
+    state.index = target;
+    render();
+  };
+
+  const close = () => {
+    document.getElementById(PANEL_ID)?.remove();
+    document.removeEventListener('keydown', onKey, true);
+    document.removeEventListener('pointerdown', onPointerDown, true);
+    // data URL 很大，關掉就全部丟掉，常駐成本是零
+    Object.assign(state, { items: [], pending: null, ui: null, isActive: false, shown: state.shown + 1 });
+    state.cache.clear();
+  };
+
+  // 只有使用者點過面板之後才接鍵盤，點到面板外面就還給終端機
+  const onPointerDown = (event) => {
+    const isInside = Boolean(state.ui?.panel.contains(event.target));
+    if (isInside === state.isActive) return;
+    state.isActive = isInside;
+    paintChrome();
+  };
+
+  const onKey = (event) => {
+    if (!state.isActive || event.ctrlKey || event.metaKey || event.altKey) return;
+    // 在輸入框（例如 Ctrl+P 面板）打字時不搶按鍵：0、+、-、方向鍵、Home、End、Esc 都要留給輸入框
+    if (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable="true"]')) return;
+    const actions = {
+      ArrowLeft: () => go(state.index - 1),
+      ArrowRight: () => go(state.index + 1),
+      Home: () => go(0),
+      End: () => go(state.items.length - 1),
+      Escape: close,
+      0: toggleActualSize,
+      '+': () => zoomAt({ factor: ZOOM_STEP }),
+      '=': () => zoomAt({ factor: ZOOM_STEP }),
+      '-': () => zoomAt({ factor: 1 / ZOOM_STEP }),
+    };
+    const action = actions[event.key];
+    if (!action) return;
+    event.preventDefault();
+    event.stopPropagation();
+    action();
+  };
+
+  const build = () => {
+    const panel = make({});
+    panel.id = PANEL_ID;
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-label', '圖片預覽');
+    // 不搶焦點，所以不是真正的 modal
+    panel.setAttribute('aria-modal', 'false');
+
+    const count = make({ tag: 'span', className: 'pa-gl-count' });
+    const name = make({ tag: 'span', className: 'pa-gl-name' });
+    const hint = make({ tag: 'span', className: 'pa-gl-hint' });
+    const closeButton = make({ tag: 'button', className: 'pa-gl-close', text: '✕' });
+    closeButton.type = 'button';
+    closeButton.setAttribute('aria-label', '關閉圖片預覽');
+    const head = make({ className: 'pa-gl-head' });
+    head.append(count, name, hint, closeButton);
+
+    const fresh = make({ tag: 'button', className: 'pa-gl-fresh' });
+    fresh.type = 'button';
+    fresh.hidden = true;
+
+    const stage = make({ className: 'pa-gl-stage' });
+    const image = make({ tag: 'img' });
+    image.draggable = false;
+    const note = make({ className: 'pa-gl-note' });
+    const prev = make({ tag: 'button', className: 'pa-gl-arrow pa-gl-prev', text: '‹' });
+    const next = make({ tag: 'button', className: 'pa-gl-arrow pa-gl-next', text: '›' });
+    [prev, next].forEach((button) => (button.type = 'button'));
+    prev.setAttribute('aria-label', '上一張');
+    next.setAttribute('aria-label', '下一張');
+    stage.append(image, note, prev, next);
+
+    const strip = make({ className: 'pa-gl-strip' });
+    const live = make({});
+    live.setAttribute('aria-live', 'polite');
+    Object.assign(live.style, { position: 'absolute', width: '1px', height: '1px', overflow: 'hidden', clip: 'rect(0 0 0 0)' });
+
+    panel.append(head, fresh, stage, strip, live);
+    state.ui = { panel, count, name, hint, prev, next, strip, fresh, image, note, live, stage };
+
+    closeButton.addEventListener('click', close);
+    prev.addEventListener('click', () => go(state.index - 1));
+    next.addEventListener('click', () => go(state.index + 1));
+    fresh.addEventListener('click', () => {
+      const batch = state.pending;
+      Object.assign(state, { pending: null, items: batch.items, index: batch.index });
+      render();
+    });
+    name.addEventListener('click', () => {
+      const path = state.items[state.index]?.path;
+      if (path) navigator.clipboard?.writeText(path).catch(() => {});
+    });
+
+    // 滾輪以游標為中心縮放（要能 preventDefault，所以不能是 passive）
+    stage.addEventListener(
+      'wheel',
+      (event) => {
+        event.preventDefault();
+        const box = stage.getBoundingClientRect();
+        zoomAt({ factor: event.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP, cx: event.clientX - box.left - box.width / 2, cy: event.clientY - box.top - box.height / 2 });
+      },
+      { passive: false },
+    );
+    image.addEventListener('dblclick', toggleActualSize);
+    // 放大後拖曳平移
+    image.addEventListener('pointerdown', (event) => {
+      if (state.scale === 1) return;
+      event.preventDefault();
+      image.setPointerCapture(event.pointerId);
+      stage.dataset.dragging = 'true';
+      const start = { x: event.clientX - state.panX, y: event.clientY - state.panY };
+      const move = (moveEvent) => {
+        state.panX = moveEvent.clientX - start.x;
+        state.panY = moveEvent.clientY - start.y;
+        applyTransform();
+      };
+      const stop = () => {
+        stage.dataset.dragging = 'false';
+        image.removeEventListener('pointermove', move);
+        image.removeEventListener('pointerup', stop);
+        image.removeEventListener('pointercancel', stop);
+      };
+      image.addEventListener('pointermove', move);
+      image.addEventListener('pointerup', stop);
+      image.addEventListener('pointercancel', stop);
+    });
+    return panel;
+  };
+
+  // 整理成一批：丟掉沒有來源的，index 夾在範圍內
+  const normalize = ({ items, index }) => {
+    const list = (Array.isArray(items) ? items : []).filter((item) => item && (item.path || item.src));
+    return { items: list, index: Math.min(Math.max(0, Number(index) || 0), Math.max(0, list.length - 1)) };
+  };
+
+  const show = (request) => {
+    const batch = normalize(request);
+    if (batch.items.length === 0) return false;
+    // 已經開著：不換掉使用者正在看的，只在頂部提示
+    if (state.ui) {
+      state.pending = batch;
+      paintChrome();
+      return true;
+    }
+    Object.assign(state, { items: batch.items, index: batch.index, pending: null, isActive: false });
+    document.body.append(build());
+    document.addEventListener('keydown', onKey, true);
+    document.addEventListener('pointerdown', onPointerDown, true);
+    render();
+    return true;
+  };
+
+  window.__paGallery = { show, close };
+
+  const start = () => document.head.append(Object.assign(document.createElement('style'), { textContent: css }));
+  if (document.body) start();
+  else document.addEventListener('DOMContentLoaded', start, { once: true });
+})();

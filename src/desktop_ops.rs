@@ -29,12 +29,15 @@ const MAX_CONFIRM_SECS: u64 = 180;
 const MAX_VETO_SECS: u64 = 30;
 const SAVED_MARKS: [&str; 2] = ["存在：", "操作後截圖："];
 const INPUT_BANNER: &str = "agent 正在操作你的電腦…按 Esc 兩下可以中止";
+const WAIT_IDLE_BANNER: &str = "agent 想操作你的電腦，等你放開滑鼠鍵盤幾秒後才會動手…";
 const WATCH_BANNER: &str = "agent 正在監看你的畫面…按 Esc 兩下可以中止";
 const MAX_LOG_IMAGES: usize = 4;
 // 縮圖 toast 最多送這麼大的圖進頁面（截圖已經縮到最長邊 MAX_SIDE_PX 以內，通常遠小於這個）
 const MAX_PREVIEW_BYTES: usize = 6 * 1024 * 1024;
 const MAX_PREVIEW_FILE_BYTES: u64 = 15 * 1024 * 1024;
 const QUERY_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_GALLERY_IMAGES: usize = 20;
+const MAX_LABEL_CHARS: usize = 40;
 // 一次交代好幾個 agent 時，每一段的預覽加起來會比較長
 const MAX_TEXT_CHARS: usize = 3000;
 // 詳細內容（例如 browser_eval 的完整腳本）要讓使用者看完整份，上限跟腳本長度上限一致再留一點給標頭
@@ -140,8 +143,9 @@ pub fn handle(app: &AppHandle, op: &str, args: &Value) -> Result<String, String>
             run_in_main(app, &format!("return window.__paDesktop.log({entry});"), QUERY_TIMEOUT).map(|_| "ok".to_string())
         }
         "projects" => run_in_main(app, "return window.__paDesktop.projects();", QUERY_TIMEOUT),
+        "show_images" => show_images(app, args),
         "phone_camera_snapshot" => crate::lan::camera_snapshot(app),
-        // 桌面視窗清單與截圖（只讀；MCP 那邊已經請使用者確認過）
+        // 桌面視窗清單與截圖（只讀）：視窗清單 MCP 那邊已經請使用者確認過；截圖不先倒數，截完在右上角顯示縮圖
         "desktop_windows" => crate::desktop_capture::windows_list(),
         "desktop_screenshot" => crate::desktop_capture::screenshot(args).inspect(|result| show_preview(app, result)),
         // 用文字讀視窗（元件或 OCR），不傳圖，給 agent 省 token
@@ -149,7 +153,16 @@ pub fn handle(app: &AppHandle, op: &str, args: &Value) -> Result<String, String>
         // 動手與長時間監看：MCP 那邊已經把整批步驟或監看條件給使用者看過 toast
         // dry_run 只是算說明給 toast 用，不動任何東西，不用顯示「執行中」
         "desktop_input" if is_dry_run(args) => crate::desktop_input::run(args),
-        "desktop_input" => with_banner(app, INPUT_BANNER, || crate::desktop_input::run(args)).inspect(|result| show_preview(app, result)),
+        "desktop_input" => {
+            // 使用者正在用電腦就先等他放開滑鼠鍵盤，免得動手時打斷他；等太久就放棄（錯誤會回給 agent）
+            if !crate::desktop_guard::is_idle() {
+                with_banner(app, WAIT_IDLE_BANNER, crate::desktop_guard::wait_for_user_idle)?;
+            }
+            let result = with_banner(app, INPUT_BANNER, || crate::desktop_input::run(args));
+            // 不管成功失敗都記：做到一半失敗也已經送過輸入了
+            crate::desktop_guard::mark_batch_finished();
+            result.inspect(|result| show_preview(app, result))
+        }
         "desktop_watch" => with_banner(app, WATCH_BANNER, || crate::desktop_watch::run(args)).inspect(|result| show_preview(app, result)),
         // 誰把東西送給了誰：卡片徽章顯示「→ 去向」「← 來源」；from 缺或 null＝不是小程式裡的 agent（Claude Desktop）
         "link_agents" => {
@@ -196,16 +209,53 @@ fn read_image_data_url(path: &std::path::Path) -> Result<String, String> {
     Ok(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
 }
 
+/// agent 叫出圖片面板（image-gallery.js）：paths 是圖片檔路徑，labels 是對應的標題（可少給），index 是先看哪一張。
+/// 只是把使用者自己電腦上的圖顯示給使用者看，不用確認；圖本身由頁面切到時才讀（image_preview）
+fn show_images(app: &AppHandle, args: &Value) -> Result<String, String> {
+    let request = gallery_request(args)?;
+    let count = request["items"].as_array().map_or(0, Vec::len);
+    run_in_main(app, &format!("return window.__paGallery?.show({request}) ?? false;"), QUERY_TIMEOUT)?;
+    Ok(format!("已在工坊顯示圖片面板（{count} 張），使用者可以用 ← → 切換。"))
+}
+
+/// show_images 的參數 → 交給頁面的 { items: [{ path, label? }], index }（純計算）。
+/// 路徑要是存在的圖片檔，不然直接回錯誤讓 agent 看得到原因，不要讓使用者看到一個空面板
+fn gallery_request(args: &Value) -> Result<Value, String> {
+    let paths: Vec<&str> = args.get("paths").and_then(Value::as_array).map(|paths| paths.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    if paths.is_empty() {
+        return Err("缺少 paths（圖片檔的完整路徑，至少一張）".to_string());
+    }
+    if paths.len() > MAX_GALLERY_IMAGES {
+        return Err(format!("一次最多 {MAX_GALLERY_IMAGES} 張，請分批"));
+    }
+    let labels = args.get("labels").and_then(Value::as_array);
+    let items = paths
+        .iter()
+        .enumerate()
+        .map(|(at, path)| {
+            let file = std::path::Path::new(path);
+            image_mime(file).ok_or_else(|| format!("不是圖片檔（只顯示 png、jpg、gif、webp、bmp）：{path}"))?;
+            if !file.is_file() {
+                return Err(format!("找不到檔案：{path}"));
+            }
+            let label = labels.and_then(|labels| labels.get(at)).and_then(Value::as_str).map(|label| clipped(label, MAX_LABEL_CHARS));
+            Ok(json!({ "path": path, "label": label }))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let index = args.get("index").and_then(Value::as_u64).map_or(0, |index| (index as usize).min(items.len() - 1));
+    Ok(json!({ "items": items, "index": index }))
+}
+
 /// 設定面板：Claude Desktop 的確認要出現在哪裡
 #[tauri::command]
 pub fn desktop_confirm_settings() -> Value {
     let settings = mcp_bridge::read_desktop_confirm();
-    json!({ "notify": settings.notify, "inDesktop": settings.in_desktop, "sendToast": settings.is_send_toast })
+    json!({ "notify": settings.notify, "inDesktop": settings.in_desktop, "sendToast": settings.is_send_toast, "vetoSecs": settings.veto_secs, "desktopEnabled": settings.is_desktop_enabled })
 }
 
 #[tauri::command]
-pub fn set_desktop_confirm_settings(notify: bool, in_desktop: bool, send_toast: bool) -> Result<(), String> {
-    mcp_bridge::write_desktop_confirm(DesktopConfirm { notify, in_desktop, is_send_toast: send_toast })
+pub fn set_desktop_confirm_settings(notify: bool, in_desktop: bool, send_toast: bool, veto_secs: u64, desktop_enabled: bool) -> Result<(), String> {
+    mcp_bridge::write_desktop_confirm(DesktopConfirm { notify, in_desktop, is_send_toast: send_toast, veto_secs, is_desktop_enabled: desktop_enabled })
 }
 
 fn agent_status(agent_id: u64) -> Result<(Status, bool), String> {
@@ -300,9 +350,35 @@ pub async fn agent_detail(session_id: Option<String>, folder: Option<String>, ki
 
 #[cfg(test)]
 mod tests {
-    use super::{answer_of, image_mime, log_images, saved_path};
+    use super::{answer_of, gallery_request, image_mime, log_images, saved_path};
     use serde_json::json;
     use std::path::Path;
+
+    #[test]
+    fn gallery_request_rejects_bad_input_and_clamps_index() {
+        assert!(gallery_request(&json!({})).is_err());
+        assert!(gallery_request(&json!({ "paths": [] })).is_err());
+        assert!(gallery_request(&json!({ "paths": ["C:\\nope\\a.txt"] })).unwrap_err().contains("不是圖片檔"));
+        assert!(gallery_request(&json!({ "paths": ["C:\\nope\\a.png"] })).unwrap_err().contains("找不到檔案"));
+        let too_many: Vec<String> = (0..21).map(|n| format!("{n}.png")).collect();
+        assert!(gallery_request(&json!({ "paths": too_many })).unwrap_err().contains("最多"));
+    }
+
+    #[test]
+    fn gallery_request_keeps_order_labels_and_clamps_index() {
+        let dir = std::env::temp_dir().join(format!("pa-gallery-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (first, second) = (dir.join("a.png"), dir.join("b.JPG"));
+        std::fs::write(&first, b"x").unwrap();
+        std::fs::write(&second, b"x").unwrap();
+        let paths = [first.to_str().unwrap(), second.to_str().unwrap()];
+        let request = gallery_request(&json!({ "paths": paths, "labels": ["操作前"], "index": 9 })).unwrap();
+        assert_eq!(request["index"], 1);
+        assert_eq!(request["items"][0]["label"], "操作前");
+        assert!(request["items"][1]["label"].is_null());
+        assert_eq!(request["items"][1]["path"], paths[1]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn log_images_keep_only_well_formed_entries() {

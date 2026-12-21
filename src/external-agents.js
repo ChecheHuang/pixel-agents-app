@@ -100,6 +100,8 @@
   const openMenu = async ({ agentId, x, y, rename }) => {
     closeMenu();
     const ended = await endedExternalAgents();
+    // 等查詢的時候又右鍵了一次的話，前一次的選單可能已經長出來了：再關一次，不然會有兩個同 id 的選單
+    closeMenu();
     const isThisEnded = ended.includes(agentId);
     const menu = document.createElement('div');
     menu.id = MENU_ID;
@@ -126,7 +128,8 @@
     menu.style.top = `${Math.max(8, Math.min(y, window.innerHeight - menu.offsetHeight - 8))}px`;
   };
 
-  window.__paExternalAgentMenu = (request) => openMenu(request).catch(() => {});
+  window.__paExternalAgentMenu = (request) =>
+    openMenu(request).catch((error) => window.__paUi?.notice({ title: '選單打不開', lines: [window.__paUi.friendlyError(error)] }));
   // 給其他腳本（card-callout.js 叫不出外部視窗時）：查它是不是已經結束、直接拿掉一個外部 agent
   window.__paExternalAgents = { remove: closeAgent, isEnded: async (agentId) => (await endedExternalAgents()).includes(agentId) };
 

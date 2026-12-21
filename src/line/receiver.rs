@@ -6,7 +6,7 @@ use std::{
     io::{Read, Write},
     net::{SocketAddr, TcpListener, TcpStream},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc,
     },
     time::Duration,
@@ -17,7 +17,11 @@ const SIGNATURE_HEADER: &str = "x-line-signature";
 /// 一次 webhook 最多這麼大（文字訊息上限 5000 字，一次可能好幾則事件）
 const MAX_BODY_BYTES: usize = 1 << 20;
 const MAX_HEAD_BYTES: usize = 16 << 10;
+/// 一個請求從開始到收齊的總時間（不是每次 read 重算，慢速連線才佔不久）
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
+/// 同時處理的連線上限：網址一旦被人知道，不能讓亂連的把執行緒開光
+const MAX_CONNECTIONS: usize = 16;
+static ACTIVE_CONNECTIONS: AtomicUsize = AtomicUsize::new(0);
 
 pub struct Webhook {
     pub body: Vec<u8>,
@@ -49,8 +53,15 @@ pub fn start(Start { port, on_webhook }: Start) -> Result<Receiver, String> {
                 break;
             }
             let Ok(stream) = stream else { continue };
+            if ACTIVE_CONNECTIONS.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
+                ACTIVE_CONNECTIONS.fetch_sub(1, Ordering::SeqCst);
+                continue;
+            }
             let on_webhook = on_webhook.clone();
-            std::thread::spawn(move || handle(stream, on_webhook.as_ref()));
+            std::thread::spawn(move || {
+                handle(stream, on_webhook.as_ref());
+                ACTIVE_CONNECTIONS.fetch_sub(1, Ordering::SeqCst);
+            });
         }
     });
     Ok(Receiver { address, stop })
@@ -91,6 +102,7 @@ fn is_webhook_request(head: &str) -> bool {
 fn read_request(stream: &mut TcpStream) -> Option<(String, Vec<u8>)> {
     let mut data = Vec::new();
     let mut buffer = [0u8; 8192];
+    let deadline = std::time::Instant::now() + READ_TIMEOUT;
     loop {
         if let Some(end) = data.windows(4).position(|window| window == b"\r\n\r\n") {
             let head = String::from_utf8_lossy(&data[..end]).into_owned();
@@ -105,6 +117,8 @@ fn read_request(stream: &mut TcpStream) -> Option<(String, Vec<u8>)> {
         } else if data.len() > MAX_HEAD_BYTES {
             return None;
         }
+        let remaining = deadline.checked_duration_since(std::time::Instant::now())?;
+        let _ = stream.set_read_timeout(Some(remaining));
         match stream.read(&mut buffer) {
             Ok(count) if count > 0 => data.extend_from_slice(&buffer[..count]),
             _ => return None,
@@ -118,7 +132,6 @@ fn respond(stream: &mut TcpStream, status: &str) {
 }
 
 fn handle(mut stream: TcpStream, on_webhook: &(dyn Fn(Webhook) + Send + Sync)) {
-    let _ = stream.set_read_timeout(Some(READ_TIMEOUT));
     let Some((head, body)) = read_request(&mut stream) else {
         return respond(&mut stream, "400 Bad Request");
     };

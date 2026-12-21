@@ -1,6 +1,6 @@
 //! 「檔案」分頁的後端：唯讀地瀏覽資料夾（像 VS Code 的檔案總管）。
 //! - 列出一層資料夾（懶載入）、哪些項目被 .gitignore 忽略（不隱藏，由前端用灰色顯示）
-//! - 讀檔案：文字（附語法上色）、圖片、Markdown（附安全的 HTML）、Word（.docx，轉成安全的 HTML）、二進位檔（只回大小與類型）
+//! - 讀檔案：文字（附語法上色）、圖片、PDF（交給內建檢視器；PPT、Excel 先請 Office 轉成 PDF，見 office.rs）、Markdown（附安全的 HTML）、Word（.docx，轉成安全的 HTML）、二進位檔（只回大小與類型）
 //! - 依檔名搜尋
 //!
 //! 安全：所有路徑都限制在使用者開啟的資料夾內（含符號連結指到外面也擋掉）；完全不寫入。
@@ -8,6 +8,8 @@
 mod docx;
 pub(crate) mod highlight;
 mod markdown;
+mod office;
+pub(crate) mod pdf;
 mod watch;
 mod xlsx;
 
@@ -371,7 +373,7 @@ fn markdown_image_loader(dir: &str) -> impl FnMut(&str) -> Option<String> + '_ {
 /// - `kind: "text"`：lines（每行是 [文字, 顏色或 null, 樣式位元] 的片段）、language、lineCount、truncated、
 ///   highlightPending（大檔案先不上色，見 files_highlight）；
 ///   Markdown 檔另外附 html（已清理過，可安全放進頁面）
-/// - `kind: "image"`：mime、data（base64）；`kind: "docx"`：html（已清理過，可安全放進頁面）；
+/// - `kind: "image"`：mime、data（base64）；`kind: "pdf"`：token（pa-pdf 協定用，見 pdf.rs）；`kind: "docx"`：html（已清理過，可安全放進頁面）；
 ///   `kind: "binary"`：size、extension（讀不了的 Word 檔也是它，note 說明原因）
 /// palette：程式碼配色（dark、light、dracula，見 highlight::Palette）；known：上次拿到的簽章，檔案沒動就只回 { unchanged: true }
 #[tauri::command]
@@ -394,6 +396,28 @@ pub async fn files_read(dir: String, path: String, palette: String, known: Optio
         let bytes = std::fs::read(&target).map_err(|e| format!("無法讀取：{e}"))?;
         let data = base64::engine::general_purpose::STANDARD.encode(bytes);
         return Ok(json!({ "kind": "image", "name": name, "size": size, "mime": mime, "data": data, "signature": signature }));
+    }
+    if extension_of(&name) == "pdf" {
+        if size > pdf::MAX_PDF_BYTES {
+            return Ok(json!({ "kind": "binary", "name": name, "size": size, "extension": "pdf", "note": "PDF 太大，不預覽", "signature": signature }));
+        }
+        return Ok(json!({ "kind": "pdf", "name": name, "size": size, "token": pdf::register(&target), "signature": signature }));
+    }
+    // PowerPoint／Excel：請 Office 轉成 PDF 看，版面與原檔一樣；沒有 Office 或轉失敗，Excel 退回簡易表格，其他說明原因
+    if office::is_office_previewable(&extension_of(&name)) {
+        let source = target.clone();
+        let signature_for_convert = signature.clone();
+        let converted = tauri::async_runtime::spawn_blocking(move || office::to_pdf(&source, &signature_for_convert)).await.map_err(|e| e.to_string())?;
+        match converted {
+            Ok(pdf_path) if std::fs::metadata(&pdf_path).is_ok_and(|meta| meta.len() <= pdf::MAX_PDF_BYTES) => {
+                return Ok(json!({ "kind": "pdf", "name": name, "size": size, "token": pdf::register(&pdf_path), "viaOffice": true, "signature": signature }));
+            }
+            Ok(_) => return Ok(json!({ "kind": "binary", "name": name, "size": size, "extension": extension_of(&name), "note": "轉成 PDF 後太大，不預覽", "signature": signature })),
+            Err(reason) if extension_of(&name) != "xlsx" => {
+                return Ok(json!({ "kind": "binary", "name": name, "size": size, "extension": extension_of(&name), "note": reason, "signature": signature }));
+            }
+            Err(_) => {}
+        }
     }
     if extension_of(&name) == "xlsx" {
         return read_xlsx(&target, OfficeFile { name, size, signature }).await;

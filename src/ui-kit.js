@@ -72,9 +72,12 @@
 
   // 回傳按下的按鈕的 value；按 Esc 或點外面＝null。input 給了就多一個輸入框，Enter＝按主要按鈕，
   // 這時回傳 { value, text }（彈窗關掉後輸入框就不在了，要在關之前把文字帶出來）
+  // 同時只有一個彈窗：新的取代舊的時，舊的要當成取消（Promise 結束、鍵盤監聽解除），不能讓等它的呼叫端永遠卡著
+  const openDialog = { finish: null };
   const showDialog = ({ title, lines = [], warning = '', input = null, buttons, isList = false }) =>
     new Promise((resolve) => {
       installStyle();
+      openDialog.finish?.(null);
       document.getElementById(DIALOG_ID)?.remove();
       const backdrop = make({});
       backdrop.id = DIALOG_ID;
@@ -85,6 +88,7 @@
       const field = input ? Object.assign(make({ tag: 'input', className: 'pa-ui-input' }), { type: 'text', value: input.value ?? '', placeholder: input.placeholder ?? '' }) : null;
       const primary = buttons.find((choice) => choice.isPrimary);
       const finish = (value) => {
+        if (openDialog.finish === finish) openDialog.finish = null;
         document.removeEventListener('keydown', onKey, true);
         backdrop.remove();
         resolve(field ? { value, text: field.value } : value);
@@ -114,6 +118,7 @@
       backdrop.append(box);
       backdrop.addEventListener('pointerdown', (event) => event.target === backdrop && finish(null));
       document.addEventListener('keydown', onKey, true);
+      openDialog.finish = finish;
       document.body.append(backdrop);
       (field ?? buttonRow.querySelector('.pa-ui-primary'))?.focus();
       field?.select();
