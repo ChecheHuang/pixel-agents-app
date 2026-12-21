@@ -168,7 +168,52 @@
   // 選好資料夾就開一個 Claude agent：選單馬上關起來（不必等新 agent 出現），要再開就再按一次「+」。失敗才跳說明
   const launchAgent = ({ directory }) => {
     closePopover();
-    launchClaude({ directory, name: directory.name }).catch((error) => window.__paUi.notice({ title: '開不了 agent', lines: [String(error?.message ?? error)] }));
+    launchClaude({ directory, name: aliasOf(directory) }).catch((error) => window.__paUi.notice({ title: '開不了 agent', lines: [String(error?.message ?? error)] }));
+  };
+
+  // ---- 資料夾別名（路徑 → 顯示名稱），存在 localStorage ----
+  const ALIASES_KEY = 'pa-folder-aliases';
+  const ALIAS_MAX_LENGTH = 40;
+  const readAliases = () => {
+    try {
+      return JSON.parse(localStorage.getItem(ALIASES_KEY) ?? '{}');
+    } catch {
+      return {};
+    }
+  };
+  const aliasOf = (directory) => readAliases()[directory.path] ?? directory.name;
+  // 空白或等於原名就拿掉別名
+  const saveAlias = ({ directory, name }) => {
+    const { [directory.path]: _old, ...rest } = readAliases();
+    const trimmed = name.trim().slice(0, ALIAS_MAX_LENGTH);
+    localStorage.setItem(ALIASES_KEY, JSON.stringify(trimmed && trimmed !== directory.name ? { ...rest, [directory.path]: trimmed } : rest));
+  };
+
+  // 把選單項目換成輸入框：Enter 或點別處儲存、Esc 取消、清空＝還原原名
+  const startAliasEdit = ({ item, directory }) => {
+    const input = document.createElement('input');
+    input.value = aliasOf(directory);
+    input.maxLength = ALIAS_MAX_LENGTH;
+    input.placeholder = `${directory.name}（清空還原）`;
+    input.style.cssText = 'display:block;width:100%;box-sizing:border-box;padding:6px 10px;font:inherit;color:inherit;background:var(--color-bg-dark,#181828);border:2px solid var(--color-accent-bright,#8060ff);outline:none;';
+    const state = { isDone: false };
+    const finish = ({ isSave }) => {
+      if (state.isDone) return;
+      state.isDone = true;
+      if (isSave) saveAlias({ directory, name: input.value });
+      item.textContent = aliasOf(directory);
+      input.replaceWith(item);
+    };
+    input.addEventListener('keydown', (event) => {
+      event.stopPropagation();
+      if (event.key === 'Enter') finish({ isSave: true });
+      if (event.key === 'Escape') finish({ isSave: false });
+    });
+    input.addEventListener('blur', () => finish({ isSave: true }));
+    input.addEventListener('contextmenu', (event) => event.stopPropagation());
+    item.replaceWith(input);
+    input.focus();
+    input.select();
   };
 
   const EDGE_PX = 8;
@@ -203,9 +248,14 @@
       item.type = 'button';
       item.className = 'pa-shell-item';
       item.setAttribute('role', 'menuitem');
-      item.textContent = directory.name;
+      item.textContent = aliasOf(directory);
       item.title = directory.path;
       item.addEventListener('click', () => launch({ directory, popover }));
+      // 右鍵改名：只改顯示名稱（別名），磁碟上的資料夾不動
+      item.addEventListener('contextmenu', (event) => {
+        event.preventDefault();
+        startAliasEdit({ item, directory });
+      });
       return item;
     });
     // 不在清單裡的資料夾：叫出系統的選資料夾視窗，選完直接開（不加進「+」的清單）

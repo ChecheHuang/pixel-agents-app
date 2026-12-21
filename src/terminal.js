@@ -193,15 +193,28 @@
   // 只有顯示中的終端機需要頭像；其他的藏在後面，切過去時會重新觸發
   const shownTerminals = () => [...document.querySelectorAll('.xterm')].filter(isShownWide);
 
-  // window 的 capture 比 xterm 掛在 .xterm 上的監聽早跑，擋掉後 xterm 收不到、也不會跳出內建選單
-  const ignoreTerminalRightClick = (event) => {
-    if (!(event.target instanceof Element) || !event.target.closest('.xterm')) return;
+  // 在終端機按右鍵＝貼上剪貼簿文字（跟 Windows Terminal 一樣）。
+  // window 的 capture 比 xterm 掛在 .xterm 上的監聽早跑，擋掉後 xterm 收不到、也不會跳出內建選單。
+  // 貼上走 xterm 自己的 paste 事件（textarea），Claude 與 shell 的終端機、括號貼上模式都一體適用
+  const pasteTerminalRightClick = (event) => {
+    const xterm = event.target instanceof Element ? event.target.closest('.xterm') : null;
+    if (!xterm) return;
     event.preventDefault();
     event.stopPropagation();
+    const textarea = xterm.querySelector('textarea');
+    window.__TAURI_INTERNALS__?.invoke('clipboard_text').then(
+      (text) => {
+        if (!text || !textarea) return;
+        const clipboardData = new DataTransfer();
+        clipboardData.setData('text/plain', text);
+        textarea.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+      },
+      () => {},
+    );
   };
 
   const start = () => {
-    window.addEventListener('contextmenu', ignoreTerminalRightClick, true);
+    window.addEventListener('contextmenu', pasteTerminalRightClick, true);
     let isFontScheduled = false;
     let isAvatarScheduled = false;
     const scheduleUpdate = () => {

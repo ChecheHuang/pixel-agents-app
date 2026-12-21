@@ -300,6 +300,11 @@
         })
       : null;
     maximizeButton?.addEventListener('click', () => maximize.toggle.click());
+    // 收起檔案／Git 面板回到「純 Claude」；跟 maximize 一樣只在面板開著時出現
+    const closeDockButton = maximize
+      ? Object.assign(document.createElement('button'), { type: 'button', textContent: '✕', title: '收起檔案／Git 面板，回到只有終端機（純 Claude）' })
+      : null;
+    closeDockButton?.addEventListener('click', () => document.getElementById('pa-pure-toggle')?.click());
     stripOf().replaceChildren(
       tabOf({ label: `✦ ${app().agentNameOf?.(shown.agentId) || 'Claude'}`, isSelected: session.active === CLAUDE, onSelect: () => select({ session, active: CLAUDE }) }),
       ...session.groups.map((candidate) =>
@@ -332,6 +337,7 @@
         : []),
       // 放在最右邊（跟 VS Code 一樣）；沒有公開網址分頁時由它自己推到右邊
       ...(maximizeButton ? [Object.assign(maximizeButton, { style: window.__paShare ? '' : 'margin-left: auto;' })] : []),
+      ...(closeDockButton ? [closeDockButton] : []),
       ...(session.error ? [Object.assign(document.createElement('div'), { className: 'pa-sh-error', textContent: session.error, title: session.error })] : []),
     );
   };
