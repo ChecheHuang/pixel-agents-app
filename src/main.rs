@@ -72,7 +72,13 @@ use tauri::{
     AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 
-const PORT: u16 = 3100;
+const DEFAULT_PORT: u16 = 3100;
+/// 開發版可用 PIXEL_AGENTS_APP_PORT 改埠（搭配另一個 USERPROFILE 錄影或測試，不跟正在跑的正式版共用 server）。
+/// 發布版固定 3100：capabilities 只信任這個埠，不給環境變數改
+fn port() -> u16 {
+    let override_port = if cfg!(debug_assertions) { std::env::var("PIXEL_AGENTS_APP_PORT").ok().and_then(|value| value.parse().ok()) } else { None };
+    override_port.unwrap_or(DEFAULT_PORT)
+}
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(90);
 const PROBE_INTERVAL: Duration = Duration::from_millis(300);
 const PROBE_TIMEOUT: Duration = Duration::from_millis(200);
@@ -827,7 +833,7 @@ struct OwnedServer {
 }
 
 fn server_addr() -> SocketAddr {
-    SocketAddr::from(([127, 0, 0, 1], PORT))
+    SocketAddr::from(([127, 0, 0, 1], port()))
 }
 
 fn is_server_up() -> bool {
@@ -933,7 +939,7 @@ fn clear_stale_server_records() {
     std::iter::once(root.join("server.json"))
         .chain(registry)
         .filter(|path| path.extension().is_some_and(|extension| extension == "json"))
-        .filter(|path| std::fs::read_to_string(path).is_ok_and(|record| record_points_at_port(&record, PORT)))
+        .filter(|path| std::fs::read_to_string(path).is_ok_and(|record| record_points_at_port(&record, port())))
         .for_each(|path| {
             let _ = std::fs::remove_file(path);
         });
@@ -942,7 +948,7 @@ fn clear_stale_server_records() {
 fn spawn_server() -> Result<OwnedServer, String> {
     clear_stale_server_records();
     let guard = platform::prepare()?;
-    let port = PORT.to_string();
+    let port = port().to_string();
     // 發布版內附 Node.js 與 pixel-agents：一律用內附的，使用者不用裝 Node，也不受他自己的 Node 版本影響。
     // 開發版沒內附（或解壓縮失敗）就退回系統的 node：裝好了直接用 node 跑（省掉 npx 找套件、查版本，約快 0.6 秒），
     // 還沒裝就這次走 npx，背景裝好給下次用。
@@ -1013,7 +1019,7 @@ fn is_app_navigation(url: &Url) -> bool {
     match (url.scheme(), url.host_str(), url.port_or_known_default()) {
         ("tauri", Some("localhost"), _) => true,
         ("http" | "https", Some("tauri.localhost"), _) => true,
-        ("http", Some("127.0.0.1"), Some(port)) => port == PORT,
+        ("http", Some("127.0.0.1"), Some(port)) => port == self::port(),
         ("about", _, _) => true,
         _ => false,
     }
@@ -1021,7 +1027,7 @@ fn is_app_navigation(url: &Url) -> bool {
 
 fn office_url() -> Result<Url, String> {
     let token = read_token()?;
-    Url::parse(&format!("http://127.0.0.1:{PORT}/?token={token}")).map_err(|e| e.to_string())
+    Url::parse(&format!("http://127.0.0.1:{}/?token={token}", port())).map_err(|e| e.to_string())
 }
 
 fn show_error(window: &WebviewWindow, message: &str) {
