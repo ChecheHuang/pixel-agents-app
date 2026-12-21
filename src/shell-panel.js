@@ -300,11 +300,11 @@
         })
       : null;
     maximizeButton?.addEventListener('click', () => maximize.toggle.click());
-    // 收起檔案／Git 面板回到「純 Claude」；跟 maximize 一樣只在面板開著時出現
+    // 只收起下方終端機區塊（跟 Ctrl+` 一樣），終端機與分頁都還在、檔案面板留著；跟 maximize 一樣只在面板開著時出現
     const closeDockButton = maximize
-      ? Object.assign(document.createElement('button'), { type: 'button', textContent: '✕', title: '收起檔案／Git 面板，回到只有終端機（純 Claude）' })
+      ? Object.assign(document.createElement('button'), { type: 'button', textContent: '✕', title: '收起終端機（Ctrl+`），檔案面板留著；終端機與分頁都不會關' })
       : null;
-    closeDockButton?.addEventListener('click', () => document.getElementById('pa-pure-toggle')?.click());
+    closeDockButton?.addEventListener('click', () => window.__paToggleTerminal?.());
     stripOf().replaceChildren(
       tabOf({ label: `✦ ${app().agentNameOf?.(shown.agentId) || 'Claude'}`, isSelected: session.active === CLAUDE, onSelect: () => select({ session, active: CLAUDE }) }),
       ...session.groups.map((candidate) =>

@@ -71,12 +71,50 @@
       'reset-text': '#8b3a3a', 'preview-floor': '#d3e6da', 'preview-floor-alt': '#c9dfd1', 'preview-wall': '#b8d3c3', 'preview-wall-seam': '#abc9b7',
       shadow: '#66857355', 'text-shadow': '#ffffff00',
     },
+    // 以下四套深色著重「字清楚、眼睛不累」：字色拉亮、說明文字（muted）也提高對比
+    nord: {
+      bg: '#2e3440', 'bg-dark': '#242933', 'bg-thumb': '#3b4252', border: '#4c566a',
+      accent: '#5e81ac', 'accent-bright': '#88c0d0', panel: '#333a47', 'panel-hover': '#434c5e',
+      'btn-bg': '#3b4252', 'btn-hover': '#4c566a', 'active-bg': '#434c5e',
+      text: '#eceff4', 'text-muted': '#eceff4b3', 'text-solid': '#eceff4', 'text-muted-solid': '#a3aec2', 'text-on-accent': '#fff',
+      'preview-floor': '#3b4252', 'preview-floor-alt': '#363d4b', 'preview-wall': '#2b303b', 'preview-wall-seam': '#262b35', shadow: '#12151b',
+    },
+    gruvbox: {
+      bg: '#282828', 'bg-dark': '#1d2021', 'bg-thumb': '#3c3836', border: '#665c54',
+      accent: '#d79921', 'accent-bright': '#fabd2f', panel: '#32302f', 'panel-hover': '#3c3836',
+      'btn-bg': '#3c3836', 'btn-hover': '#504945', 'active-bg': '#504945',
+      text: '#ebdbb2', 'text-muted': '#ebdbb2b3', 'text-solid': '#ebdbb2', 'text-muted-solid': '#a89984', 'text-on-accent': '#282828',
+      'preview-floor': '#3c3836', 'preview-floor-alt': '#363230', 'preview-wall': '#2d2b2a', 'preview-wall-seam': '#252322', shadow: '#0c0c0c',
+    },
+    tokyo: {
+      bg: '#1a1b26', 'bg-dark': '#16161e', 'bg-thumb': '#24283b', border: '#414868',
+      accent: '#7aa2f7', 'accent-bright': '#bb9af7', panel: '#1f2335', 'panel-hover': '#292e42',
+      'btn-bg': '#24283b', 'btn-hover': '#343b58', 'active-bg': '#2f3a5e',
+      text: '#c0caf5', 'text-muted': '#c0caf5b3', 'text-solid': '#c0caf5', 'text-muted-solid': '#8089b3', 'text-on-accent': '#1a1b26',
+      'preview-floor': '#292e42', 'preview-floor-alt': '#24283b', 'preview-wall': '#1f2335', 'preview-wall-seam': '#1a1d2d', shadow: '#08090f',
+    },
+    contrast: {
+      bg: '#000000', 'bg-dark': '#000000', 'bg-thumb': '#1a1a1a', border: '#8a8a8a',
+      accent: '#ffd400', 'accent-bright': '#ffee58', panel: '#0a0a0a', 'panel-hover': '#222222',
+      'btn-bg': '#1a1a1a', 'btn-hover': '#333333', 'active-bg': '#3a3300',
+      text: '#ffffff', 'text-muted': '#ffffffcc', 'text-solid': '#ffffff', 'text-muted-solid': '#c8c8c8', 'text-on-accent': '#000',
+      'preview-floor': '#2a2a2a', 'preview-floor-alt': '#222222', 'preview-wall': '#151515', 'preview-wall-seam': '#0e0e0e', shadow: '#000000',
+    },
+    snow: {
+      bg: '#f6f7f9', 'bg-dark': '#ffffff', 'bg-thumb': '#e6e9ee', border: '#c3c9d2',
+      accent: '#2f6fdb', 'accent-bright': '#2a62c4', panel: '#eef0f4', 'panel-hover': '#e1e5eb',
+      'btn-bg': '#e6e9ee', 'btn-hover': '#d6dbe3', 'active-bg': '#d4e2fb',
+      text: '#1d232b', 'text-muted': '#1d232b99', 'text-solid': '#1d232b', 'text-muted-solid': '#6a7482', 'text-on-accent': '#fff',
+      'reset-text': '#8b3a3a', 'preview-floor': '#e3e7ed', 'preview-floor-alt': '#dadfe7', 'preview-wall': '#cdd3dc', 'preview-wall-seam': '#c1c8d3',
+      shadow: '#6a748255', 'text-shadow': '#ffffff00',
+    },
   };
-  const LIGHT_THEMES = new Set(['latte', 'mint']);
+  const LIGHT_THEMES = new Set(['latte', 'mint', 'snow']);
   // 外觀面板列出的主題：名稱跟 Rust 選單（main.rs 的 THEMES）一致；swatch 是色塊預覽（底色、強調色）
   const THEME_LABELS = {
     purple: '夜幕紫（預設）', ocean: '深海藍', forest: '森林綠', sakura: '櫻花粉',
     amber: '琥珀橘', mono: '黑白', dracula: 'Dracula', latte: '奶茶米白（淡色）', mint: '薄荷綠（淡色）',
+    nord: 'Nord 冷灰藍', gruvbox: 'Gruvbox 暖棕', tokyo: 'Tokyo Night', contrast: '高對比（黑底白字）', snow: '雪白（淡色）',
   };
   const PURPLE_SWATCH = { bg: '#1e1e2e', accent: '#5b4bd5' };
 
@@ -94,7 +132,7 @@
     brightBlack: '#6272a4', brightRed: '#ff6e6e', brightGreen: '#69ff94', brightYellow: '#ffffa5', brightBlue: '#d6acff', brightMagenta: '#ff92df', brightCyan: '#a4ffff', brightWhite: '#ffffff',
   };
   // 有自己終端機配色的主題；其他深色主題還原 pixel-agents 原本的配色
-  const TERMINAL_COLORS = { latte: LIGHT_TERMINAL_COLORS, mint: LIGHT_TERMINAL_COLORS, dracula: DRACULA_TERMINAL_COLORS };
+  const TERMINAL_COLORS = { latte: LIGHT_TERMINAL_COLORS, mint: LIGHT_TERMINAL_COLORS, snow: LIGHT_TERMINAL_COLORS, dracula: DRACULA_TERMINAL_COLORS };
   const originalTerminalThemes = new WeakMap();
   const state = { id: null };
 

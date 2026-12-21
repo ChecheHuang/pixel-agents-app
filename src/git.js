@@ -2357,6 +2357,7 @@
     return window.__paLastClickIn?.(TERMINAL_CLICK_AREA) ?? true;
   };
   window.__paBackquoteForTerminal = isBackquoteForTerminal;
+  window.__paToggleTerminal = toggleTerminal;
 
   // Ctrl+`（Ctrl+~）：檔案、Git 模式下顯示／隱藏終端機。pixel-agents 自己也把這個鍵當成「切換終端機面板」，
   // 所以要在頁面載入的最前面就掛在 window 的 capture 階段（比它早），並用 stopImmediatePropagation 不讓它收到

@@ -89,7 +89,7 @@ const MAIN_WINDOW_TITLE: &str = if cfg!(debug_assertions) { "工坊（開發版�
 // ---- 配色主題（前端見 theme.js）----
 
 /// (id, 選單名稱)；id 要跟 theme.js 的 THEMES 一致
-const THEMES: [(&str, &str); 9] = [
+const THEMES: [(&str, &str); 14] = [
     ("purple", "夜幕紫（預設）"),
     ("ocean", "深海藍"),
     ("forest", "森林綠"),
@@ -99,9 +99,14 @@ const THEMES: [(&str, &str); 9] = [
     ("dracula", "Dracula"),
     ("latte", "奶茶米白（淡色）"),
     ("mint", "薄荷綠（淡色）"),
+    ("nord", "Nord 冷灰藍"),
+    ("gruvbox", "Gruvbox 暖棕"),
+    ("tokyo", "Tokyo Night"),
+    ("contrast", "高對比（黑底白字）"),
+    ("snow", "雪白（淡色）"),
 ];
 /// 跟 theme.js 的 LIGHT_THEMES 一致
-const LIGHT_THEMES: [&str; 2] = ["latte", "mint"];
+const LIGHT_THEMES: [&str; 3] = ["latte", "mint", "snow"];
 
 fn is_light_theme(theme: &str) -> bool {
     LIGHT_THEMES.contains(&theme)
