@@ -1,6 +1,6 @@
 [package]
 name = "pixel-agents-app"
-version = "0.10.13"
+version = "0.10.14"
 edition = "2021"
 default-run = "pixel-agents-app"
 description = "把 npx pixel-agents 包成獨立視窗"
