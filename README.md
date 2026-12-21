@@ -55,6 +55,8 @@ Claude's interactive HTML pages open as tabs next to the terminal. Select a regi
 - **Command palette** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>, <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> on Mac): every feature in one searchable list.
 - **Git worktree launcher**: start an agent on its own branch so agents never overwrite each other, then merge back or discard from the avatar card.
 - **Phone remote** (same Wi-Fi): scan a QR code to watch agents, read the conversation, answer questions, approve permissions, and send messages. Off by default, LAN only, and the first phone to scan is bound to the session.
+
+  <img src="docs/media/phone.png" alt="The phone remote page: one card per agent with a terminal button and a message box" width="260">
 - **Phone camera**: let Claude grab a frame from your phone camera over WebRTC, peer to peer on your LAN.
 - **Public URLs**: share an HTML page or forward a local port through a Cloudflare quick tunnel, no account needed.
 - **BMAD role launcher**: one click to start a BMAD agent role in a project.
