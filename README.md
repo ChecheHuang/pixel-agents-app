@@ -54,19 +54,24 @@ Claude's interactive HTML pages open as tabs next to the terminal. Select a regi
 - **Terminals**: a plain terminal (Git Bash on Windows, PowerShell as a fallback), multiple shell tabs and split panes, right-click to paste, voice input, backgrounds with weather effects.
 
   <img src="docs/media/terminal-background.jpg" alt="A terminal over a Mount Fuji photo background with falling cherry petals" width="560">
+
 - **Command palette** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>, <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> on Mac): every feature in one searchable list.
 
   <img src="docs/media/command-palette.png" alt="The command palette listing every action in one searchable list" width="480">
+
 - **Git worktree launcher**: start an agent on its own branch so agents never overwrite each other, then merge back or discard from the avatar card.
 
   <img src="docs/media/worktree.png" alt="Command palette entries that start Claude on its own worktree branch" width="480">
+
 - **Phone remote** (same Wi-Fi): scan a QR code to watch agents, read the conversation, answer questions, approve permissions, and send messages. Off by default, LAN only, and the first phone to scan is bound to the session.
 
   <img src="docs/media/phone.png" alt="The phone remote page: one card per agent with a terminal button and a message box" width="260">
+
 - **Phone camera**: let Claude grab a frame from your phone camera over WebRTC, peer to peer on your LAN.
 - **Computer use** (top-right 🖥 switch): agents can list windows, take screenshots, read on-screen text, and click or type through `desktop_*` tools. Every action except screenshots shows a countdown toast first and you can reject it; one switch turns the whole thing off.
 
   <img src="docs/media/computer-use.png" alt="The Computer use panel: a master switch, a countdown note, and a box to hand a task to an agent" width="320">
+
 - **Public URLs**: share an HTML page or forward a local port through a Cloudflare quick tunnel, no account needed.
 - **BMAD role launcher**: one click to start a BMAD agent role in a project.
 - **Claude Desktop link**: install the bundled MCP server so Claude Desktop can see each agent's status and read its terminal.
