@@ -9,7 +9,7 @@ Supports macOS (Apple Silicon, M1 or later) and Windows 10/11 (64-bit).
 
 > The app UI is in Traditional Chinese.
 
-<!-- TODO: overview video (30-60 s). Drag the MP4 into the GitHub editor and paste the generated user-attachments URL here. -->
+**[▶ Watch the 40-second overview](docs/media/overview.mp4)**
 
 ## Install
 
