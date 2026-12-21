@@ -41,7 +41,7 @@ Switch between **Claude only**, **Files**, and **Git**. Browse a read-only file 
 
 Open several browsers, each with tabs and your logged-in state. Agents operate them through MCP, in the background by default so they do not interrupt you. You can also box-select a region or pick a DOM element and send it to an agent together with your message.
 
-<!-- TODO: docs/media/browser.gif -->
+![The built-in browser window with tabs, showing a demo page](docs/media/browser.gif)
 
 ### Answer with HTML
 
