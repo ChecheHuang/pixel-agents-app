@@ -475,6 +475,13 @@ fn view_area(app: &AppHandle) -> Option<(Window<Wry>, (f64, f64, f64, f64))> {
     }
 }
 
+/// 網頁放得下的最小寬高；再小頁面就等於壞掉（agent 看不到、也打不進字）
+const MIN_VIEWPORT: f64 = 100.0;
+
+fn is_usable_viewport((width, height): (f64, f64)) -> bool {
+    width >= MIN_VIEWPORT && height >= MIN_VIEWPORT
+}
+
 /// 瀏覽器的排版：上面工具列，中間是使用者正在看的分頁，agent 在背景操作的放視窗外，其他藏起來
 fn layout_window(app: &AppHandle) {
     let Some((window, (left, top_edge, width, height))) = view_area(app) else { return };
@@ -511,10 +518,16 @@ fn layout_window(app: &AppHandle) {
                 Placement::Content if is_annotating || is_covered => Placement::Hidden,
                 other => other,
             };
+            let content_size = (width, height - POP_BAR_HEIGHT - chat_height);
+            // 視窗最小化或右欄收起時量到的區塊接近 0：改用視窗外的一般大小，否則頁面 innerWidth 變 1，截圖空白、打不進字
+            let placement = match placement {
+                Placement::Content if !is_usable_viewport(content_size) => Placement::Offscreen,
+                other => other,
+            };
             match placement {
                 Placement::Content => {
                     let _ = webview.set_position(LogicalPosition::new(left, top_edge + POP_BAR_HEIGHT));
-                    let _ = webview.set_size(LogicalSize::new(width.max(HIDDEN_SIZE), (height - POP_BAR_HEIGHT - chat_height).max(HIDDEN_SIZE)));
+                    let _ = webview.set_size(LogicalSize::new(content_size.0, content_size.1));
                     let _ = webview.show();
                 }
                 Placement::Offscreen => {
@@ -2729,6 +2742,13 @@ pub fn start_control_server(app: AppHandle, app_dir: &Path) -> Result<(), String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn viewport_too_small_is_unusable() {
+        assert!(is_usable_viewport((800.0, 600.0)));
+        assert!(!is_usable_viewport((1.0, 1.0)));
+        assert!(!is_usable_viewport((800.0, 99.0)));
+    }
 
     #[test]
     fn placement_shows_viewed_tab_keeps_working_tabs_running_offscreen() {
