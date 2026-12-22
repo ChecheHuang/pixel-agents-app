@@ -5,6 +5,10 @@
 // - 每個 agent 在頭像欄的卡片畫布
 // - 送訊息給 server、聽 server 的回覆（例如拖資料夾進來時的 saveDirectory，見 file-drop.js）
 // 這支要排在其他啟動腳本前面，WebSocket 才包得到
+//
+// 資料來源有兩條：
+// - 自己 fork 的 pixel-agents 有正式接口 window.__pixelAgents（狀態、server 訊息、送訊息）：有就用它
+// - 官方版沒有接口：退回包 WebSocket 讀訊息、從 React 內部結構讀狀態（升級 pixel-agents 時容易壞的就是這條）
 (() => {
   const RESIZE_HANDLE = '[title="Drag to resize"], [title="拖曳調整大小"]';
   const MAX_FIBER_DEPTH = 12;
@@ -42,7 +46,24 @@
     if (message.type === 'directoriesLoaded') rememberDirectories(message.directories);
   };
 
+  // pixel-agents 的正式接口；官方版沒有，維持 null。
+  // 這支比頁面的程式早跑，接口那時還不存在，所以攔「它被設定的那一刻」：比 server 的第一則訊息早，不會漏接
+  const extension = { api: null };
+  Object.defineProperty(window, '__pixelAgents', {
+    configurable: true,
+    get: () => extension.api,
+    set: (api) => {
+      extension.api = api;
+      api.onMessage((message) => {
+        onInfoMessage(message);
+        serverListeners.forEach((listener) => listener(message));
+      });
+    },
+  });
+
   const onSocketMessage = (event) => {
+    // 有接口時訊息從接口來，這裡再處理一次就重複了
+    if (extension.api) return;
     // 訊息很多，先用字串篩掉不相干的再 parse
     if (typeof event.data !== 'string') return;
     const isDirectoryMessage = DIRECTORY_MESSAGES.some((type) => event.data.includes(`"${type}"`));
@@ -54,9 +75,14 @@
         return null;
       }
     })();
-    if (message && isDirectoryMessage) onDirectoryMessage(message);
-    if (message?.type === CONVERSATIONS_MESSAGE) rememberDirectories(message.directories);
-    if (message?.type !== CONVERSATIONS_MESSAGE) return;
+    if (message) onInfoMessage(message);
+  };
+
+  // 從 server 的訊息記下 agent 的資料夾與 sessionId
+  const onInfoMessage = (message) => {
+    if (DIRECTORY_MESSAGES.includes(message.type)) onDirectoryMessage(message);
+    if (message.type !== CONVERSATIONS_MESSAGE) return;
+    rememberDirectories(message.directories);
     const conversations = readConversations(message);
     conversations.forEach(({ agentId, title }) => title && titles.set(agentId, title));
     const found = conversations.filter(({ agentId, sessionId }) => sessions.get(agentId) !== sessionId);
@@ -69,7 +95,7 @@
   const mainSocket = { current: null };
   const serverListeners = new Set();
   const notifyServerListeners = (event) => {
-    if (serverListeners.size === 0 || typeof event.data !== 'string') return;
+    if (extension.api || serverListeners.size === 0 || typeof event.data !== 'string') return;
     const message = (() => {
       try {
         return JSON.parse(event.data);
@@ -91,6 +117,7 @@
     }
   };
   const sendToServer = (message) => {
+    if (extension.api) return extension.api.send(message);
     const socket = mainSocket.current;
     if (socket?.readyState !== NativeWebSocket.OPEN) throw new Error('還沒連上 server');
     socket.send(JSON.stringify(message));
@@ -190,6 +217,10 @@
 
   // 終端機面板元件：agentIds＝有終端機的 agent，shownAgentId＝正在顯示的
   const terminalState = () => {
+    if (extension.api) {
+      const state = extension.api.getState();
+      return { agentIds: state?.terminalAgentIds ?? [], shownAgentId: state?.shownAgentId ?? null };
+    }
     const area = document.querySelector(RESIZE_HANDLE)?.nextElementSibling;
     const props = findProps(fiberOf(area)?.child, (p) => Array.isArray(p?.agentIds) && 'shownAgentId' in p);
     return { agentIds: props?.agentIds ?? [], shownAgentId: props?.shownAgentId ?? null };
@@ -201,20 +232,23 @@
     document.querySelector(RESIZE_HANDLE)?.parentElement?.parentElement?.parentElement?.parentElement?.children[2] ??
     document.querySelector('.pa-avatars-left > :nth-child(3)') ??
     null;
+  // 卡片的順序：有接口直接問，沒有就從卡片列元件的 props 讀
+  const cardAgentIds = (cardEl) => {
+    if (extension.api) return extension.api.getState()?.cardAgentIds ?? null;
+    return cardEl ? (findPropsUp(fiberOf(cardEl), (p) => Array.isArray(p?.agentIds) && 'onSelect' in p)?.agentIds ?? null) : null;
+  };
   const cardOf = (agentId) => {
     const column = avatarColumn();
-    const first = column?.children[0];
-    const list = first && findPropsUp(fiberOf(first), (p) => Array.isArray(p?.agentIds) && 'onSelect' in p);
-    const index = list ? list.agentIds.indexOf(agentId) : -1;
-    return index >= 0 ? column.children[index] : null;
+    const index = cardAgentIds(column?.children[0])?.indexOf(agentId) ?? -1;
+    return index >= 0 ? (column?.children[index] ?? null) : null;
   };
   const findPropsUp = (fiber, isMatch, depth = 0) =>
     !fiber || depth > MAX_FIBER_DEPTH ? null : isMatch(fiber.memoizedProps) ? fiber.memoizedProps : findPropsUp(fiber.return, isMatch, depth + 1);
   const agentOfCard = (cardEl) => {
     const column = avatarColumn();
-    const list = cardEl && findPropsUp(fiberOf(cardEl), (p) => Array.isArray(p?.agentIds) && 'onSelect' in p);
+    const agentIds = cardAgentIds(cardEl);
     const index = column && cardEl ? [...column.children].indexOf(cardEl) : -1;
-    return list && index >= 0 && index < list.agentIds.length ? list.agentIds[index] : null;
+    return agentIds && index >= 0 && index < agentIds.length ? agentIds[index] : null;
   };
 
   // 重開小程式＝server 重開、agentId 重新編號，上一輪的暫時 key 會對錯人，所以暫時 key 帶這一輪的 id。

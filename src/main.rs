@@ -886,8 +886,16 @@ const INHERITED_TERMINAL_VARS: [&str; 6] = [
     "CLAUDE_CODE_ENTRYPOINT",
 ];
 
-/// pixel-agents 固定版本：工坊依賴它內部的寫法，換版本要先一起測過再改這裡
-const PIXEL_AGENTS_VERSION: &str = "1.6.0";
+/// pixel-agents 固定版本：工坊依賴它內部的寫法，換版本要先一起測過再改這裡。
+/// 用的是自己的 fork（官方版＋給工坊用的接口 window.__pixelAgents），版本號是「官方版本-workshop.第幾版」
+const PIXEL_AGENTS_VERSION: &str = "1.6.0-workshop.1";
+/// fork 每一版打包好的 .tgz 放在它的 GitHub Release；{version} 換成上面的版本（scripts/build-runtime.py 也讀這兩行）
+const PIXEL_AGENTS_PACKAGE: &str = "https://github.com/ChecheHuang/pixel-agents/releases/download/v{version}/pixel-agents-{version}.tgz";
+
+/// 給 npm／npx 的套件位置
+fn pixel_agents_package() -> String {
+    PIXEL_AGENTS_PACKAGE.replace("{version}", PIXEL_AGENTS_VERSION)
+}
 /// 小程式資料夾裡放 pixel-agents 的地方；裝的時候先放 SERVER_STAGING_DIR，裝好才換過來，中途被關掉也不會留下半套
 const SERVER_DIR: &str = "server";
 const SERVER_STAGING_DIR: &str = "server-installing";
@@ -913,7 +921,7 @@ fn install_server_in_background() {
         }
         let args = [
             "install".to_string(),
-            format!("pixel-agents@{PIXEL_AGENTS_VERSION}"),
+            pixel_agents_package(),
             "--prefix".to_string(),
             staging.to_string_lossy().into_owned(),
             "--no-audit".to_string(),
@@ -976,7 +984,7 @@ fn spawn_server() -> Result<OwnedServer, String> {
     // 發布版內附 Node.js 與 pixel-agents：一律用內附的，使用者不用裝 Node，也不受他自己的 Node 版本影響。
     // 開發版沒內附（或解壓縮失敗）就退回系統的 node：裝好了直接用 node 跑（省掉 npx 找套件、查版本，約快 0.6 秒），
     // 還沒裝就這次走 npx，背景裝好給下次用。
-    // npx 這條不加版本號：寫成 pixel-agents@版本 會被 npx 當成另一個套件重新下載（第一次開要多等十幾秒），沿用原本的快取
+    // npx 這條要給 fork 的套件位置（只寫 pixel-agents 會裝到官方版，沒有工坊用的接口）；只有還沒裝好的那一次會走到
     let bundled = bundled_runtime();
     let installed = if bundled.is_some() { None } else { installed_server_cli() };
     let mut command = match (&bundled, &installed) {
@@ -984,7 +992,7 @@ fn spawn_server() -> Result<OwnedServer, String> {
             platform::bundled_node_command(runtime, &[runtime.server_cli().to_string_lossy().into_owned(), "--port".to_string(), port])
         }
         (None, Some(cli)) => platform::node_tool_command("node", &[cli.to_string_lossy().into_owned(), "--port".to_string(), port]),
-        (None, None) => platform::node_tool_command("npx", &["--yes".to_string(), "pixel-agents".to_string(), "--port".to_string(), port]),
+        (None, None) => platform::node_tool_command("npx", &["--yes".to_string(), pixel_agents_package(), "--port".to_string(), port]),
     };
     if bundled.is_none() && installed.is_none() {
         install_server_in_background();

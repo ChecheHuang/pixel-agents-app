@@ -4,7 +4,7 @@
 用法：python scripts/build-runtime.py --platform win32-x64|darwin-arm64 --out <runtime.zip>
 
 - Node 版本釘在下面的 NODE_VERSION，下載後比對官方 SHASUMS256.txt。
-- pixel-agents 版本讀 src/main.rs 的 PIXEL_AGENTS_VERSION（單一來源，換版本只改那裡）。
+- pixel-agents 的版本與套件位置讀 src/main.rs 的 PIXEL_AGENTS_VERSION、PIXEL_AGENTS_PACKAGE（單一來源，換版本只改那裡）。
 - 只能在目標平台本機打包：node-pty 的預編譯檔（@lydell/node-pty-<平台>）由 npm 依本機平台挑。
 - zip 內容：node.exe／node、server/node_modules/**、bundle-id.txt（主程式靠它判斷解壓縮過沒有）。
 """
@@ -48,12 +48,20 @@ PLATFORMS = {
 EXECUTABLE_MODE = 0o100755
 
 
-def pixel_agents_version():
+def main_rs_constant(name):
     source = (ROOT / "src" / "main.rs").read_text(encoding="utf-8")
-    match = re.search(r'const PIXEL_AGENTS_VERSION: &str = "([^"]+)"', source)
+    match = re.search(rf'const {name}: &str = "([^"]+)"', source)
     if not match:
-        sys.exit("src/main.rs 找不到 PIXEL_AGENTS_VERSION")
+        sys.exit(f"src/main.rs 找不到 {name}")
     return match.group(1)
+
+
+def pixel_agents_version():
+    return main_rs_constant("PIXEL_AGENTS_VERSION")
+
+
+def pixel_agents_package(version):
+    return main_rs_constant("PIXEL_AGENTS_PACKAGE").replace("{version}", version)
 
 
 def download(url, target):
@@ -113,7 +121,7 @@ def install_server(staging, version):
     server_dir = staging / "server"
     server_dir.mkdir()
     subprocess.run(
-        [npm, "install", f"pixel-agents@{version}", "--prefix", str(server_dir),
+        [npm, "install", pixel_agents_package(version), "--prefix", str(server_dir),
          "--omit=dev", "--no-audit", "--no-fund", "--loglevel=error"],
         check=True,
         env={**os.environ, "npm_config_update_notifier": "false"},
