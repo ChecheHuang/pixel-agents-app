@@ -24,6 +24,9 @@ use std::sync::Arc;
 
 use crate::core::paths::AppPaths;
 
+/// 提供者 id（網址 `/api/hooks/claude`、config.json 的 key）。
+pub const CLAUDE_PROVIDER_ID: &str = "claude";
+
 /// Claude Code 提供者。持有家目錄（`~/.claude/...` 的位置），不讀環境變數。
 pub struct ClaudeProvider {
     _private: (),

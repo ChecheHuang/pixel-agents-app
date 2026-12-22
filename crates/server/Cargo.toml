@@ -46,7 +46,7 @@ png = "0.18"
 
 [target.'cfg(windows)'.dependencies]
 # 判斷登記檔裡的 PID 是否還活著（Node 的 process.kill(pid, 0)）
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_Security"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

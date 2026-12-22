@@ -82,6 +82,8 @@ pub mod consent;
 pub mod delivery;
 pub mod handler;
 pub mod install;
+pub mod iso_time;
+pub mod plugin;
 pub mod router;
 
 use std::sync::Arc;
