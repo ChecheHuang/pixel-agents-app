@@ -79,10 +79,17 @@ pub fn send_json(socket: &mut Socket, message: &Value) -> Result<(), String> {
         .map_err(|e| format!("送訊息給 pixel-agents server 失敗：{e}"))
 }
 
+/// 關閉後最多再等 server 多久把連線收掉
+const CLOSE_DRAIN_TIMEOUT: Duration = Duration::from_millis(500);
+
 pub fn close(mut socket: Socket) {
-    // 結束時 server 只會解除訂閱，關不乾淨也沒有副作用
     let _ = socket.close(None);
     let _ = socket.flush();
+    // 等 server 回 Close 再放手：這邊還有沒讀的資料（例如終端機的輸出）就直接關 TCP，系統會送 reset，
+    // server 那邊還沒讀到的訊息（剛送出的 Enter）會被整個丟掉。讀到連線關閉、出錯或逾時為止
+    let _ = socket.get_ref().set_read_timeout(Some(CLOSE_DRAIN_TIMEOUT));
+    let deadline = Instant::now() + CLOSE_DRAIN_TIMEOUT;
+    while Instant::now() < deadline && socket.read().is_ok() {}
 }
 
 /// 訊息都是 `{"type":"…",…}` 開頭；先切出 type，不相干的大訊息（素材圖）就不必整包解析

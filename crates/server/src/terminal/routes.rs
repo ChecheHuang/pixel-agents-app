@@ -157,6 +157,14 @@ async fn serve(mut socket: WebSocket, session: Arc<TerminalSession>) {
     let mut is_exit_sent = false;
     loop {
         tokio::select! {
+            // 先收對方送來的：對方送完輸入就關連線時，先去送輸出可能因為連線已關而直接結束，那筆輸入就丟了
+            biased;
+            incoming = socket.recv() => match incoming {
+                Some(Ok(Message::Text(text))) => handle_client_frame(&session, text.as_str()),
+                Some(Ok(Message::Binary(bytes))) => handle_client_frame(&session, &String::from_utf8_lossy(&bytes)),
+                Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return,
+                Some(Ok(_)) => {}
+            },
             chunk = output.recv(), if is_output_open => match chunk {
                 Some(chunk) => {
                     if socket.send(Message::Text(encode_output(&chunk.chunk).into())).await.is_err() {
@@ -173,12 +181,6 @@ async fn serve(mut socket: WebSocket, session: Arc<TerminalSession>) {
                 if socket.send(Message::Text(encode_server_frame(&frame).into())).await.is_err() {
                     return;
                 }
-            },
-            incoming = socket.recv() => match incoming {
-                Some(Ok(Message::Text(text))) => handle_client_frame(&session, text.as_str()),
-                Some(Ok(Message::Binary(bytes))) => handle_client_frame(&session, &String::from_utf8_lossy(&bytes)),
-                Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return,
-                Some(Ok(_)) => {}
             },
         }
     }
