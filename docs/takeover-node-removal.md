@@ -5,6 +5,14 @@
 
 驗證期間的狀態：`PIXEL_AGENTS_BACKEND=rust` 才走內建 server（`src/backend.rs`），沒設照舊跑 Node。
 
+**2026-12-22 已照這份清單在分支上刪完**（進度見 `docs/takeover-plan.md` 第二階段第 5 步）。跟清單不同的地方：
+- `read_token()` 留著：當客戶端時（多開、quick-swap）要讀開 server 的那個工坊寫的 token。`office_url()` 刪了。
+- `backend.rs` 沒改名成 `server.rs`。
+- 第 3 節「終端機的環境變數」維持改工坊自己的環境（`prepare_env_for_server`），還沒改成 `ServerOptions` 的參數。
+- 第 4 節照建議做：`backend::probe_port` 用 `/api/health` 的內容分辨「工坊的 server」與「別的程式」；
+  解開內嵌套件不再順手清舊版本（舊版工坊可能還開著 server、正從舊資料夾送網頁），改成自己開了 server 之後才清（`backend::remove_leftovers`，連以前 Node 版的 `server`、`server-installing`、`runtime` 資料夾一起）。
+- 第 2 節的 plugin hook：執行檔放在 `<app_dir>/plugin/bin/`，理由寫在 `src/plugin_hook.rs` 開頭。
+
 ## 1. 刪掉的東西
 
 ### `src/main.rs`

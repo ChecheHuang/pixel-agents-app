@@ -1,6 +1,8 @@
 # 工坊（pixel-agents-app）開發指引
 
 Tauri 2 桌面程式：Rust 在 `src/*.rs`，畫面是 pixel-agents 的網頁（127.0.0.1:3100）加上 `src/*.js` 注入的功能腳本（見 `main.rs` 的 `initialization_script` 清單）。
+後端是 `crates/server`（Rust），在工坊自己的程序裡跑（`src/backend.rs`），沒有 Node：前端從子模組 `pixel-agents/` 建好的 `dist` 拿，發布版內嵌在執行檔裡。
+多開時第一個工坊開 server，後開的（Ctrl+Shift+N、quick-swap 的新版）只當客戶端連過去。
 使用者會整天開著它、同時開好幾個 Claude session，所以**常駐成本（閒置時的 CPU、記憶體）比單次操作快慢更重要**。
 
 ## 效能優先
@@ -49,7 +51,10 @@ pixel-agents 用的是自己的 fork（`pixel-agents/` 子模組，分支 `works
 
 - **拿資料、叫動作一律走接口**：狀態用 `getState()`、動作用 `getActions()`、清單列代表什麼用 `getElementData(el)`、辦公室用 `getOffice()`、終端機實例用 `getTerminal(id)`、跟 server 收發用 `onMessage`／`send`。不要讀 React 內部結構（fiber、`memoizedProps`）、不要再包 `WebSocket`。
 - **接口缺什麼就到 fork 加**，不要在工坊繞路。fork 要保持薄：只加接口與「不改外觀的效能修正」，功能留在工坊，之後合併上游才不痛。改完跑 fork 的 `npx vitest run`、`npx tsc -b`、eslint、prettier（commit 會過 gitleaks，不要 `--no-verify`）。
-- **fork 每次改動都要交付**：`npm version <官方版本>-workshop.<n>` → `npm pack --pack-destination .pack` → push → 在 fork 建 Release 附 .tgz（`gh release create ... --repo ChecheHuang/pixel-agents`）→ 改 `src/main.rs` 的 `PIXEL_AGENTS_VERSION` → 工坊 commit 帶上子模組指標。
+- **改了 fork 怎麼生效**：前端直接從子模組建進工坊，不用再發 npm 套件或 GitHub Release。
+  - 開發版：在 `pixel-agents/` 跑 `npm run package`（或只建畫面 `npm run build:webview`，素材有改才要整個 `package`），開發版直接讀 `pixel-agents/dist`。Claude 的 hook 程式要另外編一次：`cargo build -p pixel-agents-server --bin pixel-agents-hook`（沒編的話 agent 狀態只能靠讀對話紀錄、plugin 的 hook 不會掛）。
+  - 發布版：`scripts/build-windows.sh` 會建子模組（`npm ci && npm run package`）再打成 server-bundle 內嵌；已經有建好的 dist 可以設 `PA_FRONTEND_DIST` 跳過。
+  - fork 升版號時，`.cargo/config.toml` 的 `PIXEL_AGENTS_VERSION`（畫面右下角顯示的版本）要跟 `pixel-agents/package.json` 一起改（`main.rs` 有測試比對）。工坊 commit 帶上子模組指標。
 - 舊的 fiber 寫法目前留著當「官方版沒有接口時」的後備；新程式不必再寫後備。
 
 ### 替換或新增時，效能一起做
@@ -70,7 +75,7 @@ pixel-agents 用的是自己的 fork（`pixel-agents/` 子模組，分支 `works
 - 閒置與「終端機一直輸出」兩種狀態都要量；只量閒置會漏掉最貴的部分。串流可以開一個普通終端機跑 `node -e "setInterval(()=>console.log(Date.now()),30)"`。
 - 用 CDP 的 `Performance.getMetrics`（`ScriptDuration`、`LayoutCount`、`RecalcStyleCount`）量一段時間的差，再用 `Profiler` 看是哪個進入點；要開 `Emulation.setFocusEmulationEnabled`，不然視窗在背景時定時工作根本不跑。
 - 前後要用**同一個情境**（幾個 agent、顯示哪個終端機、辦公室有沒有被蓋住）；機器忙的時候時間會整體變大，這時改成數「執行了幾次」。
-- 正式版開著時，帶除錯埠的開發版起不來（共用瀏覽器資料夾）：給開發版獨立的 `USERPROFILE`／`LOCALAPPDATA`／`APPDATA` 加 `PIXEL_AGENTS_APP_PORT=3199`，並先把 fork 的 .tgz 裝到那個 `LOCALAPPDATA\pixel-agents-app\server`。
+- 正式版開著時，帶除錯埠的開發版起不來（共用瀏覽器資料夾）：給開發版獨立的 `USERPROFILE`／`LOCALAPPDATA`／`APPDATA` 加 `PIXEL_AGENTS_APP_PORT=3199`。沒換埠的話開發版會看到 3100 已經是工坊的 server，當客戶端連到正式版的 server（不是在測自己的後端）。
 
 ## 其他 agent 回報的問題
 

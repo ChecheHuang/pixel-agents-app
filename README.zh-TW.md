@@ -82,7 +82,7 @@ Claude Code 的工作狀態會變成像素辦公室裡的小人；在這之上�
 
 ## 運作方式
 
-App 啟動後在背景跑 pixel-agents（本機 server；發布版用內附的 Node.js，開發版用系統的 `npx pixel-agents`），主視窗載入它的網頁；所有額外功能都是用 **初始化腳本（init script）** 疊在那個頁面上，不修改 pixel-agents 本身。
+App 啟動後在自己的程序裡跑 pixel-agents 的 server（Rust 改寫，在 `crates/server`；執行時不需要 Node.js），主視窗載入它的網頁（從子模組 `pixel-agents/` 建出來）；額外功能用 **初始化腳本（init script）** 疊在那個頁面上。
 
 ```
 src/main.rs            視窗、選單、指令註冊、初始化腳本的載入順序
@@ -106,7 +106,7 @@ capabilities/, permissions/  頁面能呼叫哪些 Tauri 指令（新增指令�
 
 ## 開發
 
-需求：Rust（stable）、Node.js 20+（開發版用它跑 pixel-agents）。發布版內附 Node.js 與 pixel-agents，使用者不用裝 Node；打包發布版另需 Python 3（`scripts/build-runtime.py`）。
+需求：Rust（stable）、Node.js 20+（只用來建子模組 `pixel-agents/` 的前端：`npm ci && npm run package`，開發版直接讀 `pixel-agents/dist`）。hook 程式要先編一次：`cargo build -p pixel-agents-server --bin pixel-agents-hook`。打包發布版另需 Python 3（`scripts/build-server-bundle.py`）。
 
 ```bash
 cargo build            # 編譯

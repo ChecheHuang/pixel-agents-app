@@ -85,7 +85,7 @@ The full list is in the [Traditional Chinese README](README.zh-TW.md).
 
 ## How it works
 
-After launch, the app runs pixel-agents in the background (a local server; release builds ship their own Node.js, dev builds use the system `npx pixel-agents`) and the main window loads its web page. All additional features are layered on top of that page with **initialization scripts**; pixel-agents itself is not modified.
+After launch, the app runs the pixel-agents server inside its own process (a Rust port in `crates/server`; no Node.js at runtime) and the main window loads its web page, built from the `pixel-agents/` submodule. Additional features are layered on top of that page with **initialization scripts**.
 
 ```
 src/main.rs            window, menus, command registration, init script load order
@@ -108,7 +108,7 @@ Design choices:
 
 ## Development
 
-Requirements: Rust (stable) and Node.js 20+ (dev builds use it to run pixel-agents). Release builds bundle Node.js and pixel-agents; packaging a release also needs Python 3 (`scripts/build-runtime.py`).
+Requirements: Rust (stable) and Node.js 20+ (only to build the frontend in the `pixel-agents/` submodule: `npm ci && npm run package`; dev builds read `pixel-agents/dist`). Build the hook program once with `cargo build -p pixel-agents-server --bin pixel-agents-hook`. Packaging a release also needs Python 3 (`scripts/build-server-bundle.py`).
 
 ```bash
 cargo build            # build

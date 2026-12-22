@@ -107,6 +107,15 @@ Node server 扣掉測試約 1.6 萬行，加共用程式約 0.3 萬行。對外�
 4. **其餘**：指令處理、設定與清單、素材載入。
 5. **拿掉 Node**：刪掉內附的 Node、`build-runtime.py`、npm 安裝那段、`PIXEL_AGENTS_VERSION`／`PIXEL_AGENTS_PACKAGE`。
 
+進度（2026-12-22）：0～4 已完成，Rust 後端用真的 Claude 在隔離開發版驗過（開 agent、終端機還原、hook、用量、接續對話、開普通終端機、關閉）。
+第 5 步在分支上完成、等實機確認後合併（清單見 `docs/takeover-node-removal.md`）：
+- [x] 內建 server 是唯一的後端；`PIXEL_AGENTS_BACKEND`、`gateway.rs`、`runtime.rs`、npm 安裝、`build-runtime.py` 都刪了。
+- [x] 多開／quick-swap：埠上是工坊的 server（看 `/api/health`）就當客戶端連過去，別的程式佔埠才顯示錯誤。
+- [x] plugin 的兩個 hook 改用 `pixel-agents-hook plugin …`，執行檔由工坊每次啟動放進 `<app_dir>/plugin/bin/`。
+- [x] 打包一律帶 server-bundle（Windows 腳本、Mac CI、quick-swap）；前端從子模組建。
+- [x] Mac：啟動時向 login shell 問一次 PATH（`src/login_path.rs`）。**還沒在 Mac 上跑過**。
+- [ ] 實機確認（隔離開發版）後合併；之後量常駐成本（`scripts/perf-snapshot.ps1`）。
+
 每搬一塊都要跟 Node 的結果比對：同樣的輸入，兩邊送給前端的訊息要一樣。
 
 ### 兩個難點
