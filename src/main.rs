@@ -293,6 +293,22 @@ async fn pick_html_template(chat_name: String) -> Result<Option<String>, String>
     Ok(Some(folder))
 }
 
+/// 設定備份檔的大小上限：正常只有幾十 KB（含終端機背景圖也才幾 MB），太大多半選錯檔
+const MAX_SETTINGS_FILE_BYTES: u64 = 32 * 1024 * 1024;
+
+/// 設定「進階 → 整份設定 → 匯入」：選一個匯出的 .json，回傳內容（格式由 settings-backup.js 檢查）；取消就是 None
+#[tauri::command]
+async fn pick_settings_file() -> Result<Option<String>, String> {
+    let Some(file) = rfd::AsyncFileDialog::new().set_title("選擇設定備份檔").add_filter("JSON", &["json"]).pick_file().await else {
+        return Ok(None);
+    };
+    let size = std::fs::metadata(file.path()).map_err(|e| e.to_string())?.len();
+    if size > MAX_SETTINGS_FILE_BYTES {
+        return Err(format!("檔案太大（{} MB），不像是工坊的設定備份", size / 1024 / 1024));
+    }
+    std::fs::read_to_string(file.path()).map(Some).map_err(|e| format!("讀不到檔案：{e}"))
+}
+
 /// 模板轉成的自訂主題名稱（跟 settings-integration.js 的 TEMPLATE_THEME 一致）
 const TEMPLATE_THEME: &str = "my-template";
 
@@ -1176,6 +1192,7 @@ fn main() {
             claude_desktop_status,
             html_proactive,
             pick_html_template,
+            pick_settings_file,
             html_template_applied,
             clear_html_template,
             set_html_proactive,
@@ -1407,6 +1424,7 @@ fn main() {
                     .initialization_script(include_str!("folder-name.js"))
                     .initialization_script(include_str!("shell-terminal.js"))
                     .initialization_script(include_str!("chat-tools.js"))
+                    .initialization_script(include_str!("settings-backup.js"))
                     .initialization_script(include_str!("settings-integration.js"))
                     .initialization_script(include_str!("usage-labels.js"))
                     .initialization_script(include_str!("file-drop.js"))

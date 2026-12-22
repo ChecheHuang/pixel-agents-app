@@ -458,7 +458,7 @@
     },
     { title: '工具與整合', keys: ['data-pa-new-window', 'data-pa-ide-bridge', 'data-pa-install-mcp', 'data-pa-combo-record', 'data-pa-update'] },
     // 會讓 Claude 不問就動手的開關放最底下，避免夾在外觀選項裡被誤點
-    { title: '進階', keys: ['除錯檢視', '略過權限確認', 'data-pa-desktop-send-toast'] },
+    { title: '進階', keys: ['除錯檢視', '略過權限確認', 'data-pa-desktop-send-toast', 'data-pa-settings-backup'] },
   ];
   const DEFAULT_GROUP_INDEX = 3;
   const readActiveTab = () => {
@@ -596,6 +596,7 @@
   // 原本的列藏起來（React 畫的不能搬動），合併列裡的小按鈕轉去點原本那一列；勾選類的小按鈕照原本那一列的狀態顯示
   const MERGED_ATTRIBUTE = 'data-pa-merged';
   const COMBO_PART_ATTRIBUTE = 'data-pa-combo-part';
+  const COMBO_REFRESH_DELAY_MS = 300;
   const isRowChecked = (row) => row.getAttribute('aria-checked') === 'true' || Boolean(row.querySelector('.bg-accent'));
   const isRowShown = (row) => row.style.display !== 'none';
   // parts：[{ text, find（從面板找出原本那一列）, isToggle }]
@@ -625,29 +626,42 @@
       ],
     },
   ];
-  const createComboRow = ({ template, panel, combo }) => {
+  // 列右邊的小按鈕（Enter／空白鍵也能按）；整列的點擊不會被觸發
+  const createRowPart = ({ text, isToggle = false, onActivate }) => {
+    const part = Object.assign(document.createElement('span'), { textContent: text, tabIndex: 0 });
+    part.setAttribute(COMBO_PART_ATTRIBUTE, isToggle ? 'toggle' : 'action');
+    part.setAttribute('role', isToggle ? 'checkbox' : 'button');
+    const activate = (event) => {
+      event.stopPropagation();
+      onActivate();
+    };
+    part.addEventListener('click', activate);
+    part.addEventListener('keydown', (event) => (event.key === 'Enter' || event.key === ' ') && (event.preventDefault(), activate(event)));
+    return part;
+  };
+  const rowWithParts = ({ template, attribute, label, parts }) => {
     const row = template.cloneNode(false);
-    row.setAttribute(combo.attribute, 'true');
+    row.setAttribute(attribute, 'true');
     row.removeAttribute('role');
-    const parts = combo.parts.map(({ text, isToggle = false, find }) => {
-      const part = Object.assign(document.createElement('span'), { textContent: text, tabIndex: 0 });
-      part.setAttribute(COMBO_PART_ATTRIBUTE, isToggle ? 'toggle' : 'action');
-      part.setAttribute('role', isToggle ? 'checkbox' : 'button');
-      const activate = (event) => {
-        event.stopPropagation();
-        find(panel)?.click();
-        // 原本那一列的狀態改完才看得到（例如清除模板後那一列會藏起來）
-        setTimeout(() => refreshCombos(panel), 300);
-      };
-      part.addEventListener('click', activate);
-      part.addEventListener('keydown', (event) => (event.key === 'Enter' || event.key === ' ') && (event.preventDefault(), activate(event)));
-      return part;
-    });
     const tail = document.createElement('span');
     tail.setAttribute('data-pa-combo-parts', 'true');
     tail.append(...parts);
-    row.append(Object.assign(document.createElement('span'), { textContent: combo.label }), tail);
+    row.append(Object.assign(document.createElement('span'), { textContent: label }), tail);
     return row;
+  };
+  const createComboRow = ({ template, panel, combo }) => {
+    const parts = combo.parts.map(({ text, isToggle, find }) =>
+      createRowPart({
+        text,
+        isToggle,
+        onActivate: () => {
+          find(panel)?.click();
+          // 原本那一列的狀態改完才看得到（例如清除模板後那一列會藏起來）
+          setTimeout(() => refreshCombos(panel), COMBO_REFRESH_DELAY_MS);
+        },
+      }),
+    );
+    return rowWithParts({ template, attribute: combo.attribute, label: combo.label, parts });
   };
   // 原本的列藏起來；合併列的提示串起原本各列的說明（搜尋也搜得到）；勾選狀態、能不能按跟著原本那一列
   const refreshCombos = (panel) =>
@@ -664,6 +678,22 @@
         if (part.getAttribute(COMBO_PART_ATTRIBUTE) === 'toggle') setIfChanged({ node: part, name: 'aria-checked', value: String(Boolean(source && isRowChecked(source))) });
       });
     });
+
+  // 整份設定匯出／匯入（settings-backup.js）：跟合併列長得一樣（右邊兩顆小按鈕），但沒有被藏起來的原本那一列，直接呼叫
+  const createBackupRow = (template) => {
+    const runSafely = (run) => () => run().catch((error) => window.__paUi.notice({ title: '設定備份失敗', lines: [String(error?.message ?? error)] }));
+    const row = rowWithParts({
+      template,
+      attribute: 'data-pa-settings-backup',
+      label: '整份設定',
+      parts: [
+        createRowPart({ text: '匯出…', onActivate: runSafely(() => window.__paSettingsBackup.exportSettings()) }),
+        createRowPart({ text: '匯入…', onActivate: runSafely(() => window.__paSettingsBackup.importSettings()) }),
+      ],
+    });
+    row.title = '把各開關、工具列、主題、背景、自訂的資料夾與 agent 名字存成一個檔，換電腦或重灌時匯入。不含 LINE、手機通知等有金鑰的設定';
+    return row;
+  };
 
   // ---- 工具列按鈕：五列收成一列摘要（顯示開著的按鈕圖示），點了展開各列調開關與順序 ----
   const TOOLBAR_SUMMARY_ATTRIBUTE = 'data-pa-toolbar-summary';
@@ -698,7 +728,7 @@
     // 放在面板所有列的最後面
     template.parentElement.append(createNewWindowRow(template), createRow(template), ...(window.__paLine ? [window.__paLine.settingsRow(template)] : []), ...(window.__paLan ? [window.__paLan.settingsRow(template)] : []), ...(window.__paPhonePush ? [window.__paPhonePush.settingsRow(template)] : []), ...(window.__paUpdate ? [window.__paUpdate.settingsRow(template)] : []), createHtmlRow(template), createAdvisorRow(template), createCodingStyleRow(template), createIdeBridgeRow(template), createTemplateRow(template), createClearTemplateRow(template), createVoiceKeyRow(template), ...(window.__paToolbar ? createToolbarRows(template) : []), createPowerRow(template), createSmoothRow(template), createDockBackgroundRow(template), createDesktopNotifyRow(template), createDesktopElicitRow(template), ...(IS_WINDOWS ? [createDesktopSendToastRow(template), createAttentionBadgeRow(template)] : []), createAttentionBubbleRow(template), ...(IS_WINDOWS ? [createRecordSystemRow(template), createRecordMicRow(template)] : []));
     const panel = template.parentElement;
-    panel.append(...COMBOS.map((combo) => createComboRow({ template, panel, combo })), ...(window.__paToolbar ? [createToolbarSummaryRow({ template, panel })] : []));
+    panel.append(...COMBOS.map((combo) => createComboRow({ template, panel, combo })), ...(window.__paToolbar ? [createToolbarSummaryRow({ template, panel })] : []), ...(window.__paSettingsBackup ? [createBackupRow(template)] : []));
     if (window.__paToolbar) arrangeToolbarRows(panel);
     applyGroups(panel);
   };

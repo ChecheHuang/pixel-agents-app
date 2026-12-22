@@ -86,6 +86,7 @@
     "allow-browser-capture",
     "allow-browser-prefer",
     "allow-pick-html-template",
+    "allow-pick-settings-file",
     "allow-html-template-applied",
     "allow-clear-html-template",
     "allow-create-project-folder",
