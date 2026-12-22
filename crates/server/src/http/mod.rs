@@ -9,13 +9,15 @@
 //!
 //! ## 給工坊的介面
 //!
-//! 工坊（`src/main.rs`）之後改成在自己的程序裡呼叫 [`start`]（不再開 node）：
+//! 工坊（`src/backend.rs`）在自己的程序裡呼叫 [`start`]，跑在 server 專屬的 tokio runtime 上（不跟 Tauri 的共用）：
 //!
 //! ```ignore
-//! let server = tauri::async_runtime::block_on(pixel_agents_server::http::start(ServerOptions { .. }))?;
+//! let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+//! // start 要在之後也會跑 server 的那個 runtime 上執行：World 執行緒用 Handle::current() 拿計時器的 runtime
+//! let server = runtime.spawn(pixel_agents_server::http::start(ServerOptions { .. })).await??;
 //! // server.port、server.token：主視窗的網址 http://127.0.0.1:<port>/?token=<token>
-//! // 關閉（視窗全部關掉、RunEvent::ExitRequested）：
-//! tauri::async_runtime::block_on(server.shutdown());
+//! // 關閉（在不是 async 的地方）：
+//! runtime.block_on(server.shutdown());
 //! ```
 //!
 //! server 不裝訊號處理、不呼叫 `process::exit`、不自己建 tokio runtime：在呼叫端的 runtime 上 `tokio::spawn`。

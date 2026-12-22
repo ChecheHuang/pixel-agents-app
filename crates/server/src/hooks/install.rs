@@ -495,20 +495,35 @@ pub fn place_hook_binary_blocking(install: HookInstall<'_>) -> Result<PathBuf, I
         }
         builder.create(&hooks_dir).map_err(|e| InstallError::Binary(format!("建不了 {}：{e}", hooks_dir.display())))?;
     }
-    clean_leftovers(&target);
-    if !same_contents(install.binary_source, &target)? {
-        let staged = sibling(&target, NEW_SUFFIX);
-        let copied = fs::copy(install.binary_source, &staged)
-            .and_then(|_| make_executable(&staged))
-            .and_then(|()| swap_in(&staged, &target));
-        if let Err(error) = copied {
-            let _ = fs::remove_file(&staged);
-            return Err(InstallError::Binary(format!("複製到 {} 失敗：{error}", target.display())));
-        }
+    let replaced = copy_executable(CopyExecutable { source: install.binary_source, target: &target })
+        .map_err(|error| InstallError::Binary(format!("複製到 {} 失敗：{error}", target.display())))?;
+    if replaced {
         eprintln!("[Pixel Agents] Hook program installed at {}", target.display());
     }
     verify_hook_binary(&target)?;
     Ok(target)
+}
+
+pub struct CopyExecutable<'a> {
+    pub source: &'a Path,
+    pub target: &'a Path,
+}
+
+/// 把執行檔放到 `target`（資料夾要已經存在）：內容相同就不動；不同就先寫成 `.new` 再換上，
+/// Windows 上執行中的舊檔用改名避開「不能覆寫」（見 [`swap_in`]）。回傳有沒有換檔。
+/// 工坊也用它把 hook 程式放進自己的 plugin 資料夾（plugin 的 hook 不經同意流程，位置也不同）。
+pub fn copy_executable(CopyExecutable { source, target }: CopyExecutable<'_>) -> io::Result<bool> {
+    clean_leftovers(target);
+    if same_contents(source, target)? {
+        return Ok(false);
+    }
+    let staged = sibling(target, NEW_SUFFIX);
+    let copied = fs::copy(source, &staged).and_then(|_| make_executable(&staged)).and_then(|()| swap_in(&staged, target));
+    if let Err(error) = copied {
+        let _ = fs::remove_file(&staged);
+        return Err(error);
+    }
+    Ok(true)
 }
 
 async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T, InstallError> + Send + 'static) -> Result<T, InstallError> {

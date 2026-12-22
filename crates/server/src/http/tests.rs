@@ -234,7 +234,7 @@ fn recording() -> (Arc<RecordingSink>, Arc<RecordingBackend>) {
 
 // ── 給工坊嵌入用的型別條件 ──
 
-/// 工坊要能把 `start` 丟進 `tauri::async_runtime::spawn`、把 `RunningServer` 放進 Tauri 的 state：兩者都要是 Send。
+/// 工坊要能把 `start` 丟進專屬 runtime 的 `spawn`、把 `RunningServer` 放進 Tauri 的 state：兩者都要是 Send。
 #[test]
 fn start_future_and_running_server_are_send() {
     fn is_send<T: Send>(_: &T) {}
