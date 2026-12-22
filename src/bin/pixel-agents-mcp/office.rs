@@ -19,7 +19,7 @@ const LAUNCH_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_MESSAGE_BYTES: usize = 256 << 20;
 
 /// 頁面上「?」的判斷（agent-status.js）也是這兩個工具狀態
-const QUESTION_TOOL_STATUSES: [&str; 2] = ["Waiting for your answer", "Using ExitPlanMode"];
+const QUESTION_TOOL_STATUSES: [&str; 2] = ["等你回答", "使用 ExitPlanMode"];
 
 pub type Socket = WebSocket<TcpStream>;
 
@@ -411,7 +411,7 @@ mod tests {
     fn question_beats_permission() {
         let office = fold(&[
             json!({ "type": "existingAgents", "agents": [1], "directoryNames": { "1": "app" } }),
-            json!({ "type": "agentToolStart", "id": 1, "toolId": "t", "status": "Waiting for your answer" }),
+            json!({ "type": "agentToolStart", "id": 1, "toolId": "t", "status": "等你回答" }),
             json!({ "type": "agentToolPermission", "id": 1 }),
         ]);
         assert!(office.agents[&1].status() == Status::Question);

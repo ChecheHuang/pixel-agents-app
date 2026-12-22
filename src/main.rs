@@ -1423,7 +1423,6 @@ fn main() {
                     .initialization_script(include_str!("ui-kit.js"))
                     .initialization_script(include_str!("scrollbar.js"))
                     .initialization_script(include_str!("layout.js"))
-                    .initialization_script(include_str!("zh-tw.js"))
                     .initialization_script(include_str!("space-pan.js"))
                     .initialization_script(include_str!("terminal.js"))
                     .initialization_script(include_str!("terminal-weather.js"))

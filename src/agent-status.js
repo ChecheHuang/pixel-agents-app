@@ -16,7 +16,7 @@
   // 點到外部 agent 的小人（第一下只選取）：說明再點一下會叫出它所在的視窗（agent-control.js 的第二下交給 openExternalAgent）
   const EXTERNAL_HINT = '這個 agent 是在小程式外面開的（例如 VS Code、其他終端機）。再點一下叫出它所在的視窗';
 
-  const QUESTION_STATUSES = new Set(['Waiting for your answer', 'Using ExitPlanMode']);
+  const QUESTION_STATUSES = new Set(['等你回答', '使用 ExitPlanMode']);
   // 世界座標：一格 16px；角色腳底在 y，泡泡底部對齊 pixel-agents 原本泡泡的位置
   const TILE_PX = 16;
   const BUBBLE_BOTTOM_OFFSET = 24;
