@@ -286,6 +286,16 @@ pub async fn agent_handoff_preview(from: u64, from_name: String, note: String) -
     .map_err(|e| e.to_string())?
 }
 
+/// 傳訊息框只傳一句話（不附回覆）時要送的內容：套上「來自誰」的信封（跟 MCP 的 send_to_agent 同一份 handoff::envelope）
+#[tauri::command]
+pub async fn agent_message_preview(from: u64, from_name: String, body: String) -> Result<String, String> {
+    let body = body.trim();
+    if body.is_empty() {
+        return Err("還沒打要說的話".to_string());
+    }
+    terminal::sanitize_input(&handoff::envelope(handoff::Message { sender: handoff::Sender::Agent { name: &from_name, id: from }, body }))
+}
+
 /// 第二步：使用者看過、按了「交接」才送。送之前確認接手者不在權限或提問選單（打字會變成選選項）
 #[tauri::command]
 pub async fn agent_handoff_send(to: u64, text: String) -> Result<(), String> {

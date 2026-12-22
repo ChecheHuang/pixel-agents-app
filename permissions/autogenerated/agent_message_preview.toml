@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-agent-message-preview"
+description = "Enables the agent_message_preview command without any pre-configured scope."
+commands.allow = ["agent_message_preview"]
+
+[[permission]]
+identifier = "deny-agent-message-preview"
+description = "Denies the agent_message_preview command without any pre-configured scope."
+commands.deny = ["agent_message_preview"]

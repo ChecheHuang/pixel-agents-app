@@ -44,6 +44,7 @@
     "allow-set-desktop-confirm-settings",
     "allow-image-preview",
     "allow-agent-handoff-preview",
+    "allow-agent-message-preview",
     "allow-agent-handoff-send",
     "allow-agent-relay",
     "allow-line-status",

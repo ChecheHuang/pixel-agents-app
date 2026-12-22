@@ -595,7 +595,7 @@
     const rename = () => openRename({ agentId, anchor: card });
     // 外部 agent 多了「從辦公室拿掉」「清掉已結束的」（external-agents.js）
     if (isExternalAgent(agentId) && window.__paExternalAgentMenu) return window.__paExternalAgentMenu({ agentId, x: event.clientX, y: event.clientY, rename });
-    // 小程式開的 agent：改名＋「交接給…」（agent-handoff.js）
+    // 小程式開的 agent：改名＋「傳給…」（agent-handoff.js）
     if (window.__paAgentMenu) return window.__paAgentMenu({ agentId, x: event.clientX, y: event.clientY, rename });
     rename();
   };

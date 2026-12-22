@@ -118,7 +118,7 @@
       const key = window.__paVoice?.label();
       return key && key !== '未設定' ? `按住 ${key}` : '';
     }, ...clickOf('#pa-voice-fab') },
-    { id: 'handoff', group: '這個 session', title: '交接給另一個 agent…', keywords: 'handoff 交接 交給 🤝', isAvailable: () => terminalShown() && Boolean(window.__paAgentMenu), run: () => openAgentMenu() },
+    { id: 'handoff', group: '這個 session', title: '傳訊息給另一個 agent（問一句、交接）…', keywords: 'handoff 交接 交給 傳給 傳訊息 message send 🤝 ➜', ...clickOf('#pa-send-pill') },
     // 開發版專用（window.__PA_DEV_REPO 只有開發版有值）：驗收完換正式版、發版
     { id: 'dev-swap', group: '開發版', title: '換成新版（編譯後替換桌面正式版，session 不中斷）', keywords: 'swap quick 換版 新版 更新 正式版', isAvailable: () => Boolean(window.__PA_DEV_REPO), run: () => invoke('dev_quick_swap').then((log) => ui().notice({ title: '開始編譯新版', lines: ['編好後會自動開新版、關舊版，過程約幾分鐘。', `紀錄：${log}`] })).catch((error) => ui().notice({ title: '換版失敗', lines: [String(error)] })) },
     { id: 'dev-release', group: '開發版', title: '發版（開一個 Claude 跑 /release）', keywords: 'release 發布 發版 打包', isAvailable: () => Boolean(window.__PA_DEV_REPO && app()?.launchChatWith), run: () => app().launchChatWith({ path: window.__PA_DEV_REPO, name: '發版', message: '/release' }).catch((error) => ui().notice({ title: '開不了發版的 Claude', lines: [String(error?.message ?? error)] })) },
@@ -138,14 +138,6 @@
   ];
 
   const shortcutOf = (command) => (typeof command.shortcut === 'function' ? command.shortcut() : command.shortcut ?? '');
-
-  // 卡片右鍵選單（改名、交接）開在目前這個 agent 的卡片旁邊
-  const openAgentMenu = () => {
-    const agentId = app().terminalState().shownAgentId;
-    const card = app().cardOf?.(agentId);
-    const rect = card?.getBoundingClientRect() ?? { right: innerWidth / 2, top: innerHeight / 3 };
-    window.__paAgentMenu({ agentId, x: rect.right, y: rect.top, rename: () => app().openRename?.({ agentId, anchor: card ?? document.body }) });
-  };
 
   const agentCommands = () => {
     const characters = [...(app().officeView?.()?.props.officeState.characters.values() ?? [])];
