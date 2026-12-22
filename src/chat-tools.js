@@ -355,6 +355,8 @@
     window.__paChatHistory = showRecent;
     // 給 shell-terminal.js 頭像欄的「+」：資料夾選單不列對話資料夾
     window.__paIsChatFolder = chatsRootOf;
+    // 給 session-restore.js：重開工坊時接回上次開著的對話
+    window.__paResumeConversation = resume;
     // 選單打開時（還有開啟動畫期間）DOM 會一直變：回呼用 requestAnimationFrame 合併成一次
     let isHideScheduled = false;
     new MutationObserver(() => {

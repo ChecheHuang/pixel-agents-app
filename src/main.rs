@@ -1424,6 +1424,7 @@ fn main() {
                     .initialization_script(include_str!("folder-name.js"))
                     .initialization_script(include_str!("shell-terminal.js"))
                     .initialization_script(include_str!("chat-tools.js"))
+                    .initialization_script(include_str!("session-restore.js"))
                     .initialization_script(include_str!("settings-backup.js"))
                     .initialization_script(include_str!("settings-integration.js"))
                     .initialization_script(include_str!("usage-labels.js"))

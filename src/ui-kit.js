@@ -41,6 +41,10 @@
     }
     #${DIALOG_ID} .pa-ui-input:focus { outline: 2px solid var(--color-accent-bright, #8b7bff); outline-offset: -1px; }
     #${DIALOG_ID} .pa-ui-buttons { display: flex; gap: 8px; justify-content: flex-end; margin-top: 4px; }
+    /* chooseMany：勾選清單，太長就在清單裡捲動 */
+    #${DIALOG_ID} .pa-ui-checks { display: flex; flex-direction: column; max-height: 50vh; overflow: auto; }
+    #${DIALOG_ID} .pa-ui-checks label { display: flex; align-items: center; gap: 8px; min-height: ${MIN_HIT_PX}px; cursor: pointer; line-height: 1.4; }
+    #${DIALOG_ID} .pa-ui-checks input { width: 16px; height: 16px; flex: none; margin: 0; accent-color: var(--color-accent, #5b4bd5); }
     /* choose：一個選項一行，取消放最下面 */
     #${DIALOG_ID} .pa-ui-buttons[data-choices] { flex-direction: column-reverse; align-items: stretch; }
     .pa-ui-check { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: ${MIN_HIT_PX}px; cursor: pointer; user-select: none; font-family: var(--pa-font) !important; font-size: var(--pa-font-size); }
@@ -71,10 +75,11 @@
   };
 
   // 回傳按下的按鈕的 value；按 Esc 或點外面＝null。input 給了就多一個輸入框，Enter＝按主要按鈕，
-  // 這時回傳 { value, text }（彈窗關掉後輸入框就不在了，要在關之前把文字帶出來）
+  // 這時回傳 { value, text }（彈窗關掉後輸入框就不在了，要在關之前把文字帶出來）。
+  // checks 給了就多一串勾選框（[{ text, isChecked }]），回傳 { value, checked: 勾著的索引 }
   // 同時只有一個彈窗：新的取代舊的時，舊的要當成取消（Promise 結束、鍵盤監聽解除），不能讓等它的呼叫端永遠卡著
   const openDialog = { finish: null };
-  const showDialog = ({ title, lines = [], warning = '', input = null, buttons, isList = false }) =>
+  const showDialog = ({ title, lines = [], warning = '', input = null, checks = null, buttons, isList = false }) =>
     new Promise((resolve) => {
       installStyle();
       openDialog.finish?.(null);
@@ -86,12 +91,28 @@
       box.setAttribute('aria-modal', 'true');
       box.setAttribute('aria-label', title);
       const field = input ? Object.assign(make({ tag: 'input', className: 'pa-ui-input' }), { type: 'text', value: input.value ?? '', placeholder: input.placeholder ?? '' }) : null;
+      const checkInputs = (checks ?? []).map(({ isChecked = false }) => Object.assign(document.createElement('input'), { type: 'checkbox', checked: isChecked }));
+      const checkList = checks
+        ? (() => {
+            const list = make({ className: 'pa-ui-checks' });
+            list.append(
+              ...checks.map(({ text }, index) => {
+                const label = make({ tag: 'label' });
+                label.append(checkInputs[index], make({ tag: 'span', text }));
+                return label;
+              }),
+            );
+            return list;
+          })()
+        : null;
       const primary = buttons.find((choice) => choice.isPrimary);
       const finish = (value) => {
         if (openDialog.finish === finish) openDialog.finish = null;
         document.removeEventListener('keydown', onKey, true);
         backdrop.remove();
-        resolve(field ? { value, text: field.value } : value);
+        if (field) return resolve({ value, text: field.value });
+        if (checks) return resolve({ value, checked: checkInputs.flatMap((box, index) => (box.checked ? [index] : [])) });
+        resolve(value);
       };
       // 捕獲階段處理，避免 Esc／Enter 漏到底下的終端機或 pixel-agents 的快捷鍵
       const onKey = (event) => {
@@ -112,6 +133,7 @@
         make({ tag: 'h3', text: title }),
         ...lines.map((line) => make({ className: 'pa-ui-text', text: line })),
         ...(field ? [field] : []),
+        ...(checkList ? [checkList] : []),
         ...(warning ? [make({ className: 'pa-ui-warning', text: warning })] : []),
         buttonRow,
       );
@@ -196,7 +218,13 @@
     return raw.replace(/\s*\(os error \d+\)/g, '').trim() || '發生未知的錯誤';
   };
 
-  window.__paUi = Object.freeze({ notice, confirm, ask, choose, button, checkRow, setRowTail, friendlyError });
+  // 勾選幾項（options：[{ text, isChecked }]）：按確定回傳勾著的索引陣列；取消、Esc、點外面＝null
+  const chooseMany = ({ title, lines = [], options, okText = '確定', cancelText = '取消' }) =>
+    showDialog({ title, lines, checks: options, buttons: [{ text: cancelText, value: false }, { text: okText, value: true, isPrimary: true }] }).then((result) =>
+      result?.value === true ? result.checked : null,
+    );
+
+  window.__paUi = Object.freeze({ notice, confirm, ask, choose, chooseMany, button, checkRow, setRowTail, friendlyError });
 
   // ---- 右上角那排小按鈕（🌐 browser.js、📱 lan.js、☰ inbox.js）----
   // 放在同一個容器裡，彼此的間距由 CSS 排，整排只對齊「外觀」按鈕一次：各自對齊的話要一顆等一顆，剛開啟與縮放時會一直跳。
