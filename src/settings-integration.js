@@ -297,8 +297,8 @@
       const row = createCheckRow({
         template,
         attribute: `data-pa-toolbar-${name}`,
-        label: `工具列按鈕：${label}`,
-        title: '勾：終端機右下角顯示這顆按鈕。不勾：隱藏，其他按鈕自動靠右補位。清單由上到下＝畫面由左到右，用右邊的 ▲▼ 調順序',
+        label,
+        title: '工具列按鈕。勾：終端機右下角顯示這顆按鈕。不勾：隱藏，其他按鈕自動靠右補位。清單由上到下＝畫面由左到右，用右邊的 ▲▼ 調順序',
         read: () => window.__paToolbar.isOn(name),
         write: (isOn) => window.__paToolbar.set({ name, isOn }),
       });
@@ -433,69 +433,74 @@
   const rowText = (row) => [row.textContent, row.title, ...[...row.querySelectorAll('input')].map((input) => input.placeholder)].join(' ').toLowerCase();
   const isRowMatch = ({ text, query }) => query.trim().toLowerCase().split(/\s+/).filter(Boolean).every((word) => text.includes(word));
 
-  // 分區：面板一長串列太長，依用途分成幾區加標題。列是 React 畫的，不搬動節點（重畫時會出錯），
-  // 改成把面板變成直向 flex，用 CSS order 排序；標題是自己插進去的節點。
-  // 每區 keys 的順序就是區內順序；key 是我們自己列的 data-pa-* 屬性，或原生列的文字；沒列進來的新列歸到「工具與整合」最後
+  // 分區：面板一長串列太長，改成「左邊分類、右邊內容」：一次只顯示一類，搜尋時才跨分類全部列出（每類前面加標題）。
+  // 列是 React 畫的，不搬動節點（重畫時會出錯）：面板改成兩欄的 grid，列一律放右欄、用 CSS order 排序，不在目前分類的用屬性＋CSS 藏；
+  // 左欄的分類清單與標題是自己插進去的節點。
+  // 每類 keys 的順序就是類內順序；key 是我們自己列的 data-pa-* 屬性，或原生列的文字；沒列進來的新列歸到「工具與整合」最後
   const GROUP_ATTRIBUTE = 'data-pa-group';
   const HEADING_ATTRIBUTE = 'data-pa-group-heading';
+  const NAV_ATTRIBUTE = 'data-pa-settings-nav';
   const GROUP_ORDER_STEP = 100;
   const COLLAPSED_ATTRIBUTE = 'data-pa-collapsed';
-  const COLLAPSED_KEY = 'pixel-agents-app:settings-collapsed';
-  // 預設只展開常用的兩區（外觀與版面、通知與連線）；展開／收合記在 localStorage
-  const DEFAULT_COLLAPSED_GROUPS = [2, 3, 4];
+  const TAB_KEY = 'pixel-agents-app:settings-tab';
   const GROUPS = [
     {
       title: '外觀與版面',
-      keys: ['匯出格局', '匯入格局', '新增', '一律顯示名稱', '顯示區域', '顯示啟動目錄', '音樂播放器', 'data-pa-toolbar-row', 'data-pa-power-save', 'data-pa-smooth', 'data-pa-dock-bg-row'],
+      keys: ['一律顯示名稱', '顯示區域', '顯示啟動目錄', '音樂播放器', 'data-pa-toolbar-summary', 'data-pa-toolbar-row', 'data-pa-power-save', 'data-pa-smooth', 'data-pa-dock-bg-row', 'data-pa-combo-layout', '新增'],
     },
     {
       title: '通知與連線',
-      keys: ['音效通知', 'data-pa-line', 'data-pa-lan', 'data-pa-phone-push', 'data-pa-attention-badge', 'data-pa-attention-bubble', 'data-pa-desktop-notify', 'data-pa-desktop-elicit'],
+      keys: ['音效通知', 'data-pa-attention-badge', 'data-pa-attention-bubble', 'data-pa-desktop-notify', 'data-pa-desktop-elicit', 'data-pa-line', 'data-pa-lan', 'data-pa-phone-push'],
     },
     {
       title: 'Agent 與對話',
-      keys: ['監看所有工作階段', '即時偵測 agent 狀態', '用量條', 'data-pa-advisor-mode', 'data-pa-coding-style', 'data-pa-html-proactive', 'data-pa-html-template', 'data-pa-html-template-clear', 'data-pa-voice-hotkey'],
+      keys: ['監看所有工作階段', '即時偵測 agent 狀態', '用量條', 'data-pa-advisor-mode', 'data-pa-coding-style', 'data-pa-html-proactive', 'data-pa-combo-template', 'data-pa-voice-hotkey'],
     },
-    { title: '工具與整合', keys: ['data-pa-new-window', 'data-pa-ide-bridge', 'data-pa-install-mcp', 'data-pa-record-system', 'data-pa-record-mic', 'data-pa-update'] },
+    { title: '工具與整合', keys: ['data-pa-new-window', 'data-pa-ide-bridge', 'data-pa-install-mcp', 'data-pa-combo-record', 'data-pa-update'] },
     // 會讓 Claude 不問就動手的開關放最底下，避免夾在外觀選項裡被誤點
     { title: '進階', keys: ['除錯檢視', '略過權限確認', 'data-pa-desktop-send-toast'] },
   ];
   const DEFAULT_GROUP_INDEX = 3;
-  const readCollapsedGroups = () => {
-    try {
-      const saved = JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? 'null');
-      return new Set(Array.isArray(saved) ? saved : DEFAULT_COLLAPSED_GROUPS);
-    } catch {
-      return new Set(DEFAULT_COLLAPSED_GROUPS);
-    }
+  const readActiveTab = () => {
+    const saved = Number(localStorage.getItem(TAB_KEY));
+    return Number.isInteger(saved) && saved >= 0 && saved < GROUPS.length ? saved : 0;
   };
-  const collapsed = { groups: readCollapsedGroups() };
-  const toggleGroup = ({ panel, group }) => {
-    const next = new Set(collapsed.groups);
-    if (!next.delete(group)) next.add(group);
-    collapsed.groups = next;
+  const view = { tab: readActiveTab(), isToolbarOpen: false };
+  const selectTab = ({ panel, group }) => {
+    view.tab = group;
     try {
-      localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...next]));
+      localStorage.setItem(TAB_KEY, String(group));
     } catch {
-      // 存不了就這次有效，下次開回預設
+      // 存不了就這次有效，下次回到第一類
     }
-    refreshCollapse(panel);
+    // 搜尋中點分類：清掉搜尋，看那一類
+    const input = panel.querySelector(`:scope > [${SEARCH_ATTRIBUTE}] input`);
+    if (input?.value) {
+      input.value = '';
+      applySearch({ panel, query: '' });
+    }
+    refreshVisibility(panel);
   };
   const isSearching = (panel) => Boolean(panel.querySelector(`:scope > [${SEARCH_ATTRIBUTE}] input`)?.value.trim());
-  // 收合的區把列藏起來；搜尋中一律展開，才找得到收起來的設定
-  const refreshCollapse = (panel) => {
+  // 不在目前分類的列藏起來；工具列按鈕的各列只在展開摘要列時出現；搜尋中一律全部列出（才找得到別類的設定），並顯示各類標題
+  const refreshVisibility = (panel) => {
     const isFiltering = isSearching(panel);
-    [...panel.children].filter((row) => row.hasAttribute(GROUP_ATTRIBUTE)).forEach((row) => row.toggleAttribute(COLLAPSED_ATTRIBUTE, !isFiltering && collapsed.groups.has(Number(row.getAttribute(GROUP_ATTRIBUTE)))));
-    panel.querySelectorAll(`:scope > [${HEADING_ATTRIBUTE}]`).forEach((heading) => {
-      const group = Number(heading.getAttribute(HEADING_ATTRIBUTE));
-      const text = `${collapsed.groups.has(group) && !isFiltering ? '▸' : '▾'} ${GROUPS[group].title}`;
-      if (heading.textContent !== text) heading.textContent = text;
-      setIfChanged({ node: heading, name: 'aria-expanded', value: String(!collapsed.groups.has(group) || isFiltering) });
-    });
+    [...panel.children]
+      .filter((row) => row.hasAttribute(GROUP_ATTRIBUTE))
+      .forEach((row) => {
+        const isOtherTab = Number(row.getAttribute(GROUP_ATTRIBUTE)) !== view.tab;
+        const isFoldedToolbar = row.hasAttribute(TOOLBAR_ROW_ATTRIBUTE) && !view.isToolbarOpen;
+        row.toggleAttribute(COLLAPSED_ATTRIBUTE, !isFiltering && (isOtherTab || isFoldedToolbar));
+      });
+    panel.querySelectorAll(`:scope > [${HEADING_ATTRIBUTE}]`).forEach((heading) => heading.toggleAttribute(COLLAPSED_ATTRIBUTE, !isFiltering));
+    panel.querySelectorAll(`:scope > [${NAV_ATTRIBUTE}] button`).forEach((button, group) =>
+      setIfChanged({ node: button, name: 'aria-selected', value: String(!isFiltering && group === view.tab) }),
+    );
+    panel.querySelector(`:scope > [${TOOLBAR_SUMMARY_ATTRIBUTE}]`)?.setAttribute('aria-expanded', String(view.isToolbarOpen || isFiltering));
   };
-  const isChrome = (row) => row.hasAttribute(SEARCH_ATTRIBUTE) || row.hasAttribute(HEADING_ATTRIBUTE) || row.classList.contains('sticky') || row.tagName === 'INPUT';
+  const isChrome = (row) => row.hasAttribute(SEARCH_ATTRIBUTE) || row.hasAttribute(HEADING_ATTRIBUTE) || row.hasAttribute(NAV_ATTRIBUTE) || row.classList.contains('sticky') || row.tagName === 'INPUT';
   const nativeLabelOf = (row) => (row.firstElementChild?.textContent || row.textContent).trim().replace(/\s*[x✓]$/, '').trim();
-  // 這一列在哪一區、區內第幾個
+  // 這一列在哪一類、類內第幾個
   const placeOf = (row) => {
     const keys = [...row.getAttributeNames().filter((name) => name.startsWith('data-pa-')), nativeLabelOf(row)];
     const found = GROUPS.flatMap(({ keys: groupKeys }, group) => groupKeys.map((key, position) => ({ key, group, position }))).find(({ key }) => keys.includes(key));
@@ -507,36 +512,62 @@
   const setOrder = ({ node, order }) => {
     if (node.style.order !== String(order)) node.style.order = String(order);
   };
+  // 搜尋時每類前面的標題（平常藏著，分類看左欄）
   const ensureHeading = ({ panel, group }) => {
     const existing = panel.querySelector(`:scope > [${HEADING_ATTRIBUTE}="${group}"]`);
     if (existing) return existing;
-    const heading = Object.assign(document.createElement('div'), { textContent: GROUPS[group].title, tabIndex: 0 });
+    const heading = Object.assign(document.createElement('div'), { textContent: GROUPS[group].title });
     heading.setAttribute(HEADING_ATTRIBUTE, String(group));
-    heading.setAttribute('role', 'button');
-    heading.addEventListener('click', () => toggleGroup({ panel, group }));
-    heading.addEventListener('keydown', (event) => {
-      if (event.key !== 'Enter' && event.key !== ' ') return;
-      event.preventDefault();
-      toggleGroup({ panel, group });
-    });
     panel.append(heading);
     return heading;
   };
+  // 左欄的分類清單
+  const ensureNav = (panel) => {
+    if (panel.querySelector(`:scope > [${NAV_ATTRIBUTE}]`)) return;
+    const nav = document.createElement('div');
+    nav.setAttribute(NAV_ATTRIBUTE, 'true');
+    nav.setAttribute('role', 'tablist');
+    nav.setAttribute('aria-orientation', 'vertical');
+    nav.append(
+      ...GROUPS.map(({ title }, group) => {
+        const button = Object.assign(document.createElement('button'), { type: 'button', textContent: title });
+        button.setAttribute('role', 'tab');
+        button.addEventListener('click', () => selectTab({ panel, group }));
+        // 上下鍵換分類
+        button.addEventListener('keydown', (event) => {
+          const delta = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+          if (!delta) return;
+          event.preventDefault();
+          const next = (group + delta + GROUPS.length) % GROUPS.length;
+          selectTab({ panel, group: next });
+          nav.children[next].focus();
+        });
+        return button;
+      }),
+    );
+    panel.append(nav);
+    // 黏在標題列與搜尋框下面（跟搜尋框一樣，sticky 從面板內距內側算起）
+    const search = panel.querySelector(`:scope > [${SEARCH_ATTRIBUTE}]`);
+    const header = panel.querySelector(':scope > .sticky');
+    nav.style.top = `${(header?.offsetHeight ?? 0) + (search?.offsetHeight ?? 0) - parseFloat(getComputedStyle(panel).paddingTop)}px`;
+  };
   const applyGroups = (panel) => {
     setIfChanged({ node: panel, name: 'data-pa-grouped', value: 'true' });
+    ensureNav(panel);
     [...panel.children].filter((row) => !isChrome(row)).forEach((row) => {
       const { group, position } = placeOf(row);
       setIfChanged({ node: row, name: GROUP_ATTRIBUTE, value: String(group) });
       setOrder({ node: row, order: (group + 1) * GROUP_ORDER_STEP + position });
     });
     GROUPS.forEach((_, group) => setOrder({ node: ensureHeading({ panel, group }), order: (group + 1) * GROUP_ORDER_STEP - 1 }));
-    refreshCollapse(panel);
+    refreshCombos(panel);
+    refreshVisibility(panel);
   };
-  // 搜尋把某一區的列全藏起來時，標題也藏起來
+  // 搜尋把某一類的列全藏起來時，標題也藏起來
   const updateHeadings = (panel) =>
     panel.querySelectorAll(`:scope > [${HEADING_ATTRIBUTE}]`).forEach((heading) => {
       const group = heading.getAttribute(HEADING_ATTRIBUTE);
-      const hasVisibleRow = [...panel.querySelectorAll(`:scope > [${GROUP_ATTRIBUTE}="${group}"]`)].some((row) => !row.hasAttribute(FILTERED_ATTRIBUTE));
+      const hasVisibleRow = [...panel.querySelectorAll(`:scope > [${GROUP_ATTRIBUTE}="${group}"]`)].some((row) => !row.hasAttribute(FILTERED_ATTRIBUTE) && !row.hasAttribute(MERGED_ATTRIBUTE));
       heading.toggleAttribute(FILTERED_ATTRIBUTE, !hasVisibleRow);
     });
   const applySearch = ({ panel, query }) => {
@@ -544,7 +575,7 @@
       .filter((row) => !isChrome(row))
       .forEach((row) => row.toggleAttribute(FILTERED_ATTRIBUTE, !isRowMatch({ text: rowText(row), query })));
     updateHeadings(panel);
-    refreshCollapse(panel);
+    refreshVisibility(panel);
   };
   const ensureSearch = (panel) => {
     if (panel.querySelector(`:scope > [${SEARCH_ATTRIBUTE}]`)) return;
@@ -561,6 +592,104 @@
     (header ?? panel.firstElementChild)?.after(box);
   };
 
+  // ---- 合併列：同一件事拆成好幾列的，合成一列 ----
+  // 原本的列藏起來（React 畫的不能搬動），合併列裡的小按鈕轉去點原本那一列；勾選類的小按鈕照原本那一列的狀態顯示
+  const MERGED_ATTRIBUTE = 'data-pa-merged';
+  const COMBO_PART_ATTRIBUTE = 'data-pa-combo-part';
+  const isRowChecked = (row) => row.getAttribute('aria-checked') === 'true' || Boolean(row.querySelector('.bg-accent'));
+  const isRowShown = (row) => row.style.display !== 'none';
+  // parts：[{ text, find（從面板找出原本那一列）, isToggle }]
+  const COMBOS = [
+    {
+      attribute: 'data-pa-combo-layout',
+      label: '格局',
+      parts: [
+        { text: '匯出', find: (panel) => [...panel.children].find((row) => nativeLabelOf(row) === '匯出格局') },
+        { text: '匯入', find: (panel) => [...panel.children].find((row) => nativeLabelOf(row) === '匯入格局') },
+      ],
+    },
+    {
+      attribute: 'data-pa-combo-template',
+      label: 'HTML 模板',
+      parts: [
+        { text: '上傳…', find: (panel) => panel.querySelector(`:scope > [${TEMPLATE_ROW_ATTRIBUTE}]`) },
+        { text: '清除', find: (panel) => panel.querySelector(`:scope > [${CLEAR_TEMPLATE_ROW_ATTRIBUTE}]`) },
+      ],
+    },
+    {
+      attribute: 'data-pa-combo-record',
+      label: '錄影時一起錄',
+      parts: [
+        { text: '系統音效', isToggle: true, find: (panel) => panel.querySelector(':scope > [data-pa-record-system]') },
+        { text: '麥克風', isToggle: true, find: (panel) => panel.querySelector(':scope > [data-pa-record-mic]') },
+      ],
+    },
+  ];
+  const createComboRow = ({ template, panel, combo }) => {
+    const row = template.cloneNode(false);
+    row.setAttribute(combo.attribute, 'true');
+    row.removeAttribute('role');
+    const parts = combo.parts.map(({ text, isToggle = false, find }) => {
+      const part = Object.assign(document.createElement('span'), { textContent: text, tabIndex: 0 });
+      part.setAttribute(COMBO_PART_ATTRIBUTE, isToggle ? 'toggle' : 'action');
+      part.setAttribute('role', isToggle ? 'checkbox' : 'button');
+      const activate = (event) => {
+        event.stopPropagation();
+        find(panel)?.click();
+        // 原本那一列的狀態改完才看得到（例如清除模板後那一列會藏起來）
+        setTimeout(() => refreshCombos(panel), 300);
+      };
+      part.addEventListener('click', activate);
+      part.addEventListener('keydown', (event) => (event.key === 'Enter' || event.key === ' ') && (event.preventDefault(), activate(event)));
+      return part;
+    });
+    const tail = document.createElement('span');
+    tail.setAttribute('data-pa-combo-parts', 'true');
+    tail.append(...parts);
+    row.append(Object.assign(document.createElement('span'), { textContent: combo.label }), tail);
+    return row;
+  };
+  // 原本的列藏起來；合併列的提示串起原本各列的說明（搜尋也搜得到）；勾選狀態、能不能按跟著原本那一列
+  const refreshCombos = (panel) =>
+    COMBOS.forEach((combo) => {
+      const row = panel.querySelector(`:scope > [${combo.attribute}]`);
+      if (!row) return;
+      const sources = combo.parts.map(({ find }) => find(panel) ?? null);
+      sources.filter(Boolean).forEach((source) => setIfChanged({ node: source, name: MERGED_ATTRIBUTE, value: 'true' }));
+      const title = sources.filter(Boolean).map((source) => `${nativeLabelOf(source)}：${source.title || ''}`).join('\n');
+      if (row.title !== title) row.title = title;
+      row.querySelectorAll(`[${COMBO_PART_ATTRIBUTE}]`).forEach((part, index) => {
+        const source = sources[index];
+        part.toggleAttribute('hidden', !source || !isRowShown(source));
+        if (part.getAttribute(COMBO_PART_ATTRIBUTE) === 'toggle') setIfChanged({ node: part, name: 'aria-checked', value: String(Boolean(source && isRowChecked(source))) });
+      });
+    });
+
+  // ---- 工具列按鈕：五列收成一列摘要（顯示開著的按鈕圖示），點了展開各列調開關與順序 ----
+  const TOOLBAR_SUMMARY_ATTRIBUTE = 'data-pa-toolbar-summary';
+  const iconOf = (label) => label.split(' ')[0];
+  const createToolbarSummaryRow = ({ template, panel }) => {
+    const row = template.cloneNode(false);
+    row.setAttribute(TOOLBAR_SUMMARY_ATTRIBUTE, 'true');
+    row.title = '終端機右下角的按鈕：點一下展開，勾選要顯示哪些、用 ▲▼ 調順序';
+    const icons = document.createElement('span');
+    icons.setAttribute('data-pa-toolbar-icons', 'true');
+    const showIcons = () => {
+      const text = `${window.__paToolbar.buttons.filter(({ name }) => window.__paToolbar.isOn(name)).map(({ label }) => iconOf(label)).join(' ')}  ${view.isToolbarOpen ? '▾' : '›'}`;
+      if (icons.textContent !== text) icons.textContent = text;
+    };
+    showIcons();
+    row.append(Object.assign(document.createElement('span'), { textContent: '工具列按鈕' }), icons);
+    row.addEventListener('click', () => {
+      view.isToolbarOpen = !view.isToolbarOpen;
+      showIcons();
+      refreshVisibility(panel);
+    });
+    // 各列勾選或換順序後，摘要的圖示跟著變
+    panel.addEventListener('click', (event) => event.target.closest?.(`[${TOOLBAR_ROW_ATTRIBUTE}]`) && setTimeout(showIcons));
+    return row;
+  };
+
   const ensureRow = () => {
     const template = anchorRow();
     if (template?.parentElement) ensureSearch(template.parentElement);
@@ -568,8 +697,10 @@
     if (!template) return;
     // 放在面板所有列的最後面
     template.parentElement.append(createNewWindowRow(template), createRow(template), ...(window.__paLine ? [window.__paLine.settingsRow(template)] : []), ...(window.__paLan ? [window.__paLan.settingsRow(template)] : []), ...(window.__paPhonePush ? [window.__paPhonePush.settingsRow(template)] : []), ...(window.__paUpdate ? [window.__paUpdate.settingsRow(template)] : []), createHtmlRow(template), createAdvisorRow(template), createCodingStyleRow(template), createIdeBridgeRow(template), createTemplateRow(template), createClearTemplateRow(template), createVoiceKeyRow(template), ...(window.__paToolbar ? createToolbarRows(template) : []), createPowerRow(template), createSmoothRow(template), createDockBackgroundRow(template), createDesktopNotifyRow(template), createDesktopElicitRow(template), ...(IS_WINDOWS ? [createDesktopSendToastRow(template), createAttentionBadgeRow(template)] : []), createAttentionBubbleRow(template), ...(IS_WINDOWS ? [createRecordSystemRow(template), createRecordMicRow(template)] : []));
-    if (window.__paToolbar) arrangeToolbarRows(template.parentElement);
-    applyGroups(template.parentElement);
+    const panel = template.parentElement;
+    panel.append(...COMBOS.map((combo) => createComboRow({ template, panel, combo })), ...(window.__paToolbar ? [createToolbarSummaryRow({ template, panel })] : []));
+    if (window.__paToolbar) arrangeToolbarRows(panel);
+    applyGroups(panel);
   };
 
   // 原生勾選方塊打勾時寫的是「x」（pixel-agents 畫的，改不到它的程式）：把字藏起來，改用 ::after 畫勾勾；自己加的勾選列用同一組 class，一起套
@@ -587,13 +718,42 @@
     [data-pa-grouped] > button, [data-pa-grouped] > label, [data-pa-grouped] > div > button { font-size: var(--pa-font-size-title) !important; }
     /* 標題列黏住時貼齊面板上緣：不然面板上內距（p-4＝4px）那一條縫會看到往上捲的字 */
     [data-pa-grouped] > .sticky { top: -4px; }
-    [data-pa-collapsed] { display: none !important; }
-    [data-pa-group-heading]:hover { color: var(--color-text, #ffffffe6); }
-    [data-pa-group-heading]:focus-visible { outline: 2px solid var(--color-accent-bright, #8b7bff); outline-offset: -2px; }
+    [data-pa-collapsed], [data-pa-merged] { display: none !important; }
+    /* 左邊分類、右邊內容：面板加寬、固定高度（換分類時不跳動），列都放右欄，標題列與搜尋框橫跨兩欄 */
+    [data-pa-grouped] {
+      display: grid; grid-template-columns: 132px minmax(0, 1fr); grid-auto-rows: max-content; align-content: start;
+      width: min(680px, 100%); height: min(620px, 100%); box-sizing: border-box;
+    }
+    [data-pa-grouped] > * { grid-column: 2; }
+    [data-pa-grouped] > .sticky, [data-pa-grouped] > [data-pa-settings-search] { grid-column: 1 / -1; }
+    [data-pa-settings-nav] {
+      grid-column: 1; grid-row: 3 / span 200; align-self: start; position: sticky;
+      display: flex; flex-direction: column; gap: 2px; padding: 4px 8px 4px 0; margin-right: 8px; border-right: 1px solid var(--color-border, #4a4a6a);
+    }
+    [data-pa-settings-nav] button {
+      text-align: left; padding: 8px 10px !important; cursor: pointer; border: 0; background: transparent; color: var(--color-text-muted, #ffffffb3);
+      font-family: var(--pa-font) !important; font-size: var(--pa-font-size-small) !important;
+    }
+    [data-pa-settings-nav] button:hover { background: var(--color-panel-hover, #ffffff14); color: var(--color-text, #ffffffe6); }
+    [data-pa-settings-nav] button[aria-selected="true"] { color: var(--color-text, #fff); background: var(--color-btn-bg, #2a2a3e); box-shadow: inset 3px 0 0 var(--color-accent-bright, #8b7bff); }
+    [data-pa-settings-nav] button:focus-visible { outline: 2px solid var(--color-accent-bright, #8b7bff); outline-offset: -2px; }
     [data-pa-group-heading] {
-      cursor: pointer; user-select: none; padding: 12px 10px 4px; font-family: var(--pa-font) !important; font-size: var(--pa-font-size-small) !important; letter-spacing: .04em;
+      user-select: none; padding: 12px 10px 4px; font-family: var(--pa-font) !important; font-size: var(--pa-font-size-small) !important; letter-spacing: .04em;
       color: var(--color-text-muted, #ffffff99); border-bottom: 1px solid var(--color-border, #4a4a6a);
     }
+    /* 合併列：右邊一排小按鈕；勾選類亮起來表示開著 */
+    [data-pa-combo-parts], [data-pa-toolbar-icons] { display: flex; align-items: center; gap: 6px; }
+    [data-pa-combo-part] {
+      padding: 2px 10px; cursor: pointer; font-size: var(--pa-font-size-small) !important;
+      border: 1px solid var(--color-border, #4a4a6a); background: var(--color-bg-dark, #00000040);
+    }
+    [data-pa-combo-part]:hover { background: var(--color-panel-hover, #3a3a52); }
+    [data-pa-combo-part]:focus-visible { outline: 2px solid var(--color-accent-bright, #8b7bff); outline-offset: 1px; }
+    [data-pa-combo-part][aria-checked="true"] { background: var(--color-accent, #5b4bd5); border-color: var(--color-accent-bright, #8b7bff); color: #fff; }
+    [data-pa-combo-part][aria-checked="true"]::before { content: '✓ '; }
+    [data-pa-combo-part][hidden] { display: none; }
+    /* 工具列按鈕展開後的各列：往右縮排，看得出是摘要列底下的 */
+    [data-pa-grouped] > [data-pa-toolbar-row] { padding-left: 24px !important; }
     [data-pa-toolbar-controls] { display: flex; align-items: center; gap: 4px; }
     [data-pa-toolbar-move] { padding: 0 5px; cursor: pointer; font-size: 12px; line-height: 1; opacity: .75; }
     [data-pa-toolbar-move]:hover { opacity: 1; }
