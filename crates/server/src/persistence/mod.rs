@@ -52,24 +52,28 @@ pub mod recent;
 pub mod remap;
 pub mod state_adapter;
 pub mod suggestions;
+#[cfg(test)]
+pub(crate) mod test_provider;
 pub mod usage_limits;
 
 /// persistence 區塊在 World 裡的狀態：設定檔的記憶體快取（TS 的模組層級變數，例如 usageLimits 的 `cache`、
 /// characterProfilesStore 的 `cachedJsonFile`、paletteAssigner 的 `externalCharacterCount`）。
 /// `new()` 必須能在測試的 World 裡直接建立（不讀檔，第一次用到才讀）。
+#[derive(Debug, Default)]
 pub struct PersistenceState {
-    // worker：快取欄位。
-    _private: (),
+    /// 驗證過的角色清單（原樣的 JSON 物件，寫回時不掉欄位）；None＝還沒讀。
+    pub(crate) profiles: Option<Vec<serde_json::Map<String, serde_json::Value>>>,
+    /// 驗證過的衣櫃零件；None＝還沒讀。
+    pub(crate) items: Option<Vec<serde_json::Value>>,
+    /// 外部素材資料夾裡的 char_N.png 數（palette 接在角色後面）。
+    pub(crate) external_character_count: u32,
+    /// usage-limits.json 的內容（提供者 id → 最後一次回報）；None＝還沒讀。
+    pub(crate) usage: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
 impl PersistenceState {
     pub fn new() -> Self {
-        Self { _private: () }
+        Self::default()
     }
 }
 
-impl Default for PersistenceState {
-    fn default() -> Self {
-        Self::new()
-    }
-}
