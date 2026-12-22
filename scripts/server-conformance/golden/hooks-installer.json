@@ -24,7 +24,7 @@
           "providerId": "claude",
           "providerName": "Claude Code",
           "installed": false,
-          "disclosure": "To show your remaining weekly and 5-hour usage in the top-left corner, Pixel Agents wraps your status line in ~/.claude/settings.json. It keeps working and looks the same (with no status line, Claude Code hides some footer hints). A one-time backup is saved as settings.json.pixel-agents.backup.\n\nOnly your usage percentages and reset times, and each session's context percentage, are sent, to the Pixel Agents server on this machine.\n\nYou can turn this off at any time from Settings → Usage Bars."
+          "disclosure": "為了在左上角顯示每週與 5 小時的剩餘用量，Pixel Agents 會在 ~/.claude/settings.json 把你的狀態列包一層。狀態列照常運作、外觀不變（沒有狀態列時，Claude Code 會隱藏部分底部提示）。會先備份一次，存成 settings.json.pixel-agents.backup。\n\n只會傳送你的用量百分比、重置時間，以及每個工作階段的 context 百分比，而且只傳給這台電腦上的 Pixel Agents server。\n\n隨時可以在「設定 → 用量條」關閉。"
         },
         {
           "type": "hooksStatus",
@@ -34,8 +34,8 @@
         {
           "type": "hooksConsentRequest",
           "providerId": "claude",
-          "headline": "One more thing: hooks!",
-          "disclosure": "To bring your agents to life in real time, Pixel Agents adds hooks for 12 Claude Code events to ~/.claude/settings.json. Note that your existing settings are kept, and a one-time backup is saved as settings.json.pixel-agents.backup.\n\nClaude Code will send those events - including tool names and tool inputs - to a Pixel Agents server on this machine. Everything stays local - the server listens only on 127.0.0.1 - unless you explicitly start it with --host to expose it on your network.\n\nYou can remove the hooks at any time from Settings → Instant Detection (Hooks)."
+          "headline": "還有一件事：hooks！",
+          "disclosure": "為了讓 agent 即時動起來，Pixel Agents 會在 ~/.claude/settings.json 加上 12 個 Claude Code 事件的 hooks。原本的設定都會保留，並先備份一次，存成 settings.json.pixel-agents.backup。\n\nClaude Code 會把這些事件（包含工具名稱與工具輸入）傳給這台電腦上的 Pixel Agents server。資料都留在本機：server 只監聽 127.0.0.1，除非你特地用 --host 啟動、開放到網路上。\n\n隨時可以在「設定 → 即時偵測 agent 狀態」移除這些 hooks。"
         }
       ],
       "flow": [
@@ -858,7 +858,7 @@
               "providerId": "claude",
               "providerName": "Claude Code",
               "installed": false,
-              "disclosure": "To show your remaining weekly and 5-hour usage in the top-left corner, Pixel Agents wraps your status line in ~/.claude/settings.json. It keeps working and looks the same (with no status line, Claude Code hides some footer hints). A one-time backup is saved as settings.json.pixel-agents.backup.\n\nOnly your usage percentages and reset times, and each session's context percentage, are sent, to the Pixel Agents server on this machine.\n\nYou can turn this off at any time from Settings → Usage Bars.",
+              "disclosure": "為了在左上角顯示每週與 5 小時的剩餘用量，Pixel Agents 會在 ~/.claude/settings.json 把你的狀態列包一層。狀態列照常運作、外觀不變（沒有狀態列時，Claude Code 會隱藏部分底部提示）。會先備份一次，存成 settings.json.pixel-agents.backup。\n\n只會傳送你的用量百分比、重置時間，以及每個工作階段的 context 百分比，而且只傳給這台電腦上的 Pixel Agents server。\n\n隨時可以在「設定 → 用量條」關閉。",
               "error": "Usage Bars can't wrap your own status line on Windows yet — remove it from ~/.claude/settings.json to connect them — usage bars not connected."
             }
           ],
@@ -1102,7 +1102,7 @@
               "providerId": "claude",
               "providerName": "Claude Code",
               "installed": false,
-              "disclosure": "To show your remaining weekly and 5-hour usage in the top-left corner, Pixel Agents wraps your status line in ~/.claude/settings.json. It keeps working and looks the same (with no status line, Claude Code hides some footer hints). A one-time backup is saved as settings.json.pixel-agents.backup.\n\nOnly your usage percentages and reset times, and each session's context percentage, are sent, to the Pixel Agents server on this machine.\n\nYou can turn this off at any time from Settings → Usage Bars."
+              "disclosure": "為了在左上角顯示每週與 5 小時的剩餘用量，Pixel Agents 會在 ~/.claude/settings.json 把你的狀態列包一層。狀態列照常運作、外觀不變（沒有狀態列時，Claude Code 會隱藏部分底部提示）。會先備份一次，存成 settings.json.pixel-agents.backup。\n\n只會傳送你的用量百分比、重置時間，以及每個工作階段的 context 百分比，而且只傳給這台電腦上的 Pixel Agents server。\n\n隨時可以在「設定 → 用量條」關閉。"
             }
           ],
           "observer": [
@@ -1111,7 +1111,7 @@
               "providerId": "claude",
               "providerName": "Claude Code",
               "installed": false,
-              "disclosure": "To show your remaining weekly and 5-hour usage in the top-left corner, Pixel Agents wraps your status line in ~/.claude/settings.json. It keeps working and looks the same (with no status line, Claude Code hides some footer hints). A one-time backup is saved as settings.json.pixel-agents.backup.\n\nOnly your usage percentages and reset times, and each session's context percentage, are sent, to the Pixel Agents server on this machine.\n\nYou can turn this off at any time from Settings → Usage Bars."
+              "disclosure": "為了在左上角顯示每週與 5 小時的剩餘用量，Pixel Agents 會在 ~/.claude/settings.json 把你的狀態列包一層。狀態列照常運作、外觀不變（沒有狀態列時，Claude Code 會隱藏部分底部提示）。會先備份一次，存成 settings.json.pixel-agents.backup。\n\n只會傳送你的用量百分比、重置時間，以及每個工作階段的 context 百分比，而且只傳給這台電腦上的 Pixel Agents server。\n\n隨時可以在「設定 → 用量條」關閉。"
             }
           ],
           "files": {
@@ -1353,7 +1353,7 @@
               "providerId": "claude",
               "providerName": "Claude Code",
               "installed": false,
-              "disclosure": "To show your remaining weekly and 5-hour usage in the top-left corner, Pixel Agents wraps your status line in ~/.claude/settings.json. It keeps working and looks the same (with no status line, Claude Code hides some footer hints). A one-time backup is saved as settings.json.pixel-agents.backup.\n\nOnly your usage percentages and reset times, and each session's context percentage, are sent, to the Pixel Agents server on this machine.\n\nYou can turn this off at any time from Settings → Usage Bars.",
+              "disclosure": "為了在左上角顯示每週與 5 小時的剩餘用量，Pixel Agents 會在 ~/.claude/settings.json 把你的狀態列包一層。狀態列照常運作、外觀不變（沒有狀態列時，Claude Code 會隱藏部分底部提示）。會先備份一次，存成 settings.json.pixel-agents.backup。\n\n只會傳送你的用量百分比、重置時間，以及每個工作階段的 context 百分比，而且只傳給這台電腦上的 Pixel Agents server。\n\n隨時可以在「設定 → 用量條」關閉。",
               "error": "Usage Bars can't wrap your own status line on Windows yet — remove it from ~/.claude/settings.json to connect them — usage bars not connected."
             }
           ],
@@ -1606,7 +1606,7 @@
           "providerId": "claude",
           "providerName": "Claude Code",
           "installed": false,
-          "disclosure": "To show your remaining weekly and 5-hour usage in the top-left corner, Pixel Agents wraps your status line in ~/.claude/settings.json. It keeps working and looks the same (with no status line, Claude Code hides some footer hints). A one-time backup is saved as settings.json.pixel-agents.backup.\n\nOnly your usage percentages and reset times, and each session's context percentage, are sent, to the Pixel Agents server on this machine.\n\nYou can turn this off at any time from Settings → Usage Bars."
+          "disclosure": "為了在左上角顯示每週與 5 小時的剩餘用量，Pixel Agents 會在 ~/.claude/settings.json 把你的狀態列包一層。狀態列照常運作、外觀不變（沒有狀態列時，Claude Code 會隱藏部分底部提示）。會先備份一次，存成 settings.json.pixel-agents.backup。\n\n只會傳送你的用量百分比、重置時間，以及每個工作階段的 context 百分比，而且只傳給這台電腦上的 Pixel Agents server。\n\n隨時可以在「設定 → 用量條」關閉。"
         },
         {
           "type": "hooksStatus",
@@ -1635,7 +1635,7 @@
           "providerId": "claude",
           "providerName": "Claude Code",
           "installed": false,
-          "disclosure": "To show your remaining weekly and 5-hour usage in the top-left corner, Pixel Agents wraps your status line in ~/.claude/settings.json. It keeps working and looks the same (with no status line, Claude Code hides some footer hints). A one-time backup is saved as settings.json.pixel-agents.backup.\n\nOnly your usage percentages and reset times, and each session's context percentage, are sent, to the Pixel Agents server on this machine.\n\nYou can turn this off at any time from Settings → Usage Bars."
+          "disclosure": "為了在左上角顯示每週與 5 小時的剩餘用量，Pixel Agents 會在 ~/.claude/settings.json 把你的狀態列包一層。狀態列照常運作、外觀不變（沒有狀態列時，Claude Code 會隱藏部分底部提示）。會先備份一次，存成 settings.json.pixel-agents.backup。\n\n只會傳送你的用量百分比、重置時間，以及每個工作階段的 context 百分比，而且只傳給這台電腦上的 Pixel Agents server。\n\n隨時可以在「設定 → 用量條」關閉。"
         },
         {
           "type": "hooksStatus",
@@ -1881,7 +1881,7 @@
               "providerId": "claude",
               "providerName": "Claude Code",
               "installed": false,
-              "disclosure": "To show your remaining weekly and 5-hour usage in the top-left corner, Pixel Agents wraps your status line in ~/.claude/settings.json. It keeps working and looks the same (with no status line, Claude Code hides some footer hints). A one-time backup is saved as settings.json.pixel-agents.backup.\n\nOnly your usage percentages and reset times, and each session's context percentage, are sent, to the Pixel Agents server on this machine.\n\nYou can turn this off at any time from Settings → Usage Bars."
+              "disclosure": "為了在左上角顯示每週與 5 小時的剩餘用量，Pixel Agents 會在 ~/.claude/settings.json 把你的狀態列包一層。狀態列照常運作、外觀不變（沒有狀態列時，Claude Code 會隱藏部分底部提示）。會先備份一次，存成 settings.json.pixel-agents.backup。\n\n只會傳送你的用量百分比、重置時間，以及每個工作階段的 context 百分比，而且只傳給這台電腦上的 Pixel Agents server。\n\n隨時可以在「設定 → 用量條」關閉。"
             }
           ]
         },
@@ -1961,7 +1961,7 @@
             "providerId": "claude",
             "providerName": "Claude Code",
             "installed": false,
-            "disclosure": "To show your remaining weekly and 5-hour usage in the top-left corner, Pixel Agents wraps your status line in ~/.claude/settings.json. It keeps working and looks the same (with no status line, Claude Code hides some footer hints). A one-time backup is saved as settings.json.pixel-agents.backup.\n\nOnly your usage percentages and reset times, and each session's context percentage, are sent, to the Pixel Agents server on this machine.\n\nYou can turn this off at any time from Settings → Usage Bars."
+            "disclosure": "為了在左上角顯示每週與 5 小時的剩餘用量，Pixel Agents 會在 ~/.claude/settings.json 把你的狀態列包一層。狀態列照常運作、外觀不變（沒有狀態列時，Claude Code 會隱藏部分底部提示）。會先備份一次，存成 settings.json.pixel-agents.backup。\n\n只會傳送你的用量百分比、重置時間，以及每個工作階段的 context 百分比，而且只傳給這台電腦上的 Pixel Agents server。\n\n隨時可以在「設定 → 用量條」關閉。"
           },
           {
             "type": "hooksStatus",
@@ -1971,8 +1971,8 @@
           {
             "type": "hooksConsentRequest",
             "providerId": "claude",
-            "headline": "One more thing: hooks!",
-            "disclosure": "To bring your agents to life in real time, Pixel Agents adds hooks for 12 Claude Code events to ~/.claude/settings.json. Note that your existing settings are kept, and a one-time backup is saved as settings.json.pixel-agents.backup.\n\nClaude Code will send those events - including tool names and tool inputs - to a Pixel Agents server on this machine. Everything stays local - the server listens only on 127.0.0.1 - unless you explicitly start it with --host to expose it on your network.\n\nYou can remove the hooks at any time from Settings → Instant Detection (Hooks)."
+            "headline": "還有一件事：hooks！",
+            "disclosure": "為了讓 agent 即時動起來，Pixel Agents 會在 ~/.claude/settings.json 加上 12 個 Claude Code 事件的 hooks。原本的設定都會保留，並先備份一次，存成 settings.json.pixel-agents.backup。\n\nClaude Code 會把這些事件（包含工具名稱與工具輸入）傳給這台電腦上的 Pixel Agents server。資料都留在本機：server 只監聽 127.0.0.1，除非你特地用 --host 啟動、開放到網路上。\n\n隨時可以在「設定 → 即時偵測 agent 狀態」移除這些 hooks。"
           }
         ],
         "answer": {
@@ -2011,7 +2011,7 @@
             "providerId": "claude",
             "providerName": "Claude Code",
             "installed": false,
-            "disclosure": "To show your remaining weekly and 5-hour usage in the top-left corner, Pixel Agents wraps your status line in ~/.claude/settings.json. It keeps working and looks the same (with no status line, Claude Code hides some footer hints). A one-time backup is saved as settings.json.pixel-agents.backup.\n\nOnly your usage percentages and reset times, and each session's context percentage, are sent, to the Pixel Agents server on this machine.\n\nYou can turn this off at any time from Settings → Usage Bars."
+            "disclosure": "為了在左上角顯示每週與 5 小時的剩餘用量，Pixel Agents 會在 ~/.claude/settings.json 把你的狀態列包一層。狀態列照常運作、外觀不變（沒有狀態列時，Claude Code 會隱藏部分底部提示）。會先備份一次，存成 settings.json.pixel-agents.backup。\n\n只會傳送你的用量百分比、重置時間，以及每個工作階段的 context 百分比，而且只傳給這台電腦上的 Pixel Agents server。\n\n隨時可以在「設定 → 用量條」關閉。"
           },
           {
             "type": "hooksStatus",
@@ -2021,8 +2021,8 @@
           {
             "type": "hooksConsentRequest",
             "providerId": "claude",
-            "headline": "One more thing: hooks!",
-            "disclosure": "To bring your agents to life in real time, Pixel Agents adds hooks for 12 Claude Code events to ~/.claude/settings.json. Note that your existing settings are kept, and a one-time backup is saved as settings.json.pixel-agents.backup.\n\nClaude Code will send those events - including tool names and tool inputs - to a Pixel Agents server on this machine. Everything stays local - the server listens only on 127.0.0.1 - unless you explicitly start it with --host to expose it on your network.\n\nYou can remove the hooks at any time from Settings → Instant Detection (Hooks)."
+            "headline": "還有一件事：hooks！",
+            "disclosure": "為了讓 agent 即時動起來，Pixel Agents 會在 ~/.claude/settings.json 加上 12 個 Claude Code 事件的 hooks。原本的設定都會保留，並先備份一次，存成 settings.json.pixel-agents.backup。\n\nClaude Code 會把這些事件（包含工具名稱與工具輸入）傳給這台電腦上的 Pixel Agents server。資料都留在本機：server 只監聽 127.0.0.1，除非你特地用 --host 啟動、開放到網路上。\n\n隨時可以在「設定 → 即時偵測 agent 狀態」移除這些 hooks。"
           }
         ],
         "answer": {
@@ -2103,7 +2103,7 @@
             "providerId": "claude",
             "providerName": "Claude Code",
             "installed": false,
-            "disclosure": "To show your remaining weekly and 5-hour usage in the top-left corner, Pixel Agents wraps your status line in ~/.claude/settings.json. It keeps working and looks the same (with no status line, Claude Code hides some footer hints). A one-time backup is saved as settings.json.pixel-agents.backup.\n\nOnly your usage percentages and reset times, and each session's context percentage, are sent, to the Pixel Agents server on this machine.\n\nYou can turn this off at any time from Settings → Usage Bars."
+            "disclosure": "為了在左上角顯示每週與 5 小時的剩餘用量，Pixel Agents 會在 ~/.claude/settings.json 把你的狀態列包一層。狀態列照常運作、外觀不變（沒有狀態列時，Claude Code 會隱藏部分底部提示）。會先備份一次，存成 settings.json.pixel-agents.backup。\n\n只會傳送你的用量百分比、重置時間，以及每個工作階段的 context 百分比，而且只傳給這台電腦上的 Pixel Agents server。\n\n隨時可以在「設定 → 用量條」關閉。"
           },
           {
             "type": "hooksStatus",
@@ -2126,7 +2126,7 @@
             "providerId": "claude",
             "providerName": "Claude Code",
             "installed": true,
-            "disclosure": "To show your remaining weekly and 5-hour usage in the top-left corner, Pixel Agents wraps your status line in ~/.claude/settings.json. It keeps working and looks the same (with no status line, Claude Code hides some footer hints). A one-time backup is saved as settings.json.pixel-agents.backup.\n\nOnly your usage percentages and reset times, and each session's context percentage, are sent, to the Pixel Agents server on this machine.\n\nYou can turn this off at any time from Settings → Usage Bars."
+            "disclosure": "為了在左上角顯示每週與 5 小時的剩餘用量，Pixel Agents 會在 ~/.claude/settings.json 把你的狀態列包一層。狀態列照常運作、外觀不變（沒有狀態列時，Claude Code 會隱藏部分底部提示）。會先備份一次，存成 settings.json.pixel-agents.backup。\n\n只會傳送你的用量百分比、重置時間，以及每個工作階段的 context 百分比，而且只傳給這台電腦上的 Pixel Agents server。\n\n隨時可以在「設定 → 用量條」關閉。"
           }
         ],
         "files": {
@@ -2192,7 +2192,7 @@
             "providerId": "claude",
             "providerName": "Claude Code",
             "installed": false,
-            "disclosure": "To show your remaining weekly and 5-hour usage in the top-left corner, Pixel Agents wraps your status line in ~/.claude/settings.json. It keeps working and looks the same (with no status line, Claude Code hides some footer hints). A one-time backup is saved as settings.json.pixel-agents.backup.\n\nOnly your usage percentages and reset times, and each session's context percentage, are sent, to the Pixel Agents server on this machine.\n\nYou can turn this off at any time from Settings → Usage Bars."
+            "disclosure": "為了在左上角顯示每週與 5 小時的剩餘用量，Pixel Agents 會在 ~/.claude/settings.json 把你的狀態列包一層。狀態列照常運作、外觀不變（沒有狀態列時，Claude Code 會隱藏部分底部提示）。會先備份一次，存成 settings.json.pixel-agents.backup。\n\n只會傳送你的用量百分比、重置時間，以及每個工作階段的 context 百分比，而且只傳給這台電腦上的 Pixel Agents server。\n\n隨時可以在「設定 → 用量條」關閉。"
           }
         ],
         "files": {
@@ -2264,7 +2264,7 @@
           "providerId": "claude",
           "providerName": "Claude Code",
           "installed": false,
-          "disclosure": "To show your remaining weekly and 5-hour usage in the top-left corner, Pixel Agents wraps your status line in ~/.claude/settings.json. It keeps working and looks the same (with no status line, Claude Code hides some footer hints). A one-time backup is saved as settings.json.pixel-agents.backup.\n\nOnly your usage percentages and reset times, and each session's context percentage, are sent, to the Pixel Agents server on this machine.\n\nYou can turn this off at any time from Settings → Usage Bars."
+          "disclosure": "為了在左上角顯示每週與 5 小時的剩餘用量，Pixel Agents 會在 ~/.claude/settings.json 把你的狀態列包一層。狀態列照常運作、外觀不變（沒有狀態列時，Claude Code 會隱藏部分底部提示）。會先備份一次，存成 settings.json.pixel-agents.backup。\n\n只會傳送你的用量百分比、重置時間，以及每個工作階段的 context 百分比，而且只傳給這台電腦上的 Pixel Agents server。\n\n隨時可以在「設定 → 用量條」關閉。"
         },
         {
           "type": "hooksStatus",
@@ -2274,8 +2274,8 @@
         {
           "type": "hooksConsentRequest",
           "providerId": "claude",
-          "headline": "One more thing: hooks!",
-          "disclosure": "To bring your agents to life in real time, Pixel Agents adds hooks for 12 Claude Code events to ~/.claude/settings.json. Note that your existing settings are kept, and a one-time backup is saved as settings.json.pixel-agents.backup.\n\nClaude Code will send those events - including tool names and tool inputs - to a Pixel Agents server on this machine. Everything stays local - the server listens only on 127.0.0.1 - unless you explicitly start it with --host to expose it on your network.\n\nYou can remove the hooks at any time from Settings → Instant Detection (Hooks)."
+          "headline": "還有一件事：hooks！",
+          "disclosure": "為了讓 agent 即時動起來，Pixel Agents 會在 ~/.claude/settings.json 加上 12 個 Claude Code 事件的 hooks。原本的設定都會保留，並先備份一次，存成 settings.json.pixel-agents.backup。\n\nClaude Code 會把這些事件（包含工具名稱與工具輸入）傳給這台電腦上的 Pixel Agents server。資料都留在本機：server 只監聽 127.0.0.1，除非你特地用 --host 啟動、開放到網路上。\n\n隨時可以在「設定 → 即時偵測 agent 狀態」移除這些 hooks。"
         }
       ],
       "installBroken": {
@@ -2305,7 +2305,7 @@
             "providerId": "claude",
             "providerName": "Claude Code",
             "installed": false,
-            "disclosure": "To show your remaining weekly and 5-hour usage in the top-left corner, Pixel Agents wraps your status line in ~/.claude/settings.json. It keeps working and looks the same (with no status line, Claude Code hides some footer hints). A one-time backup is saved as settings.json.pixel-agents.backup.\n\nOnly your usage percentages and reset times, and each session's context percentage, are sent, to the Pixel Agents server on this machine.\n\nYou can turn this off at any time from Settings → Usage Bars.",
+            "disclosure": "為了在左上角顯示每週與 5 小時的剩餘用量，Pixel Agents 會在 ~/.claude/settings.json 把你的狀態列包一層。狀態列照常運作、外觀不變（沒有狀態列時，Claude Code 會隱藏部分底部提示）。會先備份一次，存成 settings.json.pixel-agents.backup。\n\n只會傳送你的用量百分比、重置時間，以及每個工作階段的 context 百分比，而且只傳給這台電腦上的 Pixel Agents server。\n\n隨時可以在「設定 → 用量條」關閉。",
             "error": "Couldn't parse ~/.claude/settings.json — usage bars not connected."
           }
         ]

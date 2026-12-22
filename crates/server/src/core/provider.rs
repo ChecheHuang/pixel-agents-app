@@ -149,6 +149,14 @@ pub trait HookProvider: Send + Sync {
     fn subagent_tool_names(&self) -> &BTreeSet<String>;
     /// 畫「閱讀」動畫而不是「打字」動畫的工具。
     fn reading_tools(&self) -> &BTreeSet<String>;
+    /// 送給前端（`providerCapabilities`）的順序。集合會照字母排，但 Node 版送的是宣告順序，
+    /// 前端與比對工具都看得到這個順序，所以提供者可以覆寫成自己的宣告順序。
+    fn subagent_tool_names_in_order(&self) -> Vec<String> {
+        self.subagent_tool_names().iter().cloned().collect()
+    }
+    fn reading_tools_in_order(&self) -> Vec<String> {
+        self.reading_tools().iter().cloned().collect()
+    }
 
     /// 模型的 context window（token）。認不得的模型回 None，執行端就保留之前的估計。
     fn context_window_for_model(&self, model: Option<&str>) -> Option<u64>;

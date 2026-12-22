@@ -35,7 +35,7 @@
             "type": "agentToolStart",
             "id": 1,
             "toolId": "hook-<t1>",
-            "status": "Running: npm run build",
+            "status": "執行：npm run build",
             "toolName": "Bash"
           },
           {
@@ -100,7 +100,7 @@
             "type": "agentToolStart",
             "id": 1,
             "toolId": "toolu_T9",
-            "status": "Subtask: Find the bug",
+            "status": "子任務：Find the bug",
             "toolName": "Task",
             "permissionActive": false,
             "runInBackground": false
@@ -115,7 +115,7 @@
             "id": 1,
             "parentToolId": "toolu_T9",
             "toolId": "hook-sub-Explore-<t2>",
-            "status": "Subtask: Explore"
+            "status": "子任務：Explore"
           }
         ]
       },
@@ -262,7 +262,7 @@
             "type": "agentToolStart",
             "id": 1,
             "toolId": "hook-<t4>",
-            "status": "Reading a.txt",
+            "status": "讀取 a.txt",
             "toolName": "Read"
           },
           {

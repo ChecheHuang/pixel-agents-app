@@ -207,6 +207,9 @@ pub struct ClaudeProvider {
     small_context_models: Regex,
 }
 
+/// 宣告順序就是送給前端的順序（跟 Node 版的 `readingTools` 一樣）。
+const CLAUDE_READING_TOOLS: [&str; 5] = ["Read", "Grep", "Glob", "WebFetch", "WebSearch"];
+
 fn tool_set(names: &[&str]) -> BTreeSet<String> {
     names.iter().map(|name| (*name).to_owned()).collect()
 }
@@ -219,7 +222,7 @@ impl ClaudeProvider {
             usage: usage::ClaudeUsageParser::new(),
             permission_exempt_tools: tool_set(&["Task", "Agent", "AskUserQuestion"]),
             subagent_tools: tool_set(&CLAUDE_SUBAGENT_TOOLS),
-            reading_tools: tool_set(&["Read", "Grep", "Glob", "WebFetch", "WebSearch"]),
+            reading_tools: tool_set(&CLAUDE_READING_TOOLS),
             // 常數正規式，編譯失敗只會是程式寫錯（單元測試會先爆）。
             small_context_models: Regex::new(CLAUDE_SMALL_CONTEXT_MODEL_PATTERN).expect("常數正規式"),
         }
@@ -285,6 +288,14 @@ impl HookProvider for ClaudeProvider {
 
     fn reading_tools(&self) -> &BTreeSet<String> {
         &self.reading_tools
+    }
+
+    fn subagent_tool_names_in_order(&self) -> Vec<String> {
+        CLAUDE_SUBAGENT_TOOLS.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    fn reading_tools_in_order(&self) -> Vec<String> {
+        CLAUDE_READING_TOOLS.iter().map(|name| (*name).to_owned()).collect()
     }
 
     /// Claude 每筆 assistant 紀錄都寫模型 id 但不寫上限，所以這張表決定量表的分母；認不得的回 None，

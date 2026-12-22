@@ -53,6 +53,8 @@ pub const SEND_STALL_TIMEOUT: Duration = Duration::from_secs(60);
 /// 落後太多被斷線時的關閉碼（RFC 6455 的 1013 Try Again Later）；前端任何關閉都會重連。
 pub const WS_CLOSE_TOO_FAR_BEHIND: u16 = 1013;
 const FORBIDDEN_ORIGIN_REASON: &str = "forbidden origin";
+/// 被拒絕的連線等對方回 Close 的上限；不回的就直接斷。
+const REFUSED_CLOSE_WAIT: Duration = Duration::from_secs(2);
 const TOO_FAR_BEHIND_REASON: &str = "too far behind";
 
 // ── 握手（純計算）──
@@ -209,10 +211,23 @@ fn upgrade_ws<B: WsBackend>(deps: WsDeps<B>, upgrade: Result<WebSocketUpgrade, W
     })
 }
 
-async fn refuse(mut socket: WebSocket, close: WsClose) {
+async fn refuse(socket: WebSocket, close: WsClose) {
     let frame = CloseFrame { code: close.code, reason: Utf8Bytes::from_static(close.reason) };
-    // 盡力而為：對方可能已經斷了，被拒絕的連線本來就要丟掉。
-    let _ = socket.send(Message::Close(Some(frame))).await;
+    close_and_wait(socket, Some(frame)).await;
+}
+
+/// 送出 Close 後等對方回 Close 再放手：對方連上就先送了訊息時，我們沒讀就關 socket 會變成 TCP reset，
+/// 對方收不到關閉碼（前端靠 4003 顯示原因），只看到連線被重設。
+pub(super) async fn close_and_wait(mut socket: WebSocket, frame: Option<CloseFrame>) {
+    let _ = socket.send(Message::Close(frame)).await;
+    let until_peer_closes = async {
+        while let Some(Ok(frame)) = socket.recv().await {
+            if matches!(frame, Message::Close(_)) {
+                break;
+            }
+        }
+    };
+    let _ = tokio::time::timeout(REFUSED_CLOSE_WAIT, until_peer_closes).await;
 }
 
 struct ConnectionSetup<B> {

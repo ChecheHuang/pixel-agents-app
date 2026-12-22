@@ -17,9 +17,10 @@ use crate::persistence::directories::{self, HostDirectoryEntry, ListDirectories}
 
 /// `settingsLoaded` 的 `extensionVersion`。Node 版是建置時蓋進去的套件版本（`process.env.PIXEL_AGENTS_VERSION`，
 /// 沒有就是空字串）；這裡同樣在編譯時讀，工坊建置時要設定（見回報）。
+/// 沒設定時用這個 crate 自己的版本，免得前端的版本徽章是空的。
 const EXTENSION_VERSION: &str = match option_env!("PIXEL_AGENTS_VERSION") {
     Some(version) => version,
-    None => "",
+    None => env!("CARGO_PKG_VERSION"),
 };
 
 /// `settingsLoaded`（`settingsSnapshot`）。讀檔：config.json（hook 偏好、外部素材資料夾）與 adapter。
@@ -70,8 +71,8 @@ pub(crate) fn directories_loaded(world: &World, host_directory: &Path) -> Server
 
 pub(crate) fn provider_capabilities(provider: &dyn HookProvider) -> ServerMessage {
     ServerMessage::ProviderCapabilities {
-        reading_tools: provider.reading_tools().iter().cloned().collect(),
-        subagent_tool_names: provider.subagent_tool_names().iter().cloned().collect(),
+        reading_tools: provider.reading_tools_in_order(),
+        subagent_tool_names: provider.subagent_tool_names_in_order(),
     }
 }
 

@@ -594,8 +594,8 @@
           {
             "type": "furnitureAssetsLoaded",
             "catalog": {
-              "$sha256": "493f99acba10e042",
-              "$chars": 11301
+              "$sha256": "f8cbdd6ac276583b",
+              "$chars": 10873
             },
             "sprites": {
               "$sha256": "851302b3dc59545f",
@@ -636,8 +636,8 @@
           {
             "type": "furnitureAssetsLoaded",
             "catalog": {
-              "$sha256": "493f99acba10e042",
-              "$chars": 11301
+              "$sha256": "f8cbdd6ac276583b",
+              "$chars": 10873
             },
             "sprites": {
               "$sha256": "851302b3dc59545f",
@@ -676,8 +676,8 @@
           {
             "type": "furnitureAssetsLoaded",
             "catalog": {
-              "$sha256": "493f99acba10e042",
-              "$chars": 11301
+              "$sha256": "f8cbdd6ac276583b",
+              "$chars": 10873
             },
             "sprites": {
               "$sha256": "851302b3dc59545f",

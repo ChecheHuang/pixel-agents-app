@@ -21,7 +21,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::body::Body;
 use axum::extract::ws::rejection::WebSocketUpgradeRejection;
-use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::ws::{WebSocket, WebSocketUpgrade};
 use axum::extract::Request;
 use axum::http::request::Parts;
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
@@ -341,9 +341,9 @@ pub async fn fallback(site: StaticSite, upgrade: Result<WebSocketUpgrade, WebSoc
     }
 }
 
-async fn close_without_status(mut socket: WebSocket) {
+async fn close_without_status(socket: WebSocket) {
     // 盡力而為：對方可能已經斷了，這條連線本來就要丟掉，送不出關閉訊框也沒有別的事可做（不是要回報的錯誤）。
-    let _ = socket.send(Message::Close(None)).await;
+    super::ws::close_and_wait(socket, None).await;
 }
 
 #[cfg(test)]
