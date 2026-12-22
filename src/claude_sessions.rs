@@ -232,6 +232,28 @@ pub(crate) fn parent_pids() -> std::collections::HashMap<u32, u32> {
     processes().into_iter().map(|(pid, (parent, _))| (pid, parent)).collect()
 }
 
+/// pid → 程式檔名（instances.rs 確認登記的 pid 真的還是工坊）
+#[cfg(windows)]
+pub(crate) fn process_names() -> std::collections::HashMap<u32, String> {
+    processes().into_iter().map(|(pid, (_, name))| (pid, name)).collect()
+}
+
+/// pid → 程式名稱。`comm` 在 Mac 是完整路徑（可能有空白），取最後一段；Linux 會截在 15 個字
+#[cfg(not(windows))]
+pub(crate) fn process_names() -> std::collections::HashMap<u32, String> {
+    let Ok(output) = std::process::Command::new("ps").args(["-A", "-o", "pid=,comm="]).output() else {
+        return std::collections::HashMap::new();
+    };
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| {
+            let (pid, command) = line.trim_start().split_once(char::is_whitespace)?;
+            let name = command.trim().rsplit('/').next()?.to_string();
+            Some((pid.parse().ok()?, name))
+        })
+        .collect()
+}
+
 #[cfg(not(windows))]
 pub(crate) fn parent_pids() -> std::collections::HashMap<u32, u32> {
     let Ok(output) = std::process::Command::new("ps").args(["-A", "-o", "pid=,ppid="]).output() else {
