@@ -238,7 +238,8 @@ pub fn is_running(app: &AppHandle) -> bool {
 pub fn shutdown(app: &AppHandle) {
     let Some(state) = app.try_state::<EmbeddedServer>() else { return };
     let Some(Running { server, process_tree }) = state.0.lock().ok().and_then(|mut slot| slot.take()) else { return };
-    let finished = tauri::async_runtime::block_on(tokio::time::timeout(SHUTDOWN_LIMIT, server.shutdown()));
+    // timeout 要在 runtime 裡面建立（它一建立就要找計時器），所以包進 async 區塊，不能先建好再交給 block_on
+    let finished = tauri::async_runtime::block_on(async { tokio::time::timeout(SHUTDOWN_LIMIT, server.shutdown()).await });
     if finished.is_err() {
         eprintln!("[backend] 內建 server {} 秒內沒關完，直接結束", SHUTDOWN_LIMIT.as_secs());
     }
