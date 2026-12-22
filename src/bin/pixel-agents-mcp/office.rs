@@ -11,7 +11,6 @@ use std::{
 use serde_json::{json, Value};
 use tungstenite::{protocol::WebSocketConfig, Message, WebSocket};
 
-const PORT: u16 = 3100;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(15);
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(30);
@@ -38,18 +37,19 @@ fn read_token() -> Result<String, String> {
 }
 
 fn server_addr() -> SocketAddr {
-    SocketAddr::from(([127, 0, 0, 1], PORT))
+    SocketAddr::from(([127, 0, 0, 1], crate::app_port::port()))
 }
 
 /// 只連 127.0.0.1；不帶 Origin、Host 是 127.0.0.1，server 才會給 privileged 權限
 pub fn connect(path: &str, read_timeout: Duration) -> Result<Socket, String> {
     let token = read_token()?;
+    let port = crate::app_port::port();
     let stream = TcpStream::connect_timeout(&server_addr(), CONNECT_TIMEOUT)
-        .map_err(|e| format!("連不上 pixel-agents server（127.0.0.1:{PORT}）：{e}。請先開啟 Pixel Agents 小程式"))?;
+        .map_err(|e| format!("連不上 pixel-agents server（127.0.0.1:{port}）：{e}。請先開啟 Pixel Agents 小程式"))?;
     stream
         .set_read_timeout(Some(read_timeout))
         .map_err(|e| format!("設定逾時失敗：{e}"))?;
-    let url = format!("ws://127.0.0.1:{PORT}{path}?token={token}");
+    let url = format!("ws://127.0.0.1:{port}{path}?token={token}");
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_MESSAGE_BYTES))
         .max_frame_size(Some(MAX_MESSAGE_BYTES));

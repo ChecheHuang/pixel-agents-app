@@ -3547,6 +3547,7 @@ dependencies = [
  "libc",
  "notify",
  "notify-rust",
+ "pixel-agents-server",
  "portable-pty",
  "pulldown-cmark",
  "qrcode",

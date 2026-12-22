@@ -1,7 +1,11 @@
 // release 版不跳黑色主控台視窗
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod app_port;
+// 暫時的切換：PIXEL_AGENTS_BACKEND=rust 改用程序內的 Rust server（驗證完就刪 Node，見 docs/takeover-node-removal.md）
+mod backend;
 mod bmad;
+mod bundled_archive;
 mod chats;
 mod claude_sessions;
 mod desktop_capture;
@@ -77,12 +81,9 @@ use tauri::{
     AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 
-const DEFAULT_PORT: u16 = 3100;
-/// 開發版可用 PIXEL_AGENTS_APP_PORT 改埠（搭配另一個 USERPROFILE 錄影或測試，不跟正在跑的正式版共用 server）。
-/// 發布版固定 3100：capabilities 只信任這個埠，不給環境變數改
+/// 對外的埠：3100，開發版可用 PIXEL_AGENTS_APP_PORT 改（app_port.rs，pixel-agents-mcp 讀同一份）
 fn port() -> u16 {
-    let override_port = if cfg!(debug_assertions) { std::env::var("PIXEL_AGENTS_APP_PORT").ok().and_then(|value| value.parse().ok()) } else { None };
-    override_port.unwrap_or(DEFAULT_PORT)
+    app_port::port()
 }
 /// pixel-agents 的 Node server 實際聽的埠：對外的 3100 由工坊自己的入口（gateway.rs）接，再轉給它。
 /// 固定加一個數字，重開後才認得出上次留下的登記檔
@@ -659,6 +660,11 @@ mod platform {
         Some(dir)
     }
 
+    /// 內建 server 用：它開的終端機直接繼承工坊自己的 PATH，shim 資料夾要加在工坊自己身上（見 prepare_env_for_embedded_server）
+    pub fn claude_shim_dir() -> Option<std::path::PathBuf> {
+        prepare_claude_shim()
+    }
+
     /// 把這些資料夾放到 command 的 PATH 最前面（排在前面的優先）
     fn prepend_path(command: &mut Command, dirs: impl IntoIterator<Item = std::path::PathBuf>) {
         let path = std::env::var_os("PATH").unwrap_or_default();
@@ -801,6 +807,11 @@ exit 127
         Some(dir)
     }
 
+    /// 內建 server 用（同 Windows 版）。注意：不經 login shell，從 Finder 開時 PATH 沒有使用者 shell 設定裡的路徑
+    pub fn claude_shim_dir() -> Option<std::path::PathBuf> {
+        prepare_claude_shim()
+    }
+
     /// 單引號包起來給 sh；路徑裡有空白（Application Support）
     fn shell_quote(text: &str) -> String {
         format!("'{}'", text.replace('\'', r"'\''"))
@@ -898,6 +909,26 @@ const INHERITED_TERMINAL_VARS: [&str; 6] = [
     "CLAUDE_CODE_ENTRYPOINT",
 ];
 
+/// 內建 server 的終端機直接繼承工坊自己的環境（crates/server 的 terminal::env 讀 std::env::vars()，沒有另外給環境的參數），
+/// 所以 spawn_server 設在 node 子程序上的那幾個值，改設在自己身上。
+/// 只在 main 一開頭、還沒開任何執行緒時呼叫：有別的執行緒在讀環境變數時改它不安全。
+/// 副作用：工坊自己開的其他程式也會吃到這些值（例如 Git 面板產生 commit 訊息的 claude 會經過 claude-shim），
+/// 見 docs/takeover-node-removal.md 第 3 節
+fn prepare_env_for_embedded_server() {
+    INHERITED_TERMINAL_VARS.iter().for_each(|name| std::env::remove_var(name));
+    std::env::set_var("TERM", "xterm-256color");
+    std::env::set_var("COLORTERM", "truecolor");
+    std::env::set_var("CLAUDE_CODE_AUTO_CONNECT_IDE", "true");
+    let Some(shim_dir) = platform::claude_shim_dir() else {
+        return;
+    };
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    match std::env::join_paths(std::iter::once(shim_dir).chain(std::env::split_paths(&path))) {
+        Ok(joined) => std::env::set_var("PATH", joined),
+        Err(e) => eprintln!("[backend] 沒辦法把 claude-shim 加進 PATH，「+」開的 Claude 不會帶工坊的設定：{e}"),
+    }
+}
+
 /// pixel-agents 固定版本：工坊依賴它內部的寫法，換版本要先一起測過再改這裡。
 /// 用的是自己的 fork（官方版＋給工坊用的接口 window.__pixelAgents），版本號是「官方版本-workshop.第幾版」
 const PIXEL_AGENTS_VERSION: &str = "1.6.0-workshop.3";
@@ -983,21 +1014,23 @@ fn record_points_at_port(record: &str, port: u16) -> bool {
 
 /// pixel-agents 啟動時讀 ~/.pixel-agents/servers/<pid>-<port>.json（與舊的 server.json）：記的 PID 只要還活著，
 /// 就「沿用」那個 server、自己不監聽。上次被強制結束或當機會留下登記檔，之後 Windows 把同一個 PID 給了不相干的程式，
-/// 新的 server 就永遠不開 port，工坊卡在載入畫面。走到這裡代表入口沒人在聽，指向我們 server 那個埠的登記一定是過期的，先刪掉
-fn clear_stale_server_records() {
+/// 新的 server 就永遠不開 port，工坊卡在載入畫面。走到這裡代表入口沒人在聽，指向我們 server 那個埠的登記一定是過期的，先刪掉。
+/// server_port：Node 是內部埠（node_port）；內建 server 直接聽對外的埠。內建 server 不沿用別人，但 hook 程式會照登記檔
+/// 送事件，留著的過期登記若跟我們同埠，同一個事件會送兩次
+fn clear_stale_server_records(server_port: u16) {
     let root = home_dir().join(".pixel-agents");
     let registry = std::fs::read_dir(root.join("servers")).into_iter().flatten().flatten().map(|entry| entry.path());
     std::iter::once(root.join("server.json"))
         .chain(registry)
         .filter(|path| path.extension().is_some_and(|extension| extension == "json"))
-        .filter(|path| std::fs::read_to_string(path).is_ok_and(|record| record_points_at_port(&record, node_port())))
+        .filter(|path| std::fs::read_to_string(path).is_ok_and(|record| record_points_at_port(&record, server_port)))
         .for_each(|path| {
             let _ = std::fs::remove_file(path);
         });
 }
 
 fn spawn_server() -> Result<OwnedServer, String> {
-    clear_stale_server_records();
+    clear_stale_server_records(node_port());
     // 先佔住入口再開 server：埠被別的程式佔走時馬上知道，不用等 server 起來
     gateway::start(gateway::Ports { listen: port(), upstream: node_port() })?;
     let guard = platform::prepare()?;
@@ -1081,7 +1114,10 @@ fn is_app_navigation(url: &Url) -> bool {
 }
 
 fn office_url() -> Result<Url, String> {
-    let token = read_token()?;
+    office_url_for(&read_token()?)
+}
+
+fn office_url_for(token: &str) -> Result<Url, String> {
     Url::parse(&format!("http://127.0.0.1:{}/?token={token}", port())).map_err(|e| e.to_string())
 }
 
@@ -1092,20 +1128,54 @@ fn show_error(window: &WebviewWindow, message: &str) {
     ));
 }
 
-/// 3100 已有 server（例如手動跑的 npx）就直接連，不接管、也不在關閉時停掉它
+/// Node 後端。3100 已有 server（例如手動跑的 npx、另一個工坊）就直接連，不接管、也不在關閉時停掉它（backend::plan_port）
 fn start_and_open(window: WebviewWindow) {
-    if !is_server_up() {
-        match spawn_server() {
+    match backend::plan_port(backend::PortCheck { backend: backend::Backend::Node, port: port(), is_port_served: is_server_up() }) {
+        backend::PortPlan::StartOwn => match spawn_server() {
             Ok(owned) => {
                 if let Ok(mut slot) = OWNED_SERVER.lock() {
                     *slot = Some(owned);
                 }
             }
             Err(e) => return show_error(&window, &e),
-        }
+        },
+        backend::PortPlan::UseExisting => {}
+        backend::PortPlan::Refuse(reason) => return show_error(&window, &reason),
     }
 
     match wait_until_ready().and_then(|_| office_url()) {
+        Ok(url) => {
+            let _ = window.navigate(url);
+        }
+        Err(e) => show_error(&window, &e),
+    }
+}
+
+/// 內建（Rust）後端：在 Tauri 的 async runtime 上啟動，不經 gateway、不開 node。
+/// `start` 回來時已經綁好埠，不必像 Node 那樣輪詢等它起來；token 也直接拿 server 的，不讀檔
+async fn open_with_embedded_server(window: WebviewWindow) {
+    let port = port();
+    // 探埠與清登記檔都是阻塞的 I/O（探埠最多 PROBE_TIMEOUT），不放在 async 工作執行緒上
+    let checked = tauri::async_runtime::spawn_blocking(move || {
+        let plan = backend::plan_port(backend::PortCheck { backend: backend::Backend::Embedded, port, is_port_served: is_server_up() });
+        if plan == backend::PortPlan::StartOwn {
+            clear_stale_server_records(port);
+        }
+        plan
+    })
+    .await;
+    let plan = match checked {
+        Ok(plan) => plan,
+        Err(e) => return show_error(&window, &format!("檢查埠的工作異常結束：{e}")),
+    };
+    match plan {
+        backend::PortPlan::StartOwn => {}
+        // 內建後端不會走到 UseExisting（plan_port 只給 Node），保險起見當成拒絕
+        backend::PortPlan::UseExisting => return show_error(&window, "內建 server 不沿用別人的 server"),
+        backend::PortPlan::Refuse(reason) => return show_error(&window, &reason),
+    }
+    let request = backend::EmbeddedStart { port, app_dir: platform::app_dir(), home: home_dir() };
+    match backend::start(window.app_handle(), request).await.and_then(|token| office_url_for(&token)) {
         Ok(url) => {
             let _ = window.navigate(url);
         }
@@ -1213,7 +1283,13 @@ fn set_page_zoom(webview: tauri::Webview, factor: f64) -> Result<(), String> {
 }
 
 fn main() {
+    // 要在任何執行緒開起來之前改環境變數（見 prepare_env_for_embedded_server）
+    if backend::selected() == backend::Backend::Embedded {
+        prepare_env_for_embedded_server();
+    }
     tauri::Builder::default()
+        // 內建 server 開起來後放這裡（Node 後端時一直是空的）
+        .manage(backend::EmbeddedServer::default())
         .invoke_handler(tauri::generate_handler![
             set_page_zoom,
             open_new_window,
@@ -1500,7 +1576,14 @@ fn main() {
                 }
             });
             webview_memory::lower_if_left_in_background(app.handle());
-            thread::spawn(move || start_and_open(window));
+            match backend::selected() {
+                backend::Backend::Node => {
+                    thread::spawn(move || start_and_open(window));
+                }
+                backend::Backend::Embedded => {
+                    tauri::async_runtime::spawn(open_with_embedded_server(window));
+                }
+            }
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -1509,7 +1592,7 @@ fn main() {
             // 多開（instances.rs）：server 是這個小程式開的、還有別的小程式在用它，就先不結束（視窗已關、在背景等），
             // 公開網址先關掉；等別的都關了再結束（app.exit 帶 code，不會再進這裡）
             if let RunEvent::ExitRequested { api, code: None, .. } = &event {
-                if owns_server() && instances::others_alive() {
+                if (owns_server() || backend::is_running(app)) && instances::others_alive() {
                     api.prevent_exit();
                     // 視窗都關了就不該還有人能從外面連進來：公開網址、手機連線、LINE、IDE 橋接一起關
                     tunnels::close_all();
@@ -1532,6 +1615,8 @@ fn main() {
                 lan::shutdown();
                 line::shutdown();
                 ide::shutdown();
+                // 內建 server：等終端機結束、刪登記檔，最多 backend::SHUTDOWN_LIMIT
+                backend::shutdown(app);
                 stop_owned_server();
             }
         });
@@ -1540,6 +1625,13 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// crates/server 在編譯時讀 .cargo/config.toml 的 PIXEL_AGENTS_VERSION 當畫面上的 pixel-agents 版本，
+    /// 要跟 Node 路徑用的版本常數一致（兩個後端切換時右下角的版本不該變）
+    #[test]
+    fn embedded_server_reports_the_same_pixel_agents_version() {
+        assert_eq!(option_env!("PIXEL_AGENTS_VERSION"), Some(PIXEL_AGENTS_VERSION));
+    }
 
     /// Claude 主題跟著小程式主題：淡色→light、Dracula→dark-ansi（吃終端機的 16 色），其他深色不指定
     #[test]

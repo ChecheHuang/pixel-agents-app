@@ -22,6 +22,23 @@ fn configure_runtime_embedding() {
     println!("cargo:rustc-env=PA_RUNTIME_ZIP_ABS={}", path.display());
 }
 
+/// scripts/build-server-bundle.py 打好的 server-bundle.zip（內建 Rust server 的前端與 hook 程式）；設了它主程式就內嵌（見 src/backend.rs）。
+/// 用內嵌而不是 Tauri 的 resources：免安裝版是單一 exe，沒有放資源的資料夾
+const SERVER_BUNDLE_ZIP_ENV: &str = "PA_SERVER_BUNDLE_ZIP";
+
+fn configure_server_bundle_embedding() {
+    println!("cargo:rustc-check-cfg=cfg(pa_server_bundle)");
+    println!("cargo:rerun-if-env-changed={SERVER_BUNDLE_ZIP_ENV}");
+    let Some(path) = env::var_os(SERVER_BUNDLE_ZIP_ENV) else {
+        return;
+    };
+    let path = std::path::absolute(Path::new(&path)).expect("無法取得 server-bundle.zip 的絕對路徑");
+    assert!(path.is_file(), "{SERVER_BUNDLE_ZIP_ENV} 指到的檔案不存在：{}", path.display());
+    println!("cargo:rerun-if-changed={}", path.display());
+    println!("cargo:rustc-cfg=pa_server_bundle");
+    println!("cargo:rustc-env=PA_SERVER_BUNDLE_ZIP_ABS={}", path.display());
+}
+
 fn configure_embedding() {
     // 讓 rustc 認得這個 cfg，沒內嵌時不會有 unexpected_cfgs 警告
     println!("cargo:rustc-check-cfg=cfg(pa_embedded)");
@@ -47,6 +64,9 @@ fn configure_embedding() {
 fn main() {
     configure_embedding();
     configure_runtime_embedding();
+    configure_server_bundle_embedding();
+    // crates/server 編譯時讀的 PIXEL_AGENTS_VERSION 不在這裡設：cargo:rustc-env 只給根套件，碰不到依賴的 crate，
+    // 所以放在 .cargo/config.toml 的 [env]（main.rs 的測試檢查它跟 PIXEL_AGENTS_VERSION 常數一致）
     // pixel-agents 頁面是遠端網址（本機 server），呼叫 app 指令要先宣告，capabilities/remote-zoom.json 才能授權
     tauri_build::try_build(
         tauri_build::Attributes::new()
