@@ -60,6 +60,7 @@ mod lan_tls;
 mod port_proxy;
 mod instances;
 mod weather;
+mod webview_memory;
 mod skills;
 
 use std::{
@@ -1367,6 +1368,7 @@ fn main() {
         .register_asynchronous_uri_scheme_protocol(files::pdf::SCHEME, |_ctx, request, responder| files::pdf::serve_async(request, responder))
         .register_asynchronous_uri_scheme_protocol(line::MEDIA_SCHEME, |_ctx, request, responder| line::serve_media(request, responder))
         .menu(build_menu)
+        .on_window_event(webview_memory::on_window_event)
         .setup(|app| {
             instances::register();
             // 單檔版：MCP server 內嵌在主程式，先解出來，設定面板的「安裝到 Claude Desktop」才找得到
@@ -1497,6 +1499,7 @@ fn main() {
                     browser::close_with_main(&for_close);
                 }
             });
+            webview_memory::lower_if_left_in_background(app.handle());
             thread::spawn(move || start_and_open(window));
             Ok(())
         })
