@@ -61,3 +61,5 @@ libc = "0.2"
 tempfile = "3"
 # 測 /ws 的客戶端（axum 的 WebSocket 本來就用同一版）
 tokio-tungstenite = "0.29"
+# 素材訊息跟 Node 版逐位元組比對（比 sha256，參考值在 tests/fixtures/assets）
+sha2 = "0.10"
