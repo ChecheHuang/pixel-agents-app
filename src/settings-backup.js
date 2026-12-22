@@ -2,30 +2,13 @@
 // 備份檔是一個 JSON：介面的設定（localStorage）、Rust 那邊的開關與主題、自己取的資料夾名稱。
 // 不含有金鑰的設定（LINE、手機通知、通道）：那些存在 Rust 的檔案裡，這裡本來就讀不到，換電腦要重設。
 // 匯入後畫面上的勾選要重開設定面板才更新；有些（例如工具列、主題）要重開工坊才完整生效
+// 測試：node --test src/settings-backup.test.js（純計算在最前面，Node 裡只匯出它們）
 (() => {
-  if (location.hostname !== '127.0.0.1') return;
-  const invoke = window.__TAURI_INTERNALS__?.invoke;
-  if (!invoke) return;
-
   const APP_ID = 'pixel-agents-app';
   const FORMAT = 1;
   const STORAGE_PREFIXES = ['pixel-agents-app:', 'pa-', 'pixel-agents.'];
   // 快取、一次性的狀態：換一台電腦就不對了，不匯出
   const STORAGE_SKIPPED = ['pixel-agents-app:live-weather-cache', 'pixel-agents-app:update-notified', 'pixel-agents-app:workspace', 'pixel-agents-app:settings-collapsed'];
-  // Rust 那邊的開關：讀的指令、寫的指令、寫的參數怎麼組
-  const BACKEND_SETTINGS = [
-    { key: 'htmlProactive', read: 'html_proactive', write: 'set_html_proactive', argsOf: (value) => ({ enabled: Boolean(value) }) },
-    { key: 'advisorMode', read: 'advisor_mode', write: 'set_advisor_mode', argsOf: (value) => ({ enabled: Boolean(value) }) },
-    { key: 'codingStyle', read: 'coding_style', write: 'set_coding_style', argsOf: (value) => ({ enabled: Boolean(value) }) },
-    { key: 'ideBridge', read: 'ide_bridge_enabled', write: 'set_ide_bridge', argsOf: (value) => ({ enabled: Boolean(value) }) },
-    { key: 'desktopConfirm', read: 'desktop_confirm_settings', write: 'set_desktop_confirm_settings', argsOf: (value) => value },
-    { key: 'recordingAudio', read: 'recording_audio_settings', write: 'set_recording_audio_settings', argsOf: (value) => value },
-  ];
-
-  const app = () => window.__pixelAgentsApp;
-  const ui = () => window.__paUi;
-  const errorText = (error) => String(error?.message ?? error);
-
   // ---- 純計算 ----
   const isBackedUpKey = (key) => STORAGE_PREFIXES.some((prefix) => key.startsWith(prefix)) && !STORAGE_SKIPPED.includes(key);
   const storageOf = (entries) => Object.fromEntries(entries.filter(([key]) => isBackedUpKey(key)));
@@ -50,6 +33,28 @@
     const chunks = Array.from({ length: Math.ceil(bytes.length / BASE64_CHUNK) }, (_, index) => String.fromCharCode(...bytes.subarray(index * BASE64_CHUNK, (index + 1) * BASE64_CHUNK)));
     return btoa(chunks.join(''));
   };
+  if (typeof module === 'object' && module.exports) {
+    module.exports = { isBackedUpKey, storageOf, parseBackup, fileNameOf, base64Of, APP_ID, FORMAT };
+    return;
+  }
+
+  if (location.hostname !== '127.0.0.1') return;
+  const invoke = window.__TAURI_INTERNALS__?.invoke;
+  if (!invoke) return;
+
+  // Rust 那邊的開關：讀的指令、寫的指令、寫的參數怎麼組
+  const BACKEND_SETTINGS = [
+    { key: 'htmlProactive', read: 'html_proactive', write: 'set_html_proactive', argsOf: (value) => ({ enabled: Boolean(value) }) },
+    { key: 'advisorMode', read: 'advisor_mode', write: 'set_advisor_mode', argsOf: (value) => ({ enabled: Boolean(value) }) },
+    { key: 'codingStyle', read: 'coding_style', write: 'set_coding_style', argsOf: (value) => ({ enabled: Boolean(value) }) },
+    { key: 'ideBridge', read: 'ide_bridge_enabled', write: 'set_ide_bridge', argsOf: (value) => ({ enabled: Boolean(value) }) },
+    { key: 'desktopConfirm', read: 'desktop_confirm_settings', write: 'set_desktop_confirm_settings', argsOf: (value) => value },
+    { key: 'recordingAudio', read: 'recording_audio_settings', write: 'set_recording_audio_settings', argsOf: (value) => value },
+  ];
+
+  const app = () => window.__pixelAgentsApp;
+  const ui = () => window.__paUi;
+  const errorText = (error) => String(error?.message ?? error);
 
   // ---- 匯出 ----
   const readBackend = async () =>

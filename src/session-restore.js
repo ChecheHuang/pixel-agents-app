@@ -3,7 +3,34 @@
 // - 重開時有記錄就跳一個勾選清單，預設全勾；接回用 pixel-agents 的「繼續對話」（chat-tools.js 的 __paResumeConversation），
 //   一個一個接，上次正在看的那個最後接，接完畫面就停在它
 // - 問完（接回或不用）才開始記新的狀態，不然一啟動就會被「現在什麼都沒開」蓋掉
+// - 對話變少時先不寫，等一下子確認工坊還活著才寫：關工坊的瞬間 agent 可能比頁面早一步被收掉，
+//   馬上寫的話記錄會被「什麼都沒開」蓋掉，重開就沒得接回。代價：關掉一段對話後十幾秒內就關工坊，下次會多問到那一段
+// 測試：node --test src/session-restore.test.js（純計算在最前面，Node 裡只匯出它們）
 (() => {
+  // ---- 純計算 ----
+  const SHRINK_CONFIRM_MS = 15_000;
+  // 還沒開著的才要接；上次正在看的排最後（最後接的會停在畫面上）
+  const sessionsToOffer = ({ saved, openSessionIds }) => {
+    const pending = saved.sessions.filter(({ sessionId }) => !openSessionIds.has(sessionId));
+    return [...pending.filter(({ sessionId }) => sessionId !== saved.shownSessionId), ...pending.filter(({ sessionId }) => sessionId === saved.shownSessionId)];
+  };
+  const isSavedShape = (data) => Array.isArray(data?.sessions) && data.sessions.every((session) => typeof session?.sessionId === 'string' && typeof session?.directory === 'string');
+  // 這一輪要不要寫：written＝上次寫進去的 { key, sessionIds }；shrinkSince＝從什麼時候開始看到「對話變少」（沒有就是 null）。
+  // 回傳 { keyToWrite（不寫是 null）, shrinkSince }
+  const planRecord = ({ written, snapshot, shrinkSince, now }) => {
+    const key = JSON.stringify(snapshot);
+    if (key === written.key) return { keyToWrite: null, shrinkSince: null };
+    const stillOpen = new Set(snapshot.sessions.map(({ sessionId }) => sessionId));
+    const isShrink = written.sessionIds.some((sessionId) => !stillOpen.has(sessionId));
+    if (!isShrink) return { keyToWrite: key, shrinkSince: null };
+    const since = shrinkSince ?? now;
+    return now - since >= SHRINK_CONFIRM_MS ? { keyToWrite: key, shrinkSince: null } : { keyToWrite: null, shrinkSince: since };
+  };
+  if (typeof module === 'object' && module.exports) {
+    module.exports = { sessionsToOffer, isSavedShape, planRecord, SHRINK_CONFIRM_MS };
+    return;
+  }
+
   if (location.hostname !== '127.0.0.1') return;
 
   const STORAGE_KEY = 'pixel-agents-app:open-sessions';
@@ -16,14 +43,6 @@
   const app = () => window.__pixelAgentsApp;
   const ui = () => window.__paUi;
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-  // ---- 純計算 ----
-  // 還沒開著的才要接；上次正在看的排最後（最後接的會停在畫面上）
-  const sessionsToOffer = ({ saved, openSessionIds }) => {
-    const pending = saved.sessions.filter(({ sessionId }) => !openSessionIds.has(sessionId));
-    return [...pending.filter(({ sessionId }) => sessionId !== saved.shownSessionId), ...pending.filter(({ sessionId }) => sessionId === saved.shownSessionId)];
-  };
-  const isSavedShape = (data) => Array.isArray(data?.sessions) && data.sessions.every((session) => typeof session?.sessionId === 'string' && typeof session?.directory === 'string');
 
   // ---- 讀寫記錄 ----
   const readSaved = () => {
@@ -49,15 +68,16 @@
     const shownAgentId = app().terminalState().shownAgentId;
     return { sessions, shownSessionId: shownAgentId == null ? null : (app().sessionOf?.(shownAgentId) ?? null) };
   };
-  const recorder = { lastKey: null };
+  const recorder = { written: { key: null, sessionIds: [] }, shrinkSince: null };
   const record = () => {
     const snapshot = currentSnapshot();
     if (!snapshot) return;
-    const key = JSON.stringify(snapshot);
-    if (key === recorder.lastKey) return;
-    recorder.lastKey = key;
+    const { keyToWrite, shrinkSince } = planRecord({ written: recorder.written, snapshot, shrinkSince: recorder.shrinkSince, now: Date.now() });
+    recorder.shrinkSince = shrinkSince;
+    if (keyToWrite == null) return;
+    recorder.written = { key: keyToWrite, sessionIds: snapshot.sessions.map(({ sessionId }) => sessionId) };
     try {
-      localStorage.setItem(STORAGE_KEY, key);
+      localStorage.setItem(STORAGE_KEY, keyToWrite);
     } catch {
       // 存不了就這次沒得接回，不影響其他功能
     }
