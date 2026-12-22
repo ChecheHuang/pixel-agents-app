@@ -891,9 +891,12 @@ async fn start_own_server(StartOwn { window, port, app_dir, located }: StartOwn<
     let request = backend::EmbeddedStart { port, home: home_dir(), files };
     match backend::start(window.app_handle(), request).await {
         Ok(token) => {
-            // 埠現在是自己的：沒有別的工坊在用舊版本的檔案，可以清
             if let Some(app_dir) = app_dir {
-                tauri::async_runtime::spawn_blocking(move || backend::remove_leftovers(&app_dir, &located));
+                tauri::async_runtime::spawn_blocking(move || {
+                    if !instances::others_alive() {
+                        backend::remove_leftovers(&app_dir, &located);
+                    }
+                });
             }
             Ok(token)
         }

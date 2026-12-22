@@ -42,8 +42,9 @@ pub const SHUTDOWN_LIMIT: Duration = Duration::from_secs(http::SERVE_DRAIN_TIMEO
 
 /// 探一次 TCP 連線最多等多久
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(200);
-/// 問 /api/health 最多等多久：server 忙的時候（剛開、正在還原很多終端機）回得慢，給寬一點
-const HEALTH_TIMEOUT: Duration = Duration::from_secs(3);
+/// 問 /api/health 最多等多久：太短會把忙碌中的工坊誤認成別的程式、不給多開（曾經量到 server 超過 12 秒沒回應）；
+/// 只有對方接了連線卻不回話時才會真的等這麼久
+const HEALTH_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// 埠上現在是什麼
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,7 +85,8 @@ pub fn is_workshop_health(body: &str) -> bool {
 }
 
 fn fetch_health(port: u16) -> Option<String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(HEALTH_TIMEOUT)).build().into();
+    // 不走代理：ureq 預設會讀 HTTP_PROXY，使用者設了的話連本機也會繞出去，變成「埠被別的程式佔走」
+    let agent: ureq::Agent = ureq::Agent::config_builder().proxy(None).timeout_global(Some(HEALTH_TIMEOUT)).build().into();
     let mut response = agent.get(format!("http://127.0.0.1:{port}/api/health")).call().ok()?;
     response.body_mut().read_to_string().ok()
 }
@@ -204,7 +206,8 @@ pub fn locate(app_dir: Option<&Path>) -> Result<Located, String> {
     })
 }
 
-/// 自己開了 server 之後才清：這時埠是自己的，不會有別的工坊（含舊版）還在用舊的套件資料夾或 Node 的資料夾。
+/// 自己開了 server、而且沒有別的工坊開著時才清（呼叫端確認）：只看埠不夠，用 PIXEL_AGENTS_APP_PORT 換了埠的開發版
+/// 會跟正式版共用這個資料夾，清掉的可能是正式版的 server 正在用的檔案。
 /// 清的東西：舊版本解開的 server 套件、以前 Node 版留下的 `server`、`server-installing`（npm 裝的 pixel-agents）與 `runtime`（內附的 Node）。
 /// 刪不掉的（還有程式在用）留著，下次再清
 pub fn remove_leftovers(app_dir: &Path, located: &Located) {
@@ -347,6 +350,30 @@ mod tests {
         assert!(!is_workshop_health(r#"{"status":"ok","uptime":"1","pid":1}"#));
         assert!(!is_workshop_health("<!doctype html><title>Vite</title>"));
         assert!(!is_workshop_health(""));
+    }
+
+    /// 開一個只回一次固定內容的假 HTTP 服務（探埠會先連一次、再連一次問 health）
+    fn fake_http(body: &'static str) -> u16 {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().take(2).flatten() {
+                let mut request = [0u8; 1024];
+                if stream.read(&mut request).unwrap_or(0) > 0 {
+                    let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                }
+            }
+        });
+        port
+    }
+
+    #[test]
+    fn probing_tells_a_workshop_from_another_program_and_a_free_port() {
+        assert_eq!(probe_port(fake_http(r#"{"status":"ok","uptime":3,"pid":42}"#)), PortState::Workshop);
+        assert_eq!(probe_port(fake_http("<h1>dev server</h1>")), PortState::Other);
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        assert_eq!(probe_port(free), PortState::Free);
     }
 
     fn temp_dir(name: &str) -> PathBuf {

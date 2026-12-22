@@ -38,12 +38,17 @@ pub fn unregister() {
     }
 }
 
-/// 登記的檔名跟正在跑的程序是不是同一支程式（純計算）。
-/// 舊版留下的登記是空檔、認不出是誰，當成已經結束（最多讓那個舊版工坊在這個工坊關掉時少等它一下）
+/// 舊版（0.10.15 以前）的登記是空檔，沒記檔名：改看那個程序的名字像不像工坊發布過的執行檔
+const KNOWN_PROGRAM_PREFIXES: [&str; 5] = ["pixel-agents-ap", "工坊_", "小黑工作室_", "Gongfang_", "XiaoHeiStudio_"];
+
+/// 登記的檔名跟正在跑的程序是不是同一支程式（純計算）
 fn is_same_program(recorded: &str, running: &str) -> bool {
     let recorded = recorded.trim();
-    if recorded.is_empty() || running.is_empty() {
+    if running.is_empty() {
         return false;
+    }
+    if recorded.is_empty() {
+        return KNOWN_PROGRAM_PREFIXES.iter().any(|prefix| running.starts_with(prefix));
     }
     let is_truncated = running.chars().count() >= TRUNCATED_NAME_LEN && recorded.starts_with(running);
     recorded.eq_ignore_ascii_case(running) || is_truncated
@@ -133,8 +138,10 @@ mod tests {
         // Linux 的 comm 截在 15 個字
         assert!(is_same_program("pixel-agents-app", "pixel-agents-ap"));
         assert!(!is_same_program("pixel-agents-app", "pixel"));
-        // 舊版留下的空登記認不出是誰
-        assert!(!is_same_program("", "pixel-agents-app.exe"));
+        // 舊版的空登記：名字像工坊才算（換版時舊版還開著），pid 被別的程式拿去用就不算
+        assert!(is_same_program("", "pixel-agents-app.exe"));
+        assert!(is_same_program("", APP));
+        assert!(!is_same_program("", "chrome.exe"));
         assert!(!is_same_program(APP, ""));
     }
 }

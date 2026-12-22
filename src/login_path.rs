@@ -31,13 +31,13 @@ pub fn merge(login: &str, current: &str) -> String {
 #[cfg(unix)]
 pub fn read() -> Option<String> {
     use std::{
-        io::Read,
+        io::{BufRead, BufReader},
         process::{Command, Stdio},
-        time::{Duration, Instant},
+        sync::mpsc,
+        time::Duration,
     };
     // 設定檔很重（nvm、conda）時要幾秒；超過就放棄，不要讓工坊卡在啟動
     const TIMEOUT: Duration = Duration::from_secs(5);
-    const POLL: Duration = Duration::from_millis(20);
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
     let mut child = Command::new(shell)
         .args(["-lc", &format!("printf '\\n{MARKER}%s\\n' \"$PATH\"")])
@@ -47,22 +47,21 @@ pub fn read() -> Option<String> {
         .spawn()
         .inspect_err(|e| eprintln!("[path] 開不了 login shell，沿用原本的 PATH：{e}"))
         .ok()?;
-    let started = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if started.elapsed() < TIMEOUT => std::thread::sleep(POLL),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                eprintln!("[path] login shell {} 秒內沒回 PATH，沿用原本的", TIMEOUT.as_secs());
-                return None;
-            }
-        }
+    let stdout = child.stdout.take()?;
+    let (sender, receiver) = mpsc::channel();
+    // 在另一條執行緒讀到記號那行就好，不等 stdout 關閉：設定檔開的背景程式（ssh-agent 之類）會一直握著它，等下去工坊就開不起來。
+    // 這條執行緒不碰環境變數，不影響 prepare_env_for_server 接著改自己的環境
+    std::thread::spawn(move || {
+        let found = BufReader::new(stdout).lines().map_while(Result::ok).find_map(|line| path_from_output(&line).map(str::to_string));
+        let _ = sender.send(found);
+    });
+    let path = receiver.recv_timeout(TIMEOUT).ok().flatten();
+    if path.is_none() {
+        eprintln!("[path] login shell 沒回 PATH（最多等 {} 秒），沿用原本的", TIMEOUT.as_secs());
     }
-    let mut output = String::new();
-    child.stdout.take()?.read_to_string(&mut output).ok()?;
-    path_from_output(&output).map(str::to_string)
+    let _ = child.kill();
+    let _ = child.wait();
+    path
 }
 
 #[cfg(test)]
