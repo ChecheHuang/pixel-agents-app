@@ -1,0 +1,128 @@
+{
+  "id": "EDGE",
+  "name": "邊界 \"測試\"",
+  "category": "desks",
+  "type": "group",
+  "groupType": "rotation",
+  "rotationScheme": "2-way",
+  "canPlaceOnWalls": true,
+  "backgroundTiles": 2,
+  "members": [
+    {
+      "type": "asset",
+      "id": "EDGE_OUTSIDE",
+      "file": "../BIN/BIN.png",
+      "width": 16,
+      "height": 16,
+      "footprintW": 1,
+      "footprintH": 1,
+      "orientation": "front"
+    },
+    {
+      "type": "asset",
+      "id": "EDGE_MISSING",
+      "file": "MISSING.png",
+      "width": 16,
+      "height": 16,
+      "footprintW": 1,
+      "footprintH": 1,
+      "frame": null
+    },
+    {
+      "type": "asset",
+      "id": "EDGE_TRUNC",
+      "file": "TRUNC.png",
+      "width": 8,
+      "height": 4,
+      "footprintW": 1,
+      "footprintH": 1,
+      "mirrorSide": false
+    },
+    {
+      "type": "asset",
+      "id": "42",
+      "file": "TALL.png",
+      "width": 16,
+      "height": 16,
+      "footprintW": 1,
+      "footprintH": 1,
+      "orientation": "back"
+    },
+    {
+      "type": "asset",
+      "id": "EDGE_INSIDE_DOTDOT",
+      "file": "../EDGE/TALL.png",
+      "width": 16,
+      "height": 32,
+      "footprintW": 1,
+      "footprintH": 2
+    },
+    {
+      "type": "group",
+      "groupType": "state",
+      "orientation": "side",
+      "state": "off",
+      "members": [
+        {
+          "type": "group",
+          "groupType": "animation",
+          "members": [
+            {
+              "type": "asset",
+              "id": "EDGE_ANIM",
+              "file": "TALL.png",
+              "width": 16,
+              "height": 32,
+              "footprintW": 1,
+              "footprintH": 2,
+              "frame": 3
+            }
+          ]
+        },
+        {
+          "type": "asset",
+          "id": "EDGE_ON",
+          "file": "TALL.png",
+          "width": 16,
+          "height": 32,
+          "footprintW": 1,
+          "footprintH": 2,
+          "state": "on",
+          "orientation": ""
+        }
+      ]
+    },
+    {
+      "type": "group",
+      "groupType": "animation",
+      "orientation": "left",
+      "members": [
+        {
+          "type": "asset",
+          "id": "EDGE_ANIM2",
+          "file": "TALL.png",
+          "width": 16,
+          "height": 32,
+          "footprintW": 1,
+          "footprintH": 2
+        }
+      ]
+    },
+    {
+      "type": "group",
+      "groupType": "other",
+      "orientation": "up",
+      "members": [
+        {
+          "type": "asset",
+          "id": "7",
+          "file": "TALL.png",
+          "width": 16,
+          "height": 32,
+          "footprintW": 1,
+          "footprintH": 2
+        }
+      ]
+    }
+  ]
+}

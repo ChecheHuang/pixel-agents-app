@@ -1,0 +1,39 @@
+{
+  "messages": [
+    {
+      "type": "characterSpritesLoaded",
+      "sha256": "4e9a693b4ac8bb7826bbc46490017ce384ce653229bf9e24eeee5d666bcf0a90",
+      "chars": 49
+    },
+    {
+      "type": "petSpritesLoaded",
+      "sha256": "6b3f9b3bad1e6a4f8ab1127652941125fac3fd45d17b9d6347ddfd365962cf66",
+      "chars": 95041
+    },
+    {
+      "type": "floorTilesLoaded",
+      "sha256": "110fdac90440c3404d836cda8f5e9e3279f68fbd89177bd6a8fc80951b8c320f",
+      "chars": 23385
+    },
+    {
+      "type": "wallTilesLoaded",
+      "sha256": "02fa936261861d46bafb5c27a81a282803c8b0498e7340ae6cd0916a00107c07",
+      "chars": 83013
+    },
+    {
+      "type": "carpetTilesLoaded",
+      "sha256": "69234debe538196dc01cc11c76f78785775f96f54bb95449ecb8d679322c64e6",
+      "chars": 91739
+    },
+    {
+      "type": "furnitureAssetsLoaded",
+      "sha256": "e140c81334e75d179197f9505bc8fb1234cb0fd97b30e08521d91832613264e5",
+      "chars": 195510
+    }
+  ],
+  "defaultLayout": {
+    "sha256": "926a0d5c525c0d34482f4f5bc4a58173a5c53a44de57d31ecda16818be8bcef9",
+    "chars": 12414
+  },
+  "totalChars": 488737
+}
