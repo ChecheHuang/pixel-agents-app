@@ -4,25 +4,48 @@
 //! - [`TerminalSessions`]：launcher（[`super::launcher`]）開終端機、client 區塊關 agent 時 `dispose`、
 //!   http 區塊關機時 `shutdown`、`/terminal/<id>` 路由 `get`。
 //! - [`TerminalSession::attach`]：一次拿到「目前畫面」與「之後的輸出」，中間不漏也不重複（取代 TS 的
-//!   onData＋replay＋seq 比對；把那段交接邏輯收進這裡，路由只要依序送出）。
+//!   onData＋replay＋seq 比對；鏡像與訂閱者在同一把鎖裡，序列化畫面與登記訂閱是同一個動作）。
 //! - [`TerminalSession::wait_exit`]：launcher 用它在程序結束時關掉 agent。
 //!
-//! 實作建議（worker 決定細節）：
-//! - 每個 PTY 一條讀取執行緒（portable-pty 的 reader 是阻塞的），讀到的位元組：餵給鏡像、編號（seq 從 1 開始）、
-//!   轉成完整的 UTF-8 片段後送給所有 attach 的人。鏡像與訂閱者清單放在同一把 `Mutex` 裡，`attach` 在同一把鎖內
-//!   序列化畫面並登記訂閱，就不需要 seq 比對了（但仍保留 seq，方便測試與除錯）。
-//! - 訂閱者用 unbounded channel：用 broadcast 的話慢的連線會被丟資料，畫面就壞了。連線關閉時 channel 送失敗就移除。
-//! - 程序結束（讀到 EOF＋`Child::wait`）→ 設定 `exit`（`watch` channel）、從 `TerminalSessions` 移除自己。
-//! - 結束程序樹與 Windows 的注意事項見 [`super`] 的模組說明。
-//! - 這個型別會被 axum 的處理函式與 World 執行緒同時使用，所以是 `Send + Sync`，方法都只需要 `&self`。
+//! 每個終端機三條執行緒（閒置時都阻塞著，不吃 CPU）：
+//! - **讀取**：一直讀到 EOF。把位元組接成完整的 UTF-8（多位元組字元可能被切在兩次讀取之間）、餵鏡像、編號、
+//!   送給所有 attach 的人。**不能等任何會被 ConPTY 卡住的鎖**：Windows 的 `ClosePseudoConsole` 要等輸出被讀完，
+//!   讀取端停下來就死結。它只拿 `shared` 這把鎖，而拿這把鎖的人（attach、resize）都不碰 ConPTY。
+//! - **寫入**：前端的按鍵經 channel 交給它寫進 PTY（子程序不讀輸入時寫入會阻塞，不能卡在 axum 的執行緒上）。
+//! - **等待**：`Child::wait`；程序結束後關掉 ConPTY（Windows 的輸出管道要等它關掉才會 EOF）、等讀取端把剩下的
+//!   輸出送完，才發 exit，所以 exit 一定是最後一個訊框。
+//!
+//! 訂閱者用 unbounded channel：用 broadcast 的話慢的連線會被丟資料，畫面就壞了。連線關閉時 send 失敗就移除。
+//!
+//! 結束程序樹與 Windows 的注意事項見 [`super`] 的模組說明與 [`super::process`]。
+//! 開發用的錄製開關見 [`super::recorder`]。
 
 use std::collections::BTreeMap;
+use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::time::Duration;
 
+use indexmap::IndexMap;
+use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use tokio::sync::{mpsc, watch};
 
+use crate::core::constants::{
+    TERMINAL_DEFAULT_COLS, TERMINAL_DEFAULT_ROWS, TERMINAL_KILL_GRACE_MS, TERMINAL_SHUTDOWN_SLACK_MS,
+};
 use crate::core::messages::AgentId;
+
+use super::mirror::ScreenMirror;
+use super::process::{self, ProcessTree, SpawnRequest};
+use super::recorder::{self, StartRecording, StreamRecorder};
+
+/// 一次讀取的上限。ConPTY 一次給的通常遠小於這個值；太小會讓每段輸出拆成很多訊框。
+const READ_BUFFER_BYTES: usize = 64 * 1024;
+/// 程序結束後等讀取端送完剩下輸出的上限。unix 上孫程序還開著終端機時永遠等不到 EOF，不能無限等。
+const EXIT_OUTPUT_DRAIN_MS: u64 = 1_000;
+/// 讀不到結束碼時回報的值（`Child::wait` 本身失敗，極少見）。
+const UNKNOWN_EXIT_CODE: i64 = -1;
 
 /// 終端機的欄列數。TS 的 `isValidDimension`：1～1000 的整數，超出就忽略那次 resize。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,100 +125,552 @@ pub enum TerminalError {
     Spawn(String),
 }
 
+/// 鎖住；鎖被 panic 的執行緒弄髒時照樣拿來用：裡面只有畫面與訂閱者清單，壞掉頂多畫面不對，
+/// 不能因此讓整個終端機（與關閉流程）停擺。
+fn lock<T: ?Sized>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+// ── UTF-8 重組（純計算）──────────────────────────────────────
+
+/// 把切在兩次讀取之間的 UTF-8 接起來（Node 的 `setEncoding('utf8')` 做的事）：不完整的尾巴留到下一次，
+/// 無效的位元組換成 U+FFFD，所以每個訊框都是合法字串。
+#[derive(Debug, Default)]
+pub struct Utf8Carry {
+    pending: Vec<u8>,
+}
+
+impl Utf8Carry {
+    pub fn decode(&mut self, bytes: &[u8]) -> String {
+        let input: Vec<u8> = std::mem::take(&mut self.pending).into_iter().chain(bytes.iter().copied()).collect();
+        let mut text = String::with_capacity(input.len());
+        let mut rest: &[u8] = &input;
+        loop {
+            match std::str::from_utf8(rest) {
+                Ok(valid) => {
+                    text.push_str(valid);
+                    return text;
+                }
+                Err(error) => {
+                    let (valid, after) = rest.split_at(error.valid_up_to());
+                    // valid_up_to 之前一定是合法的 UTF-8
+                    text.push_str(std::str::from_utf8(valid).unwrap_or_default());
+                    match error.error_len() {
+                        Some(invalid) => {
+                            text.push(char::REPLACEMENT_CHARACTER);
+                            rest = &after[invalid..];
+                        }
+                        None => {
+                            self.pending = after.to_vec();
+                            return text;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// 串流結束：還留著半個字就換成 U+FFFD（跟 TextDecoder 的 end 一樣）。
+    pub fn finish(&mut self) -> String {
+        if self.pending.is_empty() {
+            return String::new();
+        }
+        self.pending.clear();
+        char::REPLACEMENT_CHARACTER.to_string()
+    }
+}
+
+/// ConPTY 開好時先問一次游標位置（`ESC[6n`）並停住等回答：portable-pty 固定用 `PSEUDOCONSOLE_INHERIT_CURSOR`，
+/// node-pty 預設沒有。沒有人 attach（agent 剛開、使用者還沒打開終端機）時就永遠卡住，所以由我們回答「左上角」
+/// （全新終端機的位置），並且不把這個詢問送給前端：前端的 xterm.js 若也回答，ConPTY 會把多的回答當成按鍵
+/// 交給 Claude。只看第一段輸出，之後程式自己發的 `ESC[6n` 照常交給前端回答（跟 Node 版一樣）。
+const CONPTY_CURSOR_QUERY: &str = "\x1b[6n";
+const CONPTY_CURSOR_REPLY: &str = "\x1b[1;1R";
+
+/// 第一段輸出若以 ConPTY 的游標詢問開頭，回傳去掉它之後的內容（純計算）。
+pub fn strip_conpty_cursor_query(first_output: &str) -> Option<&str> {
+    first_output.strip_prefix(CONPTY_CURSOR_QUERY)
+}
+
+fn exit_from(status: std::io::Result<portable_pty::ExitStatus>) -> TerminalExit {
+    match status {
+        // Windows 的結束碼是 u32（例如 0xC000013A），node-pty 回報成有號整數（-1073741510），照做
+        Ok(status) => TerminalExit { exit_code: i64::from(status.exit_code() as i32), signal: None },
+        Err(error) => {
+            eprintln!("[Pixel Agents] Terminal: 讀不到程序的結束碼：{error}");
+            TerminalExit { exit_code: UNKNOWN_EXIT_CODE, signal: None }
+        }
+    }
+}
+
+// ── 一個終端機 ───────────────────────────────────────────────
+
+/// 讀取端與 attach 共用的狀態（同一把鎖，見模組說明）。
+struct Shared {
+    mirror: ScreenMirror,
+    /// 最後一段輸出的編號（從 1 開始）。
+    seq: u64,
+    size: TerminalSize,
+    subscribers: Vec<mpsc::UnboundedSender<TerminalOutput>>,
+    /// 讀取端已經結束：不會再有輸出，新 attach 拿到的是已關閉的 channel。
+    is_closed: bool,
+    recorder: Option<StreamRecorder>,
+}
+
+impl Shared {
+    fn publish(&mut self, text: String) {
+        if text.is_empty() {
+            return;
+        }
+        self.seq += 1;
+        self.mirror.feed(text.as_bytes());
+        if let Some(recorder) = &mut self.recorder {
+            recorder.data(text.as_bytes());
+        }
+        let output = TerminalOutput { chunk: Arc::from(text), seq: self.seq };
+        self.subscribers.retain(|subscriber| subscriber.send(output.clone()).is_ok());
+    }
+
+    fn close_output(&mut self) {
+        self.is_closed = true;
+        self.subscribers.clear();
+        if let Some(recorder) = self.recorder.take() {
+            recorder.finish();
+        }
+    }
+
+    fn attach(&mut self) -> (TerminalReplay, mpsc::UnboundedReceiver<TerminalOutput>) {
+        let replay = TerminalReplay { data: self.mirror.serialize(), seq: self.seq, size: self.size };
+        let (sender, receiver) = mpsc::unbounded_channel();
+        if !self.is_closed {
+            self.subscribers.push(sender);
+        }
+        (replay, receiver)
+    }
+}
+
+type MasterSlot = Arc<Mutex<Option<Box<dyn MasterPty + Send>>>>;
+
 /// 一個 agent 的終端機。
 pub struct TerminalSession {
-    // worker：放 PTY master、writer、child、鏡像與訂閱者（見模組說明）。
-    _private: (),
+    agent_id: AgentId,
+    pid: Option<u32>,
+    shared: Arc<Mutex<Shared>>,
+    /// ConPTY 的把手：drop 就是 `ClosePseudoConsole`。等待執行緒在程序結束後、dispose 時拿走它。
+    master: MasterSlot,
+    input: std::sync::mpsc::Sender<String>,
+    exit: Arc<watch::Sender<Option<TerminalExit>>>,
+    tree: Arc<ProcessTree>,
+    is_terminating: AtomicBool,
 }
 
 impl TerminalSession {
     pub fn agent_id(&self) -> AgentId {
-        todo!("terminal 區塊")
+        self.agent_id
     }
 
     /// 程序 id（log 用）。
     pub fn pid(&self) -> Option<u32> {
-        todo!("terminal 區塊")
+        self.pid
     }
 
     pub fn size(&self) -> TerminalSize {
-        todo!("terminal 區塊")
+        lock(&self.shared).size
     }
 
     /// 還在跑時是 None。
     pub fn exit_status(&self) -> Option<TerminalExit> {
-        todo!("terminal 區塊")
+        *self.exit.borrow()
     }
 
-    /// 目前畫面＋之後的輸出（見 [`TerminalAttachment`]）。async 是因為序列化畫面可能要等讀取執行緒放開鎖。
+    /// 目前畫面＋之後的輸出（見 [`TerminalAttachment`]）。序列化整個捲動區要幾到幾十毫秒，放到 blocking 執行緒做。
     pub async fn attach(&self) -> TerminalAttachment {
-        todo!("terminal 區塊")
+        let shared = Arc::clone(&self.shared);
+        let attached = tokio::task::spawn_blocking(move || lock(&shared).attach()).await;
+        let (replay, output) = match attached {
+            Ok(attached) => attached,
+            Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
+            // 只有 runtime 正在關閉時 blocking 工作才會被取消；那時這條連線也要一起結束
+            Err(error) => panic!("終端機畫面序列化被取消：{error}"),
+        };
+        TerminalAttachment { replay, output, exit: self.exit.subscribe() }
     }
 
     /// 等程序結束。已經結束就立刻回傳（TS：結束後才註冊的 onExit 仍會收到）。
     pub async fn wait_exit(&self) -> TerminalExit {
-        todo!("terminal 區塊")
+        let mut exit = self.exit.subscribe();
+        // 傳送端在 self 裡，self 還在就不會被 drop，所以 wait_for 不會失敗
+        let status = exit.wait_for(Option::is_some).await.ok().and_then(|value| *value);
+        status.unwrap_or(TerminalExit { exit_code: UNKNOWN_EXIT_CODE, signal: None })
     }
 
     /// 前端的鍵盤輸入。程序已結束就忽略。
     pub fn write(&self, data: &str) {
-        let _ = data;
-        todo!("terminal 區塊")
+        if self.exit_status().is_some() {
+            return;
+        }
+        // 寫入執行緒只在寫入失敗（程序已經不在）時提早結束；那時輸入本來就沒地方去
+        let _ = self.input.send(data.to_owned());
     }
 
     /// 同時調整 PTY 與鏡像（鏡像跟 PTY 不同大小，重連畫面就會排錯）。程序已結束就忽略；
     /// resize 跟程序結束賽跑時失敗是正常的，記一行警告就好。
     pub fn resize(&self, size: TerminalSize) {
-        let _ = size;
-        todo!("terminal 區塊")
+        if self.exit_status().is_some() {
+            return;
+        }
+        {
+            let mut shared = lock(&self.shared);
+            shared.mirror.resize(size);
+            shared.size = size;
+            if let Some(recorder) = &mut shared.recorder {
+                recorder.resize(size);
+            }
+        }
+        // 先放開 shared 再碰 ConPTY（見模組說明的死結）
+        let master = lock(&self.master);
+        let Some(master) = master.as_ref() else { return };
+        if let Err(error) = master.resize(pty_size(size)) {
+            eprintln!("[Pixel Agents] Terminal: agent {} resize failed: {error}", self.agent_id);
+        }
+    }
+
+    /// 請整棵程序樹結束，寬限時間（`TERMINAL_KILL_GRACE_MS`）後還沒結束就強制結束。只做一次。
+    fn terminate(&self) {
+        if self.exit_status().is_some() || self.is_terminating.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        self.tree.hang_up();
+        // Windows：關掉 ConPTY 會對裡面每個主控台程序送 CTRL_CLOSE（node-pty 的 kill 也是這樣，
+        // cmd.exe 因此以 0xC000013A 結束）。ClosePseudoConsole 可能要等，所以在另一條執行緒上做。
+        let master = if cfg!(windows) { lock(&self.master).take() } else { None };
+        let exit = self.exit.subscribe();
+        let tree = Arc::clone(&self.tree);
+        let agent_id = self.agent_id;
+        let escalate = move || {
+            drop(master);
+            std::thread::sleep(Duration::from_millis(TERMINAL_KILL_GRACE_MS));
+            if exit.borrow().is_none() {
+                tree.force_kill();
+            }
+        };
+        if let Err(error) = std::thread::Builder::new().name(format!("pa-term-kill-{agent_id}")).spawn(escalate) {
+            eprintln!("[Pixel Agents] Terminal: agent {agent_id} 無法排定強制結束：{error}");
+            self.tree.force_kill();
+        }
     }
 }
 
+fn pty_size(size: TerminalSize) -> PtySize {
+    PtySize { rows: size.rows, cols: size.cols, pixel_width: 0, pixel_height: 0 }
+}
+
+// ── 所有終端機 ───────────────────────────────────────────────
+
+type SessionMap = Mutex<IndexMap<AgentId, Arc<TerminalSession>>>;
+
 /// 所有 agent 的終端機（以 agent id 為 key）。
 pub struct TerminalSessions {
-    _private: (),
+    by_agent: Arc<SessionMap>,
+    unavailable: Option<String>,
+    /// 開發用的錄製資料夾（[`super::recorder`]）；None＝不錄。
+    record_dir: Option<PathBuf>,
+}
+
+impl Default for TerminalSessions {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl TerminalSessions {
     pub fn new() -> Self {
-        todo!("terminal 區塊")
+        Self {
+            by_agent: Arc::new(Mutex::new(IndexMap::new())),
+            unavailable: process::pty_unavailable_reason(),
+            record_dir: recorder::record_dir_from_env(),
+        }
     }
 
     pub fn is_available(&self) -> bool {
-        todo!("terminal 區塊")
+        self.unavailable.is_none()
     }
 
     /// 不能用的原因；能用時回 None。
     pub fn unavailable_reason(&self) -> Option<String> {
-        todo!("terminal 區塊")
+        self.unavailable.clone()
     }
 
     /// 開一個終端機。同一個 agent 已經有的話先結束舊的（不然舊程序會變成孤兒）。
     /// 同步：spawn 很快，launcher 在 World 執行緒上呼叫。
     pub fn create(&self, request: CreateTerminal) -> Result<Arc<TerminalSession>, TerminalError> {
-        let _ = request;
-        todo!("terminal 區塊")
+        if let Some(reason) = &self.unavailable {
+            return Err(TerminalError::Unavailable(reason.clone()));
+        }
+        self.dispose(request.agent_id);
+        let session = spawn_session(SpawnSession {
+            request,
+            map: Arc::downgrade(&self.by_agent),
+            record_dir: self.record_dir.as_deref(),
+        })?;
+        lock(&self.by_agent).insert(session.agent_id, Arc::clone(&session));
+        Ok(session)
     }
 
     pub fn get(&self, agent_id: AgentId) -> Option<Arc<TerminalSession>> {
-        let _ = agent_id;
-        todo!("terminal 區塊")
+        lock(&self.by_agent).get(&agent_id).cloned()
     }
 
     pub fn has(&self, agent_id: AgentId) -> bool {
-        let _ = agent_id;
-        todo!("terminal 區塊")
+        lock(&self.by_agent).contains_key(&agent_id)
     }
 
     /// 結束並忘掉一個 agent 的終端機；沒有就什麼都不做。結束整棵程序樹（見 [`super`] 的說明）。
     pub fn dispose(&self, agent_id: AgentId) {
-        let _ = agent_id;
-        todo!("terminal 區塊")
+        let removed = lock(&self.by_agent).shift_remove(&agent_id);
+        if let Some(session) = removed {
+            session.terminate();
+        }
     }
 
     /// server 關閉：結束全部，等它們都結束或等到保底時間。
     pub async fn shutdown(&self) {
-        todo!("terminal 區塊")
+        let sessions: Vec<Arc<TerminalSession>> = lock(&self.by_agent).drain(..).map(|(_, session)| session).collect();
+        if sessions.is_empty() {
+            return;
+        }
+        sessions.iter().for_each(|session| session.terminate());
+        let all_exited = futures_util::future::join_all(sessions.iter().map(|session| session.wait_exit()));
+        let backstop = Duration::from_millis(TERMINAL_KILL_GRACE_MS + TERMINAL_SHUTDOWN_SLACK_MS);
+        // 逾時是保底，不是錯誤：強制結束已經在寬限時間到時做了
+        if tokio::time::timeout(backstop, all_exited).await.is_err() {
+            eprintln!("[Pixel Agents] Terminal: 關閉時還有終端機沒結束，不再等待");
+        }
+    }
+}
+
+struct SpawnSession<'a> {
+    request: CreateTerminal,
+    map: Weak<SessionMap>,
+    record_dir: Option<&'a std::path::Path>,
+}
+
+fn spawn_error(context: &str, error: impl std::fmt::Display) -> TerminalError {
+    TerminalError::Spawn(format!("{context}：{error}"))
+}
+
+fn spawn_session(spawn: SpawnSession<'_>) -> Result<Arc<TerminalSession>, TerminalError> {
+    let request = spawn.request;
+    let size = request.size.unwrap_or(TerminalSize { cols: TERMINAL_DEFAULT_COLS, rows: TERMINAL_DEFAULT_ROWS });
+    let command = process::spawn_command(SpawnRequest { command: &request.command, args: &request.args, env: &request.env })
+        .map_err(TerminalError::Spawn)?;
+    let pair = native_pty_system().openpty(pty_size(size)).map_err(|error| spawn_error("開不了 PTY", error))?;
+    let mut builder = CommandBuilder::new(&command.program);
+    builder.args(&command.args);
+    // 環境完全由呼叫端決定（已經去掉 session 標記），不繼承這個程序的
+    builder.env_clear();
+    request.env.iter().for_each(|(key, value)| builder.env(key, value));
+    builder.cwd(&request.cwd);
+    let mut child = pair
+        .slave
+        .spawn_command(builder)
+        .map_err(|error| spawn_error(&format!("無法執行 {}", command.program), error))?;
+    // slave 不放掉的話 ConPTY 永遠不會關（master 與 slave 共用它）
+    drop(pair.slave);
+    #[cfg(windows)]
+    let tree = Arc::new(ProcessTree::adopt(child.as_raw_handle()));
+    #[cfg(unix)]
+    let tree = Arc::new(ProcessTree::adopt(child.process_id()));
+
+    let started =
+        start_threads(StartThreads { agent_id: request.agent_id, size, master: pair.master, record_dir: spawn.record_dir });
+    let (parts, reader_done) = match started {
+        Ok(started) => started,
+        Err(error) => {
+            // 程序已經開了：收掉它，不留孤兒
+            tree.force_kill();
+            if let Err(kill_error) = child.kill() {
+                eprintln!("[Pixel Agents] Terminal: 收掉開到一半的程序失敗：{kill_error}");
+            }
+            return Err(error);
+        }
+    };
+    let session = Arc::new(TerminalSession {
+        agent_id: request.agent_id,
+        pid: child.process_id(),
+        shared: parts.shared,
+        master: parts.master,
+        input: parts.input,
+        exit: Arc::new(watch::channel(None).0),
+        tree,
+        is_terminating: AtomicBool::new(false),
+    });
+    let waiter = Waiter {
+        child,
+        session: Arc::downgrade(&session),
+        shared: Arc::clone(&session.shared),
+        master: Arc::clone(&session.master),
+        exit: Arc::clone(&session.exit),
+        reader_done,
+        map: spawn.map,
+        agent_id: request.agent_id,
+    };
+    std::thread::Builder::new().name(format!("pa-term-wait-{}", request.agent_id)).spawn(move || waiter.run()).map_err(
+        |error| {
+            session.tree.force_kill();
+            spawn_error("無法開等待執行緒", error)
+        },
+    )?;
+    Ok(session)
+}
+
+struct StartThreads<'a> {
+    agent_id: AgentId,
+    size: TerminalSize,
+    master: Box<dyn MasterPty + Send>,
+    record_dir: Option<&'a std::path::Path>,
+}
+
+struct SessionParts {
+    shared: Arc<Mutex<Shared>>,
+    master: MasterSlot,
+    input: std::sync::mpsc::Sender<String>,
+}
+
+/// 開讀取與寫入執行緒；回傳共用狀態與「讀取端結束」的通知。
+fn start_threads(start: StartThreads<'_>) -> Result<(SessionParts, std::sync::mpsc::Receiver<()>), TerminalError> {
+    let reader = start.master.try_clone_reader().map_err(|error| spawn_error("拿不到 PTY 的輸出", error))?;
+    let writer = start.master.take_writer().map_err(|error| spawn_error("拿不到 PTY 的輸入", error))?;
+    let recorder = start
+        .record_dir
+        .and_then(|dir| start_recorder(StartRecorder { dir, agent_id: start.agent_id, size: start.size }));
+    let shared = Arc::new(Mutex::new(Shared {
+        mirror: ScreenMirror::new(start.size),
+        seq: 0,
+        size: start.size,
+        subscribers: Vec::new(),
+        is_closed: false,
+        recorder,
+    }));
+    let (done_sender, reader_done) = std::sync::mpsc::channel();
+    let reader_shared = Arc::clone(&shared);
+    let (input, input_queue) = std::sync::mpsc::channel::<String>();
+    let reader_input = input.clone();
+    std::thread::Builder::new()
+        .name(format!("pa-term-read-{}", start.agent_id))
+        .spawn(move || read_until_eof(ReadLoop { reader, shared: reader_shared, done: done_sender, input: reader_input }))
+        .map_err(|error| spawn_error("無法開讀取執行緒", error))?;
+    let agent_id = start.agent_id;
+    std::thread::Builder::new()
+        .name(format!("pa-term-write-{agent_id}"))
+        .spawn(move || write_inputs(WriteLoop { writer, queue: input_queue, agent_id }))
+        .map_err(|error| spawn_error("無法開寫入執行緒", error))?;
+    Ok((SessionParts { shared, master: Arc::new(Mutex::new(Some(start.master))), input }, reader_done))
+}
+
+struct StartRecorder<'a> {
+    dir: &'a std::path::Path,
+    agent_id: AgentId,
+    size: TerminalSize,
+}
+
+fn start_recorder(start: StartRecorder<'_>) -> Option<StreamRecorder> {
+    let started_at_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis())
+        .unwrap_or(0);
+    StreamRecorder::start(StartRecording { dir: start.dir, agent_id: start.agent_id, size: start.size, started_at_ms })
+        .inspect_err(|error| eprintln!("[Pixel Agents] Terminal: 無法開錄製檔（{}）：{error}", start.dir.display()))
+        .ok()
+}
+
+struct ReadLoop {
+    reader: Box<dyn Read + Send>,
+    shared: Arc<Mutex<Shared>>,
+    done: std::sync::mpsc::Sender<()>,
+    /// 回答 ConPTY 開頭的游標詢問用（只有 Windows）。
+    input: std::sync::mpsc::Sender<String>,
+}
+
+/// 讀取執行緒：一直讀到 EOF（或讀取錯誤：unix 的 EIO、Windows 的管道關閉都代表結束）。
+fn read_until_eof(mut read: ReadLoop) {
+    let mut buffer = vec![0_u8; READ_BUFFER_BYTES];
+    let mut carry = Utf8Carry::default();
+    let mut is_first_output = cfg!(windows);
+    loop {
+        match read.reader.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(count) => {
+                let mut text = carry.decode(&buffer[..count]);
+                if is_first_output && !text.is_empty() {
+                    is_first_output = false;
+                    if let Some(rest) = strip_conpty_cursor_query(&text) {
+                        // 寫入執行緒已經在跑；送不出去代表程序已經不在，不用回答
+                        let _ = read.input.send(CONPTY_CURSOR_REPLY.to_owned());
+                        text = rest.to_owned();
+                    }
+                }
+                lock(&read.shared).publish(text);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+    }
+    lock(&read.shared).publish(carry.finish());
+    // 等待端可能已經逾時不等了；那時沒人收也沒關係
+    let _ = read.done.send(());
+}
+
+struct WriteLoop {
+    writer: Box<dyn Write + Send>,
+    queue: std::sync::mpsc::Receiver<String>,
+    agent_id: AgentId,
+}
+
+/// 寫入執行緒：session 被 drop（channel 關閉）或寫入失敗（程序已經不在）就結束。
+fn write_inputs(mut write: WriteLoop) {
+    for data in write.queue.iter() {
+        if let Err(error) = write.writer.write_all(data.as_bytes()).and_then(|()| write.writer.flush()) {
+            eprintln!("[Pixel Agents] Terminal: agent {} 輸入寫不進去（程序可能已結束）：{error}", write.agent_id);
+            return;
+        }
+    }
+}
+
+/// 等待執行緒要的東西。不持有 session 本身（只有 Weak），session 才能在沒人用時被釋放。
+struct Waiter {
+    child: Box<dyn Child + Send + Sync>,
+    session: Weak<TerminalSession>,
+    shared: Arc<Mutex<Shared>>,
+    master: MasterSlot,
+    exit: Arc<watch::Sender<Option<TerminalExit>>>,
+    reader_done: std::sync::mpsc::Receiver<()>,
+    map: Weak<SessionMap>,
+    agent_id: AgentId,
+}
+
+impl Waiter {
+    fn run(mut self) {
+        let exit = exit_from(self.child.wait());
+        // 關掉 ConPTY：Windows 的輸出管道要等它關掉才會 EOF（關之前它會把剩下的輸出寫完）。
+        // 先拿出來、放開鎖再 drop（ClosePseudoConsole 可能要等讀取端）。
+        let master = lock(&self.master).take();
+        drop(master);
+        if self.reader_done.recv_timeout(Duration::from_millis(EXIT_OUTPUT_DRAIN_MS)).is_err() {
+            eprintln!("[Pixel Agents] Terminal: agent {} 結束後輸出沒有在時限內讀完，不再等待", self.agent_id);
+        }
+        lock(&self.shared).close_output();
+        // 自己從清單移除（TS 的 self-evict）：當掉的程序不能一直被當成「接得上」。只移除自己，不動同 id 的新終端機。
+        if let Some(map) = self.map.upgrade() {
+            let mut map = lock(&map);
+            let is_same = map
+                .get(&self.agent_id)
+                .is_some_and(|current| std::ptr::eq(Arc::as_ptr(current), self.session.as_ptr()));
+            if is_same {
+                map.shift_remove(&self.agent_id);
+            }
+        }
+        self.exit.send_replace(Some(exit));
     }
 }
 
@@ -210,5 +685,126 @@ mod tests {
         assert_eq!(TerminalSize::checked(RequestedSize { cols: 0, rows: 40 }), None);
         assert_eq!(TerminalSize::checked(RequestedSize { cols: 120, rows: 1_001 }), None);
         assert!(TerminalSize::checked(RequestedSize { cols: 1_000, rows: 1 }).is_some());
+    }
+
+    #[test]
+    fn utf8_split_across_reads_is_carried_over() {
+        let bytes = "a中😀".as_bytes();
+        let mut carry = Utf8Carry::default();
+        let pieces: Vec<String> = bytes.chunks(2).map(|chunk| carry.decode(chunk)).collect();
+        assert_eq!(pieces.concat(), "a中😀");
+        assert!(pieces.iter().all(|piece| !piece.contains(char::REPLACEMENT_CHARACTER)));
+        assert_eq!(carry.finish(), "");
+    }
+
+    #[test]
+    fn only_a_leading_conpty_cursor_query_is_stripped() {
+        assert_eq!(strip_conpty_cursor_query("\x1b[6n\x1b[?25l"), Some("\x1b[?25l"));
+        assert_eq!(strip_conpty_cursor_query("hi\x1b[6n"), None);
+    }
+
+    #[test]
+    fn invalid_bytes_become_replacement_characters() {
+        let mut carry = Utf8Carry::default();
+        assert_eq!(carry.decode(b"a\xffb"), "a\u{FFFD}b");
+        assert_eq!(carry.decode(&"中".as_bytes()[..1]), "");
+        assert_eq!(carry.finish(), "\u{FFFD}");
+    }
+}
+
+/// 真的開 PTY 的測試（Windows 用 cmd.exe，unix 用 sh）。
+#[cfg(test)]
+mod pty_tests {
+    use super::*;
+
+    fn shell_request(agent_id: AgentId) -> CreateTerminal {
+        let env: BTreeMap<String, String> = std::env::vars().collect();
+        let (command, args) = if cfg!(windows) {
+            ("cmd.exe".to_owned(), vec!["/d".to_owned(), "/q".to_owned()])
+        } else {
+            ("sh".to_owned(), Vec::new())
+        };
+        CreateTerminal { agent_id, command, args, cwd: std::env::temp_dir(), env, size: None }
+    }
+
+    async fn read_until(output: &mut mpsc::UnboundedReceiver<TerminalOutput>, needle: &str) -> String {
+        let mut seen = String::new();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        while !seen.contains(needle) {
+            match tokio::time::timeout_at(deadline, output.recv()).await {
+                Ok(Some(chunk)) => seen.push_str(&chunk.chunk),
+                other => panic!("等不到 {needle:?}（{other:?}），目前收到：{seen:?}"),
+            }
+        }
+        seen
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn spawns_echoes_reattaches_and_exits_with_code() {
+        let sessions = TerminalSessions::new();
+        let session = sessions.create(shell_request(1)).expect("開得起來");
+        assert!(sessions.has(1));
+        assert_eq!(session.size(), TerminalSize { cols: TERMINAL_DEFAULT_COLS, rows: TERMINAL_DEFAULT_ROWS });
+        let mut first = session.attach().await;
+        assert_eq!(first.replay.size, session.size());
+        session.write("echo MARK-ONE\r");
+        read_until(&mut first.output, "MARK-ONE").await;
+
+        session.resize(TerminalSize { cols: 100, rows: 30 });
+        let mut second = session.attach().await;
+        assert_eq!(second.replay.size, TerminalSize { cols: 100, rows: 30 });
+        assert!(second.replay.data.contains("MARK-ONE"), "{:?}", second.replay.data);
+        assert!(second.replay.seq >= first.replay.seq);
+        session.write("echo MARK-TWO\r");
+        read_until(&mut second.output, "MARK-TWO").await;
+        read_until(&mut first.output, "MARK-TWO").await;
+
+        session.write("exit 3\r");
+        let exit = tokio::time::timeout(Duration::from_secs(20), session.wait_exit()).await.expect("要結束");
+        assert_eq!(exit.exit_code, 3);
+        // exit 之前的輸出都已經送完，channel 已關閉
+        while first.output.recv().await.is_some() {}
+        assert_eq!(*first.exit.borrow(), Some(exit));
+        assert!(!sessions.has(1), "結束後要從清單移除");
+        // 結束後才 attach：照樣拿到畫面與 exit
+        let late = session.attach().await;
+        assert_eq!(*late.exit.borrow(), Some(exit));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn dispose_kills_the_process_tree() {
+        let sessions = TerminalSessions::new();
+        let session = sessions.create(shell_request(2)).expect("開得起來");
+        let mut attached = session.attach().await;
+        // 開一個孫程序，確認結束時一起收掉（不會卡住 wait）
+        let grandchild = if cfg!(windows) { "ping -n 60 127.0.0.1\r" } else { "sleep 60\r" };
+        session.write(grandchild);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        sessions.dispose(2);
+        assert!(!sessions.has(2));
+        let exit = tokio::time::timeout(Duration::from_secs(10), session.wait_exit()).await.expect("要結束");
+        if cfg!(windows) {
+            // 關掉 ConPTY 時 cmd.exe 以 STATUS_CONTROL_C_EXIT 結束（跟 node-pty 的 kill 一樣）
+            assert_eq!(exit.exit_code, i64::from(0xC000_013A_u32 as i32));
+        }
+        while attached.output.recv().await.is_some() {}
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn shutdown_waits_for_every_terminal() {
+        let sessions = TerminalSessions::new();
+        let one = sessions.create(shell_request(3)).expect("開得起來");
+        let two = sessions.create(shell_request(4)).expect("開得起來");
+        tokio::time::timeout(Duration::from_secs(10), sessions.shutdown()).await.expect("要在保底時間內結束");
+        assert!(one.exit_status().is_some() && two.exit_status().is_some());
+    }
+
+    #[test]
+    fn missing_command_is_a_spawn_error() {
+        let sessions = TerminalSessions::new();
+        let request =
+            CreateTerminal { command: "definitely-not-a-command-xyz".into(), args: Vec::new(), ..shell_request(5) };
+        assert!(matches!(sessions.create(request), Err(TerminalError::Spawn(_))));
+        assert!(!sessions.has(5));
     }
 }

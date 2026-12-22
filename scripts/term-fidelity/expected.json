@@ -1,0 +1,4 @@
+{
+  "s03-combining": { "cells": 20, "why": "Node 版的鏡像本身（xterm.js）也一樣：合併字元在行首時兩邊都跟原始位元組不同" },
+  "s09-sgr": { "cells": 20, "why": "alacritty 沒有 overline 屬性（SGR 53），這 20 格的上劃線遺失；Claude Code 不用" }
+}

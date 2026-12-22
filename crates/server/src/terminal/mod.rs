@@ -44,7 +44,10 @@
 pub mod env;
 pub mod launcher;
 pub mod mirror;
+pub mod process;
+pub mod recorder;
 pub mod routes;
+pub mod serialize;
 pub mod sessions;
 
 pub use sessions::{

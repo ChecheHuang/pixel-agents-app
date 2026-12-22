@@ -23,13 +23,21 @@
 //! 要用真的 Claude 驗證：開新 agent、在指定資料夾開、接續舊對話（畫面從對話結尾開始、角色坐回原位）、
 //! `bypassPermissions` 設定有帶到指令列、Claude 結束後角色消失。
 
-use std::path::PathBuf;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::core::messages::AgentId;
+use crate::core::agent::{AgentInit, AgentState};
+use crate::core::messages::{AgentId, ServerMessage};
+use crate::core::provider::{self, LaunchRequest};
 use crate::core::world::World;
+use crate::hooks::{self, SessionAgent};
+use crate::persistence::directories::{self, DirectoryAt};
+use crate::persistence::palette::{self, AssignPalette, LaunchLook};
+use crate::transcript;
 
-use super::sessions::{TerminalSessions, TerminalSize};
+use super::env::{agent_terminal_env, AgentEnv};
+use super::sessions::{CreateTerminal, TerminalSession, TerminalSessions, TerminalSize};
 
 /// 接續一個過去的 session：同一個 id、同一份對話紀錄。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,8 +67,216 @@ pub struct LaunchAgent<'a> {
     pub options: LaunchOptions,
 }
 
+/// 對話紀錄放哪、agent 的 project_dir（純計算）：接續就用原本的檔案（CLI 放在 symlink 解開後的路徑下），
+/// 否則是第一個 session 資料夾底下的 `<sessionId>.jsonl`。
+pub struct TranscriptPlace {
+    pub jsonl_file: PathBuf,
+    pub project_dir: PathBuf,
+}
+
+pub struct PlaceTranscript<'a> {
+    pub resume: Option<&'a ResumeTarget>,
+    pub session_dirs: &'a [PathBuf],
+    pub session_id: &'a str,
+}
+
+pub fn transcript_place(request: PlaceTranscript<'_>) -> Option<TranscriptPlace> {
+    let jsonl_file = match request.resume {
+        Some(resume) => resume.transcript.clone(),
+        None => request.session_dirs.first()?.join(format!("{}.jsonl", request.session_id)),
+    };
+    let project_dir = jsonl_file.parent().map(Path::to_path_buf).unwrap_or_default();
+    Some(TranscriptPlace { jsonl_file, project_dir })
+}
+
+/// 這個程序自己的環境。不能轉成 UTF-8 的變數（Windows 上極少見）用 lossy 轉換，不要讓 `env::vars()` panic。
+fn parent_env() -> BTreeMap<String, String> {
+    std::env::vars_os()
+        .map(|(key, value)| (key.to_string_lossy().into_owned(), value.to_string_lossy().into_owned()))
+        .collect()
+}
+
 /// 開一個 agent，回傳它的 id；終端機不能用或開不起來時回 None（原因記在 log）。
 pub fn launch_standalone_agent(world: &mut World, request: LaunchAgent<'_>) -> Option<AgentId> {
-    let _ = (world, request);
-    todo!("terminal 區塊")
+    let terminals = request.terminals;
+    if let Some(reason) = terminals.unavailable_reason() {
+        eprintln!("[Pixel Agents] Terminal: cannot launch -- {reason}");
+        return None;
+    }
+    let options = request.options;
+    let cwd = options.directory_path.clone().unwrap_or_else(|| request.host_directory.to_path_buf());
+    let session_id =
+        options.resume.as_ref().map_or_else(|| uuid::Uuid::new_v4().to_string(), |resume| resume.session_id.clone());
+    let provider = Arc::clone(&world.provider);
+    let launch = provider.build_launch_command(&LaunchRequest {
+        session_id: &session_id,
+        cwd: &cwd,
+        options: provider::LaunchOptions {
+            bypass_permissions: options.bypass_permissions,
+            resume: options.resume.is_some(),
+        },
+    });
+    let session_dirs = provider.session_dirs(&cwd);
+    let Some(place) = transcript_place(PlaceTranscript {
+        resume: options.resume.as_ref(),
+        session_dirs: &session_dirs,
+        session_id: &session_id,
+    }) else {
+        eprintln!("[Pixel Agents] Terminal: provider returned no session dirs");
+        return None;
+    };
+
+    let id = world.store.next_agent_id;
+    world.store.next_agent_id += 1;
+
+    // cwd 是某個資料夾的話：它的名字與預設角色
+    let host_entry = directories::host_directory(request.host_directory);
+    let directory = directories::directory_at(DirectoryAt {
+        paths: &world.paths,
+        launch_path: &cwd.to_string_lossy(),
+        host_directories: std::slice::from_ref(&host_entry),
+    });
+    let jsonl_file = place.jsonl_file.to_string_lossy().into_owned();
+    let base = AgentState::new(AgentInit {
+        id,
+        session_id: session_id.clone(),
+        project_dir: place.project_dir.to_string_lossy().into_owned(),
+        jsonl_file: jsonl_file.clone(),
+        // 不是 external：這個 server 擁有這個程序（external 是從別人的終端機認領的，過期檢查與還原只處理那些）
+        is_external: false,
+    });
+    let mut agent = AgentState {
+        // 角色的來源標籤（也是區域對應的 key）：使用者取的資料夾名稱；不是資料夾就用 cwd 的最後一段
+        directory_name: Some(
+            directory.as_ref().map_or_else(|| directories::directory_name_for(&cwd), |found| found.name.clone()),
+        ),
+        provider_id: Some(provider.id().to_owned()),
+        seat_id: options.resume.as_ref().and_then(|resume| resume.seat_id.clone()),
+        ..base
+    };
+    if options.resume.is_some() {
+        // 接續的歷史是過去的事：重播會讓已完成的工具又活過來。還沒有檔案就等它出現後從頭讀。
+        if let Ok(metadata) = std::fs::metadata(&place.jsonl_file) {
+            agent.file_offset = metadata.len();
+        }
+    }
+    palette::assign_palette_if_needed(
+        world,
+        AssignPalette { agent: &mut agent, launch: LaunchLook { picked: options.palette, directory } },
+    );
+
+    let env = agent_terminal_env(AgentEnv { provider: provider.as_ref(), parent: &parent_env(), launch: &launch.env });
+    let created = terminals.create(CreateTerminal {
+        agent_id: id,
+        command: launch.command.clone(),
+        args: launch.args,
+        cwd: cwd.clone(),
+        env,
+        size: options.size,
+    });
+    let session = match created {
+        Ok(session) => session,
+        Err(error) => {
+            // 開不起來就把 id 退回去，不要白白用掉一個
+            world.store.next_agent_id -= 1;
+            eprintln!("[Pixel Agents] Terminal: spawn failed: {error}");
+            return None;
+        }
+    };
+
+    admit_terminal_agent(world, AdmitAgent { agent, session: Arc::clone(&session) });
+    if options.resume.is_none() {
+        // 新 session 的 context 從 0 開始；接續的從對話紀錄讀
+        transcript::context_usage::clear_context_usage(world, id);
+    }
+    transcript::set_active_agent(world, id);
+    world.store.persist();
+
+    let pid = session.pid().map(|pid| format!(" (pid {pid})")).unwrap_or_default();
+    let what = if options.resume.is_some() {
+        format!("resumed session {session_id}")
+    } else {
+        format!("spawned {}", launch.command)
+    };
+    eprintln!("[Pixel Agents] Terminal: Agent {id} - {what}{pid} in {}", cwd.display());
+    Some(id)
+}
+
+struct AdmitAgent {
+    agent: AgentState,
+    session: Arc<TerminalSession>,
+}
+
+/// 放進辦公室：抽屜分頁、程序結束時移除、監看對話紀錄（TS 的 `admitTerminalAgent`）。
+fn admit_terminal_agent(world: &mut World, admit: AdmitAgent) {
+    let AdmitAgent { agent, session } = admit;
+    let id = agent.id;
+    let session_id = agent.session_id.clone();
+    // 先登記預期的對話紀錄，免得專案掃描把它當成 /clear 產生的新檔
+    transcript::remember_transcript(world, Path::new(&agent.jsonl_file));
+    world.store.insert(agent);
+    hooks::register_session(world, SessionAgent { session_id: session_id.clone(), agent_id: id });
+    // 獨立的訊息（不是 agentCreated 的欄位），前端收到就開終端機分頁
+    world.store.broadcast(ServerMessage::TerminalSessionOpened { agent_id: id });
+    watch_exit(world, WatchExit { agent_id: id, session_id, session });
+    transcript::watch_transcript_when_present(world, id);
+}
+
+struct WatchExit {
+    agent_id: AgentId,
+    session_id: String,
+    session: Arc<TerminalSession>,
+}
+
+/// 程序結束時回到 World：廣播 terminalSessionClosed，agent 還在就關掉它（VS Code 版「終端機關了就清孤兒」的對應）。
+fn watch_exit(world: &mut World, watch: WatchExit) {
+    let Some(runtime) = world.scheduler.tokio_handle() else {
+        // 只有測試用的手動時鐘沒有 tokio；真的 server 一定有
+        eprintln!("[Pixel Agents] Terminal: Agent {} - 沒有 tokio 執行環境，不會偵測程序結束", watch.agent_id);
+        return;
+    };
+    let handle = world.handle();
+    runtime.spawn(async move {
+        let WatchExit { agent_id, session_id, session } = watch;
+        let exit = session.wait_exit().await;
+        let job = move |world: &mut World| {
+            eprintln!("[Pixel Agents] Terminal: Agent {agent_id} - exited (code {})", exit.exit_code);
+            // 結束碼一定在 i32 範圍（sessions 由 u32 轉成有號）；萬一不在就不帶
+            let exit_code = i32::try_from(exit.exit_code).ok();
+            world.store.broadcast(ServerMessage::TerminalSessionClosed { agent_id, exit_code });
+            if world.store.has(agent_id) {
+                hooks::unregister_session(world, &session_id);
+                transcript::runtime::close_agent(world, agent_id);
+            }
+        };
+        // World 已經停了（server 正在關）就沒有人要收這個通知
+        let _ = handle.exec(job);
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_session_transcript_goes_under_the_first_session_dir() {
+        let dirs = [PathBuf::from("/p/a"), PathBuf::from("/p/b")];
+        let place = transcript_place(PlaceTranscript { resume: None, session_dirs: &dirs, session_id: "sid" })
+            .expect("有資料夾");
+        assert_eq!(place.jsonl_file, PathBuf::from("/p/a").join("sid.jsonl"));
+        assert_eq!(place.project_dir, PathBuf::from("/p/a"));
+    }
+
+    #[test]
+    fn resumed_session_uses_its_own_transcript() {
+        let resume = ResumeTarget { session_id: "sid".into(), transcript: PathBuf::from("/real/x/sid.jsonl"), seat_id: None };
+        let place = transcript_place(PlaceTranscript { resume: Some(&resume), session_dirs: &[], session_id: "sid" })
+            .expect("接續不需要 session 資料夾");
+        assert_eq!(place.project_dir, PathBuf::from("/real/x"));
+    }
+
+    #[test]
+    fn no_session_dirs_means_no_launch() {
+        assert!(transcript_place(PlaceTranscript { resume: None, session_dirs: &[], session_id: "sid" }).is_none());
+    }
 }

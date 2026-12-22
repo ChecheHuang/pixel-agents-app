@@ -8,7 +8,7 @@
 //!   沒有這個 agent 的終端機 → 4004 `no terminal for agent`（只能接上既有的，永遠不能從這裡開新的）。
 //! - 路徑參數只收數字（TS 的 schema `^[0-9]+$`；不符合時 Fastify 回 400，不升級）。
 //!
-//! 連上之後（介面實作細節由 worker 決定）：
+//! 連上之後：
 //! 1. `session.attach()`，第一個 frame 一定是 replay（`{type:'replay', data, cols, rows}`），之後依序轉送 output，
 //!    程序結束送 exit（`exitCode`、`signal`）。frame 編碼用 [`crate::core::frames::encode_server_frame`]。
 //! 2. 收到的文字訊息用 [`crate::core::frames::parse_client_frame`] 解析：input → `write`，resize → `resize`
@@ -18,11 +18,22 @@
 
 use std::sync::Arc;
 
+use axum::extract::ws::rejection::WebSocketUpgradeRejection;
+use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{OriginalUri, Path, State};
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
 use axum::Router;
+use serde::Serialize;
 
 use crate::core::auth::{is_allowed_websocket_origin, standalone_handshake_verdict, Handshake, HandshakeVerdict};
-use crate::core::constants::{WS_CLOSE_FORBIDDEN_ORIGIN, WS_CLOSE_UNAUTHORIZED};
+use crate::core::constants::{TERMINAL_WS_PREFIX, WS_CLOSE_FORBIDDEN_ORIGIN, WS_CLOSE_NO_SESSION, WS_CLOSE_UNAUTHORIZED};
 use crate::core::context::ServerContext;
+use crate::core::frames::{encode_server_frame, parse_client_frame, TerminalClientFrame, TerminalServerFrame};
+use crate::core::messages::AgentId;
+
+use super::sessions::{RequestedSize, TerminalAttachment, TerminalSession, TerminalSize};
 
 /// 拒絕連線時送的關閉碼與原因。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,9 +62,139 @@ pub fn terminal_gate(handshake: TerminalHandshake<'_>, token: &str) -> Result<()
     Ok(())
 }
 
+/// 沒有這個 agent 的終端機時的關閉原因。
+const NO_SESSION: CloseReason = CloseReason { code: WS_CLOSE_NO_SESSION, reason: "no terminal for agent" };
+
 /// `/terminal/{agent_id}` 的路由，由 http 區塊 `merge` 進主路由。
 pub fn routes() -> Router<Arc<ServerContext>> {
-    todo!("terminal 區塊")
+    Router::new().route(&format!("{TERMINAL_WS_PREFIX}/{{agent_id}}"), get(terminal_socket))
+}
+
+/// TS 的路徑 schema（`^[0-9]+$`）。
+fn is_agent_id_param(raw: &str) -> bool {
+    !raw.is_empty() && raw.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// Fastify 的 schema 驗證失敗回應（升級之前就回 400）。
+fn invalid_agent_id() -> Response {
+    let body = serde_json::json!({
+        "statusCode": 400,
+        "code": "FST_ERR_VALIDATION",
+        "error": "Bad Request",
+        "message": "params/agentId must match pattern \"^[0-9]+$\"",
+    });
+    (StatusCode::BAD_REQUEST, [(header::CONTENT_TYPE, "application/json; charset=utf-8")], body.to_string()).into_response()
+}
+
+async fn terminal_socket(
+    State(context): State<Arc<ServerContext>>,
+    Path(agent_id): Path<String>,
+    OriginalUri(uri): OriginalUri,
+    headers: HeaderMap,
+    upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
+) -> Response {
+    if !is_agent_id_param(&agent_id) {
+        return invalid_agent_id();
+    }
+    let upgrade = match upgrade {
+        Ok(upgrade) => upgrade,
+        Err(rejection) => return rejection.into_response(),
+    };
+    // 權限先判斷（任何東西碰到程序之前）；跟 Node 一樣先完成升級，再用關閉碼拒絕
+    let verdict = terminal_gate(
+        TerminalHandshake {
+            url: uri.path_and_query().map(|value| value.as_str()),
+            host: headers.get(header::HOST).and_then(|value| value.to_str().ok()),
+            origin: headers.get(header::ORIGIN).and_then(|value| value.to_str().ok()),
+        },
+        &context.token,
+    );
+    // 數字太大（超過 AgentId）就一定沒有這個 agent
+    let session = verdict.and_then(|()| {
+        agent_id.parse::<AgentId>().ok().and_then(|id| context.terminals.get(id)).ok_or(NO_SESSION)
+    });
+    upgrade.on_upgrade(move |socket| async move {
+        match session {
+            Ok(session) => serve(socket, session).await,
+            Err(reason) => close(socket, reason).await,
+        }
+    })
+}
+
+async fn close(mut socket: WebSocket, reason: CloseReason) {
+    let frame = CloseFrame { code: reason.code, reason: reason.reason.into() };
+    // 對方已經斷線就送不出去，那也沒關係
+    let _ = socket.send(Message::Close(Some(frame))).await;
+}
+
+/// output 訊框直接從 `&str` 編碼（終端機輸出是整個程式量最大的資料流，不要先複製成 String 再編）。
+/// 格式跟 [`encode_server_frame`] 的 `Output` 一模一樣（有測試）。
+#[derive(Serialize)]
+struct OutputFrame<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    data: &'a str,
+}
+
+fn encode_output(data: &str) -> String {
+    // 只有字串，序列化不會失敗
+    serde_json::to_string(&OutputFrame { kind: "output", data }).unwrap_or_default()
+}
+
+/// 接上之後：第一個訊框一定是 replay，之後依序轉送輸出；輸出結束（程序結束且剩下的都送完）才送 exit。
+/// 連線關閉只放開 attach，PTY 繼續跑。
+async fn serve(mut socket: WebSocket, session: Arc<TerminalSession>) {
+    let TerminalAttachment { replay, mut output, mut exit } = session.attach().await;
+    let replay_frame = TerminalServerFrame::Replay {
+        data: replay.data,
+        cols: u32::from(replay.size.cols),
+        rows: u32::from(replay.size.rows),
+    };
+    if socket.send(Message::Text(encode_server_frame(&replay_frame).into())).await.is_err() {
+        return;
+    }
+    let mut is_output_open = true;
+    let mut is_exit_sent = false;
+    loop {
+        tokio::select! {
+            chunk = output.recv(), if is_output_open => match chunk {
+                Some(chunk) => {
+                    if socket.send(Message::Text(encode_output(&chunk.chunk).into())).await.is_err() {
+                        return;
+                    }
+                }
+                None => is_output_open = false,
+            },
+            status = async { exit.wait_for(Option::is_some).await.ok().and_then(|value| *value) },
+                if !is_output_open && !is_exit_sent => {
+                is_exit_sent = true;
+                let Some(status) = status else { continue };
+                let frame = TerminalServerFrame::Exit { exit_code: status.exit_code, signal: status.signal };
+                if socket.send(Message::Text(encode_server_frame(&frame).into())).await.is_err() {
+                    return;
+                }
+            },
+            incoming = socket.recv() => match incoming {
+                Some(Ok(Message::Text(text))) => handle_client_frame(&session, text.as_str()),
+                Some(Ok(Message::Binary(bytes))) => handle_client_frame(&session, &String::from_utf8_lossy(&bytes)),
+                Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return,
+                Some(Ok(_)) => {}
+            },
+        }
+    }
+}
+
+/// 前端送來的訊框；解析不了的忽略，不要斷線。
+fn handle_client_frame(session: &TerminalSession, raw: &str) {
+    match parse_client_frame(raw) {
+        Some(TerminalClientFrame::Input { data }) => session.write(&data),
+        Some(TerminalClientFrame::Resize { cols, rows }) => {
+            if let Some(size) = TerminalSize::checked(RequestedSize { cols, rows }) {
+                session.resize(size);
+            }
+        }
+        None => {}
+    }
 }
 
 #[cfg(test)]
@@ -77,6 +218,22 @@ mod tests {
     fn bad_token_closes_with_4001_before_anything_else() {
         let closed = gate("/terminal/1", Some("evil.com"), Some("http://evil.com")).expect_err("要拒絕");
         assert_eq!(closed.code, WS_CLOSE_UNAUTHORIZED);
+    }
+
+    #[test]
+    fn agent_id_param_must_be_digits() {
+        assert!(is_agent_id_param("12"));
+        assert!(is_agent_id_param("0001"));
+        assert!(!is_agent_id_param("abc"));
+        assert!(!is_agent_id_param("1a"));
+        assert!(!is_agent_id_param("-1"));
+        assert!(!is_agent_id_param(""));
+    }
+
+    #[test]
+    fn output_frames_match_the_shared_encoder() {
+        let data = "\x1b[31m紅\"字\\\r\n😀";
+        assert_eq!(encode_output(data), encode_server_frame(&TerminalServerFrame::Output { data: data.into() }));
     }
 
     #[test]
