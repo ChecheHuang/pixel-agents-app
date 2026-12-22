@@ -69,6 +69,9 @@
       .history-row .remove { flex: none; width: 26px; height: 24px; min-width: 0; padding: 0; border: 0; background: transparent; font-size: 12px; opacity: 0; }
       .history-row:hover .remove, .history-row .remove:focus-visible { opacity: .7; }
       .history-row .remove:hover { opacity: 1; background: #3a3a52; }
+      /* 不記錄的網站：排在最下面，每個網站一個小標籤，按 ✕ 恢復記錄 */
+      .history-excluded { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 10px 8px; }
+      .history-excluded button { min-width: 0; height: 22px; padding: 0 8px; font-size: 12px; }
       .history-item { display: flex; align-items: center; gap: 8px; width: 100%; height: auto; padding: 5px 8px; text-align: left; font-size: 13px; background: transparent; border: 0; }
       .history-item:hover, .history-item:focus-visible { background: transparent; outline: none; }
       .history-item:focus-visible { box-shadow: inset 0 0 0 1px #8b7bff; }
@@ -276,9 +279,31 @@
           remove.addEventListener('click', () =>
             invoke('browser_history_remove', { kind, url: visit.url, at: visit.at }).then(loadHistory).catch((error) => showNotice(`刪不掉：${error}`)),
           );
+          const site = hostOf(visit.url);
+          const exclude = Object.assign(document.createElement('button'), { type: 'button', className: 'remove', textContent: '🚫', title: `不再記錄 ${site}（含子網域），已經記的也一併清掉` });
+          exclude.setAttribute('aria-label', `不再記錄 ${site}`);
+          exclude.addEventListener('click', () =>
+            invoke('browser_history_exclude', { url: visit.url })
+              .then((excluded) => showNotice(`之後不記錄 ${excluded}`))
+              .then(loadHistory)
+              .catch((error) => showNotice(`設定不了：${error}`)),
+          );
           const row = Object.assign(document.createElement('div'), { className: 'history-row' });
-          row.append(item, remove);
+          row.append(item, exclude, remove);
           return row;
+        };
+        // 不記錄的網站：有才顯示；按一下恢復記錄
+        const excludedSection = (sites) => {
+          if (!sites.length) return [];
+          const list = Object.assign(document.createElement('div'), { className: 'history-excluded' });
+          list.append(
+            ...sites.map((site) => {
+              const chip = Object.assign(document.createElement('button'), { type: 'button', textContent: `${site} ✕`, title: `恢復記錄 ${site}` });
+              chip.addEventListener('click', () => invoke('browser_history_include', { site }).then(loadHistory).catch((error) => showNotice(`恢復不了：${error}`)));
+              return chip;
+            }),
+          );
+          return [Object.assign(document.createElement('h3'), { textContent: '不記錄的網站' }), list];
         };
         const section = ({ heading, items, empty }) => [
           Object.assign(document.createElement('h3'), { textContent: heading }),
@@ -309,6 +334,7 @@
           historyList.replaceChildren(
             ...section({ heading: '最近關閉的分頁', items: closed, empty: historySearch.value ? '沒有符合的' : '還沒有關掉的分頁' }),
             ...section({ heading: '瀏覽紀錄', items: visited, empty: historySearch.value ? '沒有符合的' : '還沒有瀏覽紀錄' }),
+            ...excludedSection(result.excluded ?? []),
           );
         };
         const disarmClear = () => {

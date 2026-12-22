@@ -2,7 +2,9 @@
 //! 所有組（使用者自己的、每個 Claude 的）的分頁都記，標上是誰的分頁。
 //! 瀏覽紀錄存在 app 資料夾的 browser-history.json（最多 MAX_HISTORY 筆）；網頁一直換頁時不能每次都寫檔，所以變動後等 SAVE_DELAY 才寫一次。
 //! 最近關閉的分頁只放記憶體（跟 Chrome 一樣，主要是關錯了馬上要找回來）。
-//! 下面的純計算（record_visit、retitle、push_closed、matching）不碰系統，有單元測試；碰系統的只有讀寫檔與讀現在時間。
+//! 不想留紀錄的網站可以排除（面板每筆的 🚫）：那個網站與它的子網域之後都不記，已經記的一併清掉；名單存在 EXCLUDED_FILE。
+//! 開發版用自己的檔（檔名多 -dev）：兩個版本同時開著時各寫各的，不會互相蓋掉。
+//! 下面的純計算（record_visit、retitle、push_closed、matching、host_of、is_excluded…）不碰系統，有單元測試；碰系統的只有讀寫檔與讀現在時間。
 
 use std::{
     sync::{
@@ -15,7 +17,8 @@ use std::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-const HISTORY_FILE: &str = "browser-history.json";
+const HISTORY_FILE: &str = if cfg!(debug_assertions) { "browser-history-dev.json" } else { "browser-history.json" };
+const EXCLUDED_FILE: &str = if cfg!(debug_assertions) { "browser-history-excluded-dev.json" } else { "browser-history-excluded.json" };
 const MAX_HISTORY: usize = 1000;
 const MAX_CLOSED: usize = 25;
 // 面板一次列出的瀏覽紀錄筆數（搜尋時也一樣）：DOM 不要一次塞上千筆
@@ -37,6 +40,8 @@ pub struct Visit {
 static HISTORY: Mutex<Option<Vec<Visit>>> = Mutex::new(None);
 static CLOSED: Mutex<Vec<Visit>> = Mutex::new(Vec::new());
 static SAVE_PENDING: AtomicBool = AtomicBool::new(false);
+// 不記錄的網站（主機名稱，小寫）
+static EXCLUDED: Mutex<Option<Vec<String>>> = Mutex::new(None);
 
 // ---- 純計算 ----
 
@@ -87,7 +92,50 @@ fn without(visits: &[Visit], url: &str, at: u64) -> Vec<Visit> {
     visits.iter().filter(|visit| !(visit.url == url && visit.at == at)).cloned().collect()
 }
 
+/// 網址的主機名稱（小寫）；不是一般網址就沒有
+fn host_of(url: &str) -> Option<String> {
+    tauri::Url::parse(url).ok()?.host_str().map(str::to_lowercase)
+}
+
+/// 這個網址的網站有沒有被排除：主機名稱一樣，或是被排除網站的子網域（排除 example.com 也排除 www.example.com）
+fn is_excluded(excluded: &[String], url: &str) -> bool {
+    host_of(url).is_some_and(|host| excluded.iter().any(|site| host == *site || host.ends_with(&format!(".{site}"))))
+}
+
+/// 拿掉被排除網站的紀錄
+fn without_excluded(visits: &[Visit], excluded: &[String]) -> Vec<Visit> {
+    visits.iter().filter(|visit| !is_excluded(excluded, &visit.url)).cloned().collect()
+}
+
+/// 名單加一個網站（已經有就不重複），照字母排好
+fn with_site(excluded: &[String], site: &str) -> Vec<String> {
+    let mut next: Vec<String> = excluded.iter().filter(|existing| existing.as_str() != site).cloned().chain(std::iter::once(site.to_string())).collect();
+    next.sort();
+    next
+}
+
 // ---- 碰系統的部分 ----
+
+fn load_excluded() -> Vec<String> {
+    crate::platform::app_dir()
+        .and_then(|dir| std::fs::read_to_string(dir.join(EXCLUDED_FILE)).ok())
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+/// 目前不記錄的網站（第一次用到才讀檔）
+fn excluded_sites() -> Vec<String> {
+    EXCLUDED.lock().map(|mut excluded| excluded.get_or_insert_with(load_excluded).clone()).unwrap_or_default()
+}
+
+/// 換掉名單並存檔（很少發生，直接寫）
+fn save_excluded(sites: Vec<String>) -> Result<(), String> {
+    let dir = crate::platform::app_dir().ok_or("找不到小程式資料夾")?;
+    let text = serde_json::to_string(&sites).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(dir.join(EXCLUDED_FILE), text)).map_err(|e| format!("名單存不了：{e}"))?;
+    *EXCLUDED.lock().map_err(|e| e.to_string())? = Some(sites);
+    Ok(())
+}
 
 fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_millis() as u64)
@@ -126,7 +174,7 @@ fn schedule_save() {
 
 /// 網頁載入完成：記一筆
 pub fn note_visit(url: &str, title: &str, owner: &str) {
-    if !is_recordable(url) {
+    if !is_recordable(url) || is_excluded(&excluded_sites(), url) {
         return;
     }
     let visit = Visit { url: url.to_string(), title: title.to_string(), owner: owner.to_string(), at: now_ms() };
@@ -144,8 +192,9 @@ pub fn note_title(url: &str, title: &str) {
 
 /// 分頁被關掉（使用者按 ✕、session 結束整組收掉）：記進最近關閉的分頁
 pub fn note_closed(tabs: &[Visit]) {
+    let tabs = without_excluded(tabs, &excluded_sites());
     if let Ok(mut closed) = CLOSED.lock() {
-        *closed = push_closed(&closed, tabs);
+        *closed = push_closed(&closed, &tabs);
     }
 }
 
@@ -179,6 +228,26 @@ pub async fn browser_history_remove(kind: String, url: String, at: u64) -> Resul
     Ok(())
 }
 
+/// 面板每筆的 🚫：這個網站之後都不記，已經記的（瀏覽紀錄與最近關閉的分頁）也清掉。回傳被排除的主機名稱
+#[tauri::command]
+pub async fn browser_history_exclude(url: String) -> Result<String, String> {
+    let site = host_of(&url).ok_or("這個網址沒有網站名稱")?;
+    let sites = with_site(&excluded_sites(), &site);
+    save_excluded(sites.clone())?;
+    with_history(|history| *history = without_excluded(history, &sites));
+    if let Ok(mut closed) = CLOSED.lock() {
+        *closed = without_excluded(&closed, &sites);
+    }
+    schedule_save();
+    Ok(site)
+}
+
+/// 面板「不記錄的網站」裡的 ✕：恢復記錄這個網站（之前清掉的紀錄不會回來）
+#[tauri::command]
+pub async fn browser_history_include(site: String) -> Result<(), String> {
+    save_excluded(excluded_sites().into_iter().filter(|existing| *existing != site).collect())
+}
+
 /// 面板的「清除瀏覽紀錄」：瀏覽紀錄與最近關閉的分頁都清掉
 #[tauri::command]
 pub async fn browser_history_clear() {
@@ -204,7 +273,7 @@ pub async fn browser_history_list(query: Option<String>) -> Value {
     let history: Vec<Visit> = tauri::async_runtime::spawn_blocking(move || with_history(|history| matching(history, &query, LIST_LIMIT).into_iter().cloned().collect()).unwrap_or_default())
         .await
         .unwrap_or_default();
-    json!({ "closed": closed, "history": history })
+    json!({ "closed": closed, "history": history, "excluded": excluded_sites() })
 }
 
 #[cfg(test)]
@@ -262,5 +331,30 @@ mod tests {
         assert_eq!(matching(&visits, "github", 10).len(), 1);
         assert_eq!(matching(&visits, "GOOGLE.com", 10).len(), 1);
         assert_eq!(matching(&visits, "  ", 1).len(), 1);
+    }
+
+    #[test]
+    fn excluded_site_covers_subdomains_but_not_lookalikes() {
+        let excluded = vec!["example.com".to_string()];
+        assert!(is_excluded(&excluded, "https://example.com/a"));
+        assert!(is_excluded(&excluded, "https://WWW.Example.com:8443/b?c=1"));
+        assert!(!is_excluded(&excluded, "https://notexample.com/"));
+        assert!(!is_excluded(&excluded, "https://example.com.evil.test/"));
+        assert!(!is_excluded(&excluded, "about:blank"));
+        assert!(!is_excluded(&[], "https://example.com/"));
+    }
+
+    #[test]
+    fn without_excluded_drops_only_that_site() {
+        let visits = vec![visit("https://a.test/1", "", 1), visit("https://sub.b.test/", "", 2), visit("https://c.test/", "", 3)];
+        let kept = without_excluded(&visits, &["b.test".to_string()]);
+        assert_eq!(kept.iter().map(|v| v.url.as_str()).collect::<Vec<_>>(), ["https://a.test/1", "https://c.test/"]);
+    }
+
+    #[test]
+    fn with_site_is_sorted_and_has_no_duplicates() {
+        let sites = with_site(&["b.test".to_string()], "a.test");
+        assert_eq!(sites, ["a.test", "b.test"]);
+        assert_eq!(with_site(&sites, "b.test"), ["a.test", "b.test"]);
     }
 }
