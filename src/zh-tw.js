@@ -740,8 +740,11 @@
   const start = () => {
     document.documentElement.lang = 'zh-Hant';
     translateTree(document.body);
+    // 終端機的輸出不是介面文字：不翻（剛好跟對照表同字的輸出會被改掉），而且輸出時每一列都會進來，查表很浪費
+    const isInTerminal = (node) => Boolean((node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement)?.closest('.xterm'));
     new MutationObserver((mutations) => {
       mutations.forEach((m) => {
+        if (isInTerminal(m.target)) return;
         if (m.type === 'characterData') translateTextNode(m.target);
         else if (m.type === 'attributes') translateAttrs(m.target);
         else m.addedNodes.forEach(translateTree);

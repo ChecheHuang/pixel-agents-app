@@ -825,15 +825,7 @@
       const wanted = isTerminalShown() ? 'flex' : 'none';
       if (openButton.style.display !== wanted) openButton.style.display = wanted;
     }, 1000);
-    let isScheduled = false;
-    new MutationObserver(() => {
-      if (isScheduled) return;
-      isScheduled = true;
-      requestAnimationFrame(() => {
-        isScheduled = false;
-        ensureRow();
-      });
-    }).observe(document.body, { subtree: true, childList: true });
+    window.__paOnDomChange(ensureRow);
   };
 
   if (document.body) start();

@@ -48,6 +48,34 @@
     const now = Date.now();
     uiTasks.filter((entry) => entry.timer == null && now - entry.lastRunAt >= idleGapOf(entry)).forEach(runUiTask);
   }, UI_TICK_MS);
+  // window.__paOnDomChange(task)：畫面上有元素增減時做（補按鈕、藏列），整頁共用一個 MutationObserver，一格畫面最多做一次。
+  // 終端機輸出時每一列都是一次增減，量很大又跟介面無關：.xterm 裡面的變動不算。
+  const domTasks = [];
+  let isDomScheduled = false;
+  const isOutsideTerminal = (record) => !(record.target.nodeType === Node.ELEMENT_NODE ? record.target : record.target.parentElement)?.closest('.xterm');
+  const onDomRecords = (records) => {
+    if (isDomScheduled || !records.some(isOutsideTerminal)) return;
+    isDomScheduled = true;
+    requestAnimationFrame(() => {
+      isDomScheduled = false;
+      domTasks.forEach((task) => {
+        try {
+          task();
+        } catch (error) {
+          // 一支腳本丟錯不能擋住其他腳本
+          setTimeout(() => {
+            throw error;
+          });
+        }
+      });
+    });
+  };
+  window.__paOnDomChange = (task) => {
+    // 第一個登記的人出現時才開始看：這支腳本最早跑，那時 <html> 可能還不存在
+    if (domTasks.length === 0) new MutationObserver(onDomRecords).observe(document.documentElement, { childList: true, subtree: true });
+    domTasks.push(task);
+  };
+
   const signalOptions = { capture: true, passive: true };
   ['pointerup', 'keyup', 'wheel', 'resize'].forEach((type) => window.addEventListener(type, window.__paUiChanged, signalOptions));
   // 拖曳中（按著鍵移動）版面會一直變：拉分隔線、拖視窗

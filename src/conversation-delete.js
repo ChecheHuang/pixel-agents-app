@@ -283,15 +283,9 @@
     document.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') closeMenu();
     });
-    const isScheduled = { value: false };
-    new MutationObserver(() => {
-      if (isScheduled.value || deletedIds.size + deletedFolders.size === 0) return;
-      isScheduled.value = true;
-      requestAnimationFrame(() => {
-        isScheduled.value = false;
-        hideDeletedRows();
-      });
-    }).observe(document.body, { subtree: true, childList: true });
+    window.__paOnDomChange(() => {
+      if (deletedIds.size + deletedFolders.size > 0) hideDeletedRows();
+    });
   };
 
   if (document.body) start();

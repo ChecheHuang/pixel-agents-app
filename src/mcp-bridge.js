@@ -22,6 +22,7 @@
     if (message.type === 'agentClosed') agentIds.delete(message.id);
   };
 
+  const TERMINAL_SOCKET_PATH = '/terminal/';
   const onSocketMessage = (event) => {
     // 訊息很多，先用字串篩掉不相干的再 parse
     if (typeof event.data !== 'string' || !AGENT_MESSAGES.some((type) => event.data.includes(type))) return;
@@ -39,6 +40,8 @@
   window.WebSocket = class extends NativeWebSocket {
     constructor(...args) {
       super(...args);
+      // 終端機連線（/terminal/<id>）只有輸出，量很大；agent 增減的訊息都在主連線上
+      if (String(args[0]).includes(TERMINAL_SOCKET_PATH)) return;
       this.addEventListener('message', onSocketMessage);
     }
   };

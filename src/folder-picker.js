@@ -253,15 +253,7 @@
     );
     document.addEventListener('pointerdown', (event) => event.target instanceof Element && !event.target.closest(`#${MENU_ID}`) && closeMenu(), true);
     document.addEventListener('keydown', (event) => event.key === 'Escape' && closeMenu());
-    const isScheduled = { value: false };
-    new MutationObserver(() => {
-      if (isScheduled.value) return;
-      isScheduled.value = true;
-      requestAnimationFrame(() => {
-        isScheduled.value = false;
-        ensureBrowseButton();
-      });
-    }).observe(document.body, { subtree: true, childList: true });
+    window.__paOnDomChange(ensureBrowseButton);
   };
 
   app().pickFolder = pickFolder;

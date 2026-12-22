@@ -115,8 +115,9 @@
   window.WebSocket = class extends NativeWebSocket {
     constructor(...args) {
       super(...args);
-      this.addEventListener('message', onSocketMessage);
+      // 終端機連線只有輸出，量很大；要看的訊息都在主連線上，不必每則都過一遍
       if (String(args[0]).includes(TERMINAL_SOCKET_PATH)) return;
+      this.addEventListener('message', onSocketMessage);
       mainSocket.current = this;
       this.addEventListener('message', notifyServerListeners);
     }

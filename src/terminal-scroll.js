@@ -6,6 +6,7 @@
   const BUTTON_CLASS = 'pa-scroll-bottom';
   // 終端機內容會一直長，用定時同步就好；捲動當下另外由 onScroll 立即更新
   const SYNC_MS = 200;
+  const IDLE_MS = 1500;
 
   const style = `
     .${BUTTON_CLASS} {
@@ -68,7 +69,8 @@
     const el = document.createElement('style');
     el.textContent = style;
     document.head.append(el);
-    window.__paEvery(sync, SYNC_MS);
+    // 按鈕的顯示由 terminal.onScroll 自己更新；這裡只是找新出現的終端機掛上去
+    window.__paOnUiChange({ task: sync, pollMs: SYNC_MS, idleMs: IDLE_MS });
   };
 
   if (document.head) start();

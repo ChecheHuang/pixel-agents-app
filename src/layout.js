@@ -62,6 +62,9 @@
     return card?.closest('.z-30.shrink-0')?.parentElement ?? null;
   };
 
+  const SYNC_MS = 100;
+  const IDLE_MS = 1500;
+
   const isTerminalOpen = () => {
     const handle = document.querySelector(RESIZE_HANDLE);
     if (!handle) return false;
@@ -85,25 +88,10 @@
     style.textContent = css;
     document.head.appendChild(style);
 
-    let scheduled = false;
-    const scheduleSync = () => {
-      if (scheduled) return;
-      scheduled = true;
-      requestAnimationFrame(() => {
-        scheduled = false;
-        sync();
-        // 面板開關有動畫，結束後再對一次
-        setTimeout(sync, 400);
-      });
-    };
-    new MutationObserver(scheduleSync).observe(document.body, {
-      subtree: true,
-      childList: true,
-      attributes: true,
-      attributeFilter: ['style', 'class'],
-    });
-    window.addEventListener('resize', scheduleSync);
-    scheduleSync();
+    // 以前用 MutationObserver 看整頁的 style／class，終端機每輸出一列都會觸發；
+    // 版面只在切換 agent、開關面板、改視窗大小時才變，交給 __paOnUiChange（做完會在動畫結束後再對一次）
+    window.__paOnUiChange({ task: sync, pollMs: SYNC_MS, idleMs: IDLE_MS });
+    sync();
   };
 
   if (document.body) start();

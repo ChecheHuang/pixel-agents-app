@@ -19,7 +19,7 @@ Tauri 2 桌面程式：Rust 在 `src/*.rs`，畫面是 pixel-agents 的網頁（
 
 ### 前端（`src/*.js`）
 
-- **週期性工作用 `window.__paEvery(task, ms)`**（`ticker.js`）：視窗看不到時不跑。只有「視窗不在也一定要跑」的才用 `setInterval`，並在旁邊寫原因。
+- **跟著畫面走的工作用 `window.__paOnUiChange`、等元素出現用 `window.__paOnDomChange`**（`ticker.js`，見下面「跟 pixel-agents 互動」）；其他週期性工作才用 `window.__paEvery(task, ms)`：視窗看不到時不跑。只有「視窗不在也一定要跑」的才用 `setInterval`，並在旁邊寫原因。
 - **只在值變了才呼叫 Rust 指令**：先跟上次的值或 key 比對（例如 `card-callout.js` 的工作列徽章、`page-view.js` 的 `reportSessions`）。
 - **昂貴的查詢要節流，而且同時只跑一次**：用「上次時間＋進行中旗標」（例如 `card-badges.js` 每 5 秒才查一次 `external_hosts`）。
 - **DOM 只在內容變了才寫**：用 `dataset.key` 之類的方式比對後再 `replaceChildren`，不要每個 tick 重建節點。先讀版面（`getBoundingClientRect`），再寫樣式，而且數值沒變就不寫（例如 `page-view.js` 的 `layout` 只在 margin 真的變了才改，改了會讓 pixel-agents 重算終端機欄列）。
@@ -42,6 +42,35 @@ Tauri 2 桌面程式：Rust 在 `src/*.rs`，畫面是 pixel-agents 的網頁（
    ```
 3. 參考數字（2026-12-13，20 核）：只有主視窗約 0.3～0.4 核、700～800 MB；每多開一個視窗約 +0.3 核、+230 MB。
 4. 發布前的紀錄：`scripts/perf-snapshot.ps1` 自己開開發版量「主視窗」，寫進 `scripts/perf-history.md` 跟上一次比（release skill 會跑）。
+
+## 跟 pixel-agents 互動：走 fork 的接口
+
+pixel-agents 用的是自己的 fork（`pixel-agents/` 子模組，分支 `workshop/extension-api`，從官方版本開出來），它多了正式接口 `window.__pixelAgents`（定義在 `pixel-agents/webview-ui/src/extensionApi.ts`）。
+
+- **拿資料、叫動作一律走接口**：狀態用 `getState()`、動作用 `getActions()`、清單列代表什麼用 `getElementData(el)`、辦公室用 `getOffice()`、終端機實例用 `getTerminal(id)`、跟 server 收發用 `onMessage`／`send`。不要讀 React 內部結構（fiber、`memoizedProps`）、不要再包 `WebSocket`。
+- **接口缺什麼就到 fork 加**，不要在工坊繞路。fork 要保持薄：只加接口與「不改外觀的效能修正」，功能留在工坊，之後合併上游才不痛。改完跑 fork 的 `npx vitest run`、`npx tsc -b`、eslint、prettier（commit 會過 gitleaks，不要 `--no-verify`）。
+- **fork 每次改動都要交付**：`npm version <官方版本>-workshop.<n>` → `npm pack --pack-destination .pack` → push → 在 fork 建 Release 附 .tgz（`gh release create ... --repo ChecheHuang/pixel-agents`）→ 改 `src/main.rs` 的 `PIXEL_AGENTS_VERSION` → 工坊 commit 帶上子模組指標。
+- 舊的 fiber 寫法目前留著當「官方版沒有接口時」的後備；新程式不必再寫後備。
+
+### 替換或新增時，效能一起做
+
+把東西接到接口、或新增跟 pixel-agents 有關的功能時，不是換個資料來源就好，下面每一項都要順手做到：
+
+- **變了才做，不要固定輪詢**：
+  - 跟著畫面走的工作（對位置、補名字、畫徽章、排版）用 `window.__paOnUiChange({ task, pollMs, idleMs })`（`ticker.js`）：接口通知狀態變了、或使用者動了滑鼠鍵盤／改視窗大小時才做，沒訊號時每 `idleMs` 保底一次。自己的資料回來要重畫時呼叫 `window.__paUiChanged()`（例如 `git.js` 的 `touch`）。
+  - 等畫面長出元素再補東西（補按鈕、藏列）用 `window.__paOnDomChange(task)`：整頁共用一個 MutationObserver、一格畫面最多做一次、**忽略終端機輸出**。不要再自己 `new MutationObserver` 看整個 `document.body`。
+  - `__paEvery` 只留給真的要定時的事（跟時間有關、查外部狀態）。
+- **終端機輸出是最大的量**：agent 在跑的時候每秒幾十列，任何「每次輸出都會跑」的程式（整頁的 MutationObserver、終端機連線上的訊息處理、每格動畫）都要先排除 `.xterm` 或 `/terminal/` 連線，不然閒置時量不出來、agent 一忙就吃掉 CPU。
+- **看不到就不要算**：視窗在背景、面板收起來、辦公室被終端機蓋住時，對應的工作要停（fork 的辦公室迴圈在畫布寬度是 0 時不畫，就是這樣修的）。
+- **值沒變就不寫 DOM**，包含 `setAttribute`、`style`：寫了就會觸發別人的監看器與樣式重算。
+- **替換後要比對**：新舊兩種做法拿到的資料要一樣（同一個物件或同樣的值），再確認畫面反應沒有變慢（改名、切換 agent、開關面板）。
+
+### 怎麼量這類改動
+
+- 閒置與「終端機一直輸出」兩種狀態都要量；只量閒置會漏掉最貴的部分。串流可以開一個普通終端機跑 `node -e "setInterval(()=>console.log(Date.now()),30)"`。
+- 用 CDP 的 `Performance.getMetrics`（`ScriptDuration`、`LayoutCount`、`RecalcStyleCount`）量一段時間的差，再用 `Profiler` 看是哪個進入點；要開 `Emulation.setFocusEmulationEnabled`，不然視窗在背景時定時工作根本不跑。
+- 前後要用**同一個情境**（幾個 agent、顯示哪個終端機、辦公室有沒有被蓋住）；機器忙的時候時間會整體變大，這時改成數「執行了幾次」。
+- 正式版開著時，帶除錯埠的開發版起不來（共用瀏覽器資料夾）：給開發版獨立的 `USERPROFILE`／`LOCALAPPDATA`／`APPDATA` 加 `PIXEL_AGENTS_APP_PORT=3199`，並先把 fork 的 .tgz 裝到那個 `LOCALAPPDATA\pixel-agents-app\server`。
 
 ## 其他 agent 回報的問題
 

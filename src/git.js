@@ -26,6 +26,8 @@
   // 瀏覽器角色有自己的網址列，不放 Git 切換
   const BROWSER_NAME_PATTERN = /^瀏覽器( \d+)?$/;
   const SYNC_MS = 150;
+  // 沒有任何變動訊號時的保底間隔（見 ticker.js 的 __paOnUiChange）；比下面幾個重讀間隔都短
+  const SYNC_IDLE_MS = 1000;
   const REFRESH_MS = 3000;
   const GRAPH_REFRESH_MS = 10000;
   // 沒打開 Git 畫面時，也每隔一陣子悄悄看一下有沒有沒提交的變更或 stash，讓「⎇ Git」按鈕提醒使用者
@@ -247,6 +249,7 @@
   };
   const touch = () => {
     view.isDirty = true;
+    window.__paUiChanged?.();
   };
   // Git 指令對哪個資料夾下
   const gitDir = () => view.repo ?? view.dir;
@@ -2449,7 +2452,8 @@
     const style = document.createElement('style');
     style.textContent = css;
     document.head.append(style);
-    window.__paEvery(sync, SYNC_MS);
+    // 排版只在切換 agent、開關面板、資料回來（touch）、使用者操作時才變；保底間隔讓定時重讀 Git 狀態照常進行
+    window.__paOnUiChange({ task: sync, pollMs: SYNC_MS, idleMs: SYNC_IDLE_MS });
   };
 
   // 同一個鍵 Ctrl+` 也是「切工作區」（page-view.js）：檔案、Git 開著時，滑鼠最後點在檔案／Git 面板、終端機、切換鈕上就切終端機；

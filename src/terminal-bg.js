@@ -670,7 +670,7 @@
     applyTopbar(readTopbarCollapsed());
     const officeButton = createOfficeButton();
     document.body.appendChild(officeButton);
-    new MutationObserver(decorateAll).observe(document.body, { childList: true, subtree: true });
+    window.__paOnDomChange(decorateAll);
     // 切換 agent、改視窗大小時才需要重對；沒有訊號時慢慢檢查就好
     let shownKey = null;
     const syncShown = () => {

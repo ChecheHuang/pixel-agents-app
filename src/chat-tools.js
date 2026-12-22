@@ -363,17 +363,11 @@
     window.__paIsChatFolder = chatsRootOf;
     // 給 session-restore.js：重開工坊時接回上次開著的對話
     window.__paResumeConversation = resume;
-    // 選單打開時（還有開啟動畫期間）DOM 會一直變：回呼用 requestAnimationFrame 合併成一次
-    let isHideScheduled = false;
-    new MutationObserver(() => {
-      if (isHideScheduled) return;
-      isHideScheduled = true;
-      requestAnimationFrame(() => {
-        isHideScheduled = false;
-        hideChatRows();
-        groupChatFolders();
-      });
-    }).observe(document.documentElement, { childList: true, subtree: true });
+    // 選單打開時（還有開啟動畫期間）DOM 會一直變：__paOnDomChange 一格畫面只叫一次
+    window.__paOnDomChange(() => {
+      hideChatRows();
+      groupChatFolders();
+    });
     // 給其他腳本（外部 agent、卡片）關掉 agent
     app().closeAgent = closeAgent;
     document.head.append(Object.assign(document.createElement('style'), { textContent: `${css}\n${groupCss}\n    #${MOVE_PILL_ID} { height: 26px; padding: 0 10px; cursor: pointer; font: 13px system-ui, sans-serif; color: var(--color-text, #ffffffe6); opacity: .85; background: var(--color-btn-bg, #2a2a3e); border: 1px solid var(--color-border, #4a4a6a); }\n    #${MOVE_PILL_ID}:hover { opacity: 1; background: var(--color-panel-hover, #3a3a52); }` }));

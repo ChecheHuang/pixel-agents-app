@@ -20,6 +20,8 @@
   // 回覆最長多少字：頁面內容不一定可信，不讓它一次塞無限長的東西進終端機
   const MAX_MESSAGE_CHARS = 20000;
   const SYNC_MS = 400;
+  // 沒有任何變動訊號時的保底間隔（見 ticker.js 的 __paOnUiChange）；掃終端機、列資料夾的節流都比它長
+  const IDLE_MS = 1000;
   // 頁面資料夾由 Rust 監看（pages.rs 的 start_watch），有變動會呼叫 __paPagesChanged 馬上重讀；這兩個只是保底的慢輪詢
   const SCAN_MS = 3000;
   const POLL_MS = 15000;
@@ -56,6 +58,7 @@
   const ui = { isDirty: true, lastPoll: 0, lastScan: 0, lastNewPages: 0, pagesView: null };
   const touch = () => {
     ui.isDirty = true;
+    window.__paUiChanged?.();
   };
   const shownAgentId = () => app().terminalState().shownAgentId;
   // Rust 通知頁面資料夾有變動：下一次同步就重列資料夾、重讀開著的頁面
@@ -980,9 +983,9 @@
     const style = document.createElement('style');
     style.textContent = css;
     document.head.append(style);
-    window.__paEvery(sync, SYNC_MS);
+    window.__paOnUiChange({ task: sync, pollMs: SYNC_MS, idleMs: IDLE_MS });
     // 對 Rust 回報 session、告訴它最近看的 Claude 用哪一組瀏覽器分頁
-    window.__paEvery(trackClaude, SYNC_MS);
+    window.__paOnUiChange({ task: trackClaude, pollMs: SYNC_MS, idleMs: IDLE_MS });
   };
 
   if (document.body) start();

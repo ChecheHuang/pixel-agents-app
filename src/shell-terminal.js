@@ -547,16 +547,10 @@
     const style = document.createElement('style');
     style.textContent = css;
     document.head.append(style);
-    let isScheduled = false;
-    new MutationObserver(() => {
-      if (isScheduled) return;
-      isScheduled = true;
-      requestAnimationFrame(() => {
-        isScheduled = false;
-        ensureButton();
-        ensureAvatarAddButton();
-      });
-    }).observe(document.body, { subtree: true, childList: true });
+    window.__paOnDomChange(() => {
+      ensureButton();
+      ensureAvatarAddButton();
+    });
     document.addEventListener('pointerdown', onPointerDown, true);
     document.addEventListener('keydown', onKeyDown);
     ensureButton();
