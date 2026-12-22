@@ -31,6 +31,8 @@
   const BUBBLE_FRAME_MS = 1000 / 30;
   const TERMINAL_NAME_REFRESH_MS = 200;
   const CARD_LABEL_REFRESH_MS = 500;
+  // 沒有任何變動訊號時的保底間隔（見 ticker.js 的 __paOnUiChange）
+  const UI_IDLE_MS = 3000;
   // 提示被用量條擋到、往下移時，跟用量條之間留的距離
   const HINT_GAP = 8;
   // 頭像卡片下方的名字：那一行的高度（卡片會多留這麼多空間）
@@ -661,8 +663,8 @@
     };
     requestAnimationFrame(loop);
     // 終端機上方的名字與卡片標籤不跟著動畫，定時更新就好
-    window.__paEvery(renderTerminalName, TERMINAL_NAME_REFRESH_MS);
-    window.__paEvery(labelCards, CARD_LABEL_REFRESH_MS);
+    window.__paOnUiChange({ task: renderTerminalName, pollMs: TERMINAL_NAME_REFRESH_MS, idleMs: UI_IDLE_MS });
+    window.__paOnUiChange({ task: labelCards, pollMs: CARD_LABEL_REFRESH_MS, idleMs: UI_IDLE_MS });
   };
 
   if (document.body) start();

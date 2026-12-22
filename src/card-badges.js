@@ -9,6 +9,7 @@
   const BADGES_CLASS = 'pa-card-badges';
   const BUSY_MS = 4000;
   const REFRESH_MS = 700;
+  const IDLE_MS = 2500;
 
   const app = () => window.__pixelAgentsApp;
   // 瀏覽器 id（也是它的角色 id）→ 最後一次被 Claude 操作的時間
@@ -134,7 +135,8 @@
     const style = document.createElement('style');
     style.textContent = STYLE;
     document.head.append(style);
-    window.__paEvery(render, REFRESH_MS);
+    // 外部 agent 的主機每 5 秒才查一次（render 裡節流），保底間隔配合它
+    window.__paOnUiChange({ task: render, pollMs: REFRESH_MS, idleMs: IDLE_MS });
   };
   if (document.body) start();
   else document.addEventListener('DOMContentLoaded', start, { once: true });

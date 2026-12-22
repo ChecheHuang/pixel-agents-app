@@ -13,6 +13,8 @@
   const IMAGE_KEY_PREFIX = 'pixel-agents-app:terminal-bg-image:';
   const IMAGE_PRESET_PREFIX = 'image:';
   const SHOWN_AGENT_POLL_MS = 300;
+  // 沒有任何變動訊號時的保底間隔（見 ticker.js 的 __paOnUiChange）
+  const SHOWN_AGENT_IDLE_MS = 2000;
   const DEFAULT_SETTINGS = { preset: 'none', overlay: 0.85, weather: 'none' };
   const OVERLAY_MIN = 0.7;
   const OVERLAY_MAX = 0.95;
@@ -669,7 +671,7 @@
     const officeButton = createOfficeButton();
     document.body.appendChild(officeButton);
     new MutationObserver(decorateAll).observe(document.body, { childList: true, subtree: true });
-    // 切換 agent 時 pixel-agents 只換顯示中的面板，沒有可以掛的事件，用輪詢看正在顯示的是誰
+    // 切換 agent、改視窗大小時才需要重對；沒有訊號時慢慢檢查就好
     let shownKey = null;
     const syncShown = () => {
       // 有終端機顯示時，外觀按鈕在終端機工具列上；沒有（辦公室畫面）才顯示右上角這顆
@@ -687,7 +689,7 @@
     // 先對一次，不等第一次輪詢：不然剛開啟時外觀按鈕（與貼著它的 🌐 📱 ☰）晚一拍才出現
     syncShown();
     window.__paTopbar?.place();
-    window.__paEvery(syncShown, SHOWN_AGENT_POLL_MS);
+    window.__paOnUiChange({ task: syncShown, pollMs: SHOWN_AGENT_POLL_MS, idleMs: SHOWN_AGENT_IDLE_MS });
     // 拿到 sessionId 後，把先用暫時 key 存的設定搬過去
     // 即時天氣查到新的：重畫背景；外觀面板開著就更新上面顯示的天氣
     window.__paLiveWeather?.onChange(() => {

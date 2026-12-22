@@ -10,6 +10,50 @@
       if (!document.hidden) task();
     }, ms);
 
+  // window.__paOnUiChange({ task, pollMs, idleMs })：給「跟著畫面走」的工作（對位置、補名字、畫徽章）用，取代固定輪詢。
+  // 畫面只會因為兩種事而變：pixel-agents 的狀態變了（agent-info.js 收到接口通知時呼叫 __paUiChanged），或使用者動了滑鼠鍵盤、改了視窗大小。
+  // 所以有這些訊號才做（最快每 pollMs 一次），沒訊號時每 idleMs 做一次保底（Rust 直接改畫面之類收不到訊號的情況）。
+  // 官方版 pixel-agents 沒有接口、收不到狀態通知，保底就維持原本的 pollMs。
+  const UI_TICK_MS = 250;
+  // 訊號後等一格再做：React 這時才把畫面更新完
+  const UI_FRAME_MS = 16;
+  // 做完再補做一次：轉場動畫結束後位置才是最後的
+  const UI_SETTLE_MS = 400;
+  const uiTasks = [];
+  const runUiTask = (entry) => {
+    entry.timer = null;
+    if (document.hidden) {
+      entry.isStale = true;
+      return;
+    }
+    entry.isStale = false;
+    entry.lastRunAt = Date.now();
+    entry.task();
+  };
+  const scheduleUiTask = ({ entry, isSettle }) => {
+    if (entry.timer != null) return;
+    const wait = isSettle ? UI_SETTLE_MS : Math.max(UI_FRAME_MS, entry.lastRunAt + entry.pollMs - Date.now());
+    entry.timer = setTimeout(() => {
+      runUiTask(entry);
+      if (!isSettle) scheduleUiTask({ entry, isSettle: true });
+    }, wait);
+  };
+  window.__paUiChanged = () => uiTasks.forEach((entry) => scheduleUiTask({ entry, isSettle: false }));
+  window.__paOnUiChange = ({ task, pollMs, idleMs }) => {
+    uiTasks.push({ task, pollMs, idleMs, lastRunAt: 0, timer: null, isStale: true });
+  };
+  const idleGapOf = (entry) => (window.__pixelAgents ? entry.idleMs : entry.pollMs);
+  setInterval(() => {
+    if (document.hidden) return;
+    const now = Date.now();
+    uiTasks.filter((entry) => entry.timer == null && now - entry.lastRunAt >= idleGapOf(entry)).forEach(runUiTask);
+  }, UI_TICK_MS);
+  const signalOptions = { capture: true, passive: true };
+  ['pointerup', 'keyup', 'wheel', 'resize'].forEach((type) => window.addEventListener(type, window.__paUiChanged, signalOptions));
+  // 拖曳中（按著鍵移動）版面會一直變：拉分隔線、拖視窗
+  window.addEventListener('pointermove', (event) => event.buttons !== 0 && window.__paUiChanged(), signalOptions);
+  document.addEventListener('visibilitychange', () => !document.hidden && window.__paUiChanged());
+
   // 檔案／Git 面板（含下面的終端機面板）要不要透出這個 session 的背景圖與天氣：預設開，設定面板可以關；記在 localStorage，
   // 用 <html data-pa-dock-bg> 讓樣式（git-style.js、shell-panel.js）跟著切換
   const DOCK_BG_KEY = 'pixel-agents-app:dock-background';

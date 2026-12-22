@@ -21,6 +21,8 @@
   const DRAG_START_PX = 8;
   const PREVIEW_DELAY_MS = 300;
   const PILL_CHECK_MS = 1000;
+  // 沒有任何變動訊號時的保底間隔（見 ticker.js 的 __paOnUiChange）
+  const PILL_IDLE_MS = 3000;
 
   const app = () => window.__pixelAgentsApp;
   const ui = () => window.__paUi;
@@ -402,7 +404,7 @@
     document.addEventListener('pointermove', onDragMove, true);
     document.addEventListener('pointerup', onDragUp, true);
     document.addEventListener('pointercancel', endDrag, true);
-    window.__paEvery(placeSendPill, PILL_CHECK_MS);
+    window.__paOnUiChange({ task: placeSendPill, pollMs: PILL_CHECK_MS, idleMs: PILL_IDLE_MS });
     app().onServerMessage(onAgentStatus);
   };
   if (document.head) start();

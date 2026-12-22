@@ -49,6 +49,7 @@
   // pixel-agents 的正式接口；官方版沒有，維持 null。
   // 這支比頁面的程式早跑，接口那時還不存在，所以攔「它被設定的那一刻」：比 server 的第一則訊息早，不會漏接
   const extension = { api: null };
+  const UI_MESSAGES = [CONVERSATIONS_MESSAGE, ...DIRECTORY_MESSAGES];
   Object.defineProperty(window, '__pixelAgents', {
     configurable: true,
     get: () => extension.api,
@@ -57,7 +58,11 @@
       api.onMessage((message) => {
         onInfoMessage(message);
         serverListeners.forEach((listener) => listener(message));
+        // 對話清單、資料夾清單不在接口的狀態裡，收到這些訊息時畫面也會變
+        if (UI_MESSAGES.includes(message.type)) window.__paUiChanged?.();
       });
+      // 狀態變了（agent 增減、切換、狀態燈、用量）：跟著畫面走的工作這時才需要重做（ticker.js 的 __paOnUiChange）
+      api.subscribe(() => window.__paUiChanged?.());
     },
   });
 

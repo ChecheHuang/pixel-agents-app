@@ -8,6 +8,7 @@
   const USAGE_ROOT = '[aria-label*=" usage. Weekly:"]';
   const PANEL_CLASS = 'pa-usage';
   const REFRESH_MS = 1000;
+  const IDLE_MS = 20000;
   const MAX_FIBER_HOPS = 10;
   const PERCENT_MAX = 100;
   const PERIODS = [
@@ -118,7 +119,8 @@
     style.textContent = css;
     document.head.append(style);
     render();
-    window.__paEvery(render, REFRESH_MS);
+    // 用量變了接口會通知；保底只為了更新「幾分鐘後重置」的字
+    window.__paOnUiChange({ task: render, pollMs: REFRESH_MS, idleMs: IDLE_MS });
   };
 
   if (document.body) start();

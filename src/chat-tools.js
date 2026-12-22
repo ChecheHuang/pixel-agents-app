@@ -13,6 +13,8 @@
   const MOVE_PILL_ID = 'pa-chat-move';
   const PILLS_ID = 'pa-dock-pills';
   const CHECK_MS = 700;
+  // 沒有任何變動訊號時的保底間隔（見 ticker.js 的 __paOnUiChange）
+  const PILL_IDLE_MS = 3000;
   const CLOSE_WAIT_MS = 8000;
   const REOPEN_WAIT_MS = 10000;
   const MAX_FIBER_NODES = 50000;
@@ -390,7 +392,7 @@
       if (event.target instanceof Element && !event.target.closest(`#${MENU_ID}`)) closeMenu();
     }, true);
     document.addEventListener('keydown', (event) => event.key === 'Escape' && closeMenu());
-    window.__paEvery(placeMovePill, CHECK_MS);
+    window.__paOnUiChange({ task: placeMovePill, pollMs: CHECK_MS, idleMs: PILL_IDLE_MS });
     // 視窗看不到時不跑；查的是磁碟上的對話紀錄，不必太頻繁
     window.__paEvery(() => syncChatFolders().catch((error) => console.warn('登記最近對話失敗', error)), SYNC_MS);
     setTimeout(() => syncChatFolders().catch((error) => console.warn('登記最近對話失敗', error)), 8000);
