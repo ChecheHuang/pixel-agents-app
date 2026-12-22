@@ -60,6 +60,8 @@ calamine = { version = "0.40.0", default-features = false, features = ["dates"] 
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rcgen = { version = "0.13", default-features = false, features = ["crypto", "ring", "pem"] }
 time = "0.3"
+# 後端從 Node 搬到 Rust（docs/takeover-plan.md 第二階段）：在工坊自己的程序裡跑 server（src/backend.rs）
+pixel-agents-server = { path = "crates/server" }
 
 [target.'cfg(windows)'.dependencies]
 # 拖放：從 WebView2 的網頁訊息取出檔案物件的真實路徑；版本跟 tauri-runtime-wry 用的一致

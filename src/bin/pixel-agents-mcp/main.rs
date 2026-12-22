@@ -1,6 +1,6 @@
 //! Claude Desktop 用的 MCP server（stdio，JSON-RPC 一行一則）。
 //!
-//! 直接連本機 pixel-agents server（127.0.0.1:3100）的 WebSocket：
+//! 直接連本機 pixel-agents server（127.0.0.1:3100；開發版可用 PIXEL_AGENTS_APP_PORT 改，見 app_port.rs）的 WebSocket：
 //! - `/ws?token=…`：agent 清單、狀態、開新 agent。帶上 ~/.pixel-agents/standalone-token 且 Host 是 127.0.0.1，
 //!   server 才把連線當成 privileged（可以開 agent）
 //! - `/terminal/<agentId>?token=…`：小程式開的 agent 的終端機，連上先收到整個畫面的 replay，之後可以送 input
@@ -18,6 +18,9 @@ mod phone;
 mod rpc;
 mod terminal;
 mod tools;
+
+#[path = "../../app_port.rs"]
+mod app_port;
 
 #[path = "../../handoff.rs"]
 mod handoff;
