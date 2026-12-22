@@ -149,7 +149,6 @@
 // 只壓這兩種，而且只壓在還沒實作的區塊模組上（core 不壓，core 的警告要修）；worker 填完自己的區塊後拿掉對應的 allow。
 pub mod core;
 
-#[allow(dead_code, unused_variables)]
 pub mod assets;
 #[allow(dead_code, unused_variables)]
 pub mod client;

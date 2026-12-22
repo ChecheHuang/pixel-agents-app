@@ -53,3 +53,5 @@ libc = "0.2"
 
 [dev-dependencies]
 tempfile = "3"
+# 素材訊息跟 Node 版逐位元組比對（比 sha256，參考值在 tests/fixtures/assets）
+sha2 = "0.10"
