@@ -52,7 +52,7 @@ pub const CLAUDE_LARGE_CONTEXT_WINDOW: u64 = 1_000_000;
 /// Haiku 與從沒拿到大視窗的舊模型。
 pub const CLAUDE_SMALL_CONTEXT_WINDOW: u64 = 200_000;
 /// 跑小視窗的模型 id（不分大小寫）。其他一律當大視窗：把大模型猜成小的會讓量表永遠是紅的，反過來只是少讀一點。
-pub const CLAUDE_SMALL_CONTEXT_MODEL_PATTERN: &str = r"(?i)haiku|claude-[123]|-4-[01]\b";
+pub const CLAUDE_SMALL_CONTEXT_MODEL_PATTERN: &str = r"(?i)haiku|claude-[123]|-4-[01](?-u:\b)";
 
 /// 會產生子 agent 的工具（提供者的 subagentToolNames）。
 pub const CLAUDE_SUBAGENT_TOOLS: [&str; 2] = ["Task", "Agent"];
