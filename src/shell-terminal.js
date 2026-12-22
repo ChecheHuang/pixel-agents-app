@@ -168,41 +168,67 @@
   // 選好資料夾就開一個 Claude agent：選單馬上關起來（不必等新 agent 出現），要再開就再按一次「+」。失敗才跳說明
   const launchAgent = ({ directory }) => {
     closePopover();
-    launchClaude({ directory, name: aliasOf(directory) }).catch((error) => window.__paUi.notice({ title: '開不了 agent', lines: [String(error?.message ?? error)] }));
+    launchClaude({ directory, name: nameOf(directory) }).catch((error) => window.__paUi.notice({ title: '開不了 agent', lines: [String(error?.message ?? error)] }));
   };
 
-  // ---- 資料夾別名（路徑 → 顯示名稱），存在 localStorage ----
-  const ALIASES_KEY = 'pa-folder-aliases';
-  const ALIAS_MAX_LENGTH = 40;
-  const readAliases = () => {
+  // ---- 資料夾名稱：跟左邊「依資料夾」同一個名字（pixel-agents 存的資料夾名稱，改名走 agent-info.js 的 renameDirectory） ----
+  // 以前「+」選單右鍵改的是另一份只存在這裡的別名，兩邊會對不起來；舊別名在啟動時搬成資料夾名稱，搬成功就刪掉
+  const LEGACY_ALIASES_KEY = 'pa-folder-aliases';
+  const NAME_MAX_LENGTH = 40;
+  const MIGRATE_RETRY_MS = 2000;
+  const MIGRATE_MAX_TRIES = 30;
+  const readLegacyAliases = () => {
     try {
-      return JSON.parse(localStorage.getItem(ALIASES_KEY) ?? '{}');
+      return JSON.parse(localStorage.getItem(LEGACY_ALIASES_KEY) ?? '{}');
     } catch {
       return {};
     }
   };
-  const aliasOf = (directory) => readAliases()[directory.path] ?? directory.name;
-  // 空白或等於原名就拿掉別名
-  const saveAlias = ({ directory, name }) => {
-    const { [directory.path]: _old, ...rest } = readAliases();
-    const trimmed = name.trim().slice(0, ALIAS_MAX_LENGTH);
-    localStorage.setItem(ALIASES_KEY, JSON.stringify(trimmed && trimmed !== directory.name ? { ...rest, [directory.path]: trimmed } : rest));
+  // 還沒搬完前先照舊顯示別名，免得名字跳來跳去
+  const nameOf = (directory) => readLegacyAliases()[directory.path] ?? directory.name;
+  const migrateLegacyAliases = async (tries = 0) => {
+    const aliases = readLegacyAliases();
+    if (!Object.keys(aliases).length) return localStorage.removeItem(LEGACY_ALIASES_KEY);
+    const directories = toolbarProps()?.directories;
+    if (!directories || !app().renameDirectory) {
+      if (tries < MIGRATE_MAX_TRIES) setTimeout(() => migrateLegacyAliases(tries + 1), MIGRATE_RETRY_MS);
+      return;
+    }
+    // 依序改（server 一次處理一筆存檔比較穩）；資料夾已經不在清單裡的別名直接丟掉
+    const remaining = await Object.entries(aliases).reduce(async (pending, [path, alias]) => {
+      const rest = await pending;
+      if (!directories.some((directory) => directory.path === path)) return rest;
+      try {
+        await app().renameDirectory({ path, name: alias });
+        return rest;
+      } catch (error) {
+        console.warn('[pa] 搬舊的資料夾別名失敗', path, error);
+        return { ...rest, [path]: alias };
+      }
+    }, Promise.resolve({}));
+    if (Object.keys(remaining).length) localStorage.setItem(LEGACY_ALIASES_KEY, JSON.stringify(remaining));
+    else localStorage.removeItem(LEGACY_ALIASES_KEY);
   };
 
-  // 把選單項目換成輸入框：Enter 或點別處儲存、Esc 取消、清空＝還原原名
-  const startAliasEdit = ({ item, directory }) => {
+  // 把選單項目換成輸入框：Enter 或點別處儲存、Esc 取消、清空＝還原成資料夾原本的名字
+  const startRename = ({ item, directory }) => {
     const input = document.createElement('input');
-    input.value = aliasOf(directory);
-    input.maxLength = ALIAS_MAX_LENGTH;
-    input.placeholder = `${directory.name}（清空還原）`;
+    input.value = nameOf(directory);
+    input.maxLength = NAME_MAX_LENGTH;
+    input.placeholder = `${app().folderNameOf(directory.path)}（清空還原）`;
+    input.title = '跟左邊「依資料夾」是同一個名字；只改顯示名稱，硬碟上的資料夾不動';
     input.style.cssText = 'display:block;width:100%;box-sizing:border-box;padding:6px 10px;font:inherit;color:inherit;background:var(--color-bg-dark,#181828);border:2px solid var(--color-accent-bright,#8060ff);outline:none;';
     const state = { isDone: false };
-    const finish = ({ isSave }) => {
+    const finish = async ({ isSave }) => {
       if (state.isDone) return;
       state.isDone = true;
-      if (isSave) saveAlias({ directory, name: input.value });
-      item.textContent = aliasOf(directory);
       input.replaceWith(item);
+      if (!isSave || input.value.trim() === nameOf(directory)) return;
+      try {
+        item.textContent = await app().renameDirectory({ path: directory.path, name: input.value.trim().slice(0, NAME_MAX_LENGTH) });
+      } catch (error) {
+        window.__paUi.notice({ title: '改名失敗', lines: [String(error?.message ?? error)] });
+      }
     };
     input.addEventListener('keydown', (event) => {
       event.stopPropagation();
@@ -248,13 +274,13 @@
       item.type = 'button';
       item.className = 'pa-shell-item';
       item.setAttribute('role', 'menuitem');
-      item.textContent = aliasOf(directory);
+      item.textContent = nameOf(directory);
       item.title = directory.path;
       item.addEventListener('click', () => launch({ directory, popover }));
-      // 右鍵改名：只改顯示名稱（別名），磁碟上的資料夾不動
+      // 右鍵改名：跟左邊「依資料夾」的重新命名是同一個名字，磁碟上的資料夾不動
       item.addEventListener('contextmenu', (event) => {
         event.preventDefault();
-        startAliasEdit({ item, directory });
+        startRename({ item, directory });
       });
       return item;
     });
@@ -528,6 +554,7 @@
     document.addEventListener('keydown', onKeyDown);
     ensureButton();
     ensureAvatarAddButton();
+    migrateLegacyAliases();
   };
 
   if (document.body) start();

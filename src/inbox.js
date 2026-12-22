@@ -121,7 +121,7 @@ const lineItems = () => window.__paLine?.inboxItems?.() ?? [];
     const agents = (app()?.agentSummaries?.() ?? []).map((agent) => {
       const previous = statusSince.get(agent.agentId);
       if (previous?.status !== agent.status) statusSince.set(agent.agentId, { status: agent.status, at: now });
-      return { ...agent, since: statusSince.get(agent.agentId).at, folder: app().directoryNameOf?.(agent.agentId) ?? '', sessionId: app().sessionOf?.(agent.agentId) ?? null };
+      return { ...agent, since: statusSince.get(agent.agentId).at, folder: app().folderLabelOf?.(agent.agentId) ?? '', sessionId: app().sessionOf?.(agent.agentId) ?? null };
     });
     const ids = new Set(agents.map(({ agentId }) => agentId));
     [...statusSince.keys()].filter((agentId) => !ids.has(agentId)).forEach((agentId) => statusSince.delete(agentId));
@@ -371,7 +371,7 @@ const lineItems = () => window.__paLine?.inboxItems?.() ?? [];
     button.append(make({ tag: 'span', className: 'pa-ib-all', text: '☰' }), make({ tag: 'span', className: 'pa-ib-dot' }), make({ tag: 'span', className: 'pa-ib-count' }), make({ tag: 'span', className: 'pa-ib-line' }));
     button.addEventListener('click', openPanel);
     // 右上角那排的最右邊（緊貼外觀按鈕左邊），排法見 ui-kit.js 的 __paTopbar
-    window.__paTopbar.add({ button, order: 3 });
+    window.__paTopbar.add({ button, order: 3, label: '收件匣' });
     return button;
   };
 

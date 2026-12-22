@@ -98,7 +98,7 @@
     const characters = [...(app().officeView?.()?.props.officeState.characters.values() ?? [])];
     return characters.map(({ id }) => {
       const name = app().agentNameOf?.(id) || `agent ${id}`;
-      const folder = app().directoryNameOf?.(id) ?? '';
+      const folder = app().folderLabelOf?.(id) ?? '';
       const isExternal = app().isExternalAgent?.(id) ?? false;
       return {
         id: `agent-${id}`,

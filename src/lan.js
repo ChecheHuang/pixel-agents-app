@@ -21,7 +21,7 @@
     const withTerminal = new Set(app()?.terminalState?.().agentIds ?? []);
     return (app()?.agentSummaries?.() ?? []).map((agent) => ({
       ...agent,
-      folder: app().directoryNameOf?.(agent.agentId) ?? '',
+      folder: app().folderLabelOf?.(agent.agentId) ?? '',
       sessionId: app().sessionOf?.(agent.agentId) ?? null,
       hasTerminal: withTerminal.has(agent.agentId),
     }));
@@ -196,7 +196,7 @@
     button.setAttribute('aria-label', '手機連線');
     button.append(make('span', { className: 'pa-lan-icon', textContent: '📱' }), make('span', { className: 'pa-lan-dot' }));
     button.addEventListener('click', open);
-    window.__paTopbar.add({ button, order: 2 });
+    window.__paTopbar.add({ button, order: 2, label: '手機' });
     refreshRows();
   };
 

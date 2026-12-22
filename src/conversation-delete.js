@@ -1,7 +1,7 @@
 // 左側對話清單（最近、依資料夾）右鍵 →「刪除對話」：確認後把對話紀錄移到資源回收筒（見 conversations.rs）。
 // 正在跑的 agent 的對話不給刪。pixel-agents 下一次重讀清單才會拿掉那一列，先在畫面上藏起來。
 // 「依資料夾」裡 💬 開頭的是「💬 新對話」的資料夾（見 chat-tools.js）：右鍵整段刪掉（資料夾和紀錄一起，見 chats.rs 的 chat_delete）。
-// 一般專案資料夾右鍵只能「從清單移除」：取消 pixel-agents 的登記，檔案和對話紀錄都不動，之後可以再用「+」加回來。
+// 一般專案資料夾右鍵：「重新命名」（只改清單裡顯示的名稱）、「從清單移除」（取消 pixel-agents 的登記，檔案和對話紀錄都不動，之後可以再用「+」加回來）。
 (() => {
   if (location.hostname !== '127.0.0.1') return;
   const invoke = window.__TAURI_INTERNALS__?.invoke;
@@ -183,7 +183,26 @@
     closeMenu();
   };
 
-  const openFolderMenu = ({ path, title, x, y }) => {
+  // 改專案名稱：跟卡片改 agent 名字同一個小輸入框（agent-status.js 的 openNamePopover），送 saveDirectory（agent-info.js 的 renameDirectory）
+  const PROJECT_NAME_MAX_LENGTH = 40;
+  const renameFolder = ({ path, title, anchor }) => {
+    closeMenu();
+    app().openNamePopover?.({
+      anchor,
+      value: title,
+      placeholder: '專案名稱',
+      maxLength: PROJECT_NAME_MAX_LENGTH,
+      hints: [`資料夾：${path}`, 'Enter 儲存、Esc 取消；清空就恢復成資料夾原名', '只改這裡顯示的名稱，硬碟上的資料夾不會改'],
+      onSave: (name) => {
+        if (name.trim() === title) return;
+        app()
+          .renameDirectory({ path, name: name.trim() })
+          .catch((error) => window.__paUi.notice({ title: '改不了專案名稱', lines: [window.__paUi.friendlyError(error)] }));
+      },
+    });
+  };
+
+  const openFolderMenu = ({ path, title, x, y, anchor }) => {
     closeMenu();
     const menu = document.createElement('div');
     menu.id = MENU_ID;
@@ -193,6 +212,7 @@
     heading.textContent = title;
     menu.append(
       heading,
+      menuItem({ text: '✏️ 重新命名…', onClick: () => renameFolder({ path, title, anchor }) }),
       ...(hasRunningAgent(path)
         ? [note('這個資料夾還有 agent 開著，先關掉 agent 才能移除。')]
         : [menuItem({ text: '從清單移除', onClick: () => unlistFolder(path) }), note('只是不列在這裡，資料夾裡的檔案和對話紀錄都不會動；之後可以用「+」加回來。')]),
@@ -207,7 +227,7 @@
     if (!head) return false;
     event.preventDefault();
     // 第一個 span 是名稱；後面還有「NOW」之類的標記、時間
-    const target = { path: head.title, title: head.querySelector('span')?.textContent.trim() ?? '', x: event.clientX, y: event.clientY };
+    const target = { path: head.title, title: head.querySelector('span')?.textContent.trim() ?? '', x: event.clientX, y: event.clientY, anchor: head };
     if (window.__paIsChatFolder?.(head.title)) openChatMenu(target);
     else openFolderMenu(target);
     return true;

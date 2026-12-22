@@ -23,9 +23,18 @@
   // 名字對應的路徑要查資料夾清單（directoriesLoaded、conversationsLoaded）。Git 面板靠這個知道要查哪個 repo
   const directoryNames = new Map();
   const directoryPaths = new Map();
+  // 路徑 → server 給的整筆資料夾設定（改名時要原樣帶回角色設定，見 renameDirectory）
+  const directoryEntries = new Map();
+  const pathKey = (path) => String(path ?? '').replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase();
   const DIRECTORY_MESSAGES = ['agentCreated', 'existingAgents', 'directoriesLoaded'];
   const rememberDirectories = (directories) =>
-    (directories ?? []).filter(({ name, path }) => name && path).forEach(({ name, path }) => directoryPaths.set(name, path));
+    (directories ?? [])
+      .filter(({ name, path }) => name && path)
+      .forEach(({ conversations: _conversations, ...directory }) => {
+        directoryPaths.set(directory.name, directory.path);
+        // 對話清單帶的資料夾不一定有角色設定：跟原本的合併，不要蓋掉
+        directoryEntries.set(pathKey(directory.path), { ...directoryEntries.get(pathKey(directory.path)), ...directory });
+      });
   const onDirectoryMessage = (message) => {
     if (message.type === 'agentCreated' && message.directoryName) directoryNames.set(message.id, message.directoryName);
     if (message.type === 'existingAgents')
@@ -91,6 +100,34 @@
     serverListeners.add(listener);
     return () => serverListeners.delete(listener);
   };
+
+  // 改專案（資料夾）的顯示名稱：pixel-agents 的 saveDirectory 帶 previousPath 就是編輯既有的；名稱空白時 server 會用資料夾原名。
+  // 只改清單裡的名稱，硬碟上的資料夾不動。server 只在 agent 建立時記下資料夾名稱，所以跑著的 agent 這裡自己換成新名稱
+  const RENAME_WAIT_MS = 5000;
+  const renameDirectory = ({ path, name }) =>
+    new Promise((resolve, reject) => {
+      const entry = directoryEntries.get(pathKey(path));
+      const oldName = entry?.name ?? null;
+      const finish = (settle) => {
+        clearTimeout(timer);
+        stop();
+        settle();
+      };
+      const timer = setTimeout(() => finish(() => reject(new Error('server 沒有回應'))), RENAME_WAIT_MS);
+      const stop = onServerMessage((message) => {
+        if (message.type === 'directoryRejected' && pathKey(message.path) === pathKey(path)) return finish(() => reject(new Error(message.reason ?? '被拒絕')));
+        if (message.type !== 'directorySaved' || pathKey(message.directory?.path) !== pathKey(path)) return;
+        const newName = message.directory.name;
+        [...directoryNames].filter(([, current]) => current === oldName).forEach(([agentId]) => directoryNames.set(agentId, newName));
+        rememberDirectories([message.directory]);
+        finish(() => resolve(newName));
+      });
+      try {
+        sendToServer({ type: 'saveDirectory', name, path, previousPath: path, characters: entry?.characters, characterOrder: entry?.characterOrder });
+      } catch (error) {
+        finish(() => reject(error));
+      }
+    });
 
   // DOM 節點上掛的 fiber 不一定是「目前」那棵樹：React 每次更新在兩份 fiber 間交替，舊的那份 props 是過期的。
   // 照 React 的 findCurrentFiberUsingSlowPath（React DevTools 也用這個）往上比對兩份，走到根再看哪份是 current。
@@ -159,7 +196,11 @@
   };
 
   // 頭像欄：版面根節點的第 3 欄，卡片依 agentIds 順序排在最前面
-  const avatarColumn = () => document.querySelector(RESIZE_HANDLE)?.parentElement?.parentElement?.parentElement?.parentElement?.children[2] ?? null;
+  // 終端機畫面從拖曳把手往上找；辦公室畫面沒有把手，改用 layout.js 標的版面根節點的第 3 欄（頭像列）
+  const avatarColumn = () =>
+    document.querySelector(RESIZE_HANDLE)?.parentElement?.parentElement?.parentElement?.parentElement?.children[2] ??
+    document.querySelector('.pa-avatars-left > :nth-child(3)') ??
+    null;
   const cardOf = (agentId) => {
     const column = avatarColumn();
     const first = column?.children[0];
@@ -208,6 +249,9 @@
     directoryOf: (agentId) => directoryPaths.get(directoryNames.get(agentId)) ?? null,
     // 工作資料夾的名稱（最後一段）；外部 agent 不一定對得到路徑，但名稱一定有
     directoryNameOf: (agentId) => directoryNames.get(agentId) ?? null,
+    // 專案（資料夾）目前的顯示名稱；不在清單裡回 null
+    directoryLabelOf: (path) => directoryEntries.get(pathKey(path))?.name ?? null,
+    renameDirectory,
     terminalState,
     avatarColumn,
     cardOf,
