@@ -32,6 +32,7 @@ use tauri::AppHandle;
 use crate::browser::run_in_main;
 use crate::lan_camera::{self, Waited, MAILBOX};
 use crate::lan_tls;
+use crate::page_notice::PageNotice;
 use crate::line::logic::screen_excerpt;
 use crate::terminal;
 
@@ -637,12 +638,27 @@ fn launch(app: &AppHandle, body: &[u8]) -> Result<Value, String> {
     ask_main(app, "launch", json!({ "path": path, "name": name }), LAUNCH_TIMEOUT)
 }
 
+/// 綁定的結果：這次才綁上（電腦畫面要跟著變），還是原本那支再確認一次
+#[derive(Debug, PartialEq)]
+enum Paired {
+    Fresh(String),
+    Again(String),
+}
+
+impl Paired {
+    fn device(&self) -> &str {
+        match self {
+            Paired::Fresh(device) | Paired::Again(device) => device,
+        }
+    }
+}
+
 /// 綁定手機：還沒綁就發一組新的裝置碼；已經綁了，只有原本那支（帶著對的裝置碼）能再確認一次
-fn pair(device: &Mutex<Option<String>>, given: Option<&str>) -> Result<Value, String> {
+fn pair(device: &Mutex<Option<String>>, given: Option<&str>) -> Result<Paired, String> {
     let mut slot = device.lock().map_err(|e| e.to_string())?;
     if let Some(bound) = slot.as_deref() {
         return match given {
-            Some(given) if is_same_token(bound, given) => Ok(json!({ "device": bound })),
+            Some(given) if is_same_token(bound, given) => Ok(Paired::Again(bound.to_string())),
             _ => Err("已經有別支手機綁定了。要換手機，請在電腦的工坊把手機連線關掉再打開，掃新的 QR Code".into()),
         };
     }
@@ -650,8 +666,11 @@ fn pair(device: &Mutex<Option<String>>, given: Option<&str>) -> Result<Value, St
     getrandom::fill(&mut random).map_err(|e| format!("產生不了裝置碼：{e}"))?;
     let fresh = hex(&random);
     *slot = Some(fresh.clone());
-    Ok(json!({ "device": fresh }))
+    Ok(Paired::Fresh(fresh))
 }
+
+/// 手機剛綁上：通知主畫面重問 lan_status（lan.js 的 __paLanChanged：📱 鈕變綠、開著的 QR Code 視窗顯示「已連上」）
+static LAN_CHANGED: PageNotice = PageNotice::new("window.__paLanChanged?.()");
 
 fn is_paired_device(device: &Mutex<Option<String>>, given: Option<&str>) -> bool {
     let Ok(slot) = device.lock() else { return false };
@@ -668,7 +687,11 @@ fn handle(app: &AppHandle, stream: &mut dyn Wire, Auth { token, device }: Auth) 
     }
     // 頁面本身不含資料，誰拿到連線碼都能打開；API 要再對裝置碼（綁定的那支手機才有）
     if route == Route::Pair {
-        let response = pair(device, head.device.as_deref()).map_or_else(|error| error_response("403 Forbidden", &error), json_response);
+        let paired = pair(device, head.device.as_deref());
+        if matches!(paired, Ok(Paired::Fresh(_))) {
+            LAN_CHANGED.send(app);
+        }
+        let response = paired.map_or_else(|error| error_response("403 Forbidden", &error), |paired| json_response(json!({ "device": paired.device() })));
         return write_response(stream, response);
     }
     if !matches!(route, Route::Page | Route::Vendor(_)) && !is_paired_device(device, head.device.as_deref()) {
@@ -997,9 +1020,9 @@ mod tests {
     fn first_device_pairs_and_others_are_refused() {
         let device = Mutex::new(None);
         assert!(!is_paired_device(&device, Some("x")), "還沒綁就不能用");
-        let first = pair(&device, None).unwrap()["device"].as_str().unwrap().to_string();
+        let Ok(Paired::Fresh(first)) = pair(&device, None) else { panic!("第一支要是新綁的") };
         assert!(is_paired_device(&device, Some(&first)));
-        assert_eq!(pair(&device, Some(&first)).unwrap()["device"], first.as_str(), "原本那支重新整理頁面可以再確認");
+        assert_eq!(pair(&device, Some(&first)), Ok(Paired::Again(first.clone())), "原本那支重新整理頁面可以再確認，不算新綁");
         assert!(pair(&device, None).is_err(), "第二支手機綁不上");
         assert!(pair(&device, Some("guess")).is_err());
         assert!(!is_paired_device(&device, Some("guess")));

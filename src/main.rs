@@ -30,6 +30,7 @@ mod handoff;
 mod ide;
 mod mcp_bridge;
 mod notify;
+mod page_notice;
 mod pages;
 mod recording;
 mod recording_audio;

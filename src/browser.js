@@ -13,10 +13,11 @@
   if (!invoke) return;
 
   const BUTTON_ID = 'pa-browser-button';
-  // 分頁的開關、切換、換網址或標題，Rust 都會主動通知（__paBrowserTabsChanged）；輪詢只是保底（例如網頁用 pushState 換網址）
-  const TABS_POLL_MS = 5000;
-  // 名字、「送給」選單很少變：一秒對一次，沒變不送
-  const OWNERS_SYNC_MS = 1000;
+  // 分組（開關分頁、切換、載入完、換標題、換主人、整組收掉）只在 Rust 通知（__paBrowserTabsChanged）時重抓，不定時問。
+  // 跟著 agent 走的（名字、「送給」選單、session 結束收掉它那一組）是頁面自己的狀態：交給 __paOnUiChange，畫面有變才對
+  const AGENTS_SYNC_MS = 1000;
+  // 沒有任何變動訊號時的保底間隔（見 ticker.js 的 __paOnUiChange）
+  const AGENTS_IDLE_MS = 5000;
   const BUTTON_TITLE = '瀏覽器（開關；所有分頁都在一起，Claude 開的會標上它的名字；登入狀態共用並會保留）';
   // 上次選的擺法（'window'／'dock'）與右欄寬度（CSS px）
   const PLACEMENT_KEY = 'pixel-agents-app:browser-placement';
@@ -155,6 +156,17 @@
       ownersSent.set(id, key);
       invoke('browser_pop_owner', { id, ...info }).catch(() => ownersSent.delete(id));
     });
+  };
+
+  // agent 增減、改名、切換時：session 結束的那一組收掉；視窗開著就把名字、「送給」選單送過去（都是沒變就不做）
+  const agents = { key: null };
+  const followAgents = () => {
+    const key = (app()?.terminalState?.().agentIds ?? []).join(',');
+    if (key !== agents.key) {
+      agents.key = key;
+      closeEndedGroups(groups.list);
+    }
+    syncOwners();
   };
 
   // ---- 擺法：獨立視窗或右欄 ----
@@ -395,8 +407,7 @@
     document.head.append(style);
     // 右上角那排的最左邊（🌐 📱 ☰ 外觀），排法見 ui-kit.js 的 __paTopbar
     window.__paTopbar.add({ button: createButton(), order: 1, label: '瀏覽器' });
-    window.__paEvery(refreshGroups, TABS_POLL_MS);
-    window.__paEvery(syncOwners, OWNERS_SYNC_MS);
+    window.__paOnUiChange({ task: followAgents, pollMs: AGENTS_SYNC_MS, idleMs: AGENTS_IDLE_MS });
     // 主視窗大小、整頁縮放變了：右欄寬度重新限制、位置重新告訴 Rust
     window.addEventListener('resize', () => {
       if (!dock.isDocked) return;
