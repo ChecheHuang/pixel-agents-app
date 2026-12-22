@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-browser-reopen-closed"
+description = "Enables the browser_reopen_closed command without any pre-configured scope."
+commands.allow = ["browser_reopen_closed"]
+
+[[permission]]
+identifier = "deny-browser-reopen-closed"
+description = "Denies the browser_reopen_closed command without any pre-configured scope."
+commands.deny = ["browser_reopen_closed"]

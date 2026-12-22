@@ -38,6 +38,10 @@ const START_TIMEOUT: Duration = Duration::from_secs(5);
 #[cfg(windows)]
 const VK_F9: u32 = 0x78;
 const VK_F1: u32 = 0x70;
+#[cfg(windows)]
+const VK_H: u32 = 0x48;
+#[cfg(windows)]
+const VK_T: u32 = 0x54;
 
 enum Message {
     Frame { data: String, at: Duration },
@@ -355,6 +359,7 @@ fn detach(app: &AppHandle, label: &str) {
 /// 轉給瀏覽器視窗的工具列（dist/browser-window.html 的 __paRecordHotkey、__paAnnotateHotkey）處理
 #[cfg(windows)]
 pub fn listen_hotkey(webview: &Webview<Wry>) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_SHIFT};
     use webview2_com::{
         AcceleratorKeyPressedEventHandler,
         Microsoft::Web::WebView2::Win32::{COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_PHYSICAL_KEY_STATUS},
@@ -371,9 +376,14 @@ pub fn listen_hotkey(webview: &Webview<Wry>) {
                 args.KeyEventKind(&mut kind)?;
                 args.VirtualKey(&mut key)?;
             }
+            // Ctrl+H：瀏覽紀錄；Ctrl+Shift+T：重開最後關掉的分頁（跟 Chrome 一樣，交給工具列處理，見 dist/browser-window.html）
+            let is_down = |vk: VIRTUAL_KEY| unsafe { GetKeyState(i32::from(vk.0)) } < 0;
+            let (is_ctrl, is_shift) = (is_down(VK_CONTROL), is_down(VK_SHIFT));
             let handler_name = match key {
                 VK_F9 => "__paRecordHotkey",
                 VK_F1 => "__paAnnotateHotkey",
+                VK_H if is_ctrl && !is_shift => "__paHistoryHotkey",
+                VK_T if is_ctrl && is_shift => "__paReopenHotkey",
                 _ => return Ok(()),
             };
             if kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN {

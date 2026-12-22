@@ -54,6 +54,28 @@
       .shared { flex: none; color: #c9b8ff; font-size: 12px; padding: 0 4px; white-space: nowrap; }
       select { height: 30px; max-width: 170px; font: inherit; background: #181828; color: inherit; border: 1px solid #4a4a6a; }
       .notice { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #c9b8ff; }
+      /* 🕘 瀏覽紀錄面板：打開時 browser.rs 把這條工具列撐滿瀏覽器（網頁先藏起來），面板佔分頁列與網址列以下 */
+      .history { display: none; height: calc(100% - 64px); box-sizing: border-box; flex-direction: column; padding: 10px 14px; gap: 8px; }
+      body[data-part="top"][data-history="true"] .history { display: flex; }
+      .history-head { display: flex; gap: 6px; align-items: center; }
+      .history-head input { height: 30px; }
+      .history-head button { height: 30px; }
+      .history-clear[data-armed="true"] { color: #fff; background: #c62828; border-color: #ff5a4f; }
+      .history-list { flex: 1; min-height: 0; overflow-y: auto; }
+      .history-list h3 { margin: 12px 0 4px; font-size: 12px; font-weight: 600; color: #c9b8ff; }
+      .history-list h3:first-child { margin-top: 0; }
+      .history-row { display: flex; align-items: center; }
+      .history-row:hover { background: #2a2a3e; }
+      .history-row .remove { flex: none; width: 26px; height: 24px; min-width: 0; padding: 0; border: 0; background: transparent; font-size: 12px; opacity: 0; }
+      .history-row:hover .remove, .history-row .remove:focus-visible { opacity: .7; }
+      .history-row .remove:hover { opacity: 1; background: #3a3a52; }
+      .history-item { display: flex; align-items: center; gap: 8px; width: 100%; height: auto; padding: 5px 8px; text-align: left; font-size: 13px; background: transparent; border: 0; }
+      .history-item:hover, .history-item:focus-visible { background: transparent; outline: none; }
+      .history-item:focus-visible { box-shadow: inset 0 0 0 1px #8b7bff; }
+      .history-item .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .history-item .host, .history-item .when { flex: none; max-width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #ffffff80; font-size: 12px; }
+      .history-item .who { flex: none; padding: 0 5px; border-radius: 3px; font-size: 11px; color: #fff; background: #5b4bd5; }
+      .history-empty { color: #ffffff80; padding: 4px 8px; }
     </style>
   </head>
   <body>
@@ -63,6 +85,7 @@
       <button type="button" data-history="forward" title="下一頁">→</button>
       <button type="button" data-history="reload" title="重新整理">⟳</button>
       <button type="button" class="home" title="回首頁（Google）">🏠</button>
+      <button type="button" class="history-toggle" aria-pressed="false" title="瀏覽紀錄與最近關閉的分頁（Ctrl+H；Ctrl+Shift+T 重開最後關掉的分頁）">🕘</button>
       <input class="address" placeholder="輸入網址或要搜尋的字，按 Enter" spellcheck="false" />
       <button type="button" data-mode="region" title="截圖標註：框出一塊畫面，可以畫箭頭、矩形、文字、編號、馬賽克，再送給 Claude">✂</button>
       <button type="button" class="record" data-state="idle" title="錄影（F9；只錄網頁內容，存成 MP4 到「下載」）">⏺</button>
@@ -70,6 +93,14 @@
       <span class="notice top-notice"></span>
       <span class="shared">🌐</span>
       <button type="button" class="placement" title="換擺法"></button>
+    </div>
+    <div class="history" role="dialog" aria-label="瀏覽紀錄">
+      <div class="history-head">
+        <input class="history-search" placeholder="搜尋標題或網址" spellcheck="false" />
+        <button type="button" class="history-clear" title="清除瀏覽紀錄與最近關閉的分頁（要按兩次）">🗑 清除瀏覽紀錄</button>
+        <button type="button" class="history-close" title="收起（Esc）">✕</button>
+      </div>
+      <div class="history-list"></div>
     </div>
     <div class="composer">
       <div class="chips"></div>
@@ -212,6 +243,108 @@
         );
         document.querySelector('.home').addEventListener('click', () => id != null && invoke('browser_navigate', { id, tab: shownTab, url: HOME_URL }));
         document.querySelector('.placement').addEventListener('click', () => invoke('browser_switch_placement').catch((error) => showNotice(`換不了擺法：${error}`)));
+
+        // ---- 🕘 瀏覽紀錄與最近關閉的分頁（browser_history.rs）----
+        // 打開時請 browser.rs 把這條工具列撐滿、網頁藏起來（browser_history_panel）；點一筆就在你自己的分頁組開新分頁
+        const SEARCH_DELAY_MS = 150;
+        const historyToggle = document.querySelector('.history-toggle');
+        const historySearch = document.querySelector('.history-search');
+        const historyList = document.querySelector('.history-list');
+        // 清除要按兩次：第一次按鈕變紅，這段時間內再按才清
+        const CLEAR_CONFIRM_MS = 3000;
+        const CLEAR_LABEL = '🗑 清除瀏覽紀錄';
+        const historyClear = document.querySelector('.history-clear');
+        const history = { isOpen: false, searchTimer: null, requested: 0, clearTimer: null };
+        const hostOf = (url) => { try { return new URL(url).hostname; } catch { return url; } };
+        const formatWhen = (at) => {
+          const date = new Date(at);
+          const time = date.toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false });
+          return date.toDateString() === new Date().toDateString() ? time : `${date.getMonth() + 1}/${date.getDate()} ${time}`;
+        };
+        const historyItem = ({ visit, kind, onOpen }) => {
+          const item = Object.assign(document.createElement('button'), { type: 'button', className: 'history-item', title: visit.url });
+          const who = visit.owner ? [Object.assign(document.createElement('span'), { className: 'who', textContent: visit.owner })] : [];
+          item.append(
+            ...who,
+            Object.assign(document.createElement('span'), { className: 'title', textContent: visit.title || hostOf(visit.url) }),
+            Object.assign(document.createElement('span'), { className: 'host', textContent: hostOf(visit.url) }),
+            Object.assign(document.createElement('span'), { className: 'when', textContent: formatWhen(visit.at) }),
+          );
+          item.addEventListener('click', onOpen);
+          const remove = Object.assign(document.createElement('button'), { type: 'button', className: 'remove', textContent: '✕', title: '從清單刪掉這一筆' });
+          remove.setAttribute('aria-label', '刪掉這一筆');
+          remove.addEventListener('click', () =>
+            invoke('browser_history_remove', { kind, url: visit.url, at: visit.at }).then(loadHistory).catch((error) => showNotice(`刪不掉：${error}`)),
+          );
+          const row = Object.assign(document.createElement('div'), { className: 'history-row' });
+          row.append(item, remove);
+          return row;
+        };
+        const section = ({ heading, items, empty }) => [
+          Object.assign(document.createElement('h3'), { textContent: heading }),
+          ...(items.length ? items : [Object.assign(document.createElement('div'), { className: 'history-empty', textContent: empty })]),
+        ];
+        const setHistoryOpen = async (isOpen) => {
+          history.isOpen = isOpen;
+          document.body.dataset.history = String(isOpen);
+          historyToggle.setAttribute('aria-pressed', String(isOpen));
+          await invoke('browser_history_panel', { open: isOpen }).catch((error) => showNotice(`打不開瀏覽紀錄：${error}`));
+          if (!isOpen) return;
+          historySearch.value = '';
+          historySearch.focus();
+          loadHistory();
+        };
+        // 點了一筆：先收起面板讓網頁放回來，再開新分頁
+        const openFrom = (open) => async () => {
+          await setHistoryOpen(false);
+          await open().catch((error) => showNotice(`開不了：${error}`));
+        };
+        const loadHistory = async () => {
+          // 打字很快時只畫最後一次查到的
+          const requested = ++history.requested;
+          const result = await invoke('browser_history_list', { query: historySearch.value }).catch(() => null);
+          if (!result || requested !== history.requested) return;
+          const closed = result.closed.map(({ index, visit }) => historyItem({ visit, kind: 'closed', onOpen: openFrom(() => invoke('browser_reopen_closed', { index })) }));
+          const visited = result.history.map((visit) => historyItem({ visit, kind: 'history', onOpen: openFrom(() => invoke('browser_window_new_tab', { url: visit.url })) }));
+          historyList.replaceChildren(
+            ...section({ heading: '最近關閉的分頁', items: closed, empty: historySearch.value ? '沒有符合的' : '還沒有關掉的分頁' }),
+            ...section({ heading: '瀏覽紀錄', items: visited, empty: historySearch.value ? '沒有符合的' : '還沒有瀏覽紀錄' }),
+          );
+        };
+        const disarmClear = () => {
+          clearTimeout(history.clearTimer);
+          historyClear.dataset.armed = 'false';
+          historyClear.textContent = CLEAR_LABEL;
+        };
+        historyClear.addEventListener('click', async () => {
+          if (historyClear.dataset.armed !== 'true') {
+            historyClear.dataset.armed = 'true';
+            historyClear.textContent = '再按一次確認清除';
+            history.clearTimer = setTimeout(disarmClear, CLEAR_CONFIRM_MS);
+            return;
+          }
+          disarmClear();
+          await invoke('browser_history_clear').catch((error) => showNotice(`清不掉：${error}`));
+          loadHistory();
+        });
+        const reopenLast = () => invoke('browser_reopen_closed', {}).catch((error) => showNotice(String(error)));
+        historyToggle.addEventListener('click', () => setHistoryOpen(!history.isOpen));
+        document.querySelector('.history-close').addEventListener('click', () => setHistoryOpen(false));
+        historySearch.addEventListener('input', () => {
+          clearTimeout(history.searchTimer);
+          history.searchTimer = setTimeout(loadHistory, SEARCH_DELAY_MS);
+        });
+        // 焦點在網頁裡時由 Rust 轉進來（recording.rs 的 listen_hotkey）；焦點在工具列時直接收鍵盤
+        window.__paHistoryHotkey = () => isTop && setHistoryOpen(!history.isOpen);
+        window.__paReopenHotkey = () => isTop && reopenLast();
+        window.addEventListener('keydown', (event) => {
+          if (!isTop) return;
+          if (event.key === 'Escape' && history.isOpen) return void (event.preventDefault(), setHistoryOpen(false));
+          if (!event.ctrlKey || event.altKey || event.metaKey || event.repeat) return;
+          const key = event.key.toLowerCase();
+          if (key === 'h' && !event.shiftKey) return void (event.preventDefault(), setHistoryOpen(!history.isOpen));
+          if (key === 't' && event.shiftKey) return void (event.preventDefault(), reopenLast());
+        });
 
         // ---- 框選／元素（跟主畫面的 browser-select.js 同一套） ----
         const refreshModeButtons = () =>

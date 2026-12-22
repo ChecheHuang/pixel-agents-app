@@ -186,6 +186,8 @@ const POP_CHAT_HEIGHT: f64 = 44.0;
 static CHAT_OPEN: AtomicBool = AtomicBool::new(false);
 // 正在截圖標註：對話列（annotator.js 跑在裡面）暫時撐滿網頁區域，網頁先藏起來
 static ANNOTATING: AtomicBool = AtomicBool::new(false);
+// 瀏覽紀錄面板開著：上面的工具列撐滿瀏覽器（面板畫在它裡面），網頁先藏起來
+static HISTORY_OPEN: AtomicBool = AtomicBool::new(false);
 const ANNOTATOR_SCRIPT: &str = include_str!("annotator.js");
 const POP_WIDTH: f64 = 1200.0;
 const POP_HEIGHT: f64 = 860.0;
@@ -497,7 +499,8 @@ fn layout_window(app: &AppHandle) {
     }
     if let Some(bar) = pop_bar(app) {
         let _ = bar.set_position(LogicalPosition::new(left, top_edge));
-        let _ = bar.set_size(LogicalSize::new(width, POP_BAR_HEIGHT));
+        let bar_height = if HISTORY_OPEN.load(Ordering::SeqCst) { height.max(POP_BAR_HEIGHT) } else { POP_BAR_HEIGHT };
+        let _ = bar.set_size(LogicalSize::new(width, bar_height));
         let _ = if is_covered { bar.hide() } else { bar.show() };
     }
     let is_annotating = is_pop_annotating();
@@ -515,7 +518,7 @@ fn layout_window(app: &AppHandle) {
             let Some(webview) = app.get_webview(&label_of(*id, *tab)) else { continue };
             // 標註時網頁先藏起來（原生網頁永遠蓋在最上面）
             let placement = match placement_of((*id, *tab), shown, &working) {
-                Placement::Content if is_annotating || is_covered => Placement::Hidden,
+                Placement::Content if is_annotating || is_covered || HISTORY_OPEN.load(Ordering::SeqCst) => Placement::Hidden,
                 other => other,
             };
             let content_size = (width, height - POP_BAR_HEIGHT - chat_height);
@@ -586,6 +589,9 @@ fn on_page_load(webview: &Webview<Wry>) {
         *counts.get_or_insert_with(HashMap::new).entry(id).or_insert(0) += 1;
         changed.notify_all();
     }
+    if let (Ok(url), Some((_, tab))) = (webview.url(), parse_label(webview.label())) {
+        crate::browser_history::note_visit(url.as_str(), &title_of(id, tab), &pop_owner(id));
+    }
     notify_tabs(webview.app_handle(), id);
 }
 
@@ -612,7 +618,121 @@ fn is_web_navigation(url: &tauri::Url) -> bool {
 /// 一組瀏覽器最多幾個分頁：每個分頁是一個 webview（約 +230 MB），網頁不停 window.open 或 agent 失控不能開到記憶體爆掉
 const MAX_TABS_PER_GROUP: usize = 20;
 
+// (組, 分頁) → 點出它的那個分頁（同一組）：從同一頁接連點出來的新分頁依序排在它右邊，跟 Chrome 一樣
+static OPENED_FROM: Mutex<Option<HashMap<(u64, u64), u64>>> = Mutex::new(None);
+// 網頁用 window.open 開的小視窗（例如「用 Google 登入」）的編號
+static NEXT_POPUP: AtomicU64 = AtomicU64::new(1);
+const POPUP_PREFIX: &str = "popup-";
+// 點連結後這麼久內開的新分頁，才照 browser-links.js 記下的點法（背景或前景）開；再久的是網頁自己呼叫 window.open
+const LINK_INTENT_FRESH_MS: u64 = 1000;
+const LINK_INTENT_TIMEOUT: Duration = Duration::from_millis(500);
+const LINKS_SCRIPT: &str = include_str!("browser-links.js");
+
+/// 要開的新分頁：opener 是同一組裡點出它的分頁；is_background＝在背景開（不換目前分頁，也不換使用者的畫面）
+struct NewTab {
+    id: u64,
+    url: Option<tauri::Url>,
+    opener: Option<u64>,
+    is_background: bool,
+}
+
+/// 新分頁插在哪（純計算）：有 opener 就排在 opener 右邊、跳過緊接在後面也是它點出來的分頁；沒有就排最後
+fn insert_index(order: &[u64], opener: Option<u64>, siblings: &[u64]) -> usize {
+    let Some(position) = opener.and_then(|opener| order.iter().position(|&tab| tab == opener)) else {
+        return order.len();
+    };
+    position + 1 + order[position + 1..].iter().take_while(|tab| siblings.contains(tab)).count()
+}
+
+/// 同一組裡由 opener 點出來的分頁
+fn opened_by(id: u64, opener: u64) -> Vec<u64> {
+    OPENED_FROM
+        .lock()
+        .ok()
+        .and_then(|all| Some(all.as_ref()?.iter().filter(|((group, _), from)| *group == id && **from == opener).map(|((_, tab), _)| *tab).collect()))
+        .unwrap_or_default()
+}
+
+/// 網頁要開新視窗：指定了大小或位置的（window.open 的小視窗）開成獨立小視窗，保留跟原頁的聯繫（登入流程要靠它）；
+/// 其他（target=_blank、Ctrl／中鍵點）在同一組開新分頁，背景或前景依 browser-links.js 記下的點法
+fn on_page_new_window(app: &AppHandle, (id, opener): (u64, u64), url: tauri::Url, features: tauri::webview::NewWindowFeatures) -> tauri::webview::NewWindowResponse<Wry> {
+    if !matches!(url.scheme(), "http" | "https") {
+        return tauri::webview::NewWindowResponse::Deny;
+    }
+    if features.size().is_some() || features.position().is_some() {
+        return match open_popup(app, &url, features) {
+            Ok(window) => tauri::webview::NewWindowResponse::Create { window },
+            Err(error) => {
+                eprintln!("[browser] 開不了小視窗：{error}");
+                tauri::webview::NewWindowResponse::Deny
+            }
+        };
+    }
+    // 讀點法要等網頁回覆，不能卡住主執行緒
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let is_background = app.get_webview(&label_of(id, opener)).is_some_and(|webview| is_background_click(&webview));
+        if let Err(error) = create_tab_with(&app, NewTab { id, url: Some(url), opener: Some(opener), is_background }) {
+            eprintln!("[browser] 開不了新分頁：{error}");
+        }
+    });
+    tauri::webview::NewWindowResponse::Deny
+}
+
+/// 剛才是不是用 Ctrl／中鍵點連結（要在背景開）；讀了就清掉，網頁沒回應就當前景
+fn is_background_click(webview: &Webview<Wry>) -> bool {
+    let body = format!(
+        "const intent = window.__paLinkIntent; window.__paLinkIntent = null;          return Boolean(intent && Date.now() - intent.at < {LINK_INTENT_FRESH_MS} && intent.isBackground);"
+    );
+    run_in(webview, &body, LINK_INTENT_TIMEOUT).is_ok_and(|value| value == "true")
+}
+
+/// window.open 的小視窗：獨立視窗、跟原頁同一個 WebView2 環境（Create 規定的），不能呼叫小程式的指令（label 不在任何 capability 裡）
+fn open_popup(app: &AppHandle, url: &tauri::Url, features: tauri::webview::NewWindowFeatures) -> Result<tauri::WebviewWindow<Wry>, String> {
+    let label = format!("{POPUP_PREFIX}{}", NEXT_POPUP.fetch_add(1, Ordering::SeqCst));
+    // 網址由 WebView2 自己載入（Create 的做法），這裡先給空白頁
+    let window = tauri::WebviewWindowBuilder::new(app, label, WebviewUrl::External("about:blank".parse().map_err(|e| format!("{e}"))?))
+        .window_features(features)
+        .title(url.as_str())
+        .on_document_title_changed(|window, title| {
+            let _ = window.set_title(&title);
+        })
+        .on_download(crate::downloads::handle)
+        .on_navigation(is_web_navigation)
+        .build()
+        .map_err(|e| e.to_string())?;
+    #[cfg(not(target_os = "macos"))]
+    let _ = window.remove_menu();
+    #[cfg(windows)]
+    close_with_page(&window);
+    Ok(window)
+}
+
+/// 網頁自己 window.close()（登入完常這樣）：WebView2 只關掉網頁，外框視窗要我們關
+#[cfg(windows)]
+fn close_with_page(window: &tauri::WebviewWindow<Wry>) {
+    use webview2_com::WindowCloseRequestedEventHandler;
+    let frame = window.clone();
+    let _ = window.with_webview(move |platform| {
+        let frame = frame.clone();
+        let handler = WindowCloseRequestedEventHandler::create(Box::new(move |_, _| {
+            // 在事件裡直接關會重入 WebView2：換條執行緒
+            let frame = frame.clone();
+            std::thread::spawn(move || {
+                let _ = frame.close();
+            });
+            Ok(())
+        }));
+        let mut token = 0i64;
+        let _ = unsafe { platform.controller().CoreWebView2().and_then(|core| core.add_WindowCloseRequested(&handler, &mut token)) };
+    });
+}
+
 fn create_tab(app: &AppHandle, id: u64, url: Option<tauri::Url>) -> Result<u64, String> {
+    create_tab_with(app, NewTab { id, url, opener: None, is_background: false })
+}
+
+fn create_tab_with(app: &AppHandle, NewTab { id, url, opener, is_background }: NewTab) -> Result<u64, String> {
     let open_count = with_tabs(|tabs| tabs.get(&id).map_or(0, |entry| entry.order.len())).unwrap_or(0);
     if open_count >= MAX_TABS_PER_GROUP {
         return Err(format!("這組瀏覽器已經開了 {MAX_TABS_PER_GROUP} 個分頁，先關掉幾個"));
@@ -633,6 +753,9 @@ fn create_tab(app: &AppHandle, id: u64, url: Option<tauri::Url>) -> Result<u64, 
         })
         .on_document_title_changed(move |webview, title| {
             if let Some((id, tab)) = parse_label(webview.label()) {
+                if let Ok(url) = webview.url() {
+                    crate::browser_history::note_title(url.as_str(), &title);
+                }
                 set_title(id, tab, title);
                 notify_tabs(webview.app_handle(), id);
             }
@@ -641,17 +764,9 @@ fn create_tab(app: &AppHandle, id: u64, url: Option<tauri::Url>) -> Result<u64, 
         .on_navigation(is_web_navigation)
         // 網頁要求開新視窗（target=_blank、window.open）：改成在這個瀏覽器多開一個分頁；只開 http(s)，
         // 由小程式開新分頁算「瀏覽器自己的導覽」，會繞過網頁原本不能開 file: 的限制
-        .on_new_window(move |url, _features| {
-            if matches!(url.scheme(), "http" | "https") {
-                let app = for_new_window.clone();
-                std::thread::spawn(move || {
-                    if let Ok(tab) = create_tab(&app, id, Some(url)) {
-                        let _ = tab;
-                    }
-                });
-            }
-            tauri::webview::NewWindowResponse::Deny
-        });
+        .on_new_window(move |url, features| on_page_new_window(&for_new_window, (id, tab), url, features))
+        // Ctrl／中鍵點連結的處理（見 browser-links.js）
+        .initialization_script(LINKS_SCRIPT);
     let webview = window
         .add_child(builder, LogicalPosition::new(0.0, 0.0), LogicalSize::new(BACKGROUND_WIDTH, BACKGROUND_HEIGHT))
         .map_err(|e| format!("開瀏覽器失敗：{e}"))?;
@@ -661,11 +776,24 @@ fn create_tab(app: &AppHandle, id: u64, url: Option<tauri::Url>) -> Result<u64, 
     enable_autofill(&webview);
     crate::browser_devtools::attach(&webview);
     crate::recording::listen_hotkey(&webview);
+    let siblings = opener.map(|opener| opened_by(id, opener)).unwrap_or_default();
     with_tabs(|tabs| {
         let entry = tabs.entry(id).or_insert_with(|| Tabs { order: Vec::new(), active: tab });
-        entry.order.push(tab);
-        entry.active = tab;
+        let index = insert_index(&entry.order, opener, &siblings);
+        entry.order.insert(index, tab);
+        if !is_background {
+            entry.active = tab;
+        }
     });
+    if let (Some(opener), Ok(mut all)) = (opener, OPENED_FROM.lock()) {
+        all.get_or_insert_with(HashMap::new).insert((id, tab), opener);
+    }
+    // 使用者正在看點出它的那一頁：畫面跟著切到新分頁（Claude 在背景點出來的不打斷使用者）
+    if !is_background && opener.is_some_and(|opener| shown_tab() == Some((id, opener))) {
+        if let Ok(mut current) = SHOWN.lock() {
+            *current = Some((id, tab));
+        }
+    }
     notify_tabs(app, id);
     Ok(tab)
 }
@@ -989,6 +1117,7 @@ fn close_group(app: &AppHandle, id: u64) -> Result<(), String> {
     }
     // 這一組的所有分頁一起收掉
     let tabs = with_tabs(|tabs| tabs.remove(&id).map(|t| t.order)).flatten().unwrap_or_default();
+    crate::browser_history::note_closed(&tabs.iter().filter_map(|&tab| closed_visit(&app, id, tab)).collect::<Vec<_>>());
     // 一個關不掉不能讓後面的變孤兒：全部都試過，回報第一個錯誤
     let closed = tabs
         .into_iter()
@@ -1012,6 +1141,9 @@ fn close_group(app: &AppHandle, id: u64) -> Result<(), String> {
     }
     if let Ok(mut titles) = TITLES.lock() {
         titles.as_mut().map(|all| all.retain(|(group, _), _| *group != id));
+    }
+    if let Ok(mut opened) = OPENED_FROM.lock() {
+        opened.as_mut().map(|all| all.retain(|(group, _), _| *group != id));
     }
     // 畫面上的分頁清單要拿掉這一組；瀏覽器視窗改看別的分頁
     notify_tabs(&app, id);
@@ -1258,10 +1390,10 @@ fn open_window(app: &AppHandle, show: Option<(u64, u64)>, at: Option<(f64, f64)>
     let builder = tauri::window::WindowBuilder::new(app, BROWSER_WINDOW)
         .title("瀏覽器 — 工坊")
         .inner_size(POP_WIDTH, POP_HEIGHT);
-    // 拖出來的：視窗左上角放在滑鼠稍微左上一點，看起來像把分頁拎出來
+    // 拖出來的：視窗左上角放在滑鼠稍微左上一點，看起來像把分頁拎出來（維持一般大小，跟 Chrome 一樣）；其他時候預設佔滿桌面
     let builder = match at {
         Some((x, y)) => builder.position(x - POP_GRAB_OFFSET, y - POP_GRAB_OFFSET),
-        None => builder,
+        None => builder.maximized(true),
     };
     let window = builder.build().map_err(|e| format!("開視窗失敗：{e}"))?;
     // Windows 沒有選單列（跟主視窗一樣拿掉 build_menu 的空選單）
@@ -1427,6 +1559,31 @@ fn switch_tab(app: &AppHandle, id: u64, tab: u64) -> Result<(), String> {
     Ok(())
 }
 
+/// 要關掉的分頁：記進「最近關閉的分頁」用的那一筆（webview 已經不在就 None）
+fn closed_visit(app: &AppHandle, id: u64, tab: u64) -> Option<crate::browser_history::Visit> {
+    let url = app.get_webview(&label_of(id, tab))?.url().ok()?.to_string();
+    Some(crate::browser_history::closed_tab(url, title_of(id, tab), pop_owner(id)))
+}
+
+/// 工具列的 🕘（Ctrl+H）：打開／收起瀏覽紀錄面板。面板畫在工具列裡，打開時工具列撐滿瀏覽器、網頁先藏起來（原生網頁永遠蓋在最上面）
+#[tauri::command]
+pub async fn browser_history_panel(app: AppHandle, open: bool) {
+    HISTORY_OPEN.store(open, Ordering::SeqCst);
+    layout_window(&app);
+    if open {
+        if let Some(bar) = pop_bar(&app) {
+            let _ = bar.set_focus();
+        }
+    }
+}
+
+/// 重開最近關閉的分頁（index 沒給＝最後關的那個，Ctrl+Shift+T）：開在使用者自己那一組
+#[tauri::command]
+pub async fn browser_reopen_closed(app: AppHandle, index: Option<usize>) -> Result<(), String> {
+    let visit = crate::browser_history::take_closed(index).ok_or("沒有最近關閉的分頁")?;
+    browser_window_new_tab(app, Some(visit.url), None).await
+}
+
 /// 關掉某個分頁；關掉目前分頁就切到旁邊那個；最後一個分頁關掉時整組收掉
 #[tauri::command]
 pub async fn browser_tab_close(app: AppHandle, id: u64, tab: u64) -> Result<(), String> {
@@ -1445,9 +1602,13 @@ pub async fn browser_tab_close(app: AppHandle, id: u64, tab: u64) -> Result<(), 
     let Some(remaining) = remaining else {
         return Ok(());
     };
+    crate::browser_history::note_closed(&closed_visit(&app, id, tab).into_iter().collect::<Vec<_>>());
     crate::browser_devtools::forget(&label_of(id, tab));
     if let Ok(mut titles) = TITLES.lock() {
         titles.as_mut().map(|all| all.remove(&(id, tab)));
+    }
+    if let Ok(mut opened) = OPENED_FROM.lock() {
+        opened.as_mut().map(|all| all.remove(&(id, tab)));
     }
     if let Some(webview) = app.get_webview(&label_of(id, tab)) {
         webview.close().map_err(|e| e.to_string())?;
@@ -2742,6 +2903,18 @@ pub fn start_control_server(app: AppHandle, app_dir: &Path) -> Result<(), String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn insert_index_puts_link_tabs_right_of_opener_in_order() {
+        // 沒有 opener：排最後
+        assert_eq!(insert_index(&[1, 2, 3], None, &[]), 3);
+        // 第一個從 1 點出來的：緊接在 1 右邊
+        assert_eq!(insert_index(&[1, 2, 3], Some(1), &[]), 1);
+        // 1 已經點出 4、5（排在 1 右邊）：下一個排在它們後面，不插到 2 前面以外的地方
+        assert_eq!(insert_index(&[1, 4, 5, 2, 3], Some(1), &[4, 5]), 3);
+        // opener 已經關掉：排最後
+        assert_eq!(insert_index(&[2, 3], Some(1), &[]), 2);
+    }
 
     #[test]
     fn viewport_too_small_is_unusable() {
