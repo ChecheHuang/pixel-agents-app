@@ -347,7 +347,8 @@
     hint.textContent = message;
     host.appendChild(hint);
     // 終端機畫面的用量條固定在最上面（layout.js），提示所在的區塊層級比不過它：會疊到就移到用量條下面
-    const usage = document.querySelector('.pa-usage')?.getBoundingClientRect();
+    // pixel-agents 自己畫的用量面板；舊版是 usage-labels.js 疊上去的 .pa-usage
+    const usage = document.querySelector('[data-testid="usage-panel"], .pa-usage')?.getBoundingClientRect();
     const hintRect = hint.getBoundingClientRect();
     const isOverlapping = usage && usage.height > 0 && hintRect.top < usage.bottom && hintRect.bottom > usage.top && hintRect.left < usage.right && hintRect.right > usage.left;
     if (isOverlapping) hint.style.top = `${usage.bottom - host.getBoundingClientRect().top + HINT_GAP}px`;

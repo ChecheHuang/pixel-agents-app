@@ -1463,7 +1463,6 @@ fn main() {
                     .initialization_script(include_str!("session-restore.js"))
                     .initialization_script(include_str!("settings-backup.js"))
                     .initialization_script(include_str!("settings-integration.js"))
-                    .initialization_script(include_str!("usage-labels.js"))
                     .initialization_script(include_str!("file-drop.js"))
                     .initialization_script(include_str!("notify.js"))
                     .initialization_script(include_str!("card-callout.js"))

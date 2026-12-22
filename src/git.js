@@ -2329,7 +2329,7 @@
     const baseRect = (xterm.parentElement ?? xterm).getBoundingClientRect();
     // 頂端列收起、或名字按鈕到用量條之間放不下完整文字時，只顯示圖示
     // 用量條固定置中、不跟著切換鈕移動（以前會推開它，開終端機時左右跳動）；放不下就只靠這裡把切換鈕縮成圖示
-    const usage = isTopbarCollapsed ? null : document.querySelector('.pa-usage');
+    const usage = isTopbarCollapsed ? null : document.querySelector('[data-testid="usage-panel"], .pa-usage');
     const usageLeft = usage ? usage.getBoundingClientRect().left : null;
     const isCompact = isTopbarCollapsed || (nameRect != null && usageLeft != null && usageLeft - nameRect.right < PILLS_FULL_WIDTH);
     pills.container.dataset.compact = String(isCompact);
