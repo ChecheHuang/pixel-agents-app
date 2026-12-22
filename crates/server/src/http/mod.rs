@@ -176,18 +176,12 @@ pub fn now_ms() -> u64 {
 // ── 啟動 ──
 
 /// 提供者與儲存介面。
-///
-/// 整合時改成（hooks、persistence 區塊實作 trait 之後才編得過，所以目前留 todo）：
-/// ```ignore
-/// WorldDeps {
-///     provider: Arc::new(crate::hooks::claude::ClaudeProvider::new(Arc::clone(paths))),
-///     paths: Arc::clone(paths),
-///     adapter: Some(Arc::new(crate::persistence::state_adapter::FileStateAdapter::new(Arc::clone(paths)))),
-/// }
-/// ```
 fn world_dependencies(paths: &Arc<AppPaths>) -> WorldDeps {
-    let _ = paths;
-    todo!("整合：等 hooks 區塊 `impl HookProvider for ClaudeProvider`、persistence 區塊 `impl StateAdapter for FileStateAdapter`")
+    WorldDeps {
+        provider: Arc::new(crate::hooks::claude::ClaudeProvider::new(Arc::clone(paths))),
+        paths: Arc::clone(paths),
+        adapter: Some(Arc::new(crate::persistence::state_adapter::FileStateAdapter::new(Arc::clone(paths)))),
+    }
 }
 
 /// 啟動第 3 步（在 World 上）。

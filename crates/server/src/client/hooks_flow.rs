@@ -50,7 +50,7 @@ pub(crate) async fn set_hooks_enabled(ctx: &Arc<ServerContext>, channel: &Client
 pub(crate) async fn answer_consent(ctx: &Arc<ServerContext>, channel: &ClientChannel, answer: ConsentAnswer) -> Result<(), WorldStopped> {
     let Some(provider) = crate::hooks::provider_by_id(&answer.provider_id) else { return Ok(()) };
     let target = HookTarget { ctx, channel, provider };
-    apply_consent_choice(ConsentChoice { provider_id: target.provider.id(), choice: &answer.choice, effects: &target }).await;
+    apply_consent_choice(ConsentChoice { paths: &ctx.paths, provider_id: target.provider.id(), choice: &answer.choice, effects: &target }).await;
     Ok(())
 }
 

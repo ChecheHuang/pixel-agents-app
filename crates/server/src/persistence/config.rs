@@ -423,8 +423,7 @@ pub fn clear_hooks_answer(key: ProviderKey<'_>) -> std::io::Result<()> {
 
 /// 只刪掉同意紀錄、不動偏好（`clearHooksConsent`）：撤回一個「允許」時用（hooks 區塊的同意流程需要）。
 pub fn clear_hooks_consent(key: ProviderKey<'_>) -> std::io::Result<()> {
-    let _ = key;
-    todo!("persistence 區塊")
+    update_config(key.paths, |config| config.hooks_consent.shift_remove(key.provider_id).is_some())
 }
 
 /// 預設 true。

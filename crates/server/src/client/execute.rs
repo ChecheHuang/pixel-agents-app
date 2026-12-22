@@ -146,7 +146,10 @@ fn apply_world_step(world: &mut World, target: &StepTarget, step: WorldStep) {
                 adapter.save_seats(&seats);
             }
             // 每個 session 記下外觀與座位，接續對話時穿回同一套。
-            conversations::record_conversation_looks(conversations::RecordLooks { paths: &world.paths, agents: world.store.agents() });
+            // 用這次存檔帶來的座位（TS 也是）：agent 身上的 seat_id 這時不一定更新了。序列化不會失敗（都是字串與數字）。
+            if let Ok(seats) = serde_json::to_value(&seats) {
+                conversations::record_conversation_looks_for_seats(conversations::RecordSeatLooks { paths: &world.paths, agents: world.store.agents(), seats: &seats, now: crate::http::now_ms() });
+            }
         }
         WorldStep::SaveCardOrder(order) => {
             // 每個開著的辦公室（包括發訊者）都跟著換順序。
@@ -262,20 +265,20 @@ pub(crate) fn resume_on_world(world: &mut World, inputs: &ResumeInputs) -> Optio
         return None;
     }
     let provider = Arc::clone(&world.provider);
-    let request = match conversations::resume_request(ResumeInput { paths: &world.paths, provider: &*provider, message: &inputs.message }) {
+    let request = match conversations::resume_request(ResumeInput { paths: &world.paths, provider: &*provider, agents: world.store.agents(), message: &inputs.message }) {
         Ok(request) => request,
         Err(reason) => {
             eprintln!("[Pixel Agents] 不接續對話 {session_id}：{reason}");
             return None;
         }
     };
-    let look = conversations::conversation_look(&world.paths, &request.session_id);
+    let look = request.look;
     let options = LaunchOptions {
         directory_path: Some(PathBuf::from(&request.directory_path)),
         bypass_permissions: bypass_permissions(world),
-        palette: look.map(|look| look.palette),
-        // 座位：persistence 區塊的 conversation_look 目前不帶 seatId（見回報），先不指定，坐空位。
-        resume: Some(ResumeTarget { session_id: request.session_id, transcript: request.transcript, seat_id: None }),
+        palette: look.as_ref().map(|look| look.palette),
+        // 坐回上次的座位（辦公室記過它才有）。
+        resume: Some(ResumeTarget { session_id: request.session_id, transcript: request.transcript, seat_id: look.and_then(|look| look.seat_id) }),
         size: None,
     };
     launcher::launch_standalone_agent(
@@ -299,6 +302,11 @@ pub(crate) fn close_on_world(world: &mut World, terminals: &TerminalSessions, id
 // ── 會掃檔案的查詢（spawn_blocking）──────────────────────────
 
 /// 先在 World 上讀「顯示中的主機資料夾」（要讀 adapter 的設定），掃描本身不在 World 上做。
+/// 辦公室裡正在跑的 session：清單要標「進行中」、搜尋要帶它現在的外觀。只能在 World 上讀。
+async fn live_conversations(ctx: &ServerContext) -> Result<std::collections::HashMap<String, conversations::LiveConversation>, WorldStopped> {
+    ctx.runtime.call(|world| conversations::live_conversations(world.store.agents())).await
+}
+
 async fn shown_host_directories(ctx: &ServerContext) -> Result<Vec<directories::HostDirectoryEntry>, WorldStopped> {
     let host = ctx.host_directory.clone();
     ctx.runtime.call(move |world| views::shown_host_directories(world, &host)).await
@@ -332,13 +340,14 @@ async fn directory_suggestions(ctx: &ServerContext, channel: &ClientChannel) -> 
 
 async fn list_conversations(ctx: &ServerContext, channel: &ClientChannel, limits: Value) -> Result<(), WorldStopped> {
     let hosts = shown_host_directories(ctx).await?;
+    let live = live_conversations(ctx).await?;
     let paths = Arc::clone(&ctx.paths);
     let provider = Arc::clone(&ctx.provider);
     blocking_reply(channel, "列出對話", move || {
         let listed = directories::list_directories(ListDirectories { paths: &paths, host_directories: &hosts });
         let limits = conversations::conversation_limits_from(&limits);
         ServerMessage::ConversationsLoaded {
-            directories: conversations::list_conversations(ListConversations { paths: &paths, provider: &*provider, directories: &listed, limits: &limits }),
+            directories: conversations::list_conversations(ListConversations { paths: &paths, provider: &*provider, directories: &listed, limits: &limits, live: &live }),
         }
     })
     .await;
@@ -353,6 +362,7 @@ struct SearchRequest {
 async fn search_conversations(ctx: &ServerContext, channel: &ClientChannel, request: SearchRequest) -> Result<(), WorldStopped> {
     let Some(query) = conversations::conversation_query_from(&request.message) else { return Ok(()) };
     let hosts = shown_host_directories(ctx).await?;
+    let live = live_conversations(ctx).await?;
     let paths = Arc::clone(&ctx.paths);
     let provider = Arc::clone(&ctx.provider);
     let echo = request.echo;
@@ -363,7 +373,7 @@ async fn search_conversations(ctx: &ServerContext, channel: &ClientChannel, requ
             .into_iter()
             .filter(|directory| echo.directory_path.as_ref().is_none_or(|path| &directory.path == path))
             .collect();
-        let found = conversations::search_conversations(SearchConversations { paths: &paths, provider: &*provider, directories: &scoped, query: &query });
+        let found = conversations::search_conversations(SearchConversations { paths: &paths, provider: &*provider, directories: &scoped, query: &query, live: &live });
         search_results(echo, found)
     })
     .await;
@@ -371,11 +381,11 @@ async fn search_conversations(ctx: &ServerContext, channel: &ClientChannel, requ
 }
 
 /// `conversationSearchResults`：原樣帶回請求，最多 `limit` 筆，`more`＝還有更多符合的。
-/// persistence 區塊的 `search_conversations` 目前不知道 limit（ConversationQuery 沒有這個欄位），所以在這裡截。
-pub(crate) fn search_results(echo: SearchEcho, mut found: Vec<crate::core::messages::FoundConversation>) -> ServerMessage {
-    let more = found.len() > echo.limit;
-    found.truncate(echo.limit);
-    ServerMessage::ConversationSearchResults { query: echo.query, directory_path: echo.directory_path, limit: echo.limit, results: found, more }
+/// persistence 區塊已經照 limit 找；這裡再截一次只是保險（兩邊的 limit 來自同一則訊息的同一個欄位）。
+pub(crate) fn search_results(echo: SearchEcho, found: conversations::ConversationSearch) -> ServerMessage {
+    let more = found.more || found.results.len() > echo.limit;
+    let results = found.results.into_iter().take(echo.limit).collect();
+    ServerMessage::ConversationSearchResults { query: echo.query, directory_path: echo.directory_path, limit: echo.limit, results, more }
 }
 
 // ── 外部素材資料夾 ─────────────────────────────────────────
@@ -514,14 +524,18 @@ mod tests {
         }
     }
 
+    fn unbounded(results: Vec<crate::core::messages::FoundConversation>) -> conversations::ConversationSearch {
+        conversations::ConversationSearch { results, more: false }
+    }
+
     #[test]
     fn search_results_are_capped_at_the_limit_and_say_whether_more_matched() {
         let echo = |limit| SearchEcho { query: "q".into(), directory_path: None, limit };
-        let ServerMessage::ConversationSearchResults { results, more, .. } = search_results(echo(2), (0..3).map(found).collect()) else {
+        let ServerMessage::ConversationSearchResults { results, more, .. } = search_results(echo(2), unbounded((0..3).map(found).collect())) else {
             panic!("型別不對");
         };
         assert_eq!((results.len(), more), (2, true));
-        let ServerMessage::ConversationSearchResults { results, more, .. } = search_results(echo(5), (0..3).map(found).collect()) else {
+        let ServerMessage::ConversationSearchResults { results, more, .. } = search_results(echo(5), unbounded((0..3).map(found).collect())) else {
             panic!("型別不對");
         };
         assert_eq!((results.len(), more), (3, false));
@@ -530,7 +544,7 @@ mod tests {
     #[test]
     fn an_empty_search_echoes_the_request_like_the_golden() {
         // ws-messages「searchConversations」：沒有對話時回 results: []、more: false，並帶回 query 與 limit。
-        let message = search_results(SearchEcho { query: "hello".into(), directory_path: None, limit: 5 }, Vec::new());
+        let message = search_results(SearchEcho { query: "hello".into(), directory_path: None, limit: 5 }, unbounded(Vec::new()));
         assert_eq!(
             serde_json::to_value(message).expect("可序列化"),
             json!({ "type": "conversationSearchResults", "query": "hello", "limit": 5, "results": [], "more": false })
