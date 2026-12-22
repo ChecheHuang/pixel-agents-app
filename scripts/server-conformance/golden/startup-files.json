@@ -1,0 +1,89 @@
+{
+  "scenario": "startup-files",
+  "description": "首次啟動在 ~/.pixel-agents 寫出的檔案（standalone-token、server.json、servers/ 登記檔）與內容；未同意前不動 ~/.claude/settings.json；強制結束後重開 token 不變、死掉的登記檔被清掉",
+  "result": {
+    "afterFirstStart": {
+      "tokenFile": {
+        "isUuidV4": true,
+        "endsWithNewline": true
+      },
+      "pixelAgentsDir": {
+        "server.json": {
+          "port": "<PORT>",
+          "pid": "<PID>",
+          "token": "<TOKEN>",
+          "startedAt": "<TIME>",
+          "servesSpa": true,
+          "protocol": 1,
+          "standalone": {
+            "terminal": true,
+            "host": "127.0.0.1",
+            "allowedHosts": []
+          }
+        },
+        "servers/<PID>-<PORT>.json": {
+          "port": "<PORT>",
+          "pid": "<PID>",
+          "token": "<TOKEN>",
+          "startedAt": "<TIME>",
+          "servesSpa": true,
+          "protocol": 1,
+          "standalone": {
+            "terminal": true,
+            "host": "127.0.0.1",
+            "allowedHosts": []
+          }
+        },
+        "standalone-token": {
+          "$text": "<TOKEN>\n"
+        }
+      },
+      "claudeSettingsUnchanged": true,
+      "claudeDir": {
+        "settings.json": {
+          "theme": "dark",
+          "permissions": {
+            "allow": [
+              "Bash(npm test)"
+            ]
+          },
+          "hooks": {
+            "PreToolUse": [
+              {
+                "matcher": "Bash",
+                "hooks": [
+                  {
+                    "type": "command",
+                    "command": "echo user-pre-tool-hook"
+                  }
+                ]
+              }
+            ],
+            "Stop": [
+              {
+                "hooks": [
+                  {
+                    "type": "command",
+                    "command": "echo user-stop-hook"
+                  }
+                ]
+              }
+            ]
+          },
+          "statusLine": {
+            "type": "command",
+            "command": "echo user-status-line"
+          }
+        }
+      }
+    },
+    "afterRestart": {
+      "tokenUnchanged": true,
+      "registryFiles": [
+        "<目前這個 server>"
+      ],
+      "serverJsonPointsAtNewServer": true,
+      "claudeSettingsUnchanged": true
+    }
+  }
+}

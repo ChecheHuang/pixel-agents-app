@@ -1,0 +1,400 @@
+{
+  "scenario": "agent-hooks",
+  "description": "hook 驅動的外部 agent：SessionStart（暫存）→ UserPromptSubmit（忽略）→ PreToolUse 確認並建立 → PermissionRequest → PostToolUse → Task 子 agent（紀錄＋SubagentStart／SubagentStop）→ Stop → Notification(idle_prompt／permission_prompt) → /clear 換 session → SessionEnd(exit)；短命 session、未監看資料夾的 session 不建立；clear 後沒等到 SessionStart 的寬限逾時",
+  "result": {
+    "timeline": [
+      {
+        "label": "SessionStart（只先記著，不建立 agent）",
+        "messages": []
+      },
+      {
+        "label": "UserPromptSubmit（不處理）",
+        "messages": []
+      },
+      {
+        "label": "PreToolUse Bash（確認 session、建立 agent）",
+        "messages": [
+          {
+            "type": "agentCreated",
+            "id": 1,
+            "directoryName": "home",
+            "isExternal": true,
+            "palette": "<palette>",
+            "repeat": "<repeat>"
+          },
+          {
+            "type": "agentToolsClear",
+            "id": 1
+          },
+          {
+            "type": "agentStatus",
+            "id": 1,
+            "status": "active"
+          },
+          {
+            "type": "agentToolStart",
+            "id": 1,
+            "toolId": "hook-<t1>",
+            "status": "Running: npm run build",
+            "toolName": "Bash"
+          },
+          {
+            "type": "agentStatus",
+            "id": 1,
+            "status": "active"
+          }
+        ]
+      },
+      {
+        "label": "對話紀錄寫入同一個 Bash（hook 已送過工具畫面）",
+        "messages": [
+          {
+            "type": "agentStatus",
+            "id": 1,
+            "status": "active"
+          }
+        ]
+      },
+      {
+        "label": "PermissionRequest",
+        "messages": [
+          {
+            "type": "agentToolPermission",
+            "id": 1
+          }
+        ]
+      },
+      {
+        "label": "PostToolUse",
+        "messages": [
+          {
+            "type": "agentToolDone",
+            "id": 1,
+            "toolId": "hook-<t1>"
+          }
+        ]
+      },
+      {
+        "label": "對話紀錄寫入 Bash 的結果",
+        "messages": []
+      },
+      {
+        "label": "PreToolUse Task",
+        "messages": [
+          {
+            "type": "agentStatus",
+            "id": 1,
+            "status": "active"
+          }
+        ]
+      },
+      {
+        "label": "對話紀錄寫入 Task（子 agent 一律以紀錄為準）",
+        "messages": [
+          {
+            "type": "agentStatus",
+            "id": 1,
+            "status": "active"
+          },
+          {
+            "type": "agentToolStart",
+            "id": 1,
+            "toolId": "toolu_T9",
+            "status": "Subtask: Find the bug",
+            "toolName": "Task",
+            "permissionActive": false,
+            "runInBackground": false
+          }
+        ]
+      },
+      {
+        "label": "SubagentStart",
+        "messages": [
+          {
+            "type": "subagentToolStart",
+            "id": 1,
+            "parentToolId": "toolu_T9",
+            "toolId": "hook-sub-Explore-<t2>",
+            "status": "Subtask: Explore"
+          }
+        ]
+      },
+      {
+        "label": "PermissionRequest（子 agent 進行中）",
+        "messages": [
+          {
+            "type": "agentToolPermission",
+            "id": 1
+          },
+          {
+            "type": "subagentToolPermission",
+            "id": 1,
+            "parentToolId": "toolu_T9"
+          }
+        ]
+      },
+      {
+        "label": "SubagentStop",
+        "messages": [
+          {
+            "type": "subagentClear",
+            "id": 1,
+            "parentToolId": "toolu_T9"
+          }
+        ]
+      },
+      {
+        "label": "對話紀錄寫入 Task 結果",
+        "messages": [
+          {
+            "type": "subagentClear",
+            "id": 1,
+            "parentToolId": "toolu_T9"
+          },
+          {
+            "type": "agentToolDone",
+            "id": 1,
+            "toolId": "toolu_T9"
+          }
+        ]
+      },
+      {
+        "label": "PostToolUse Task",
+        "messages": [
+          {
+            "type": "agentToolDone",
+            "id": 1,
+            "toolId": "hook-<t3>"
+          }
+        ]
+      },
+      {
+        "label": "Stop",
+        "messages": [
+          {
+            "type": "agentToolsClear",
+            "id": 1
+          },
+          {
+            "type": "agentStatus",
+            "id": 1,
+            "status": "waiting",
+            "awaitingInput": false
+          }
+        ]
+      },
+      {
+        "label": "Notification idle_prompt",
+        "messages": [
+          {
+            "type": "agentToolsClear",
+            "id": 1
+          },
+          {
+            "type": "agentStatus",
+            "id": 1,
+            "status": "waiting",
+            "awaitingInput": true
+          }
+        ]
+      },
+      {
+        "label": "Notification permission_prompt",
+        "messages": [
+          {
+            "type": "agentToolPermission",
+            "id": 1
+          }
+        ]
+      },
+      {
+        "label": "Notification 其他類型（忽略）",
+        "messages": []
+      },
+      {
+        "label": "SessionEnd reason=clear",
+        "messages": [
+          {
+            "type": "agentToolsClear",
+            "id": 1
+          },
+          {
+            "type": "agentStatus",
+            "id": 1,
+            "status": "waiting",
+            "awaitingInput": false
+          }
+        ]
+      },
+      {
+        "label": "SessionStart source=clear（新 session 接手同一個 agent）",
+        "messages": [
+          {
+            "type": "agentToolsClear",
+            "id": 1
+          },
+          {
+            "type": "agentStatus",
+            "id": 1,
+            "status": "active"
+          },
+          {
+            "type": "agentContextUsage",
+            "id": 1,
+            "contextTokens": 0,
+            "maxContextTokens": 200000
+          },
+          {
+            "type": "agentToolsClear",
+            "id": 1
+          },
+          {
+            "type": "agentStatus",
+            "id": 1,
+            "status": "active"
+          }
+        ]
+      },
+      {
+        "label": "新 session 的 PreToolUse",
+        "messages": [
+          {
+            "type": "agentToolStart",
+            "id": 1,
+            "toolId": "hook-<t4>",
+            "status": "Reading a.txt",
+            "toolName": "Read"
+          },
+          {
+            "type": "agentStatus",
+            "id": 1,
+            "status": "active"
+          }
+        ]
+      },
+      {
+        "label": "SessionEnd reason=exit（agent 離開）",
+        "messages": [
+          {
+            "type": "agentToolsClear",
+            "id": 1
+          },
+          {
+            "type": "agentStatus",
+            "id": 1,
+            "status": "waiting",
+            "awaitingInput": false
+          },
+          {
+            "type": "agentClosed",
+            "id": 1
+          }
+        ]
+      },
+      {
+        "label": "短命 session：SessionStart",
+        "messages": []
+      },
+      {
+        "label": "短命 session：SessionEnd（丟掉暫存）",
+        "messages": []
+      },
+      {
+        "label": "短命 session 之後才來的 Stop（沒有 agent，不建立）",
+        "messages": []
+      },
+      {
+        "label": "未監看資料夾：SessionStart",
+        "messages": []
+      },
+      {
+        "label": "未監看資料夾：PreToolUse（不建立）",
+        "messages": []
+      },
+      {
+        "label": "另一個 session：SessionStart",
+        "messages": []
+      },
+      {
+        "label": "另一個 session：Stop（確認並建立）",
+        "messages": [
+          {
+            "type": "agentCreated",
+            "id": 2,
+            "directoryName": "home",
+            "isExternal": true,
+            "palette": "<palette>",
+            "repeat": "<repeat>"
+          },
+          {
+            "type": "agentToolsClear",
+            "id": 2
+          },
+          {
+            "type": "agentStatus",
+            "id": 2,
+            "status": "active"
+          },
+          {
+            "type": "agentToolsClear",
+            "id": 2
+          },
+          {
+            "type": "agentStatus",
+            "id": 2,
+            "status": "waiting",
+            "awaitingInput": false
+          }
+        ]
+      },
+      {
+        "label": "另一個 session：SessionEnd reason=clear，之後沒有 SessionStart",
+        "messages": [
+          {
+            "type": "agentToolsClear",
+            "id": 2
+          },
+          {
+            "type": "agentStatus",
+            "id": 2,
+            "status": "waiting",
+            "awaitingInput": false
+          },
+          {
+            "type": "agentClosed",
+            "id": 2
+          }
+        ]
+      }
+    ],
+    "diagnostics": {
+      "send": {
+        "type": "requestDiagnostics"
+      },
+      "sender": [
+        {
+          "type": "agentDiagnostics",
+          "agents": [
+            {
+              "id": 1,
+              "projectDir": "<HOME>\\.claude\\projects\\<HOME_SLUG>",
+              "projectDirExists": true,
+              "jsonlFile": "<HOME>\\.claude\\projects\\<HOME_SLUG>\\66666666-6666-4666-8666-666666666666.jsonl",
+              "jsonlExists": true,
+              "fileSize": 263,
+              "fileOffset": 263,
+              "lastDataAt": "<TIME>",
+              "linesProcessed": 7
+            }
+          ]
+        }
+      ]
+    },
+    "transcriptFilesKept": [
+      "55555555-5555-4555-8555-555555555555.jsonl",
+      "66666666-6666-4666-8666-666666666666.jsonl",
+      "77777777-7777-4777-8777-777777777777.jsonl",
+      "99999999-9999-4999-8999-999999999999.jsonl"
+    ]
+  }
+}

@@ -96,3 +96,8 @@ strip = true
 lto = true
 # 整個 crate 一起最佳化：編譯慢一點，執行檔小一點、快一點
 codegen-units = 1
+
+# 後端從 Node 搬到 Rust 的伺服器（crates/server，見 docs/takeover-plan.md 第二階段）。
+# 根套件照舊是工坊本體；`cargo build` 在根目錄仍只建工坊（根是套件時預設成員只有它自己）。
+[workspace]
+members = [".", "crates/server"]

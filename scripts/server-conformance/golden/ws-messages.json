@@ -1,0 +1,3237 @@
+{
+  "scenario": "ws-messages",
+  "description": "有權限的分頁逐一送出設定類訊息（音效、標籤、Areas、略過權限、資料夾 CRUD 與建議、卡片順序、版面、角色設定、座位、外部素材資料夾、對話清單與搜尋、診斷），記錄送出者與另一分頁收到的訊息、~/.pixel-agents 的檔案；之後新連線與重開 server 時讀回的設定",
+  "result": {
+    "steps": [
+      {
+        "label": "setSoundEnabled false",
+        "send": {
+          "type": "setSoundEnabled",
+          "enabled": false
+        },
+        "sender": [],
+        "observer": []
+      },
+      {
+        "label": "setLastSeenVersion",
+        "send": {
+          "type": "setLastSeenVersion",
+          "version": "1.2.3"
+        },
+        "sender": [],
+        "observer": []
+      },
+      {
+        "label": "setAlwaysShowLabels true",
+        "send": {
+          "type": "setAlwaysShowLabels",
+          "enabled": true
+        },
+        "sender": [],
+        "observer": []
+      },
+      {
+        "label": "setGhostHeadlessAgents true",
+        "send": {
+          "type": "setGhostHeadlessAgents",
+          "enabled": true
+        },
+        "sender": [],
+        "observer": []
+      },
+      {
+        "label": "setHooksInfoShown",
+        "send": {
+          "type": "setHooksInfoShown"
+        },
+        "sender": [],
+        "observer": []
+      },
+      {
+        "label": "setWatchAllSessions true",
+        "send": {
+          "type": "setWatchAllSessions",
+          "enabled": true
+        },
+        "sender": [],
+        "observer": []
+      },
+      {
+        "label": "setWatchAllSessions false",
+        "send": {
+          "type": "setWatchAllSessions",
+          "enabled": false
+        },
+        "sender": [],
+        "observer": []
+      },
+      {
+        "label": "setShowAreas true",
+        "send": {
+          "type": "setShowAreas",
+          "enabled": true
+        },
+        "sender": [],
+        "observer": []
+      },
+      {
+        "label": "setBypassPermissions true",
+        "send": {
+          "type": "setBypassPermissions",
+          "enabled": true
+        },
+        "sender": [
+          {
+            "type": "bypassPermissionsUpdated",
+            "enabled": true
+          }
+        ],
+        "observer": [
+          {
+            "type": "bypassPermissionsUpdated",
+            "enabled": true
+          }
+        ]
+      },
+      {
+        "label": "setBypassPermissions 不是布林（忽略）",
+        "send": {
+          "type": "setBypassPermissions",
+          "enabled": "yes"
+        },
+        "sender": [],
+        "observer": []
+      },
+      {
+        "label": "setShowHostDirectories true",
+        "send": {
+          "type": "setShowHostDirectories",
+          "enabled": true
+        },
+        "sender": [
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "home",
+                "path": "<HOME>",
+                "source": "host"
+              }
+            ]
+          }
+        ],
+        "observer": [
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "home",
+                "path": "<HOME>",
+                "source": "host"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "label": "setShowHostDirectories false",
+        "send": {
+          "type": "setShowHostDirectories",
+          "enabled": false
+        },
+        "sender": [
+          {
+            "type": "directoriesLoaded",
+            "directories": []
+          }
+        ],
+        "observer": [
+          {
+            "type": "directoriesLoaded",
+            "directories": []
+          }
+        ]
+      },
+      {
+        "label": "saveDirectory 新增",
+        "send": {
+          "type": "saveDirectory",
+          "name": "Proj",
+          "path": "<HOME>\\work\\proj"
+        },
+        "sender": [
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "Proj",
+                "path": "<HOME>\\work\\proj",
+                "source": "user"
+              }
+            ]
+          },
+          {
+            "type": "directorySaved",
+            "directory": {
+              "name": "Proj",
+              "path": "<HOME>\\work\\proj",
+              "source": "user"
+            }
+          }
+        ],
+        "observer": [
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "Proj",
+                "path": "<HOME>\\work\\proj",
+                "source": "user"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "label": "saveDirectory 路徑不存在（拒絕）",
+        "send": {
+          "type": "saveDirectory",
+          "name": "Ghost",
+          "path": "<HOME>\\does-not-exist"
+        },
+        "sender": [
+          {
+            "type": "directoryRejected",
+            "path": "<HOME>\\does-not-exist",
+            "reason": "No such directory: <HOME>\\does-not-exist"
+          }
+        ],
+        "observer": []
+      },
+      {
+        "label": "saveDirectory 空路徑（拒絕）",
+        "send": {
+          "type": "saveDirectory",
+          "name": "Empty",
+          "path": ""
+        },
+        "sender": [
+          {
+            "type": "directoryRejected",
+            "path": "",
+            "reason": "Enter a directory path."
+          }
+        ],
+        "observer": []
+      },
+      {
+        "label": "saveDirectory 改名＋預設角色（工坊 agent-info.js 的寫法）",
+        "send": {
+          "type": "saveDirectory",
+          "name": "Project X",
+          "path": "<HOME>\\work\\proj",
+          "previousPath": "<HOME>\\work\\proj",
+          "characters": [
+            2,
+            0
+          ],
+          "characterOrder": "priority"
+        },
+        "sender": [
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "Project X",
+                "path": "<HOME>\\work\\proj",
+                "characters": [
+                  2,
+                  0
+                ],
+                "source": "user"
+              }
+            ]
+          },
+          {
+            "type": "directorySaved",
+            "directory": {
+              "name": "Project X",
+              "path": "<HOME>\\work\\proj",
+              "characters": [
+                2,
+                0
+              ],
+              "source": "user"
+            }
+          }
+        ],
+        "observer": [
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "Project X",
+                "path": "<HOME>\\work\\proj",
+                "characters": [
+                  2,
+                  0
+                ],
+                "source": "user"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "label": "saveDirectory 第二個（工坊 file-drop.js 的寫法：只有 name、path）",
+        "send": {
+          "type": "saveDirectory",
+          "name": "other",
+          "path": "<HOME>\\work\\other"
+        },
+        "sender": [
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "other",
+                "path": "<HOME>\\work\\other",
+                "source": "user"
+              },
+              {
+                "name": "Project X",
+                "path": "<HOME>\\work\\proj",
+                "characters": [
+                  2,
+                  0
+                ],
+                "source": "user"
+              }
+            ]
+          },
+          {
+            "type": "directorySaved",
+            "directory": {
+              "name": "other",
+              "path": "<HOME>\\work\\other",
+              "source": "user"
+            }
+          }
+        ],
+        "observer": [
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "other",
+                "path": "<HOME>\\work\\other",
+                "source": "user"
+              },
+              {
+                "name": "Project X",
+                "path": "<HOME>\\work\\proj",
+                "characters": [
+                  2,
+                  0
+                ],
+                "source": "user"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "label": "requestDirectorySuggestions",
+        "send": {
+          "type": "requestDirectorySuggestions"
+        },
+        "sender": [
+          {
+            "type": "directorySuggestions",
+            "paths": []
+          }
+        ],
+        "observer": []
+      },
+      {
+        "label": "removeDirectory 第二個",
+        "send": {
+          "type": "removeDirectory",
+          "path": "<HOME>\\work\\other"
+        },
+        "sender": [
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "Project X",
+                "path": "<HOME>\\work\\proj",
+                "characters": [
+                  2,
+                  0
+                ],
+                "source": "user"
+              }
+            ]
+          }
+        ],
+        "observer": [
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "Project X",
+                "path": "<HOME>\\work\\proj",
+                "characters": [
+                  2,
+                  0
+                ],
+                "source": "user"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "label": "removeDirectory 不存在的",
+        "send": {
+          "type": "removeDirectory",
+          "path": "<HOME>\\nope"
+        },
+        "sender": [
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "Project X",
+                "path": "<HOME>\\work\\proj",
+                "characters": [
+                  2,
+                  0
+                ],
+                "source": "user"
+              }
+            ]
+          }
+        ],
+        "observer": [
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "Project X",
+                "path": "<HOME>\\work\\proj",
+                "characters": [
+                  2,
+                  0
+                ],
+                "source": "user"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "label": "requestDirectorySuggestions（刪掉後又出現在建議裡）",
+        "send": {
+          "type": "requestDirectorySuggestions"
+        },
+        "sender": [
+          {
+            "type": "directorySuggestions",
+            "paths": [
+              "<HOME>\\work\\other"
+            ]
+          }
+        ],
+        "observer": []
+      },
+      {
+        "label": "saveAreaMappings",
+        "send": {
+          "type": "saveAreaMappings",
+          "mappings": {
+            "Project X": [
+              "area-1"
+            ]
+          }
+        },
+        "sender": [],
+        "observer": []
+      },
+      {
+        "label": "saveCardOrder（沒有 agent，會被清空）",
+        "send": {
+          "type": "saveCardOrder",
+          "order": [
+            3,
+            1,
+            2
+          ]
+        },
+        "sender": [
+          {
+            "type": "cardOrderLoaded",
+            "order": []
+          }
+        ],
+        "observer": [
+          {
+            "type": "cardOrderLoaded",
+            "order": []
+          }
+        ]
+      },
+      {
+        "label": "saveAgentSeats（不存在的 agent）",
+        "send": {
+          "type": "saveAgentSeats",
+          "seats": {
+            "7": {
+              "palette": "<palette>",
+              "repeat": "<repeat>",
+              "seatId": "seat-a"
+            }
+          }
+        },
+        "sender": [],
+        "observer": []
+      },
+      {
+        "label": "saveLayout",
+        "send": {
+          "type": "saveLayout",
+          "layout": {
+            "$sha256": "a03464e1943d60f2",
+            "$chars": 12437
+          }
+        },
+        "sender": [],
+        "observer": []
+      },
+      {
+        "label": "saveCharacterProfiles（改第一個角色的名字）",
+        "send": {
+          "type": "saveCharacterProfiles",
+          "profiles": {
+            "$sha256": "1f843186f7d0dc2a",
+            "$chars": 2235
+          },
+          "saveId": "save-1",
+          "items": []
+        },
+        "sender": [
+          {
+            "type": "characterProfilesLoaded",
+            "profiles": {
+              "$sha256": "1f843186f7d0dc2a",
+              "$chars": 2235
+            },
+            "items": [],
+            "saveId": "save-1"
+          }
+        ],
+        "observer": [
+          {
+            "type": "characterProfilesLoaded",
+            "profiles": {
+              "$sha256": "1f843186f7d0dc2a",
+              "$chars": 2235
+            },
+            "items": [],
+            "saveId": "save-1"
+          }
+        ]
+      },
+      {
+        "label": "saveCharacterProfiles 內容不合格式（拒絕）",
+        "send": {
+          "type": "saveCharacterProfiles",
+          "profiles": "nope",
+          "saveId": "save-2"
+        },
+        "sender": [
+          {
+            "type": "characterProfilesLoaded",
+            "profiles": {
+              "$sha256": "1f843186f7d0dc2a",
+              "$chars": 2235
+            },
+            "items": [],
+            "saveId": "save-2"
+          }
+        ],
+        "observer": []
+      },
+      {
+        "label": "addExternalAssetDirectory（空資料夾）",
+        "send": {
+          "type": "addExternalAssetDirectory",
+          "path": "<HOME>\\my-assets"
+        },
+        "sender": [
+          {
+            "type": "externalAssetDirectoriesUpdated",
+            "dirs": [
+              "<HOME>\\my-assets"
+            ]
+          },
+          {
+            "type": "characterSpritesLoaded",
+            "characters": []
+          },
+          {
+            "type": "petSpritesLoaded",
+            "pets": {
+              "$sha256": "582f231b627c63d5",
+              "$chars": 94974
+            },
+            "petNames": [
+              "Claudio",
+              "Gitcat"
+            ]
+          },
+          {
+            "type": "furnitureAssetsLoaded",
+            "catalog": {
+              "$sha256": "493f99acba10e042",
+              "$chars": 11301
+            },
+            "sprites": {
+              "$sha256": "851302b3dc59545f",
+              "$chars": 184583
+            }
+          }
+        ],
+        "observer": []
+      },
+      {
+        "label": "addExternalAssetDirectory 同一個（不重複加）",
+        "send": {
+          "type": "addExternalAssetDirectory",
+          "path": "<HOME>\\my-assets"
+        },
+        "sender": [
+          {
+            "type": "externalAssetDirectoriesUpdated",
+            "dirs": [
+              "<HOME>\\my-assets"
+            ]
+          },
+          {
+            "type": "characterSpritesLoaded",
+            "characters": []
+          },
+          {
+            "type": "petSpritesLoaded",
+            "pets": {
+              "$sha256": "582f231b627c63d5",
+              "$chars": 94974
+            },
+            "petNames": [
+              "Claudio",
+              "Gitcat"
+            ]
+          },
+          {
+            "type": "furnitureAssetsLoaded",
+            "catalog": {
+              "$sha256": "493f99acba10e042",
+              "$chars": 11301
+            },
+            "sprites": {
+              "$sha256": "851302b3dc59545f",
+              "$chars": 184583
+            }
+          }
+        ],
+        "observer": []
+      },
+      {
+        "label": "removeExternalAssetDirectory",
+        "send": {
+          "type": "removeExternalAssetDirectory",
+          "path": "<HOME>\\my-assets"
+        },
+        "sender": [
+          {
+            "type": "externalAssetDirectoriesUpdated",
+            "dirs": []
+          },
+          {
+            "type": "characterSpritesLoaded",
+            "characters": []
+          },
+          {
+            "type": "petSpritesLoaded",
+            "pets": {
+              "$sha256": "582f231b627c63d5",
+              "$chars": 94974
+            },
+            "petNames": [
+              "Claudio",
+              "Gitcat"
+            ]
+          },
+          {
+            "type": "furnitureAssetsLoaded",
+            "catalog": {
+              "$sha256": "493f99acba10e042",
+              "$chars": 11301
+            },
+            "sprites": {
+              "$sha256": "851302b3dc59545f",
+              "$chars": 184583
+            }
+          }
+        ],
+        "observer": []
+      },
+      {
+        "label": "requestConversations（MCP 的寫法：不帶 limits）",
+        "send": {
+          "type": "requestConversations"
+        },
+        "sender": [
+          {
+            "type": "conversationsLoaded",
+            "directories": [
+              {
+                "name": "Project X",
+                "path": "<HOME>\\work\\proj",
+                "conversations": []
+              }
+            ]
+          }
+        ],
+        "observer": []
+      },
+      {
+        "label": "requestConversations 帶 limits",
+        "send": {
+          "type": "requestConversations",
+          "limits": [
+            {
+              "directoryPath": "<HOME>\\work\\proj",
+              "count": 10
+            }
+          ]
+        },
+        "sender": [
+          {
+            "type": "conversationsLoaded",
+            "directories": [
+              {
+                "name": "Project X",
+                "path": "<HOME>\\work\\proj",
+                "conversations": []
+              }
+            ]
+          }
+        ],
+        "observer": []
+      },
+      {
+        "label": "searchConversations",
+        "send": {
+          "type": "searchConversations",
+          "query": "hello",
+          "limit": 5
+        },
+        "sender": [
+          {
+            "type": "conversationSearchResults",
+            "query": "hello",
+            "limit": 5,
+            "results": [],
+            "more": false
+          }
+        ],
+        "observer": []
+      },
+      {
+        "label": "searchConversations 空字串（忽略）",
+        "send": {
+          "type": "searchConversations",
+          "query": "",
+          "limit": 5
+        },
+        "sender": [
+          {
+            "type": "conversationSearchResults",
+            "query": "",
+            "limit": 5,
+            "results": [],
+            "more": false
+          }
+        ],
+        "observer": []
+      },
+      {
+        "label": "requestDiagnostics（沒有 agent）",
+        "send": {
+          "type": "requestDiagnostics"
+        },
+        "sender": [
+          {
+            "type": "agentDiagnostics",
+            "agents": []
+          }
+        ],
+        "observer": []
+      },
+      {
+        "label": "focusAgent／closeAgent 不存在的 agent",
+        "send": [
+          {
+            "type": "focusAgent",
+            "id": 42
+          },
+          {
+            "type": "closeAgent",
+            "id": 42
+          }
+        ],
+        "sender": [],
+        "observer": []
+      }
+    ],
+    "filesAfterSteps": {
+      "characters.json": [
+        {
+          "id": "char-0",
+          "name": "Renamed First",
+          "body": "flat",
+          "eyeShape": "plain",
+          "under": "basic",
+          "hair": "mop",
+          "pants": "shorts",
+          "shoes": "boots",
+          "full": "business_suit",
+          "colors": {
+            "hair": {
+              "h": 29,
+              "s": 42,
+              "b": -18,
+              "c": 6,
+              "colorize": true
+            },
+            "shoes": {
+              "h": 0,
+              "s": 0,
+              "b": 0,
+              "c": 0,
+              "palette": "Black"
+            },
+            "pants": {
+              "h": 207,
+              "s": 75,
+              "b": -19,
+              "c": -4,
+              "colorize": true
+            }
+          },
+          "v": 35
+        },
+        {
+          "id": "char-1",
+          "name": "Dress",
+          "body": "bust",
+          "eyeShape": "lashes",
+          "utop": "basic",
+          "under": "basic",
+          "hair": "long",
+          "full": "dress",
+          "colors": {
+            "full": {
+              "h": 0,
+              "s": 0,
+              "b": 0,
+              "c": 0,
+              "palette": "Black"
+            },
+            "hair": {
+              "h": 28,
+              "s": 55,
+              "b": 8,
+              "c": 15,
+              "colorize": true
+            }
+          },
+          "v": 35
+        },
+        {
+          "id": "char-2",
+          "name": "Spike",
+          "body": "flat",
+          "eyeShape": "plain",
+          "under": "basic",
+          "hair": "spiky",
+          "top": "long_sleeved_shirt",
+          "pants": "shorts",
+          "shoes": "boots",
+          "colors": {
+            "hair": {
+              "h": 24,
+              "s": 54,
+              "b": -57,
+              "c": -57,
+              "colorize": true
+            },
+            "shoes": {
+              "h": 0,
+              "s": 0,
+              "b": 0,
+              "c": 0,
+              "palette": "Black"
+            },
+            "top": {
+              "h": 347,
+              "s": 0,
+              "b": 93,
+              "c": 93,
+              "colorize": true
+            },
+            "pants": {
+              "h": 207,
+              "s": 75,
+              "b": -19,
+              "c": -4,
+              "colorize": true
+            }
+          },
+          "v": 35
+        },
+        {
+          "id": "char-3",
+          "name": "Aura",
+          "body": "bust",
+          "eyeShape": "plain",
+          "utop": "basic",
+          "under": "basic",
+          "hair": "parted",
+          "top": "long_sleeved_shirt",
+          "pants": "shorts",
+          "colors": {
+            "pants": {
+              "h": 16,
+              "s": 17,
+              "b": 36,
+              "c": 40,
+              "colorize": true
+            },
+            "hair": {
+              "h": 12,
+              "s": 12,
+              "b": 72,
+              "c": -25,
+              "colorize": true
+            },
+            "top": {
+              "h": 347,
+              "s": 0,
+              "b": 93,
+              "c": 93,
+              "colorize": true
+            },
+            "skin": {
+              "h": 0,
+              "s": 0,
+              "b": 0,
+              "c": 0,
+              "palette": "Tan"
+            }
+          },
+          "v": 35
+        },
+        {
+          "id": "char-4",
+          "name": "Tidy",
+          "body": "bust",
+          "eyeShape": "lashes",
+          "utop": "basic",
+          "under": "basic",
+          "hair": "bob",
+          "top": "long_sleeved_shirt",
+          "pants": "shorts",
+          "colors": {
+            "top": {
+              "h": 4,
+              "s": 55,
+              "b": 6,
+              "c": 1,
+              "colorize": true
+            },
+            "hair": {
+              "h": 9,
+              "s": 5,
+              "b": -72,
+              "c": -79,
+              "colorize": true
+            },
+            "pants": {
+              "h": 7,
+              "s": 2,
+              "b": -70,
+              "c": -69,
+              "colorize": true
+            },
+            "skin": {
+              "h": 0,
+              "s": 0,
+              "b": 0,
+              "c": 0,
+              "palette": "Pale"
+            }
+          },
+          "v": 35
+        },
+        {
+          "id": "char-5",
+          "name": "Bob",
+          "body": "flat",
+          "eyeShape": "plain",
+          "under": "basic",
+          "hair": "parted",
+          "top": "tshirt",
+          "jacket": "vest",
+          "pants": "low_cut_jeans",
+          "shoes": "sneakers",
+          "colors": {
+            "top": {
+              "h": 2,
+              "s": 75,
+              "b": -28,
+              "c": -10,
+              "colorize": true
+            },
+            "jacket": {
+              "h": 0,
+              "s": 0,
+              "b": 0,
+              "c": 0,
+              "palette": "Original"
+            },
+            "hair": {
+              "h": 9,
+              "s": 5,
+              "b": -72,
+              "c": -79,
+              "colorize": true
+            },
+            "shoes": {
+              "h": 0,
+              "s": 0,
+              "b": 0,
+              "c": 0,
+              "palette": "White"
+            },
+            "pants": {
+              "h": 227,
+              "s": 29,
+              "b": -34,
+              "c": -24,
+              "colorize": true
+            },
+            "skin": {
+              "h": 0,
+              "s": 0,
+              "b": 0,
+              "c": 0,
+              "palette": "Dark"
+            }
+          },
+          "v": 35
+        }
+      ],
+      "config.json": {
+        "vscode": {
+          "soundEnabled": true,
+          "lastSeenVersion": "",
+          "alwaysShowLabels": false,
+          "ghostHeadlessAgents": false,
+          "watchAllSessions": false,
+          "hooksInfoShown": false,
+          "showAreas": false,
+          "areaMappings": {},
+          "bypassPermissions": false,
+          "showHostDirectories": false
+        },
+        "standalone": {
+          "soundEnabled": false,
+          "lastSeenVersion": "1.2.3",
+          "alwaysShowLabels": true,
+          "ghostHeadlessAgents": true,
+          "watchAllSessions": false,
+          "hooksInfoShown": true,
+          "showAreas": true,
+          "areaMappings": {
+            "Project X": [
+              "area-1"
+            ]
+          },
+          "bypassPermissions": true,
+          "showHostDirectories": false
+        },
+        "externalAssetDirectories": [],
+        "hooksConsent": {},
+        "hooksEnabled": {},
+        "directories": [
+          {
+            "name": "Project X",
+            "path": "<HOME>\\work\\proj",
+            "characters": [
+              2,
+              0
+            ]
+          }
+        ],
+        "recentCharacters": []
+      },
+      "layout.json": {
+        "version": 1,
+        "cols": 21,
+        "rows": 22,
+        "layoutRevision": 1,
+        "tiles": [
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          255,
+          0,
+          7,
+          7,
+          7,
+          7,
+          7,
+          7,
+          7,
+          7,
+          7,
+          0,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          0,
+          255,
+          0,
+          7,
+          7,
+          7,
+          7,
+          7,
+          7,
+          7,
+          7,
+          7,
+          0,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          0,
+          255,
+          0,
+          7,
+          7,
+          7,
+          7,
+          7,
+          7,
+          7,
+          7,
+          7,
+          0,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          0,
+          255,
+          0,
+          7,
+          7,
+          7,
+          7,
+          7,
+          7,
+          7,
+          7,
+          7,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          0,
+          255,
+          0,
+          7,
+          7,
+          7,
+          7,
+          7,
+          7,
+          7,
+          7,
+          7,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          0,
+          255,
+          0,
+          7,
+          7,
+          7,
+          7,
+          7,
+          7,
+          7,
+          7,
+          7,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          0,
+          255,
+          0,
+          7,
+          7,
+          7,
+          7,
+          7,
+          7,
+          7,
+          7,
+          7,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          0,
+          255,
+          0,
+          7,
+          7,
+          7,
+          7,
+          7,
+          7,
+          7,
+          7,
+          7,
+          0,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          0,
+          255,
+          0,
+          7,
+          7,
+          7,
+          7,
+          7,
+          7,
+          7,
+          7,
+          7,
+          0,
+          9,
+          9,
+          9,
+          9,
+          9,
+          9,
+          9,
+          9,
+          0,
+          255,
+          0,
+          7,
+          7,
+          7,
+          7,
+          7,
+          7,
+          7,
+          7,
+          7,
+          0,
+          9,
+          9,
+          9,
+          9,
+          9,
+          9,
+          9,
+          9,
+          0,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255
+        ],
+        "tileColors": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          {
+            "h": 214,
+            "s": 30,
+            "b": -100,
+            "c": -55
+          },
+          {
+            "h": 214,
+            "s": 30,
+            "b": -100,
+            "c": -55
+          },
+          {
+            "h": 214,
+            "s": 30,
+            "b": -100,
+            "c": -55
+          },
+          {
+            "h": 214,
+            "s": 30,
+            "b": -100,
+            "c": -55
+          },
+          {
+            "h": 214,
+            "s": 30,
+            "b": -100,
+            "c": -55
+          },
+          {
+            "h": 214,
+            "s": 30,
+            "b": -100,
+            "c": -55
+          },
+          {
+            "h": 214,
+            "s": 30,
+            "b": -100,
+            "c": -55
+          },
+          {
+            "h": 214,
+            "s": 30,
+            "b": -100,
+            "c": -55
+          },
+          {
+            "h": 214,
+            "s": 30,
+            "b": -100,
+            "c": -55
+          },
+          {
+            "h": 214,
+            "s": 30,
+            "b": -100,
+            "c": -55
+          },
+          {
+            "h": 214,
+            "s": 30,
+            "b": -100,
+            "c": -55
+          },
+          {
+            "h": 214,
+            "s": 30,
+            "b": -100,
+            "c": -55
+          },
+          {
+            "h": 214,
+            "s": 30,
+            "b": -100,
+            "c": -55
+          },
+          {
+            "h": 214,
+            "s": 30,
+            "b": -100,
+            "c": -55
+          },
+          {
+            "h": 214,
+            "s": 30,
+            "b": -100,
+            "c": -55
+          },
+          {
+            "h": 214,
+            "s": 30,
+            "b": -100,
+            "c": -55
+          },
+          {
+            "h": 214,
+            "s": 30,
+            "b": -100,
+            "c": -55
+          },
+          {
+            "h": 214,
+            "s": 30,
+            "b": -100,
+            "c": -55
+          },
+          {
+            "h": 214,
+            "s": 30,
+            "b": -100,
+            "c": -55
+          },
+          {
+            "h": 214,
+            "s": 30,
+            "b": -100,
+            "c": -55
+          },
+          null,
+          {
+            "h": 214,
+            "s": 30,
+            "b": -100,
+            "c": -55
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 214,
+            "s": 30,
+            "b": -100,
+            "c": -55
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 214,
+            "s": 30,
+            "b": -100,
+            "c": -55
+          },
+          null,
+          {
+            "h": 214,
+            "s": 30,
+            "b": -100,
+            "c": -55
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 214,
+            "s": 30,
+            "b": -100,
+            "c": -55
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 214,
+            "s": 30,
+            "b": -100,
+            "c": -55
+          },
+          null,
+          {
+            "h": 214,
+            "s": 30,
+            "b": -100,
+            "c": -55
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 214,
+            "s": 30,
+            "b": -100,
+            "c": -55
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 214,
+            "s": 30,
+            "b": -100,
+            "c": -55
+          },
+          null,
+          {
+            "h": 214,
+            "s": 30,
+            "b": -100,
+            "c": -55
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 214,
+            "s": 30,
+            "b": -100,
+            "c": -55
+          },
+          null,
+          {
+            "h": 214,
+            "s": 30,
+            "b": -100,
+            "c": -55
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 214,
+            "s": 30,
+            "b": -100,
+            "c": -55
+          },
+          null,
+          {
+            "h": 214,
+            "s": 30,
+            "b": -100,
+            "c": -55
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 214,
+            "s": 30,
+            "b": -100,
+            "c": -55
+          },
+          null,
+          {
+            "h": 214,
+            "s": 30,
+            "b": -100,
+            "c": -55
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 214,
+            "s": 30,
+            "b": -100,
+            "c": -55
+          },
+          null,
+          {
+            "h": 214,
+            "s": 30,
+            "b": -100,
+            "c": -55
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 214,
+            "s": 30,
+            "b": -100,
+            "c": -55
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 209,
+            "s": 39,
+            "b": -25,
+            "c": -80
+          },
+          {
+            "h": 214,
+            "s": 30,
+            "b": -100,
+            "c": -55
+          },
+          null,
+          {
+            "h": 214,
+            "s": 30,
+            "b": -100,
+            "c": -55
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 214,
+            "s": 30,
+            "b": -100,
+            "c": -55
+          },
+          {
+            "h": 209,
+            "s": 0,
+            "b": -16,
+            "c": -8
+          },
+          {
+            "h": 209,
+            "s": 0,
+            "b": -16,
+            "c": -8
+          },
+          {
+            "h": 209,
+            "s": 0,
+            "b": -16,
+            "c": -8
+          },
+          {
+            "h": 209,
+            "s": 0,
+            "b": -16,
+            "c": -8
+          },
+          {
+            "h": 209,
+            "s": 0,
+            "b": -16,
+            "c": -8
+          },
+          {
+            "h": 209,
+            "s": 0,
+            "b": -16,
+            "c": -8
+          },
+          {
+            "h": 209,
+            "s": 0,
+            "b": -16,
+            "c": -8
+          },
+          {
+            "h": 209,
+            "s": 0,
+            "b": -16,
+            "c": -8
+          },
+          {
+            "h": 214,
+            "s": 30,
+            "b": -100,
+            "c": -55
+          },
+          null,
+          {
+            "h": 214,
+            "s": 30,
+            "b": -100,
+            "c": -55
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 25,
+            "s": 48,
+            "b": -43,
+            "c": -88
+          },
+          {
+            "h": 214,
+            "s": 30,
+            "b": -100,
+            "c": -55
+          },
+          {
+            "h": 209,
+            "s": 0,
+            "b": -16,
+            "c": -8
+          },
+          {
+            "h": 209,
+            "s": 0,
+            "b": -16,
+            "c": -8
+          },
+          {
+            "h": 209,
+            "s": 0,
+            "b": -16,
+            "c": -8
+          },
+          {
+            "h": 209,
+            "s": 0,
+            "b": -16,
+            "c": -8
+          },
+          {
+            "h": 209,
+            "s": 0,
+            "b": -16,
+            "c": -8
+          },
+          {
+            "h": 209,
+            "s": 0,
+            "b": -16,
+            "c": -8
+          },
+          {
+            "h": 209,
+            "s": 0,
+            "b": -16,
+            "c": -8
+          },
+          {
+            "h": 209,
+            "s": 0,
+            "b": -16,
+            "c": -8
+          },
+          {
+            "h": 214,
+            "s": 30,
+            "b": -100,
+            "c": -55
+          },
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "furniture": {
+          "$sha256": "24aa5171a24784a3",
+          "$chars": 2522
+        },
+        "conformanceEdit": true
+      },
+      "server.json": {
+        "port": "<PORT>",
+        "pid": "<PID>",
+        "token": "<TOKEN>",
+        "startedAt": "<TIME>",
+        "servesSpa": true,
+        "protocol": 1,
+        "standalone": {
+          "terminal": true,
+          "host": "127.0.0.1",
+          "allowedHosts": []
+        }
+      },
+      "servers/<PID>-<PORT>.json": {
+        "port": "<PORT>",
+        "pid": "<PID>",
+        "token": "<TOKEN>",
+        "startedAt": "<TIME>",
+        "servesSpa": true,
+        "protocol": 1,
+        "standalone": {
+          "terminal": true,
+          "host": "127.0.0.1",
+          "allowedHosts": []
+        }
+      },
+      "standalone-state.json": {
+        "agents": [],
+        "seats": {
+          "7": {
+            "palette": "<palette>",
+            "repeat": "<repeat>",
+            "seatId": "seat-a"
+          }
+        },
+        "cardOrder": []
+      },
+      "standalone-token": {
+        "$text": "<TOKEN>\n"
+      },
+      "wardrobe-items.json": []
+    },
+    "reconnectView": [
+      {
+        "type": "characterProfilesLoaded",
+        "profiles": {
+          "$sha256": "1f843186f7d0dc2a",
+          "$chars": 2235
+        },
+        "items": []
+      },
+      {
+        "type": "recentCharactersLoaded",
+        "recent": []
+      },
+      {
+        "type": "settingsLoaded",
+        "soundEnabled": false,
+        "lastSeenVersion": "1.2.3",
+        "extensionVersion": "<version>",
+        "watchAllSessions": false,
+        "alwaysShowLabels": true,
+        "ghostHeadlessAgents": true,
+        "hooksEnabled": true,
+        "hooksInfoShown": true,
+        "externalAssetDirectories": [],
+        "showAreas": true,
+        "bypassPermissions": true,
+        "showHostDirectories": false
+      },
+      {
+        "type": "areaMappingsLoaded",
+        "mappings": {
+          "Project X": [
+            "area-1"
+          ]
+        }
+      },
+      {
+        "type": "directoriesLoaded",
+        "directories": [
+          {
+            "name": "Project X",
+            "path": "<HOME>\\work\\proj",
+            "characters": [
+              2,
+              0
+            ],
+            "source": "user"
+          }
+        ]
+      },
+      {
+        "type": "cardOrderLoaded",
+        "order": []
+      },
+      {
+        "type": "layoutLoaded",
+        "layout": {
+          "$sha256": "a03464e1943d60f2",
+          "$chars": 12437
+        }
+      }
+    ],
+    "restartViewSameAsReconnect": true,
+    "restartView": "（同 reconnectView）"
+  }
+}

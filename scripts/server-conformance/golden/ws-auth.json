@@ -1,0 +1,486 @@
+{
+  "scenario": "ws-auth",
+  "description": "/ws 握手：token 在 query、Origin 必須同源（跟 Host 比）、只有 loopback Host 帶對 token 才有權限；唯讀連線送出各種修改時的回覆（或沉默）與磁碟不變；壞掉的 JSON 不會斷線",
+  "result": {
+    "handshakes": {
+      "沒 token、沒 Origin": {
+        "upgraded": true,
+        "readOnly": true,
+        "terminalAvailable": false,
+        "terminalReason": "Open the URL the CLI printed (with its ?token=), at localhost or a name passed with --allowed-host, to launch agents from this browser."
+      },
+      "正確 token、沒 Origin": {
+        "upgraded": true,
+        "readOnly": false,
+        "terminalAvailable": true
+      },
+      "錯的 token": {
+        "upgraded": true,
+        "readOnly": true,
+        "terminalAvailable": false,
+        "terminalReason": "Open the URL the CLI printed (with its ?token=), at localhost or a name passed with --allowed-host, to launch agents from this browser."
+      },
+      "空的 token": {
+        "upgraded": true,
+        "readOnly": true,
+        "terminalAvailable": false,
+        "terminalReason": "Open the URL the CLI printed (with its ?token=), at localhost or a name passed with --allowed-host, to launch agents from this browser."
+      },
+      "token 放在別的參數名": {
+        "upgraded": true,
+        "readOnly": true,
+        "terminalAvailable": false,
+        "terminalReason": "Open the URL the CLI printed (with its ?token=), at localhost or a name passed with --allowed-host, to launch agents from this browser."
+      },
+      "正確 token、Origin 與 Host 同源": {
+        "upgraded": true,
+        "readOnly": false,
+        "terminalAvailable": true
+      },
+      "正確 token、Origin 不同源（evil.com）": {
+        "upgraded": true,
+        "closed": {
+          "code": 4003,
+          "reason": "forbidden origin"
+        }
+      },
+      "正確 token、Origin 是 localhost 但 Host 是 127.0.0.1": {
+        "upgraded": true,
+        "closed": {
+          "code": 4003,
+          "reason": "forbidden origin"
+        }
+      },
+      "正確 token、Host 與 Origin 都是 localhost": {
+        "upgraded": true,
+        "readOnly": false,
+        "terminalAvailable": true
+      },
+      "正確 token、Host 是 [::1]": {
+        "upgraded": true,
+        "readOnly": false,
+        "terminalAvailable": true
+      },
+      "正確 token、Host 是 evil.com（DNS rebinding）": {
+        "upgraded": true,
+        "readOnly": true,
+        "terminalAvailable": false,
+        "terminalReason": "Open the URL the CLI printed (with its ?token=), at localhost or a name passed with --allowed-host, to launch agents from this browser."
+      },
+      "正確 token、Host 與 Origin 都是 evil.com": {
+        "upgraded": true,
+        "readOnly": true,
+        "terminalAvailable": false,
+        "terminalReason": "Open the URL the CLI printed (with its ?token=), at localhost or a name passed with --allowed-host, to launch agents from this browser."
+      },
+      "正確 token、Host 是區網 IP": {
+        "upgraded": true,
+        "readOnly": true,
+        "terminalAvailable": false,
+        "terminalReason": "Open the URL the CLI printed (with its ?token=), at localhost or a name passed with --allowed-host, to launch agents from this browser."
+      },
+      "沒 token、Origin 是 null": {
+        "upgraded": true,
+        "closed": {
+          "code": 4003,
+          "reason": "forbidden origin"
+        }
+      },
+      "不是 /ws 的路徑（/wsx）": {
+        "upgraded": true,
+        "closed": {
+          "code": 1005,
+          "reason": ""
+        }
+      }
+    },
+    "readOnlyRefusals": [
+      {
+        "send": {
+          "type": "setSoundEnabled",
+          "enabled": false
+        },
+        "reply": [
+          {
+            "type": "settingsLoaded",
+            "soundEnabled": true,
+            "lastSeenVersion": "",
+            "extensionVersion": "<version>",
+            "watchAllSessions": false,
+            "alwaysShowLabels": false,
+            "ghostHeadlessAgents": false,
+            "hooksEnabled": true,
+            "hooksInfoShown": false,
+            "externalAssetDirectories": [],
+            "showAreas": false,
+            "bypassPermissions": false,
+            "showHostDirectories": false
+          }
+        ],
+        "observerSaw": []
+      },
+      {
+        "send": {
+          "type": "setAlwaysShowLabels",
+          "enabled": true
+        },
+        "reply": [
+          {
+            "type": "settingsLoaded",
+            "soundEnabled": true,
+            "lastSeenVersion": "",
+            "extensionVersion": "<version>",
+            "watchAllSessions": false,
+            "alwaysShowLabels": false,
+            "ghostHeadlessAgents": false,
+            "hooksEnabled": true,
+            "hooksInfoShown": false,
+            "externalAssetDirectories": [],
+            "showAreas": false,
+            "bypassPermissions": false,
+            "showHostDirectories": false
+          }
+        ],
+        "observerSaw": []
+      },
+      {
+        "send": {
+          "type": "setGhostHeadlessAgents",
+          "enabled": true
+        },
+        "reply": [
+          {
+            "type": "settingsLoaded",
+            "soundEnabled": true,
+            "lastSeenVersion": "",
+            "extensionVersion": "<version>",
+            "watchAllSessions": false,
+            "alwaysShowLabels": false,
+            "ghostHeadlessAgents": false,
+            "hooksEnabled": true,
+            "hooksInfoShown": false,
+            "externalAssetDirectories": [],
+            "showAreas": false,
+            "bypassPermissions": false,
+            "showHostDirectories": false
+          }
+        ],
+        "observerSaw": []
+      },
+      {
+        "send": {
+          "type": "setWatchAllSessions",
+          "enabled": true
+        },
+        "reply": [
+          {
+            "type": "settingsLoaded",
+            "soundEnabled": true,
+            "lastSeenVersion": "",
+            "extensionVersion": "<version>",
+            "watchAllSessions": false,
+            "alwaysShowLabels": false,
+            "ghostHeadlessAgents": false,
+            "hooksEnabled": true,
+            "hooksInfoShown": false,
+            "externalAssetDirectories": [],
+            "showAreas": false,
+            "bypassPermissions": false,
+            "showHostDirectories": false
+          }
+        ],
+        "observerSaw": []
+      },
+      {
+        "send": {
+          "type": "setShowAreas",
+          "enabled": true
+        },
+        "reply": [
+          {
+            "type": "settingsLoaded",
+            "soundEnabled": true,
+            "lastSeenVersion": "",
+            "extensionVersion": "<version>",
+            "watchAllSessions": false,
+            "alwaysShowLabels": false,
+            "ghostHeadlessAgents": false,
+            "hooksEnabled": true,
+            "hooksInfoShown": false,
+            "externalAssetDirectories": [],
+            "showAreas": false,
+            "bypassPermissions": false,
+            "showHostDirectories": false
+          }
+        ],
+        "observerSaw": []
+      },
+      {
+        "send": {
+          "type": "setBypassPermissions",
+          "enabled": true
+        },
+        "reply": [
+          {
+            "type": "settingsLoaded",
+            "soundEnabled": true,
+            "lastSeenVersion": "",
+            "extensionVersion": "<version>",
+            "watchAllSessions": false,
+            "alwaysShowLabels": false,
+            "ghostHeadlessAgents": false,
+            "hooksEnabled": true,
+            "hooksInfoShown": false,
+            "externalAssetDirectories": [],
+            "showAreas": false,
+            "bypassPermissions": false,
+            "showHostDirectories": false
+          }
+        ],
+        "observerSaw": []
+      },
+      {
+        "send": {
+          "type": "setShowHostDirectories",
+          "enabled": true
+        },
+        "reply": [
+          {
+            "type": "settingsLoaded",
+            "soundEnabled": true,
+            "lastSeenVersion": "",
+            "extensionVersion": "<version>",
+            "watchAllSessions": false,
+            "alwaysShowLabels": false,
+            "ghostHeadlessAgents": false,
+            "hooksEnabled": true,
+            "hooksInfoShown": false,
+            "externalAssetDirectories": [],
+            "showAreas": false,
+            "bypassPermissions": false,
+            "showHostDirectories": false
+          }
+        ],
+        "observerSaw": []
+      },
+      {
+        "send": {
+          "type": "setHooksEnabled",
+          "providerId": "claude",
+          "enabled": true
+        },
+        "reply": [
+          {
+            "type": "hooksStatus",
+            "providerId": "claude",
+            "installed": false
+          }
+        ],
+        "observerSaw": []
+      },
+      {
+        "send": {
+          "type": "addExternalAssetDirectory",
+          "path": "C:\\nowhere"
+        },
+        "reply": [
+          {
+            "type": "externalAssetDirectoriesUpdated",
+            "dirs": []
+          }
+        ],
+        "observerSaw": []
+      },
+      {
+        "send": {
+          "type": "removeExternalAssetDirectory",
+          "path": "C:\\nowhere"
+        },
+        "reply": [
+          {
+            "type": "externalAssetDirectoriesUpdated",
+            "dirs": []
+          }
+        ],
+        "observerSaw": []
+      },
+      {
+        "send": {
+          "type": "saveCardOrder",
+          "order": [
+            1
+          ]
+        },
+        "reply": [
+          {
+            "type": "cardOrderLoaded",
+            "order": []
+          }
+        ],
+        "observerSaw": []
+      },
+      {
+        "send": {
+          "type": "saveAreaMappings",
+          "mappings": {
+            "proj": [
+              "a"
+            ]
+          }
+        },
+        "reply": [
+          {
+            "type": "areaMappingsLoaded",
+            "mappings": {}
+          }
+        ],
+        "observerSaw": []
+      },
+      {
+        "send": {
+          "type": "saveCharacterProfiles",
+          "profiles": [
+            {
+              "body": "body_1"
+            }
+          ],
+          "saveId": "ro-save-1"
+        },
+        "reply": [
+          {
+            "type": "characterProfilesLoaded",
+            "profiles": {
+              "$sha256": "fb68febfe88b0f6b",
+              "$chars": 2226
+            },
+            "items": [],
+            "saveId": "ro-save-1"
+          }
+        ],
+        "observerSaw": []
+      },
+      {
+        "send": {
+          "type": "saveLayout",
+          "layout": {
+            "version": 1,
+            "cols": 1,
+            "rows": 1,
+            "tiles": [
+              0
+            ],
+            "furniture": []
+          }
+        },
+        "reply": [],
+        "observerSaw": []
+      },
+      {
+        "send": {
+          "type": "saveAgentSeats",
+          "seats": {
+            "1": {
+              "palette": "<palette>",
+              "repeat": "<repeat>",
+              "seatId": null
+            }
+          }
+        },
+        "reply": [],
+        "observerSaw": []
+      },
+      {
+        "send": {
+          "type": "saveDirectory",
+          "name": "x",
+          "path": "C:\\nowhere"
+        },
+        "reply": [],
+        "observerSaw": []
+      },
+      {
+        "send": {
+          "type": "removeDirectory",
+          "path": "C:\\nowhere"
+        },
+        "reply": [],
+        "observerSaw": []
+      },
+      {
+        "send": {
+          "type": "setLastSeenVersion",
+          "version": "9.9.9"
+        },
+        "reply": [],
+        "observerSaw": []
+      },
+      {
+        "send": {
+          "type": "setHooksInfoShown"
+        },
+        "reply": [],
+        "observerSaw": []
+      },
+      {
+        "send": {
+          "type": "hooksConsentResponse",
+          "providerId": "claude",
+          "choice": "install"
+        },
+        "reply": [],
+        "observerSaw": []
+      },
+      {
+        "send": {
+          "type": "setUsageBridgeEnabled",
+          "providerId": "claude",
+          "enabled": true
+        },
+        "reply": [],
+        "observerSaw": []
+      },
+      {
+        "send": {
+          "type": "launchAgent",
+          "directoryPath": "C:\\nowhere"
+        },
+        "reply": [],
+        "observerSaw": []
+      },
+      {
+        "send": {
+          "type": "closeAgent",
+          "id": 1
+        },
+        "reply": [],
+        "observerSaw": []
+      },
+      {
+        "send": {
+          "type": "requestDiagnostics"
+        },
+        "reply": [],
+        "observerSaw": []
+      },
+      {
+        "send": {
+          "type": "requestConversations"
+        },
+        "reply": [],
+        "observerSaw": []
+      },
+      {
+        "send": {
+          "type": "requestDirectorySuggestions"
+        },
+        "reply": [],
+        "observerSaw": []
+      }
+    ],
+    "readOnlyFilesUnchanged": true,
+    "malformedAndNoOpMessages": {
+      "repliesBeforeDiagnostics": [],
+      "stillOpen": true
+    }
+  }
+}

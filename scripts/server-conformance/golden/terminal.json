@@ -1,0 +1,440 @@
+{
+  "scenario": "terminal",
+  "description": "launchAgent（指定資料夾與角色、不指定資料夾、略過權限開著）、resumeConversation：server 啟動假 claude 的命令列／環境／工作資料夾、agentCreated 與 terminalSessionOpened 廣播；/terminal 的驗證（token、Origin、Host、不存在的 agent）；輸入輸出、改大小、斷線重連先收到畫面還原（replay）再接續即時輸出、兩個連線同時看；新分頁補送 terminalSessionOpened；shell 自己結束（exit 3）與 closeAgent 結束的訊息與結束碼；對話清單與搜尋",
+  "result": {
+    "saveDirectory": {
+      "send": {
+        "type": "saveDirectory",
+        "name": "Proj",
+        "path": "<HOME>\\work\\proj"
+      },
+      "sender": [
+        {
+          "type": "directoriesLoaded",
+          "directories": [
+            {
+              "name": "Proj",
+              "path": "<HOME>\\work\\proj",
+              "source": "user"
+            }
+          ]
+        },
+        {
+          "type": "directorySaved",
+          "directory": {
+            "name": "Proj",
+            "path": "<HOME>\\work\\proj",
+            "source": "user"
+          }
+        }
+      ],
+      "observer": [
+        {
+          "type": "directoriesLoaded",
+          "directories": [
+            {
+              "name": "Proj",
+              "path": "<HOME>\\work\\proj",
+              "source": "user"
+            }
+          ]
+        }
+      ]
+    },
+    "launch": {
+      "send": {
+        "type": "launchAgent",
+        "directoryPath": "<HOME>\\work\\proj",
+        "palette": "<palette>"
+      },
+      "sender": [
+        {
+          "type": "agentCreated",
+          "id": 1,
+          "directoryName": "Proj",
+          "palette": "<palette>",
+          "repeat": "<repeat>"
+        },
+        {
+          "type": "terminalSessionOpened",
+          "agentId": 1
+        },
+        {
+          "type": "agentContextUsage",
+          "id": 1,
+          "contextTokens": 0,
+          "maxContextTokens": 200000
+        },
+        {
+          "type": "recentCharactersLoaded",
+          "recent": [
+            3
+          ]
+        }
+      ],
+      "observer": [
+        {
+          "type": "agentCreated",
+          "id": 1,
+          "directoryName": "Proj",
+          "palette": "<palette>",
+          "repeat": "<repeat>"
+        },
+        {
+          "type": "terminalSessionOpened",
+          "agentId": 1
+        },
+        {
+          "type": "agentContextUsage",
+          "id": 1,
+          "contextTokens": 0,
+          "maxContextTokens": 200000
+        },
+        {
+          "type": "recentCharactersLoaded",
+          "recent": [
+            3
+          ]
+        }
+      ],
+      "pickedPaletteHonored": true
+    },
+    "terminalAuth": {
+      "沒 token": {
+        "upgraded": true,
+        "closeCode": 4001,
+        "closeReason": "unauthorized",
+        "framesBeforeClose": 0
+      },
+      "錯的 token": {
+        "upgraded": true,
+        "closeCode": 4001,
+        "closeReason": "unauthorized",
+        "framesBeforeClose": 0
+      },
+      "Origin 不同源": {
+        "upgraded": true,
+        "closeCode": 4003,
+        "closeReason": "forbidden origin",
+        "framesBeforeClose": 0
+      },
+      "Host 是 evil.com": {
+        "upgraded": true,
+        "closeCode": 4003,
+        "closeReason": "forbidden origin",
+        "framesBeforeClose": 0
+      },
+      "不存在的 agent（999）": {
+        "upgraded": true,
+        "closeCode": 4004,
+        "closeReason": "no terminal for agent",
+        "framesBeforeClose": 0
+      },
+      "agent id 不是數字": {
+        "upgraded": false,
+        "httpStatus": 400
+      }
+    },
+    "firstAttach": {
+      "firstFrameType": "replay",
+      "cols": 80,
+      "rows": 24
+    },
+    "launchProbe": {
+      "commandLine": "claude --session-id <uuid-1>",
+      "pwd": "<HOME>\\work\\proj",
+      "term": "xterm-256color",
+      "colorTerm": "truecolor",
+      "lang": "en_US.UTF-8",
+      "cd": "<HOME>\\work\\proj"
+    },
+    "io": {
+      "outputContainsResult": true,
+      "framesAfterInput": [
+        "output"
+      ]
+    },
+    "reattach": {
+      "firstFrameType": "replay",
+      "cols": 100,
+      "rows": 30,
+      "replayContainsEarlierOutput": true,
+      "liveOutputContinues": true
+    },
+    "twoViewers": {
+      "bothSawOutput": true
+    },
+    "malformedFramesIgnored": true,
+    "conversations": {
+      "send": {
+        "type": "requestConversations"
+      },
+      "sender": [
+        {
+          "type": "conversationsLoaded",
+          "directories": [
+            {
+              "name": "Proj",
+              "path": "<HOME>\\work\\proj",
+              "conversations": [
+                {
+                  "sessionId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                  "title": "Parser refactor",
+                  "updatedAt": "<TIME>"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "search": {
+      "send": {
+        "type": "searchConversations",
+        "query": "parser",
+        "limit": 10,
+        "directoryPath": "<HOME>\\work\\proj"
+      },
+      "sender": [
+        {
+          "type": "conversationSearchResults",
+          "query": "parser",
+          "directoryPath": "<HOME>\\work\\proj",
+          "limit": 10,
+          "results": [
+            {
+              "directoryPath": "<HOME>\\work\\proj",
+              "directoryName": "Proj",
+              "conversation": {
+                "sessionId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                "title": "Parser refactor",
+                "updatedAt": "<TIME>"
+              }
+            }
+          ],
+          "more": false
+        }
+      ]
+    },
+    "newTabTerminalMessages": [
+      {
+        "type": "terminalAvailability",
+        "available": true
+      },
+      {
+        "type": "existingAgents",
+        "agents": [
+          1
+        ],
+        "agentMeta": {
+          "1": {
+            "palette": "<palette>",
+            "repeat": "<repeat>"
+          }
+        },
+        "directoryNames": {
+          "1": "Proj"
+        },
+        "externalAgents": {}
+      },
+      {
+        "type": "terminalSessionOpened",
+        "agentId": 1
+      }
+    ],
+    "readOnlyTabTerminalMessages": [
+      {
+        "type": "terminalAvailability",
+        "available": false,
+        "reason": "Open the URL the CLI printed (with its ?token=), at localhost or a name passed with --allowed-host, to launch agents from this browser."
+      },
+      {
+        "type": "existingAgents",
+        "agents": [
+          1
+        ],
+        "agentMeta": {
+          "1": {
+            "palette": "<palette>",
+            "repeat": "<repeat>"
+          }
+        },
+        "directoryNames": {
+          "1": "Proj"
+        },
+        "externalAgents": {}
+      }
+    ],
+    "shellExit": {
+      "exitFrame": {
+        "type": "exit",
+        "exitCode": 3
+      },
+      "lastFrameIsExit": true,
+      "office": [
+        {
+          "type": "terminalSessionClosed",
+          "agentId": 1,
+          "exitCode": 3
+        },
+        {
+          "type": "agentClosed",
+          "id": 1
+        }
+      ],
+      "reattachAfterExit": {
+        "upgraded": true,
+        "closeCode": 4004,
+        "closeReason": "no terminal for agent",
+        "framesBeforeClose": 0
+      }
+    },
+    "resume": {
+      "send": {
+        "type": "resumeConversation",
+        "sessionId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "directoryPath": "<HOME>\\work\\proj"
+      },
+      "sender": [
+        {
+          "type": "agentCreated",
+          "id": 2,
+          "directoryName": "Proj",
+          "palette": "<palette>",
+          "repeat": "<repeat>"
+        },
+        {
+          "type": "terminalSessionOpened",
+          "agentId": 2
+        }
+      ],
+      "observer": [
+        {
+          "type": "agentCreated",
+          "id": 2,
+          "directoryName": "Proj",
+          "palette": "<palette>",
+          "repeat": "<repeat>"
+        },
+        {
+          "type": "terminalSessionOpened",
+          "agentId": 2
+        }
+      ],
+      "probe": {
+        "commandLine": "claude --resume aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "pwd": "<HOME>\\work\\proj",
+        "term": "xterm-256color",
+        "colorTerm": "truecolor",
+        "lang": "en_US.UTF-8",
+        "cd": "<HOME>\\work\\proj"
+      }
+    },
+    "closeAgent": {
+      "exitFrameSeen": true,
+      "office": [
+        {
+          "type": "agentClosed",
+          "id": 2
+        },
+        {
+          "type": "terminalSessionClosed",
+          "agentId": 2,
+          "exitCode": -1073741510
+        }
+      ]
+    },
+    "bypass": {
+      "send": {
+        "type": "setBypassPermissions",
+        "enabled": true
+      },
+      "sender": [
+        {
+          "type": "bypassPermissionsUpdated",
+          "enabled": true
+        }
+      ],
+      "observer": [
+        {
+          "type": "bypassPermissionsUpdated",
+          "enabled": true
+        }
+      ]
+    },
+    "launchWithoutDirectory": {
+      "send": {
+        "type": "launchAgent"
+      },
+      "sender": [
+        {
+          "type": "agentCreated",
+          "id": 3,
+          "directoryName": "home",
+          "palette": "<palette>",
+          "repeat": "<repeat>"
+        },
+        {
+          "type": "terminalSessionOpened",
+          "agentId": 3
+        },
+        {
+          "type": "agentContextUsage",
+          "id": 3,
+          "contextTokens": 0,
+          "maxContextTokens": 200000
+        }
+      ],
+      "observer": [
+        {
+          "type": "agentCreated",
+          "id": 3,
+          "directoryName": "home",
+          "palette": "<palette>",
+          "repeat": "<repeat>"
+        },
+        {
+          "type": "terminalSessionOpened",
+          "agentId": 3
+        },
+        {
+          "type": "agentContextUsage",
+          "id": 3,
+          "contextTokens": 0,
+          "maxContextTokens": 200000
+        }
+      ],
+      "probe": {
+        "commandLine": "claude --session-id <uuid-2> --dangerously-skip-permissions",
+        "pwd": "<HOME>",
+        "term": "xterm-256color",
+        "colorTerm": "truecolor",
+        "lang": "en_US.UTF-8",
+        "cd": "<HOME>"
+      },
+      "closed": [
+        {
+          "type": "agentClosed",
+          "id": 3
+        },
+        {
+          "type": "terminalSessionClosed",
+          "agentId": 3,
+          "exitCode": -1073741510
+        }
+      ]
+    },
+    "diagnosticsAtEnd": {
+      "send": {
+        "type": "requestDiagnostics"
+      },
+      "sender": [
+        {
+          "type": "agentDiagnostics",
+          "agents": []
+        }
+      ]
+    },
+    "fakeClaudePath": "<fakebin>\\claude.exe"
+  }
+}

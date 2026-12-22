@@ -1,0 +1,2363 @@
+{
+  "scenario": "hooks-installer",
+  "description": "首次同意（hooksConsentRequest → install／notNow／never）、設定頁開關 hook、狀態列橋接（Usage Bars）開關；每一步 ~/.claude/settings.json 的內容（使用者自己的 hook 與 statusLine 要保留）、~/.pixel-agents/hooks 與 config.json；重開 server 後的狀態；settings.json 壞掉時不動它",
+  "result": {
+    "withUserSettings": {
+      "firstBurst": [
+        {
+          "type": "settingsLoaded",
+          "soundEnabled": true,
+          "lastSeenVersion": "",
+          "extensionVersion": "<version>",
+          "watchAllSessions": false,
+          "alwaysShowLabels": false,
+          "ghostHeadlessAgents": false,
+          "hooksEnabled": true,
+          "hooksInfoShown": false,
+          "externalAssetDirectories": [],
+          "showAreas": false,
+          "bypassPermissions": false,
+          "showHostDirectories": false
+        },
+        {
+          "type": "usageBridgeStatus",
+          "providerId": "claude",
+          "providerName": "Claude Code",
+          "installed": false,
+          "disclosure": "To show your remaining weekly and 5-hour usage in the top-left corner, Pixel Agents wraps your status line in ~/.claude/settings.json. It keeps working and looks the same (with no status line, Claude Code hides some footer hints). A one-time backup is saved as settings.json.pixel-agents.backup.\n\nOnly your usage percentages and reset times, and each session's context percentage, are sent, to the Pixel Agents server on this machine.\n\nYou can turn this off at any time from Settings → Usage Bars."
+        },
+        {
+          "type": "hooksStatus",
+          "providerId": "claude",
+          "installed": false
+        },
+        {
+          "type": "hooksConsentRequest",
+          "providerId": "claude",
+          "headline": "One more thing: hooks!",
+          "disclosure": "To bring your agents to life in real time, Pixel Agents adds hooks for 12 Claude Code events to ~/.claude/settings.json. Note that your existing settings are kept, and a one-time backup is saved as settings.json.pixel-agents.backup.\n\nClaude Code will send those events - including tool names and tool inputs - to a Pixel Agents server on this machine. Everything stays local - the server listens only on 127.0.0.1 - unless you explicitly start it with --host to expose it on your network.\n\nYou can remove the hooks at any time from Settings → Instant Detection (Hooks)."
+        }
+      ],
+      "flow": [
+        {
+          "label": "hooksConsentResponse install",
+          "send": {
+            "type": "hooksConsentResponse",
+            "providerId": "claude",
+            "choice": "install"
+          },
+          "sender": [
+            {
+              "type": "hooksStatus",
+              "providerId": "claude",
+              "installed": true
+            }
+          ],
+          "observer": [],
+          "files": {
+            "claudeDir": {
+              "settings.json": {
+                "theme": "dark",
+                "permissions": {
+                  "allow": [
+                    "Bash(npm test)"
+                  ]
+                },
+                "hooks": {
+                  "PreToolUse": [
+                    {
+                      "matcher": "Bash",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "echo user-pre-tool-hook"
+                        }
+                      ]
+                    },
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "Stop": [
+                    {
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "echo user-stop-hook"
+                        }
+                      ]
+                    },
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "SessionStart": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "SessionEnd": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "PermissionRequest": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "Notification": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "PostToolUse": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "PostToolUseFailure": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "SubagentStart": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "SubagentStop": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "TeammateIdle": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "TaskCompleted": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "statusLine": {
+                  "type": "command",
+                  "command": "echo user-status-line"
+                }
+              },
+              "settings.json.pixel-agents.backup": {
+                "$text": "{\n  \"theme\": \"dark\",\n  \"permissions\": {\n    \"allow\": [\n      \"Bash(npm test)\"\n    ]\n  },\n  \"hooks\": {\n    \"PreToolUse\": [\n      {\n        \"matcher\": \"Bash\",\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"echo user-pre-tool-hook\"\n          }\n        ]\n      }\n    ],\n    \"Stop\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"echo user-stop-hook\"\n          }\n        ]\n      }\n    ]\n  },\n  \"statusLine\": {\n    \"type\": \"command\",\n    \"command\": \"echo user-status-line\"\n  }\n}\n"
+              }
+            },
+            "pixelAgents": {
+              "config.json": {
+                "vscode": {
+                  "soundEnabled": true,
+                  "lastSeenVersion": "",
+                  "alwaysShowLabels": false,
+                  "ghostHeadlessAgents": false,
+                  "watchAllSessions": false,
+                  "hooksInfoShown": false,
+                  "showAreas": false,
+                  "areaMappings": {},
+                  "bypassPermissions": false,
+                  "showHostDirectories": false
+                },
+                "standalone": {
+                  "soundEnabled": true,
+                  "lastSeenVersion": "",
+                  "alwaysShowLabels": false,
+                  "ghostHeadlessAgents": false,
+                  "watchAllSessions": false,
+                  "hooksInfoShown": false,
+                  "showAreas": false,
+                  "areaMappings": {},
+                  "bypassPermissions": false,
+                  "showHostDirectories": false
+                },
+                "externalAssetDirectories": [],
+                "hooksConsent": {
+                  "claude": "granted"
+                },
+                "hooksEnabled": {
+                  "claude": true
+                },
+                "directories": [],
+                "recentCharacters": []
+              },
+              "hooks/claude-hook.js": {
+                "$present": true
+              }
+            }
+          }
+        },
+        {
+          "label": "setHooksEnabled false（設定頁關掉）",
+          "send": {
+            "type": "setHooksEnabled",
+            "providerId": "claude",
+            "enabled": false
+          },
+          "sender": [
+            {
+              "type": "hooksStatus",
+              "providerId": "claude",
+              "installed": false
+            }
+          ],
+          "observer": [],
+          "files": {
+            "claudeDir": {
+              "settings.json": {
+                "theme": "dark",
+                "permissions": {
+                  "allow": [
+                    "Bash(npm test)"
+                  ]
+                },
+                "hooks": {
+                  "PreToolUse": [
+                    {
+                      "matcher": "Bash",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "echo user-pre-tool-hook"
+                        }
+                      ]
+                    }
+                  ],
+                  "Stop": [
+                    {
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "echo user-stop-hook"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "statusLine": {
+                  "type": "command",
+                  "command": "echo user-status-line"
+                }
+              },
+              "settings.json.pixel-agents.backup": {
+                "$text": "{\n  \"theme\": \"dark\",\n  \"permissions\": {\n    \"allow\": [\n      \"Bash(npm test)\"\n    ]\n  },\n  \"hooks\": {\n    \"PreToolUse\": [\n      {\n        \"matcher\": \"Bash\",\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"echo user-pre-tool-hook\"\n          }\n        ]\n      }\n    ],\n    \"Stop\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"echo user-stop-hook\"\n          }\n        ]\n      }\n    ]\n  },\n  \"statusLine\": {\n    \"type\": \"command\",\n    \"command\": \"echo user-status-line\"\n  }\n}\n"
+              }
+            },
+            "pixelAgents": {
+              "config.json": {
+                "vscode": {
+                  "soundEnabled": true,
+                  "lastSeenVersion": "",
+                  "alwaysShowLabels": false,
+                  "ghostHeadlessAgents": false,
+                  "watchAllSessions": false,
+                  "hooksInfoShown": false,
+                  "showAreas": false,
+                  "areaMappings": {},
+                  "bypassPermissions": false,
+                  "showHostDirectories": false
+                },
+                "standalone": {
+                  "soundEnabled": true,
+                  "lastSeenVersion": "",
+                  "alwaysShowLabels": false,
+                  "ghostHeadlessAgents": false,
+                  "watchAllSessions": false,
+                  "hooksInfoShown": false,
+                  "showAreas": false,
+                  "areaMappings": {},
+                  "bypassPermissions": false,
+                  "showHostDirectories": false
+                },
+                "externalAssetDirectories": [],
+                "hooksConsent": {
+                  "claude": "granted"
+                },
+                "hooksEnabled": {
+                  "claude": false
+                },
+                "directories": [],
+                "recentCharacters": []
+              },
+              "hooks/claude-hook.js": {
+                "$present": true
+              }
+            }
+          }
+        },
+        {
+          "label": "setHooksEnabled true（設定頁打開）",
+          "send": {
+            "type": "setHooksEnabled",
+            "providerId": "claude",
+            "enabled": true
+          },
+          "sender": [
+            {
+              "type": "hooksStatus",
+              "providerId": "claude",
+              "installed": true
+            }
+          ],
+          "observer": [],
+          "files": {
+            "claudeDir": {
+              "settings.json": {
+                "theme": "dark",
+                "permissions": {
+                  "allow": [
+                    "Bash(npm test)"
+                  ]
+                },
+                "hooks": {
+                  "PreToolUse": [
+                    {
+                      "matcher": "Bash",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "echo user-pre-tool-hook"
+                        }
+                      ]
+                    },
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "Stop": [
+                    {
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "echo user-stop-hook"
+                        }
+                      ]
+                    },
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "SessionStart": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "SessionEnd": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "PermissionRequest": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "Notification": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "PostToolUse": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "PostToolUseFailure": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "SubagentStart": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "SubagentStop": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "TeammateIdle": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "TaskCompleted": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "statusLine": {
+                  "type": "command",
+                  "command": "echo user-status-line"
+                }
+              },
+              "settings.json.pixel-agents.backup": {
+                "$text": "{\n  \"theme\": \"dark\",\n  \"permissions\": {\n    \"allow\": [\n      \"Bash(npm test)\"\n    ]\n  },\n  \"hooks\": {\n    \"PreToolUse\": [\n      {\n        \"matcher\": \"Bash\",\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"echo user-pre-tool-hook\"\n          }\n        ]\n      }\n    ],\n    \"Stop\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"echo user-stop-hook\"\n          }\n        ]\n      }\n    ]\n  },\n  \"statusLine\": {\n    \"type\": \"command\",\n    \"command\": \"echo user-status-line\"\n  }\n}\n"
+              }
+            },
+            "pixelAgents": {
+              "config.json": {
+                "vscode": {
+                  "soundEnabled": true,
+                  "lastSeenVersion": "",
+                  "alwaysShowLabels": false,
+                  "ghostHeadlessAgents": false,
+                  "watchAllSessions": false,
+                  "hooksInfoShown": false,
+                  "showAreas": false,
+                  "areaMappings": {},
+                  "bypassPermissions": false,
+                  "showHostDirectories": false
+                },
+                "standalone": {
+                  "soundEnabled": true,
+                  "lastSeenVersion": "",
+                  "alwaysShowLabels": false,
+                  "ghostHeadlessAgents": false,
+                  "watchAllSessions": false,
+                  "hooksInfoShown": false,
+                  "showAreas": false,
+                  "areaMappings": {},
+                  "bypassPermissions": false,
+                  "showHostDirectories": false
+                },
+                "externalAssetDirectories": [],
+                "hooksConsent": {
+                  "claude": "granted"
+                },
+                "hooksEnabled": {
+                  "claude": true
+                },
+                "directories": [],
+                "recentCharacters": []
+              },
+              "hooks/claude-hook.js": {
+                "$present": true
+              }
+            }
+          }
+        },
+        {
+          "label": "setHooksEnabled 未知的 provider（忽略）",
+          "send": {
+            "type": "setHooksEnabled",
+            "providerId": "nope",
+            "enabled": false
+          },
+          "sender": [],
+          "observer": [],
+          "files": {
+            "claudeDir": {
+              "settings.json": {
+                "theme": "dark",
+                "permissions": {
+                  "allow": [
+                    "Bash(npm test)"
+                  ]
+                },
+                "hooks": {
+                  "PreToolUse": [
+                    {
+                      "matcher": "Bash",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "echo user-pre-tool-hook"
+                        }
+                      ]
+                    },
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "Stop": [
+                    {
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "echo user-stop-hook"
+                        }
+                      ]
+                    },
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "SessionStart": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "SessionEnd": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "PermissionRequest": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "Notification": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "PostToolUse": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "PostToolUseFailure": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "SubagentStart": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "SubagentStop": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "TeammateIdle": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "TaskCompleted": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "statusLine": {
+                  "type": "command",
+                  "command": "echo user-status-line"
+                }
+              },
+              "settings.json.pixel-agents.backup": {
+                "$text": "{\n  \"theme\": \"dark\",\n  \"permissions\": {\n    \"allow\": [\n      \"Bash(npm test)\"\n    ]\n  },\n  \"hooks\": {\n    \"PreToolUse\": [\n      {\n        \"matcher\": \"Bash\",\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"echo user-pre-tool-hook\"\n          }\n        ]\n      }\n    ],\n    \"Stop\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"echo user-stop-hook\"\n          }\n        ]\n      }\n    ]\n  },\n  \"statusLine\": {\n    \"type\": \"command\",\n    \"command\": \"echo user-status-line\"\n  }\n}\n"
+              }
+            },
+            "pixelAgents": {
+              "config.json": {
+                "vscode": {
+                  "soundEnabled": true,
+                  "lastSeenVersion": "",
+                  "alwaysShowLabels": false,
+                  "ghostHeadlessAgents": false,
+                  "watchAllSessions": false,
+                  "hooksInfoShown": false,
+                  "showAreas": false,
+                  "areaMappings": {},
+                  "bypassPermissions": false,
+                  "showHostDirectories": false
+                },
+                "standalone": {
+                  "soundEnabled": true,
+                  "lastSeenVersion": "",
+                  "alwaysShowLabels": false,
+                  "ghostHeadlessAgents": false,
+                  "watchAllSessions": false,
+                  "hooksInfoShown": false,
+                  "showAreas": false,
+                  "areaMappings": {},
+                  "bypassPermissions": false,
+                  "showHostDirectories": false
+                },
+                "externalAssetDirectories": [],
+                "hooksConsent": {
+                  "claude": "granted"
+                },
+                "hooksEnabled": {
+                  "claude": true
+                },
+                "directories": [],
+                "recentCharacters": []
+              },
+              "hooks/claude-hook.js": {
+                "$present": true
+              }
+            }
+          }
+        },
+        {
+          "label": "setUsageBridgeEnabled true（Usage Bars）",
+          "send": {
+            "type": "setUsageBridgeEnabled",
+            "providerId": "claude",
+            "enabled": true
+          },
+          "sender": [
+            {
+              "type": "usageBridgeStatus",
+              "providerId": "claude",
+              "providerName": "Claude Code",
+              "installed": false,
+              "disclosure": "To show your remaining weekly and 5-hour usage in the top-left corner, Pixel Agents wraps your status line in ~/.claude/settings.json. It keeps working and looks the same (with no status line, Claude Code hides some footer hints). A one-time backup is saved as settings.json.pixel-agents.backup.\n\nOnly your usage percentages and reset times, and each session's context percentage, are sent, to the Pixel Agents server on this machine.\n\nYou can turn this off at any time from Settings → Usage Bars.",
+              "error": "Usage Bars can't wrap your own status line on Windows yet — remove it from ~/.claude/settings.json to connect them — usage bars not connected."
+            }
+          ],
+          "observer": [],
+          "files": {
+            "claudeDir": {
+              "settings.json": {
+                "theme": "dark",
+                "permissions": {
+                  "allow": [
+                    "Bash(npm test)"
+                  ]
+                },
+                "hooks": {
+                  "PreToolUse": [
+                    {
+                      "matcher": "Bash",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "echo user-pre-tool-hook"
+                        }
+                      ]
+                    },
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "Stop": [
+                    {
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "echo user-stop-hook"
+                        }
+                      ]
+                    },
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "SessionStart": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "SessionEnd": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "PermissionRequest": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "Notification": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "PostToolUse": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "PostToolUseFailure": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "SubagentStart": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "SubagentStop": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "TeammateIdle": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "TaskCompleted": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "statusLine": {
+                  "type": "command",
+                  "command": "echo user-status-line"
+                }
+              },
+              "settings.json.pixel-agents.backup": {
+                "$text": "{\n  \"theme\": \"dark\",\n  \"permissions\": {\n    \"allow\": [\n      \"Bash(npm test)\"\n    ]\n  },\n  \"hooks\": {\n    \"PreToolUse\": [\n      {\n        \"matcher\": \"Bash\",\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"echo user-pre-tool-hook\"\n          }\n        ]\n      }\n    ],\n    \"Stop\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"echo user-stop-hook\"\n          }\n        ]\n      }\n    ]\n  },\n  \"statusLine\": {\n    \"type\": \"command\",\n    \"command\": \"echo user-status-line\"\n  }\n}\n"
+              }
+            },
+            "pixelAgents": {
+              "config.json": {
+                "vscode": {
+                  "soundEnabled": true,
+                  "lastSeenVersion": "",
+                  "alwaysShowLabels": false,
+                  "ghostHeadlessAgents": false,
+                  "watchAllSessions": false,
+                  "hooksInfoShown": false,
+                  "showAreas": false,
+                  "areaMappings": {},
+                  "bypassPermissions": false,
+                  "showHostDirectories": false
+                },
+                "standalone": {
+                  "soundEnabled": true,
+                  "lastSeenVersion": "",
+                  "alwaysShowLabels": false,
+                  "ghostHeadlessAgents": false,
+                  "watchAllSessions": false,
+                  "hooksInfoShown": false,
+                  "showAreas": false,
+                  "areaMappings": {},
+                  "bypassPermissions": false,
+                  "showHostDirectories": false
+                },
+                "externalAssetDirectories": [],
+                "hooksConsent": {
+                  "claude": "granted"
+                },
+                "hooksEnabled": {
+                  "claude": true
+                },
+                "directories": [],
+                "recentCharacters": []
+              },
+              "hooks/claude-hook.js": {
+                "$present": true
+              },
+              "hooks/claude-statusline.js": {
+                "$present": true
+              }
+            }
+          }
+        },
+        {
+          "label": "setUsageBridgeEnabled false",
+          "send": {
+            "type": "setUsageBridgeEnabled",
+            "providerId": "claude",
+            "enabled": false
+          },
+          "sender": [
+            {
+              "type": "usageBridgeStatus",
+              "providerId": "claude",
+              "providerName": "Claude Code",
+              "installed": false,
+              "disclosure": "To show your remaining weekly and 5-hour usage in the top-left corner, Pixel Agents wraps your status line in ~/.claude/settings.json. It keeps working and looks the same (with no status line, Claude Code hides some footer hints). A one-time backup is saved as settings.json.pixel-agents.backup.\n\nOnly your usage percentages and reset times, and each session's context percentage, are sent, to the Pixel Agents server on this machine.\n\nYou can turn this off at any time from Settings → Usage Bars."
+            }
+          ],
+          "observer": [
+            {
+              "type": "usageBridgeStatus",
+              "providerId": "claude",
+              "providerName": "Claude Code",
+              "installed": false,
+              "disclosure": "To show your remaining weekly and 5-hour usage in the top-left corner, Pixel Agents wraps your status line in ~/.claude/settings.json. It keeps working and looks the same (with no status line, Claude Code hides some footer hints). A one-time backup is saved as settings.json.pixel-agents.backup.\n\nOnly your usage percentages and reset times, and each session's context percentage, are sent, to the Pixel Agents server on this machine.\n\nYou can turn this off at any time from Settings → Usage Bars."
+            }
+          ],
+          "files": {
+            "claudeDir": {
+              "settings.json": {
+                "theme": "dark",
+                "permissions": {
+                  "allow": [
+                    "Bash(npm test)"
+                  ]
+                },
+                "hooks": {
+                  "PreToolUse": [
+                    {
+                      "matcher": "Bash",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "echo user-pre-tool-hook"
+                        }
+                      ]
+                    },
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "Stop": [
+                    {
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "echo user-stop-hook"
+                        }
+                      ]
+                    },
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "SessionStart": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "SessionEnd": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "PermissionRequest": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "Notification": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "PostToolUse": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "PostToolUseFailure": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "SubagentStart": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "SubagentStop": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "TeammateIdle": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "TaskCompleted": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "statusLine": {
+                  "type": "command",
+                  "command": "echo user-status-line"
+                }
+              },
+              "settings.json.pixel-agents.backup": {
+                "$text": "{\n  \"theme\": \"dark\",\n  \"permissions\": {\n    \"allow\": [\n      \"Bash(npm test)\"\n    ]\n  },\n  \"hooks\": {\n    \"PreToolUse\": [\n      {\n        \"matcher\": \"Bash\",\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"echo user-pre-tool-hook\"\n          }\n        ]\n      }\n    ],\n    \"Stop\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"echo user-stop-hook\"\n          }\n        ]\n      }\n    ]\n  },\n  \"statusLine\": {\n    \"type\": \"command\",\n    \"command\": \"echo user-status-line\"\n  }\n}\n"
+              }
+            },
+            "pixelAgents": {
+              "config.json": {
+                "vscode": {
+                  "soundEnabled": true,
+                  "lastSeenVersion": "",
+                  "alwaysShowLabels": false,
+                  "ghostHeadlessAgents": false,
+                  "watchAllSessions": false,
+                  "hooksInfoShown": false,
+                  "showAreas": false,
+                  "areaMappings": {},
+                  "bypassPermissions": false,
+                  "showHostDirectories": false
+                },
+                "standalone": {
+                  "soundEnabled": true,
+                  "lastSeenVersion": "",
+                  "alwaysShowLabels": false,
+                  "ghostHeadlessAgents": false,
+                  "watchAllSessions": false,
+                  "hooksInfoShown": false,
+                  "showAreas": false,
+                  "areaMappings": {},
+                  "bypassPermissions": false,
+                  "showHostDirectories": false
+                },
+                "externalAssetDirectories": [],
+                "hooksConsent": {
+                  "claude": "granted"
+                },
+                "hooksEnabled": {
+                  "claude": true
+                },
+                "directories": [],
+                "recentCharacters": []
+              },
+              "hooks/claude-hook.js": {
+                "$present": true
+              },
+              "hooks/claude-statusline.js": {
+                "$present": true
+              }
+            }
+          }
+        },
+        {
+          "label": "setUsageBridgeEnabled true（再開一次，重開 server 前保持開著）",
+          "send": {
+            "type": "setUsageBridgeEnabled",
+            "providerId": "claude",
+            "enabled": true
+          },
+          "sender": [
+            {
+              "type": "usageBridgeStatus",
+              "providerId": "claude",
+              "providerName": "Claude Code",
+              "installed": false,
+              "disclosure": "To show your remaining weekly and 5-hour usage in the top-left corner, Pixel Agents wraps your status line in ~/.claude/settings.json. It keeps working and looks the same (with no status line, Claude Code hides some footer hints). A one-time backup is saved as settings.json.pixel-agents.backup.\n\nOnly your usage percentages and reset times, and each session's context percentage, are sent, to the Pixel Agents server on this machine.\n\nYou can turn this off at any time from Settings → Usage Bars.",
+              "error": "Usage Bars can't wrap your own status line on Windows yet — remove it from ~/.claude/settings.json to connect them — usage bars not connected."
+            }
+          ],
+          "observer": [],
+          "files": {
+            "claudeDir": {
+              "settings.json": {
+                "theme": "dark",
+                "permissions": {
+                  "allow": [
+                    "Bash(npm test)"
+                  ]
+                },
+                "hooks": {
+                  "PreToolUse": [
+                    {
+                      "matcher": "Bash",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "echo user-pre-tool-hook"
+                        }
+                      ]
+                    },
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "Stop": [
+                    {
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "echo user-stop-hook"
+                        }
+                      ]
+                    },
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "SessionStart": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "SessionEnd": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "PermissionRequest": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "Notification": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "PostToolUse": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "PostToolUseFailure": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "SubagentStart": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "SubagentStop": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "TeammateIdle": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "TaskCompleted": [
+                    {
+                      "matcher": "",
+                      "hooks": [
+                        {
+                          "type": "command",
+                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "timeout": 5
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "statusLine": {
+                  "type": "command",
+                  "command": "echo user-status-line"
+                }
+              },
+              "settings.json.pixel-agents.backup": {
+                "$text": "{\n  \"theme\": \"dark\",\n  \"permissions\": {\n    \"allow\": [\n      \"Bash(npm test)\"\n    ]\n  },\n  \"hooks\": {\n    \"PreToolUse\": [\n      {\n        \"matcher\": \"Bash\",\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"echo user-pre-tool-hook\"\n          }\n        ]\n      }\n    ],\n    \"Stop\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"echo user-stop-hook\"\n          }\n        ]\n      }\n    ]\n  },\n  \"statusLine\": {\n    \"type\": \"command\",\n    \"command\": \"echo user-status-line\"\n  }\n}\n"
+              }
+            },
+            "pixelAgents": {
+              "config.json": {
+                "vscode": {
+                  "soundEnabled": true,
+                  "lastSeenVersion": "",
+                  "alwaysShowLabels": false,
+                  "ghostHeadlessAgents": false,
+                  "watchAllSessions": false,
+                  "hooksInfoShown": false,
+                  "showAreas": false,
+                  "areaMappings": {},
+                  "bypassPermissions": false,
+                  "showHostDirectories": false
+                },
+                "standalone": {
+                  "soundEnabled": true,
+                  "lastSeenVersion": "",
+                  "alwaysShowLabels": false,
+                  "ghostHeadlessAgents": false,
+                  "watchAllSessions": false,
+                  "hooksInfoShown": false,
+                  "showAreas": false,
+                  "areaMappings": {},
+                  "bypassPermissions": false,
+                  "showHostDirectories": false
+                },
+                "externalAssetDirectories": [],
+                "hooksConsent": {
+                  "claude": "granted"
+                },
+                "hooksEnabled": {
+                  "claude": true
+                },
+                "directories": [],
+                "recentCharacters": []
+              },
+              "hooks/claude-hook.js": {
+                "$present": true
+              },
+              "hooks/claude-statusline.js": {
+                "$present": true
+              }
+            }
+          }
+        }
+      ],
+      "reconnectBurst": [
+        {
+          "type": "settingsLoaded",
+          "soundEnabled": true,
+          "lastSeenVersion": "",
+          "extensionVersion": "<version>",
+          "watchAllSessions": false,
+          "alwaysShowLabels": false,
+          "ghostHeadlessAgents": false,
+          "hooksEnabled": true,
+          "hooksInfoShown": false,
+          "externalAssetDirectories": [],
+          "showAreas": false,
+          "bypassPermissions": false,
+          "showHostDirectories": false
+        },
+        {
+          "type": "usageBridgeStatus",
+          "providerId": "claude",
+          "providerName": "Claude Code",
+          "installed": false,
+          "disclosure": "To show your remaining weekly and 5-hour usage in the top-left corner, Pixel Agents wraps your status line in ~/.claude/settings.json. It keeps working and looks the same (with no status line, Claude Code hides some footer hints). A one-time backup is saved as settings.json.pixel-agents.backup.\n\nOnly your usage percentages and reset times, and each session's context percentage, are sent, to the Pixel Agents server on this machine.\n\nYou can turn this off at any time from Settings → Usage Bars."
+        },
+        {
+          "type": "hooksStatus",
+          "providerId": "claude",
+          "installed": true
+        }
+      ],
+      "restartBurst": [
+        {
+          "type": "settingsLoaded",
+          "soundEnabled": true,
+          "lastSeenVersion": "",
+          "extensionVersion": "<version>",
+          "watchAllSessions": false,
+          "alwaysShowLabels": false,
+          "ghostHeadlessAgents": false,
+          "hooksEnabled": true,
+          "hooksInfoShown": false,
+          "externalAssetDirectories": [],
+          "showAreas": false,
+          "bypassPermissions": false,
+          "showHostDirectories": false
+        },
+        {
+          "type": "usageBridgeStatus",
+          "providerId": "claude",
+          "providerName": "Claude Code",
+          "installed": false,
+          "disclosure": "To show your remaining weekly and 5-hour usage in the top-left corner, Pixel Agents wraps your status line in ~/.claude/settings.json. It keeps working and looks the same (with no status line, Claude Code hides some footer hints). A one-time backup is saved as settings.json.pixel-agents.backup.\n\nOnly your usage percentages and reset times, and each session's context percentage, are sent, to the Pixel Agents server on this machine.\n\nYou can turn this off at any time from Settings → Usage Bars."
+        },
+        {
+          "type": "hooksStatus",
+          "providerId": "claude",
+          "installed": true
+        }
+      ],
+      "filesAfterRestart": {
+        "claudeDir": {
+          "settings.json": {
+            "theme": "dark",
+            "permissions": {
+              "allow": [
+                "Bash(npm test)"
+              ]
+            },
+            "hooks": {
+              "PreToolUse": [
+                {
+                  "matcher": "Bash",
+                  "hooks": [
+                    {
+                      "type": "command",
+                      "command": "echo user-pre-tool-hook"
+                    }
+                  ]
+                },
+                {
+                  "matcher": "",
+                  "hooks": [
+                    {
+                      "type": "command",
+                      "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                      "timeout": 5
+                    }
+                  ]
+                }
+              ],
+              "Stop": [
+                {
+                  "hooks": [
+                    {
+                      "type": "command",
+                      "command": "echo user-stop-hook"
+                    }
+                  ]
+                },
+                {
+                  "matcher": "",
+                  "hooks": [
+                    {
+                      "type": "command",
+                      "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                      "timeout": 5
+                    }
+                  ]
+                }
+              ],
+              "SessionStart": [
+                {
+                  "matcher": "",
+                  "hooks": [
+                    {
+                      "type": "command",
+                      "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                      "timeout": 5
+                    }
+                  ]
+                }
+              ],
+              "SessionEnd": [
+                {
+                  "matcher": "",
+                  "hooks": [
+                    {
+                      "type": "command",
+                      "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                      "timeout": 5
+                    }
+                  ]
+                }
+              ],
+              "PermissionRequest": [
+                {
+                  "matcher": "",
+                  "hooks": [
+                    {
+                      "type": "command",
+                      "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                      "timeout": 5
+                    }
+                  ]
+                }
+              ],
+              "Notification": [
+                {
+                  "matcher": "",
+                  "hooks": [
+                    {
+                      "type": "command",
+                      "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                      "timeout": 5
+                    }
+                  ]
+                }
+              ],
+              "PostToolUse": [
+                {
+                  "matcher": "",
+                  "hooks": [
+                    {
+                      "type": "command",
+                      "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                      "timeout": 5
+                    }
+                  ]
+                }
+              ],
+              "PostToolUseFailure": [
+                {
+                  "matcher": "",
+                  "hooks": [
+                    {
+                      "type": "command",
+                      "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                      "timeout": 5
+                    }
+                  ]
+                }
+              ],
+              "SubagentStart": [
+                {
+                  "matcher": "",
+                  "hooks": [
+                    {
+                      "type": "command",
+                      "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                      "timeout": 5
+                    }
+                  ]
+                }
+              ],
+              "SubagentStop": [
+                {
+                  "matcher": "",
+                  "hooks": [
+                    {
+                      "type": "command",
+                      "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                      "timeout": 5
+                    }
+                  ]
+                }
+              ],
+              "TeammateIdle": [
+                {
+                  "matcher": "",
+                  "hooks": [
+                    {
+                      "type": "command",
+                      "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                      "timeout": 5
+                    }
+                  ]
+                }
+              ],
+              "TaskCompleted": [
+                {
+                  "matcher": "",
+                  "hooks": [
+                    {
+                      "type": "command",
+                      "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                      "timeout": 5
+                    }
+                  ]
+                }
+              ]
+            },
+            "statusLine": {
+              "type": "command",
+              "command": "echo user-status-line"
+            }
+          },
+          "settings.json.pixel-agents.backup": {
+            "$text": "{\n  \"theme\": \"dark\",\n  \"permissions\": {\n    \"allow\": [\n      \"Bash(npm test)\"\n    ]\n  },\n  \"hooks\": {\n    \"PreToolUse\": [\n      {\n        \"matcher\": \"Bash\",\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"echo user-pre-tool-hook\"\n          }\n        ]\n      }\n    ],\n    \"Stop\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"echo user-stop-hook\"\n          }\n        ]\n      }\n    ]\n  },\n  \"statusLine\": {\n    \"type\": \"command\",\n    \"command\": \"echo user-status-line\"\n  }\n}\n"
+          }
+        },
+        "pixelAgents": {
+          "config.json": {
+            "vscode": {
+              "soundEnabled": true,
+              "lastSeenVersion": "",
+              "alwaysShowLabels": false,
+              "ghostHeadlessAgents": false,
+              "watchAllSessions": false,
+              "hooksInfoShown": false,
+              "showAreas": false,
+              "areaMappings": {},
+              "bypassPermissions": false,
+              "showHostDirectories": false
+            },
+            "standalone": {
+              "soundEnabled": true,
+              "lastSeenVersion": "",
+              "alwaysShowLabels": false,
+              "ghostHeadlessAgents": false,
+              "watchAllSessions": false,
+              "hooksInfoShown": false,
+              "showAreas": false,
+              "areaMappings": {},
+              "bypassPermissions": false,
+              "showHostDirectories": false
+            },
+            "externalAssetDirectories": [],
+            "hooksConsent": {
+              "claude": "granted"
+            },
+            "hooksEnabled": {
+              "claude": true
+            },
+            "directories": [],
+            "recentCharacters": []
+          },
+          "hooks/claude-hook.js": {
+            "$present": true
+          },
+          "hooks/claude-statusline.js": {
+            "$present": true
+          }
+        }
+      },
+      "cleanup": [
+        {
+          "send": {
+            "type": "setUsageBridgeEnabled",
+            "providerId": "claude",
+            "enabled": false
+          },
+          "sender": [
+            {
+              "type": "usageBridgeStatus",
+              "providerId": "claude",
+              "providerName": "Claude Code",
+              "installed": false,
+              "disclosure": "To show your remaining weekly and 5-hour usage in the top-left corner, Pixel Agents wraps your status line in ~/.claude/settings.json. It keeps working and looks the same (with no status line, Claude Code hides some footer hints). A one-time backup is saved as settings.json.pixel-agents.backup.\n\nOnly your usage percentages and reset times, and each session's context percentage, are sent, to the Pixel Agents server on this machine.\n\nYou can turn this off at any time from Settings → Usage Bars."
+            }
+          ]
+        },
+        {
+          "send": {
+            "type": "setHooksEnabled",
+            "providerId": "claude",
+            "enabled": false
+          },
+          "sender": [
+            {
+              "type": "hooksStatus",
+              "providerId": "claude",
+              "installed": false
+            }
+          ]
+        }
+      ],
+      "finalSettings": {
+        "theme": "dark",
+        "permissions": {
+          "allow": [
+            "Bash(npm test)"
+          ]
+        },
+        "hooks": {
+          "PreToolUse": [
+            {
+              "matcher": "Bash",
+              "hooks": [
+                {
+                  "type": "command",
+                  "command": "echo user-pre-tool-hook"
+                }
+              ]
+            }
+          ],
+          "Stop": [
+            {
+              "hooks": [
+                {
+                  "type": "command",
+                  "command": "echo user-stop-hook"
+                }
+              ]
+            }
+          ]
+        },
+        "statusLine": {
+          "type": "command",
+          "command": "echo user-status-line"
+        }
+      },
+      "finalSettingsEqualsOriginal": true
+    },
+    "declineFlow": [
+      {
+        "choice": "notNow",
+        "burstBeforeAnswer": [
+          {
+            "type": "settingsLoaded",
+            "soundEnabled": true,
+            "lastSeenVersion": "",
+            "extensionVersion": "<version>",
+            "watchAllSessions": false,
+            "alwaysShowLabels": false,
+            "ghostHeadlessAgents": false,
+            "hooksEnabled": true,
+            "hooksInfoShown": false,
+            "externalAssetDirectories": [],
+            "showAreas": false,
+            "bypassPermissions": false,
+            "showHostDirectories": false
+          },
+          {
+            "type": "usageBridgeStatus",
+            "providerId": "claude",
+            "providerName": "Claude Code",
+            "installed": false,
+            "disclosure": "To show your remaining weekly and 5-hour usage in the top-left corner, Pixel Agents wraps your status line in ~/.claude/settings.json. It keeps working and looks the same (with no status line, Claude Code hides some footer hints). A one-time backup is saved as settings.json.pixel-agents.backup.\n\nOnly your usage percentages and reset times, and each session's context percentage, are sent, to the Pixel Agents server on this machine.\n\nYou can turn this off at any time from Settings → Usage Bars."
+          },
+          {
+            "type": "hooksStatus",
+            "providerId": "claude",
+            "installed": false
+          },
+          {
+            "type": "hooksConsentRequest",
+            "providerId": "claude",
+            "headline": "One more thing: hooks!",
+            "disclosure": "To bring your agents to life in real time, Pixel Agents adds hooks for 12 Claude Code events to ~/.claude/settings.json. Note that your existing settings are kept, and a one-time backup is saved as settings.json.pixel-agents.backup.\n\nClaude Code will send those events - including tool names and tool inputs - to a Pixel Agents server on this machine. Everything stays local - the server listens only on 127.0.0.1 - unless you explicitly start it with --host to expose it on your network.\n\nYou can remove the hooks at any time from Settings → Instant Detection (Hooks)."
+          }
+        ],
+        "answer": {
+          "send": {
+            "type": "hooksConsentResponse",
+            "providerId": "claude",
+            "choice": "notNow"
+          },
+          "sender": []
+        },
+        "files": {
+          "claudeDir": null,
+          "pixelAgents": {}
+        }
+      },
+      {
+        "choice": "never",
+        "burstBeforeAnswer": [
+          {
+            "type": "settingsLoaded",
+            "soundEnabled": true,
+            "lastSeenVersion": "",
+            "extensionVersion": "<version>",
+            "watchAllSessions": false,
+            "alwaysShowLabels": false,
+            "ghostHeadlessAgents": false,
+            "hooksEnabled": true,
+            "hooksInfoShown": false,
+            "externalAssetDirectories": [],
+            "showAreas": false,
+            "bypassPermissions": false,
+            "showHostDirectories": false
+          },
+          {
+            "type": "usageBridgeStatus",
+            "providerId": "claude",
+            "providerName": "Claude Code",
+            "installed": false,
+            "disclosure": "To show your remaining weekly and 5-hour usage in the top-left corner, Pixel Agents wraps your status line in ~/.claude/settings.json. It keeps working and looks the same (with no status line, Claude Code hides some footer hints). A one-time backup is saved as settings.json.pixel-agents.backup.\n\nOnly your usage percentages and reset times, and each session's context percentage, are sent, to the Pixel Agents server on this machine.\n\nYou can turn this off at any time from Settings → Usage Bars."
+          },
+          {
+            "type": "hooksStatus",
+            "providerId": "claude",
+            "installed": false
+          },
+          {
+            "type": "hooksConsentRequest",
+            "providerId": "claude",
+            "headline": "One more thing: hooks!",
+            "disclosure": "To bring your agents to life in real time, Pixel Agents adds hooks for 12 Claude Code events to ~/.claude/settings.json. Note that your existing settings are kept, and a one-time backup is saved as settings.json.pixel-agents.backup.\n\nClaude Code will send those events - including tool names and tool inputs - to a Pixel Agents server on this machine. Everything stays local - the server listens only on 127.0.0.1 - unless you explicitly start it with --host to expose it on your network.\n\nYou can remove the hooks at any time from Settings → Instant Detection (Hooks)."
+          }
+        ],
+        "answer": {
+          "send": {
+            "type": "hooksConsentResponse",
+            "providerId": "claude",
+            "choice": "never"
+          },
+          "sender": [
+            {
+              "type": "hooksStatus",
+              "providerId": "claude",
+              "installed": false
+            }
+          ]
+        },
+        "files": {
+          "claudeDir": null,
+          "pixelAgents": {
+            "config.json": {
+              "vscode": {
+                "soundEnabled": true,
+                "lastSeenVersion": "",
+                "alwaysShowLabels": false,
+                "ghostHeadlessAgents": false,
+                "watchAllSessions": false,
+                "hooksInfoShown": false,
+                "showAreas": false,
+                "areaMappings": {},
+                "bypassPermissions": false,
+                "showHostDirectories": false
+              },
+              "standalone": {
+                "soundEnabled": true,
+                "lastSeenVersion": "",
+                "alwaysShowLabels": false,
+                "ghostHeadlessAgents": false,
+                "watchAllSessions": false,
+                "hooksInfoShown": false,
+                "showAreas": false,
+                "areaMappings": {},
+                "bypassPermissions": false,
+                "showHostDirectories": false
+              },
+              "externalAssetDirectories": [],
+              "hooksConsent": {
+                "claude": "declined"
+              },
+              "hooksEnabled": {
+                "claude": false
+              },
+              "directories": [],
+              "recentCharacters": []
+            }
+          }
+        }
+      },
+      {
+        "label": "選了 never 之後的新分頁",
+        "burst": [
+          {
+            "type": "settingsLoaded",
+            "soundEnabled": true,
+            "lastSeenVersion": "",
+            "extensionVersion": "<version>",
+            "watchAllSessions": false,
+            "alwaysShowLabels": false,
+            "ghostHeadlessAgents": false,
+            "hooksEnabled": false,
+            "hooksInfoShown": false,
+            "externalAssetDirectories": [],
+            "showAreas": false,
+            "bypassPermissions": false,
+            "showHostDirectories": false
+          },
+          {
+            "type": "usageBridgeStatus",
+            "providerId": "claude",
+            "providerName": "Claude Code",
+            "installed": false,
+            "disclosure": "To show your remaining weekly and 5-hour usage in the top-left corner, Pixel Agents wraps your status line in ~/.claude/settings.json. It keeps working and looks the same (with no status line, Claude Code hides some footer hints). A one-time backup is saved as settings.json.pixel-agents.backup.\n\nOnly your usage percentages and reset times, and each session's context percentage, are sent, to the Pixel Agents server on this machine.\n\nYou can turn this off at any time from Settings → Usage Bars."
+          },
+          {
+            "type": "hooksStatus",
+            "providerId": "claude",
+            "installed": false
+          }
+        ]
+      }
+    ],
+    "usageBridgeWithoutUserStatusLine": [
+      {
+        "send": {
+          "type": "setUsageBridgeEnabled",
+          "providerId": "claude",
+          "enabled": true
+        },
+        "sender": [
+          {
+            "type": "usageBridgeStatus",
+            "providerId": "claude",
+            "providerName": "Claude Code",
+            "installed": true,
+            "disclosure": "To show your remaining weekly and 5-hour usage in the top-left corner, Pixel Agents wraps your status line in ~/.claude/settings.json. It keeps working and looks the same (with no status line, Claude Code hides some footer hints). A one-time backup is saved as settings.json.pixel-agents.backup.\n\nOnly your usage percentages and reset times, and each session's context percentage, are sent, to the Pixel Agents server on this machine.\n\nYou can turn this off at any time from Settings → Usage Bars."
+          }
+        ],
+        "files": {
+          "claudeDir": {
+            "settings.json": {
+              "statusLine": {
+                "type": "command",
+                "command": "node \"<HOME2>\\.pixel-agents\\hooks\\claude-statusline.js\""
+              }
+            }
+          },
+          "pixelAgents": {
+            "config.json": {
+              "vscode": {
+                "soundEnabled": true,
+                "lastSeenVersion": "",
+                "alwaysShowLabels": false,
+                "ghostHeadlessAgents": false,
+                "watchAllSessions": false,
+                "hooksInfoShown": false,
+                "showAreas": false,
+                "areaMappings": {},
+                "bypassPermissions": false,
+                "showHostDirectories": false
+              },
+              "standalone": {
+                "soundEnabled": true,
+                "lastSeenVersion": "",
+                "alwaysShowLabels": false,
+                "ghostHeadlessAgents": false,
+                "watchAllSessions": false,
+                "hooksInfoShown": false,
+                "showAreas": false,
+                "areaMappings": {},
+                "bypassPermissions": false,
+                "showHostDirectories": false
+              },
+              "externalAssetDirectories": [],
+              "hooksConsent": {
+                "claude": "declined"
+              },
+              "hooksEnabled": {
+                "claude": false
+              },
+              "directories": [],
+              "recentCharacters": []
+            },
+            "hooks/claude-statusline.js": {
+              "$present": true
+            }
+          }
+        }
+      },
+      {
+        "send": {
+          "type": "setUsageBridgeEnabled",
+          "providerId": "claude",
+          "enabled": false
+        },
+        "sender": [
+          {
+            "type": "usageBridgeStatus",
+            "providerId": "claude",
+            "providerName": "Claude Code",
+            "installed": false,
+            "disclosure": "To show your remaining weekly and 5-hour usage in the top-left corner, Pixel Agents wraps your status line in ~/.claude/settings.json. It keeps working and looks the same (with no status line, Claude Code hides some footer hints). A one-time backup is saved as settings.json.pixel-agents.backup.\n\nOnly your usage percentages and reset times, and each session's context percentage, are sent, to the Pixel Agents server on this machine.\n\nYou can turn this off at any time from Settings → Usage Bars."
+          }
+        ],
+        "files": {
+          "claudeDir": {
+            "settings.json": {}
+          },
+          "pixelAgents": {
+            "config.json": {
+              "vscode": {
+                "soundEnabled": true,
+                "lastSeenVersion": "",
+                "alwaysShowLabels": false,
+                "ghostHeadlessAgents": false,
+                "watchAllSessions": false,
+                "hooksInfoShown": false,
+                "showAreas": false,
+                "areaMappings": {},
+                "bypassPermissions": false,
+                "showHostDirectories": false
+              },
+              "standalone": {
+                "soundEnabled": true,
+                "lastSeenVersion": "",
+                "alwaysShowLabels": false,
+                "ghostHeadlessAgents": false,
+                "watchAllSessions": false,
+                "hooksInfoShown": false,
+                "showAreas": false,
+                "areaMappings": {},
+                "bypassPermissions": false,
+                "showHostDirectories": false
+              },
+              "externalAssetDirectories": [],
+              "hooksConsent": {
+                "claude": "declined"
+              },
+              "hooksEnabled": {
+                "claude": false
+              },
+              "directories": [],
+              "recentCharacters": []
+            },
+            "hooks/claude-statusline.js": {
+              "$present": true
+            }
+          }
+        }
+      }
+    ],
+    "brokenSettings": {
+      "burst": [
+        {
+          "type": "settingsLoaded",
+          "soundEnabled": true,
+          "lastSeenVersion": "",
+          "extensionVersion": "<version>",
+          "watchAllSessions": false,
+          "alwaysShowLabels": false,
+          "ghostHeadlessAgents": false,
+          "hooksEnabled": true,
+          "hooksInfoShown": false,
+          "externalAssetDirectories": [],
+          "showAreas": false,
+          "bypassPermissions": false,
+          "showHostDirectories": false
+        },
+        {
+          "type": "usageBridgeStatus",
+          "providerId": "claude",
+          "providerName": "Claude Code",
+          "installed": false,
+          "disclosure": "To show your remaining weekly and 5-hour usage in the top-left corner, Pixel Agents wraps your status line in ~/.claude/settings.json. It keeps working and looks the same (with no status line, Claude Code hides some footer hints). A one-time backup is saved as settings.json.pixel-agents.backup.\n\nOnly your usage percentages and reset times, and each session's context percentage, are sent, to the Pixel Agents server on this machine.\n\nYou can turn this off at any time from Settings → Usage Bars."
+        },
+        {
+          "type": "hooksStatus",
+          "providerId": "claude",
+          "installed": false
+        },
+        {
+          "type": "hooksConsentRequest",
+          "providerId": "claude",
+          "headline": "One more thing: hooks!",
+          "disclosure": "To bring your agents to life in real time, Pixel Agents adds hooks for 12 Claude Code events to ~/.claude/settings.json. Note that your existing settings are kept, and a one-time backup is saved as settings.json.pixel-agents.backup.\n\nClaude Code will send those events - including tool names and tool inputs - to a Pixel Agents server on this machine. Everything stays local - the server listens only on 127.0.0.1 - unless you explicitly start it with --host to expose it on your network.\n\nYou can remove the hooks at any time from Settings → Instant Detection (Hooks)."
+        }
+      ],
+      "installBroken": {
+        "send": {
+          "type": "hooksConsentResponse",
+          "providerId": "claude",
+          "choice": "install"
+        },
+        "sender": [
+          {
+            "type": "hooksStatus",
+            "providerId": "claude",
+            "installed": false
+          }
+        ]
+      },
+      "brokenUntouched": true,
+      "usageBroken": {
+        "send": {
+          "type": "setUsageBridgeEnabled",
+          "providerId": "claude",
+          "enabled": true
+        },
+        "sender": [
+          {
+            "type": "usageBridgeStatus",
+            "providerId": "claude",
+            "providerName": "Claude Code",
+            "installed": false,
+            "disclosure": "To show your remaining weekly and 5-hour usage in the top-left corner, Pixel Agents wraps your status line in ~/.claude/settings.json. It keeps working and looks the same (with no status line, Claude Code hides some footer hints). A one-time backup is saved as settings.json.pixel-agents.backup.\n\nOnly your usage percentages and reset times, and each session's context percentage, are sent, to the Pixel Agents server on this machine.\n\nYou can turn this off at any time from Settings → Usage Bars.",
+            "error": "Couldn't parse ~/.claude/settings.json — usage bars not connected."
+          }
+        ]
+      },
+      "files": {
+        "claudeDir": {
+          "settings.json": {
+            "$invalidJson": "{ \"theme\": \"dark\", // 有註解，不是合法 JSON\n"
+          }
+        },
+        "pixelAgents": {
+          "config.json": {
+            "vscode": {
+              "soundEnabled": true,
+              "lastSeenVersion": "",
+              "alwaysShowLabels": false,
+              "ghostHeadlessAgents": false,
+              "watchAllSessions": false,
+              "hooksInfoShown": false,
+              "showAreas": false,
+              "areaMappings": {},
+              "bypassPermissions": false,
+              "showHostDirectories": false
+            },
+            "standalone": {
+              "soundEnabled": true,
+              "lastSeenVersion": "",
+              "alwaysShowLabels": false,
+              "ghostHeadlessAgents": false,
+              "watchAllSessions": false,
+              "hooksInfoShown": false,
+              "showAreas": false,
+              "areaMappings": {},
+              "bypassPermissions": false,
+              "showHostDirectories": false
+            },
+            "externalAssetDirectories": [],
+            "hooksConsent": {
+              "claude": "granted"
+            },
+            "hooksEnabled": {},
+            "directories": [],
+            "recentCharacters": []
+          },
+          "hooks/claude-hook.js": {
+            "$present": true
+          },
+          "hooks/claude-statusline.js": {
+            "$present": true
+          }
+        }
+      }
+    }
+  }
+}

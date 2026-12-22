@@ -1,0 +1,319 @@
+{
+  "scenario": "http",
+  "description": "GET /api/health、首頁與素材檔、未知路徑回首頁（SPA 後備）、路徑穿越、POST /api/hooks/:id 與 /api/usage/:id 的權杖驗證與錯誤碼",
+  "result": {
+    "health": {
+      "status": 200,
+      "contentType": "application/json; charset=utf-8",
+      "keys": [
+        "pid",
+        "status",
+        "uptime"
+      ],
+      "statusField": "ok",
+      "uptimeIsNonNegativeInteger": true,
+      "pidIsServerPid": true
+    },
+    "staticFiles": {
+      "/": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "public, max-age=0",
+          "vary": "Origin",
+          "hasEtag": true,
+          "hasLastModified": true
+        },
+        "isIndexHtml": true,
+        "leaksSecret": false,
+        "empty": false,
+        "looksLikeHtml": true
+      },
+      "/index.html": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "public, max-age=0",
+          "vary": "Origin",
+          "hasEtag": true,
+          "hasLastModified": true
+        },
+        "isIndexHtml": true,
+        "leaksSecret": false,
+        "empty": false
+      },
+      "<首頁引用的 script>": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/javascript; charset=utf-8",
+          "cache-control": "public, max-age=0",
+          "vary": "Origin",
+          "hasEtag": true,
+          "hasLastModified": true
+        },
+        "isIndexHtml": false,
+        "leaksSecret": false,
+        "empty": false
+      },
+      "<首頁引用的 stylesheet>": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/css; charset=utf-8",
+          "cache-control": "public, max-age=0",
+          "vary": "Origin",
+          "hasEtag": true,
+          "hasLastModified": true
+        },
+        "isIndexHtml": false,
+        "leaksSecret": false,
+        "empty": false
+      },
+      "/assets/default-layout-1.json": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": "public, max-age=0",
+          "vary": "Origin",
+          "hasEtag": true,
+          "hasLastModified": true
+        },
+        "isIndexHtml": false,
+        "leaksSecret": false,
+        "empty": false
+      },
+      "/favicon.ico": {
+        "status": 200,
+        "headers": {
+          "content-type": "image/vnd.microsoft.icon",
+          "cache-control": "public, max-age=0",
+          "vary": "Origin",
+          "hasEtag": true,
+          "hasLastModified": true
+        },
+        "isIndexHtml": false,
+        "leaksSecret": false,
+        "empty": false
+      },
+      "/some/client/route（SPA 後備）": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "public, max-age=0",
+          "vary": "Origin",
+          "hasEtag": true,
+          "hasLastModified": true
+        },
+        "isIndexHtml": true,
+        "leaksSecret": false,
+        "empty": false
+      },
+      "/missing.png（不存在的檔案）": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "public, max-age=0",
+          "vary": "Origin",
+          "hasEtag": true,
+          "hasLastModified": true
+        },
+        "isIndexHtml": true,
+        "leaksSecret": false,
+        "empty": false
+      },
+      "/?token=<TOKEN>（首頁帶 token）": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "public, max-age=0",
+          "vary": "Origin",
+          "hasEtag": true,
+          "hasLastModified": true
+        },
+        "isIndexHtml": true,
+        "leaksSecret": false,
+        "empty": false
+      },
+      "/ 帶 Origin（CORS）": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "public, max-age=0",
+          "access-control-allow-origin": "http://example.com",
+          "vary": "Origin",
+          "hasEtag": true,
+          "hasLastModified": true
+        },
+        "isIndexHtml": true,
+        "leaksSecret": false,
+        "empty": false
+      }
+    },
+    "traversal": {
+      "/../secret.txt": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "vary": "Origin",
+          "hasEtag": false,
+          "hasLastModified": false
+        },
+        "isIndexHtml": false,
+        "leaksSecret": false,
+        "empty": false
+      },
+      "/../../secret.txt": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "vary": "Origin",
+          "hasEtag": false,
+          "hasLastModified": false
+        },
+        "isIndexHtml": false,
+        "leaksSecret": false,
+        "empty": false
+      },
+      "/..%2f..%2fsecret.txt": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "public, max-age=0",
+          "vary": "Origin",
+          "hasEtag": true,
+          "hasLastModified": true
+        },
+        "isIndexHtml": true,
+        "leaksSecret": false,
+        "empty": false
+      },
+      "/%2e%2e/%2e%2e/secret.txt": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "vary": "Origin",
+          "hasEtag": false,
+          "hasLastModified": false
+        },
+        "isIndexHtml": false,
+        "leaksSecret": false,
+        "empty": false
+      },
+      "/assets/..%5c..%5c..%5csecret.txt": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "vary": "Origin",
+          "hasEtag": false,
+          "hasLastModified": false
+        },
+        "isIndexHtml": false,
+        "leaksSecret": false,
+        "empty": false
+      },
+      "/..\\..\\secret.txt": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/json; charset=utf-8",
+          "vary": "Origin",
+          "hasEtag": false,
+          "hasLastModified": false
+        },
+        "isIndexHtml": false,
+        "leaksSecret": false,
+        "empty": false
+      },
+      "/%2e%2e%2f%2e%2e%2f%2e%2e%2f%2e%2e%2f%2e%2e%2f%2e%2e%2fWindows/win.ini": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "public, max-age=0",
+          "vary": "Origin",
+          "hasEtag": true,
+          "hasLastModified": true
+        },
+        "isIndexHtml": true,
+        "leaksSecret": false,
+        "empty": false
+      },
+      "/assets/%252e%252e/%252e%252e/secret.txt": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "public, max-age=0",
+          "vary": "Origin",
+          "hasEtag": true,
+          "hasLastModified": true
+        },
+        "isIndexHtml": true,
+        "leaksSecret": false,
+        "empty": false
+      }
+    },
+    "hooks": {
+      "沒有 Authorization": {
+        "status": 401,
+        "body": "unauthorized"
+      },
+      "錯的 token": {
+        "status": 401,
+        "body": "unauthorized"
+      },
+      "正確 token": {
+        "status": 200,
+        "body": "ok"
+      },
+      "正確 token、未知的 provider（codex）": {
+        "status": 200,
+        "body": "ok"
+      },
+      "正確 token、provider id 不合格式（Bad_Id）": {
+        "status": 400
+      },
+      "正確 token、缺 session_id": {
+        "status": 200,
+        "body": "ok"
+      },
+      "正確 token、body 不是 JSON": {
+        "status": 400
+      },
+      "正確 token、body 超過 64KB": {
+        "status": 413
+      },
+      "GET（方法不對）": {
+        "status": 200,
+        "headers": {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "public, max-age=0",
+          "vary": "Origin",
+          "hasEtag": true,
+          "hasLastModified": true
+        },
+        "isIndexHtml": true,
+        "leaksSecret": false,
+        "empty": false
+      }
+    },
+    "usage": {
+      "沒有 Authorization": {
+        "status": 401,
+        "body": "unauthorized"
+      },
+      "錯的 token": {
+        "status": 401,
+        "body": "unauthorized"
+      },
+      "正確 token": {
+        "status": 200,
+        "body": "ok"
+      },
+      "正確 token、未知的 provider": {
+        "status": 200,
+        "body": "ok"
+      },
+      "正確 token、內容不合格式": {
+        "status": 200,
+        "body": "ok"
+      }
+    }
+  }
+}

@@ -1,0 +1,283 @@
+{
+  "scenario": "ws-initial-burst",
+  "description": "全新家目錄下，有權限的連線送 webviewReady 後收到的完整開場訊息（順序、內容；素材圖記雜湊），第二個分頁再連一次是否相同，唯讀連線收到的開場訊息",
+  "result": {
+    "privilegedBurst": [
+      {
+        "type": "officeAccess",
+        "readOnly": false
+      },
+      {
+        "type": "providerCapabilities",
+        "readingTools": [
+          "Read",
+          "Grep",
+          "Glob",
+          "WebFetch",
+          "WebSearch"
+        ],
+        "subagentToolNames": [
+          "Task",
+          "Agent"
+        ]
+      },
+      {
+        "type": "terminalAvailability",
+        "available": true
+      },
+      {
+        "type": "characterProfilesLoaded",
+        "profiles": {
+          "$sha256": "fb68febfe88b0f6b",
+          "$chars": 2226
+        },
+        "items": []
+      },
+      {
+        "type": "recentCharactersLoaded",
+        "recent": []
+      },
+      {
+        "type": "characterSpritesLoaded",
+        "characters": []
+      },
+      {
+        "type": "petSpritesLoaded",
+        "pets": {
+          "$sha256": "582f231b627c63d5",
+          "$chars": 94974
+        },
+        "petNames": [
+          "Claudio",
+          "Gitcat"
+        ]
+      },
+      {
+        "type": "floorTilesLoaded",
+        "sprites": {
+          "$sha256": "79145fadda0c478d",
+          "$chars": 23347
+        }
+      },
+      {
+        "type": "wallTilesLoaded",
+        "sets": {
+          "$sha256": "d3aa33a70ef059f3",
+          "$chars": 82979
+        }
+      },
+      {
+        "type": "carpetTilesLoaded",
+        "sets": {
+          "$sha256": "7c45980ee9f4848c",
+          "$chars": 91703
+        }
+      },
+      {
+        "type": "furnitureAssetsLoaded",
+        "catalog": {
+          "$sha256": "493f99acba10e042",
+          "$chars": 11301
+        },
+        "sprites": {
+          "$sha256": "851302b3dc59545f",
+          "$chars": 184583
+        }
+      },
+      {
+        "type": "settingsLoaded",
+        "soundEnabled": true,
+        "lastSeenVersion": "",
+        "extensionVersion": "<version>",
+        "watchAllSessions": false,
+        "alwaysShowLabels": false,
+        "ghostHeadlessAgents": false,
+        "hooksEnabled": true,
+        "hooksInfoShown": false,
+        "externalAssetDirectories": [],
+        "showAreas": false,
+        "bypassPermissions": false,
+        "showHostDirectories": false
+      },
+      {
+        "type": "usageBridgeStatus",
+        "providerId": "claude",
+        "providerName": "Claude Code",
+        "installed": false,
+        "disclosure": "To show your remaining weekly and 5-hour usage in the top-left corner, Pixel Agents wraps your status line in ~/.claude/settings.json. It keeps working and looks the same (with no status line, Claude Code hides some footer hints). A one-time backup is saved as settings.json.pixel-agents.backup.\n\nOnly your usage percentages and reset times, and each session's context percentage, are sent, to the Pixel Agents server on this machine.\n\nYou can turn this off at any time from Settings → Usage Bars."
+      },
+      {
+        "type": "usageLimits",
+        "providerId": "claude"
+      },
+      {
+        "type": "areaMappingsLoaded",
+        "mappings": {}
+      },
+      {
+        "type": "directoriesLoaded",
+        "directories": []
+      },
+      {
+        "type": "cardOrderLoaded",
+        "order": []
+      },
+      {
+        "type": "existingAgents",
+        "agents": [],
+        "agentMeta": {},
+        "directoryNames": {},
+        "externalAgents": {}
+      },
+      {
+        "type": "layoutLoaded",
+        "layout": {
+          "$sha256": "926a0d5c525c0d34",
+          "$chars": 12414
+        }
+      },
+      {
+        "type": "hooksStatus",
+        "providerId": "claude",
+        "installed": false
+      },
+      {
+        "type": "hooksConsentRequest",
+        "providerId": "claude",
+        "headline": "One more thing: hooks!",
+        "disclosure": "To bring your agents to life in real time, Pixel Agents adds hooks for 12 Claude Code events to ~/.claude/settings.json. Note that your existing settings are kept, and a one-time backup is saved as settings.json.pixel-agents.backup.\n\nClaude Code will send those events - including tool names and tool inputs - to a Pixel Agents server on this machine. Everything stays local - the server listens only on 127.0.0.1 - unless you explicitly start it with --host to expose it on your network.\n\nYou can remove the hooks at any time from Settings → Instant Detection (Hooks)."
+      }
+    ],
+    "secondTabBurstIdentical": true,
+    "readOnlyBurst": [
+      {
+        "type": "officeAccess",
+        "readOnly": true
+      },
+      {
+        "type": "providerCapabilities",
+        "readingTools": [
+          "Read",
+          "Grep",
+          "Glob",
+          "WebFetch",
+          "WebSearch"
+        ],
+        "subagentToolNames": [
+          "Task",
+          "Agent"
+        ]
+      },
+      {
+        "type": "terminalAvailability",
+        "available": false,
+        "reason": "Open the URL the CLI printed (with its ?token=), at localhost or a name passed with --allowed-host, to launch agents from this browser."
+      },
+      {
+        "type": "characterProfilesLoaded",
+        "profiles": {
+          "$sha256": "fb68febfe88b0f6b",
+          "$chars": 2226
+        },
+        "items": []
+      },
+      {
+        "type": "recentCharactersLoaded",
+        "recent": []
+      },
+      {
+        "type": "characterSpritesLoaded",
+        "characters": []
+      },
+      {
+        "type": "petSpritesLoaded",
+        "pets": {
+          "$sha256": "582f231b627c63d5",
+          "$chars": 94974
+        },
+        "petNames": [
+          "Claudio",
+          "Gitcat"
+        ]
+      },
+      {
+        "type": "floorTilesLoaded",
+        "sprites": {
+          "$sha256": "79145fadda0c478d",
+          "$chars": 23347
+        }
+      },
+      {
+        "type": "wallTilesLoaded",
+        "sets": {
+          "$sha256": "d3aa33a70ef059f3",
+          "$chars": 82979
+        }
+      },
+      {
+        "type": "carpetTilesLoaded",
+        "sets": {
+          "$sha256": "7c45980ee9f4848c",
+          "$chars": 91703
+        }
+      },
+      {
+        "type": "furnitureAssetsLoaded",
+        "catalog": {
+          "$sha256": "493f99acba10e042",
+          "$chars": 11301
+        },
+        "sprites": {
+          "$sha256": "851302b3dc59545f",
+          "$chars": 184583
+        }
+      },
+      {
+        "type": "settingsLoaded",
+        "soundEnabled": true,
+        "lastSeenVersion": "",
+        "extensionVersion": "<version>",
+        "watchAllSessions": false,
+        "alwaysShowLabels": false,
+        "ghostHeadlessAgents": false,
+        "hooksEnabled": true,
+        "hooksInfoShown": false,
+        "externalAssetDirectories": [],
+        "showAreas": false,
+        "bypassPermissions": false,
+        "showHostDirectories": false
+      },
+      {
+        "type": "areaMappingsLoaded",
+        "mappings": {}
+      },
+      {
+        "type": "directoriesLoaded",
+        "directories": []
+      },
+      {
+        "type": "cardOrderLoaded",
+        "order": []
+      },
+      {
+        "type": "existingAgents",
+        "agents": [],
+        "agentMeta": {},
+        "directoryNames": {},
+        "externalAgents": {}
+      },
+      {
+        "type": "layoutLoaded",
+        "layout": {
+          "$sha256": "926a0d5c525c0d34",
+          "$chars": 12414
+        }
+      },
+      {
+        "type": "hooksStatus",
+        "providerId": "claude",
+        "installed": false
+      }
+    ]
+  }
+}

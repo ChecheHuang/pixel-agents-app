@@ -1,0 +1,55 @@
+[package]
+name = "pixel-agents-server"
+version = "0.1.0"
+edition = "2021"
+description = "pixel-agents 的後端（原本是 Node 的 server/），搬到 Rust：同一套 /ws、/terminal/<id>、hook 端點與 ~/.pixel-agents 檔案"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+# Claude Code 每個 hook 事件、每次重畫狀態列都會執行一次：取代原本的 `node "<腳本>"`（見 src/hooks/mod.rs 的遷移規則）
+[[bin]]
+name = "pixel-agents-hook"
+path = "src/bin/pixel_agents_hook.rs"
+
+[dependencies]
+# 非同步執行環境：HTTP／WebSocket、計時器、spawn_blocking
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "fs", "io-util", "signal"] }
+# HTTP 與 WebSocket（/api/*、/ws、/terminal/<id>）
+axum = { version = "0.8", features = ["ws"] }
+# 前端靜態檔（原本的 @fastify/static）
+tower-http = { version = "0.6", features = ["fs"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+# preserve_order：版面（layout.json）這類原樣轉送的 JSON 要保留 key 順序，跟 Node 的 JSON.stringify 一樣
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+# JS 的 Map／Set 依加入順序走訪，廣播順序靠它；Rust 的 HashMap 沒有順序，一律用 IndexMap／IndexSet
+indexmap = { version = "2", features = ["serde"] }
+# WHATWG URL 解析：Host 標頭與 ?token= 的判斷要跟 Node 的 `new URL()` 一致
+url = "2"
+# 伺服器 token 與新 session 的 id（Node 用 crypto.randomUUID）
+uuid = { version = "1", features = ["v4"] }
+thiserror = "2"
+# 終端機：開 Claude 的 PTY（Windows 是 ConPTY），工坊本體已在用同一版
+portable-pty = "0.9"
+# 終端機畫面鏡像（取代 @xterm/headless）：建議用它，理由與要驗證的事見 src/terminal/mirror.rs
+alacritty_terminal = "0.25"
+# 監看對話紀錄、設定檔（取代 fs.watch＋輪詢），工坊本體已在用同一版
+notify = "8"
+# Claude 設定、模型名稱等的樣式比對（原本 TS 的 RegExp）
+regex = "1"
+# 狀態列包裝使用者原本指令用的 base64url
+base64 = "0.22"
+# 角色、家具素材的 PNG 解碼（取代 core/src/assets/pngDecoder.ts）
+png = "0.18"
+
+[target.'cfg(windows)'.dependencies]
+# 判斷登記檔裡的 PID 是否還活著（Node 的 process.kill(pid, 0)）
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"

@@ -1,0 +1,551 @@
+{
+  "scenario": "agent-transcript",
+  "description": "沒有 hook 時，從對話紀錄檔偵測外部 agent：建立、工具開始／結束、7 秒權限推測、子 agent（Task＋agent_progress）、turn_duration 收尾、純文字回覆 5 秒閒置、usage 推算 context；狀態列橋接 POST 的 context 與用量（唯讀分頁看不到用量、重複回報不重送）；診斷；新分頁補送狀態；關掉後不再收回；重開 server 後還原外部 agent",
+  "result": {
+    "timeline": [
+      {
+        "label": "寫出新的對話紀錄（使用者提問＋Bash 工具），等掃描發現",
+        "messages": [
+          {
+            "type": "agentCreated",
+            "id": 1,
+            "isExternal": true,
+            "palette": "<palette>",
+            "repeat": "<repeat>"
+          },
+          {
+            "type": "agentContextUsage",
+            "id": 1,
+            "contextTokens": 30000,
+            "maxContextTokens": 1000000
+          },
+          {
+            "type": "agentToolsClear",
+            "id": 1
+          },
+          {
+            "type": "agentStatus",
+            "id": 1,
+            "status": "active"
+          },
+          {
+            "type": "agentContextUsage",
+            "id": 1,
+            "contextTokens": 30000,
+            "maxContextTokens": 1000000
+          },
+          {
+            "type": "agentStatus",
+            "id": 1,
+            "status": "active"
+          },
+          {
+            "type": "agentToolStart",
+            "id": 1,
+            "toolId": "toolu_A1",
+            "status": "Running: npm test",
+            "toolName": "Bash",
+            "permissionActive": false,
+            "runInBackground": false
+          }
+        ]
+      },
+      {
+        "label": "工具結果",
+        "messages": [
+          {
+            "type": "agentToolDone",
+            "id": 1,
+            "toolId": "toolu_A1"
+          }
+        ]
+      },
+      {
+        "label": "另一個 Bash 一直沒有結果（7 秒後推測在等權限）",
+        "messages": [
+          {
+            "type": "agentContextUsage",
+            "id": 1,
+            "contextTokens": 40500,
+            "maxContextTokens": 1000000
+          },
+          {
+            "type": "agentStatus",
+            "id": 1,
+            "status": "active"
+          },
+          {
+            "type": "agentToolStart",
+            "id": 1,
+            "toolId": "toolu_A2",
+            "status": "Running: rm -rf build",
+            "toolName": "Bash",
+            "permissionActive": false,
+            "runInBackground": false
+          },
+          {
+            "type": "agentToolPermission",
+            "id": 1
+          }
+        ]
+      },
+      {
+        "label": "等權限的工具有了結果",
+        "messages": [
+          {
+            "type": "agentToolPermissionClear",
+            "id": 1
+          },
+          {
+            "type": "agentToolDone",
+            "id": 1,
+            "toolId": "toolu_A2"
+          }
+        ]
+      },
+      {
+        "label": "讀檔工具（豁免權限推測）",
+        "messages": [
+          {
+            "type": "agentStatus",
+            "id": 1,
+            "status": "active"
+          },
+          {
+            "type": "agentToolStart",
+            "id": 1,
+            "toolId": "toolu_A3",
+            "status": "Reading README.md",
+            "toolName": "Read",
+            "permissionActive": false,
+            "runInBackground": false
+          }
+        ]
+      },
+      {
+        "label": "讀檔結果",
+        "messages": [
+          {
+            "type": "agentToolDone",
+            "id": 1,
+            "toolId": "toolu_A3"
+          }
+        ]
+      },
+      {
+        "label": "子 agent：Task 工具",
+        "messages": [
+          {
+            "type": "agentStatus",
+            "id": 1,
+            "status": "active"
+          },
+          {
+            "type": "agentToolStart",
+            "id": 1,
+            "toolId": "toolu_T1",
+            "status": "Subtask: Explore code",
+            "toolName": "Task",
+            "permissionActive": false,
+            "runInBackground": false
+          }
+        ]
+      },
+      {
+        "label": "子 agent 用工具（agent_progress）",
+        "messages": [
+          {
+            "type": "subagentToolStart",
+            "id": 1,
+            "parentToolId": "toolu_T1",
+            "toolId": "toolu_S1",
+            "status": "Searching code"
+          }
+        ]
+      },
+      {
+        "label": "子 agent 的工具結果",
+        "messages": [
+          {
+            "type": "subagentToolDone",
+            "id": 1,
+            "parentToolId": "toolu_T1",
+            "toolId": "toolu_S1"
+          }
+        ]
+      },
+      {
+        "label": "Task 結束",
+        "messages": [
+          {
+            "type": "subagentClear",
+            "id": 1,
+            "parentToolId": "toolu_T1"
+          },
+          {
+            "type": "agentToolDone",
+            "id": 1,
+            "toolId": "toolu_T1"
+          }
+        ]
+      },
+      {
+        "label": "turn_duration（這輪結束）",
+        "messages": [
+          {
+            "type": "agentStatus",
+            "id": 1,
+            "status": "waiting",
+            "awaitingInput": false
+          }
+        ]
+      },
+      {
+        "label": "新的提問、只有文字回覆（5 秒沒動靜就算結束）",
+        "messages": [
+          {
+            "type": "agentToolsClear",
+            "id": 1
+          },
+          {
+            "type": "agentStatus",
+            "id": 1,
+            "status": "active"
+          },
+          {
+            "type": "agentContextUsage",
+            "id": 1,
+            "contextTokens": 45010,
+            "maxContextTokens": 1000000
+          },
+          {
+            "type": "agentStatus",
+            "id": 1,
+            "status": "waiting",
+            "awaitingInput": false
+          }
+        ]
+      },
+      {
+        "label": "第二個 session 出現（一輪已經做完）",
+        "messages": [
+          {
+            "type": "agentCreated",
+            "id": 2,
+            "isExternal": true,
+            "palette": "<palette>",
+            "repeat": "<repeat>"
+          },
+          {
+            "type": "agentToolsClear",
+            "id": 2
+          },
+          {
+            "type": "agentStatus",
+            "id": 2,
+            "status": "active"
+          },
+          {
+            "type": "agentStatus",
+            "id": 2,
+            "status": "active"
+          },
+          {
+            "type": "agentToolStart",
+            "id": 2,
+            "toolId": "toolu_B1",
+            "status": "Reading b.txt",
+            "toolName": "Read",
+            "permissionActive": false,
+            "runInBackground": false
+          },
+          {
+            "type": "agentStatus",
+            "id": 2,
+            "status": "waiting",
+            "awaitingInput": false
+          },
+          {
+            "type": "agentToolDone",
+            "id": 2,
+            "toolId": "toolu_B1"
+          }
+        ]
+      }
+    ],
+    "usageSteps": [
+      {
+        "label": "狀態列第一次回報",
+        "status": 200,
+        "privileged": [
+          {
+            "type": "usageLimits",
+            "providerId": "claude",
+            "fiveHour": {
+              "usedPercentage": 12.5,
+              "resetsAt": 1900000000
+            },
+            "sevenDay": {
+              "usedPercentage": 64,
+              "resetsAt": 1900500000
+            },
+            "updatedAt": "<TIME>"
+          },
+          {
+            "type": "agentContextUsage",
+            "id": 1,
+            "contextTokens": 85000,
+            "maxContextTokens": 200000
+          }
+        ],
+        "readOnly": [
+          {
+            "type": "agentContextUsage",
+            "id": 1,
+            "contextTokens": 85000,
+            "maxContextTokens": 200000
+          }
+        ]
+      },
+      {
+        "label": "同樣內容再回報一次（不重送用量）",
+        "status": 200,
+        "privileged": [],
+        "readOnly": []
+      },
+      {
+        "label": "用量變了",
+        "privileged": [
+          {
+            "type": "usageLimits",
+            "providerId": "claude",
+            "fiveHour": {
+              "usedPercentage": 99,
+              "resetsAt": 1900000000
+            },
+            "sevenDay": {
+              "usedPercentage": 64,
+              "resetsAt": 1900500000
+            },
+            "updatedAt": "<TIME>"
+          }
+        ],
+        "readOnly": []
+      }
+    ],
+    "usageFile": {
+      "claude": {
+        "fiveHour": {
+          "usedPercentage": 99,
+          "resetsAt": 1900000000
+        },
+        "sevenDay": {
+          "usedPercentage": 64,
+          "resetsAt": 1900500000
+        },
+        "updatedAt": "<TIME>"
+      }
+    },
+    "diagnostics": {
+      "send": {
+        "type": "requestDiagnostics"
+      },
+      "sender": [
+        {
+          "type": "agentDiagnostics",
+          "agents": [
+            {
+              "id": 1,
+              "projectDir": "<HOME>\\.claude\\projects\\<HOME_SLUG>",
+              "projectDirExists": true,
+              "jsonlFile": "<HOME>\\.claude\\projects\\<HOME_SLUG>\\33333333-3333-4333-8333-333333333333.jsonl",
+              "jsonlExists": true,
+              "fileSize": 5441,
+              "fileOffset": 5441,
+              "lastDataAt": "<TIME>",
+              "linesProcessed": 15
+            }
+          ]
+        }
+      ]
+    },
+    "lateTabBurst": [
+      {
+        "type": "officeAccess",
+        "readOnly": false
+      },
+      {
+        "type": "providerCapabilities",
+        "readingTools": [
+          "Read",
+          "Grep",
+          "Glob",
+          "WebFetch",
+          "WebSearch"
+        ],
+        "subagentToolNames": [
+          "Task",
+          "Agent"
+        ]
+      },
+      {
+        "type": "terminalAvailability",
+        "available": true
+      },
+      {
+        "type": "recentCharactersLoaded",
+        "recent": []
+      },
+      {
+        "type": "settingsLoaded",
+        "soundEnabled": true,
+        "lastSeenVersion": "",
+        "extensionVersion": "<version>",
+        "watchAllSessions": false,
+        "alwaysShowLabels": false,
+        "ghostHeadlessAgents": false,
+        "hooksEnabled": true,
+        "hooksInfoShown": false,
+        "externalAssetDirectories": [],
+        "showAreas": false,
+        "bypassPermissions": false,
+        "showHostDirectories": false
+      },
+      {
+        "type": "usageBridgeStatus",
+        "providerId": "claude",
+        "providerName": "Claude Code",
+        "installed": false,
+        "disclosure": "To show your remaining weekly and 5-hour usage in the top-left corner, Pixel Agents wraps your status line in ~/.claude/settings.json. It keeps working and looks the same (with no status line, Claude Code hides some footer hints). A one-time backup is saved as settings.json.pixel-agents.backup.\n\nOnly your usage percentages and reset times, and each session's context percentage, are sent, to the Pixel Agents server on this machine.\n\nYou can turn this off at any time from Settings → Usage Bars."
+      },
+      {
+        "type": "usageLimits",
+        "providerId": "claude",
+        "fiveHour": {
+          "usedPercentage": 99,
+          "resetsAt": 1900000000
+        },
+        "sevenDay": {
+          "usedPercentage": 64,
+          "resetsAt": 1900500000
+        },
+        "updatedAt": "<TIME>"
+      },
+      {
+        "type": "areaMappingsLoaded",
+        "mappings": {}
+      },
+      {
+        "type": "directoriesLoaded",
+        "directories": []
+      },
+      {
+        "type": "cardOrderLoaded",
+        "order": []
+      },
+      {
+        "type": "existingAgents",
+        "agents": [
+          1
+        ],
+        "agentMeta": {
+          "1": {
+            "palette": "<palette>",
+            "repeat": "<repeat>"
+          }
+        },
+        "directoryNames": {},
+        "externalAgents": {
+          "1": true
+        }
+      },
+      {
+        "type": "layoutLoaded",
+        "layout": {
+          "$sha256": "926a0d5c525c0d34",
+          "$chars": 12414
+        }
+      },
+      {
+        "type": "agentStatus",
+        "id": 1,
+        "status": "waiting"
+      },
+      {
+        "type": "agentContextUsage",
+        "id": 1,
+        "contextTokens": 85000,
+        "maxContextTokens": 200000
+      },
+      {
+        "type": "hooksStatus",
+        "providerId": "claude",
+        "installed": false
+      },
+      {
+        "type": "hooksConsentRequest",
+        "providerId": "claude",
+        "headline": "One more thing: hooks!",
+        "disclosure": "To bring your agents to life in real time, Pixel Agents adds hooks for 12 Claude Code events to ~/.claude/settings.json. Note that your existing settings are kept, and a one-time backup is saved as settings.json.pixel-agents.backup.\n\nClaude Code will send those events - including tool names and tool inputs - to a Pixel Agents server on this machine. Everything stays local - the server listens only on 127.0.0.1 - unless you explicitly start it with --host to expose it on your network.\n\nYou can remove the hooks at any time from Settings → Instant Detection (Hooks)."
+      }
+    ],
+    "closeStep": {
+      "send": {
+        "type": "closeAgent",
+        "id": 1
+      },
+      "sender": [
+        {
+          "type": "agentClosed",
+          "id": 1
+        }
+      ]
+    },
+    "afterCloseNoReadoption": [],
+    "pixelAgentsFiles": [
+      "server.json",
+      "servers",
+      "standalone-state.json",
+      "standalone-token",
+      "usage-limits.json"
+    ],
+    "agentsFile": {
+      "agents": [
+        {
+          "id": 2,
+          "sessionId": "44444444-4444-4444-8444-444444444444",
+          "terminalName": "",
+          "isExternal": true,
+          "jsonlFile": "<HOME>\\.claude\\projects\\<HOME_SLUG>\\44444444-4444-4444-8444-444444444444.jsonl",
+          "projectDir": "<HOME>\\.claude\\projects\\<HOME_SLUG>",
+          "palette": "<palette>",
+          "repeat": "<repeat>"
+        }
+      ],
+      "seats": {},
+      "cardOrder": []
+    },
+    "restoredBurst": [
+      {
+        "type": "cardOrderLoaded",
+        "order": []
+      },
+      {
+        "type": "existingAgents",
+        "agents": [
+          2
+        ],
+        "agentMeta": {
+          "2": {
+            "palette": "<palette>",
+            "repeat": "<repeat>"
+          }
+        },
+        "directoryNames": {},
+        "externalAgents": {
+          "2": true
+        }
+      }
+    ]
+  }
+}
