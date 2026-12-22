@@ -159,7 +159,6 @@ pub mod hooks;
 pub mod http;
 #[allow(dead_code, unused_variables)]
 pub mod persistence;
-#[allow(dead_code, unused_variables)]
 pub mod terminal;
 #[allow(dead_code, unused_variables)]
 pub mod transcript;

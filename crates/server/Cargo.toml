@@ -33,8 +33,9 @@ uuid = { version = "1", features = ["v4"] }
 thiserror = "2"
 # 終端機：開 Claude 的 PTY（Windows 是 ConPTY），工坊本體已在用同一版
 portable-pty = "0.9"
-# 終端機畫面鏡像（取代 @xterm/headless）：建議用它，理由與要驗證的事見 src/terminal/mirror.rs
-alacritty_terminal = "0.25"
+# 終端機畫面鏡像（取代 @xterm/headless）：0.26 加了 xterm.js 相容補丁的版本（字寬表、ED 2），
+# 見 crates/alacritty_terminal_xterm/PATCHES.md 與 src/terminal/mirror.rs。不要 serde（鏡像不存檔）
+alacritty_terminal = { path = "../alacritty_terminal_xterm", default-features = false }
 # 監看對話紀錄、設定檔（取代 fs.watch＋輪詢），工坊本體已在用同一版
 notify = "8"
 # Claude 設定、模型名稱等的樣式比對（原本 TS 的 RegExp）
@@ -46,7 +47,15 @@ png = "0.18"
 
 [target.'cfg(windows)'.dependencies]
 # 判斷登記檔裡的 PID 是否還活著（Node 的 process.kill(pid, 0)）
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
+# JobObjects：每個終端機的程序樹放進一個 Job，結束 agent 時連孫程序（node、MCP server）一起收掉；
+# LibraryLoader：開機時確認 kernel32 有 ConPTY（沒有的話 portable-pty 會直接 panic）
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
