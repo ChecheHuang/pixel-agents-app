@@ -394,7 +394,7 @@
     style.textContent = css;
     document.head.append(style);
     // 右上角那排的最左邊（🌐 📱 ☰ 外觀），排法見 ui-kit.js 的 __paTopbar
-    window.__paTopbar.add({ button: createButton(), order: 1 });
+    window.__paTopbar.add({ button: createButton(), order: 1, label: '瀏覽器' });
     window.__paEvery(refreshGroups, TABS_POLL_MS);
     window.__paEvery(syncOwners, OWNERS_SYNC_MS);
     // 主視窗大小、整頁縮放變了：右欄寬度重新限制、位置重新告訴 Rust

@@ -231,10 +231,27 @@
     Object.entries(wanted).filter(([key, value]) => bar.style[key] !== value).forEach(([key, value]) => (bar.style[key] = value));
   };
   const topbarTimer = { isStarted: false };
+  // 標籤字用 ::after 加在按鈕內容後面：各按鈕自己會改 textContent（例如收件匣的數字），不會蓋掉它
+  const TOPBAR_LABEL_ATTRIBUTE = 'data-pa-topbar-label';
+  const ensureTopbarLabelStyle = () => {
+    if (document.getElementById('pa-topbar-label-style')) return;
+    const style = Object.assign(document.createElement('style'), {
+      id: 'pa-topbar-label-style',
+      textContent: `
+        #${TOPBAR_ID} > [${TOPBAR_LABEL_ATTRIBUTE}] { width: auto !important; padding: 0 8px !important; gap: 4px; }
+        #${TOPBAR_ID} > [${TOPBAR_LABEL_ATTRIBUTE}]::after {
+          content: attr(${TOPBAR_LABEL_ATTRIBUTE}); font-family: var(--pa-font) !important; font-size: var(--pa-font-size-small, 13px); font-weight: 400; white-space: nowrap;
+        }
+      `,
+    });
+    document.head.append(style);
+  };
   window.__paTopbar = Object.freeze({
-    // order：由左到右的順序（數字小的在左）
-    add: ({ button, order }) => {
+    // order：由左到右的順序（數字小的在左）；label：圖示後面的短字（只有圖示時看不出是什麼，收件匣就因此一直沒被發現）
+    add: ({ button, order, label }) => {
       button.style.order = String(order);
+      if (label) button.setAttribute(TOPBAR_LABEL_ATTRIBUTE, label);
+      ensureTopbarLabelStyle();
       topbarElement().append(button);
       placeTopbar();
       if (topbarTimer.isStarted) return;

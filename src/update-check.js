@@ -83,6 +83,14 @@
   // 週期性工作用 __paEvery（視窗看不到時不跑）；每小時看一眼，距離上次超過 24 小時才真的查
   setTimeout(autoCheck, STARTUP_DELAY_MS);
   window.__paEvery(autoCheck, TICK_MS);
+  // 辦公室右下角的「v1.x」是 pixel-agents 的版本，常被當成工坊的版本：滑過去說清楚。徽章是 React 畫的、可能重畫，隔一陣子補一次（值一樣就不寫）
+  const VERSION_BADGE_MS = 10_000;
+  const labelVersionBadge = () => {
+    const badge = [...document.querySelectorAll('.sr-only')].find((node) => /^v\d+(\.\d+)*$/.test(node.textContent.trim()))?.closest('div');
+    const title = `這是 pixel-agents（辦公室畫面）的版本 ${badge?.textContent.trim() ?? ''}；工坊本身是 ${window.__PA_APP_VERSION ?? '?'}（設定 → 工具與整合 → 檢查更新）`;
+    if (badge && badge.title !== title) badge.title = title;
+  };
+  window.__paEvery(labelVersionBadge, VERSION_BADGE_MS);
 
   // 設定面板的一列（樣式複製面板裡既有的列，同 lan.js）
   const settingsRow = (template) => {
@@ -91,6 +99,7 @@
     node.title = '到 GitHub 看有沒有新版';
     const label = Object.assign(document.createElement('span'), { textContent: CHECK_LABEL });
     node.append(label);
+    if (window.__PA_APP_VERSION) ui().setRowTail({ row: node, status: `目前 ${window.__PA_APP_VERSION}` });
     node.addEventListener('click', () => checkNow(label));
     return node;
   };

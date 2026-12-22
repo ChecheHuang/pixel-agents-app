@@ -1365,6 +1365,8 @@ fn main() {
                     ))
                     .initialization_script(include_str!("theme.js"))
                     .initialization_script(format!("window.__PA_DEV_REPO={};", serde_json::to_string(&dev_repo()).unwrap_or_default()))
+                    // 工坊自己的版本（右下角的 v1.x 是 pixel-agents 的版本，update-check.js 用這個標清楚）
+                    .initialization_script(format!("window.__PA_APP_VERSION={};", serde_json::to_string(env!("CARGO_PKG_VERSION")).unwrap_or_default()))
                     // 共用介面元件（彈窗、按鈕、勾選列），要在其他功能腳本之前
                     .initialization_script(include_str!("ui-kit.js"))
                     .initialization_script(include_str!("scrollbar.js"))

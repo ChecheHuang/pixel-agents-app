@@ -181,7 +181,7 @@
   const start = async () => {
     document.head.append(Object.assign(document.createElement('style'), { textContent: css }));
     button.addEventListener('click', openPanel);
-    window.__paTopbar.add({ button, order: TOPBAR_ORDER });
+    window.__paTopbar.add({ button, order: TOPBAR_ORDER, label: '電腦操作' });
     paintButton();
     // 啟動時讀一次設定，之後只有這裡會改它
     state.isEnabled = (await loadSettings().catch(() => ({ desktopEnabled: true }))).desktopEnabled !== false;
