@@ -46,7 +46,7 @@ $header = @(
   '# 常駐成本紀錄',
   '',
   '每次發布前由 `scripts/perf-snapshot.ps1` 量開發版（debug build）10 秒，沒有開任何 agent。',
-  '「app」只算工坊與 WebView2；「全部」含它開的 node server 等子程序（server 已經由別的實例開著時不含）。',
+  '「app」只算工坊與 WebView2；「全部」含它開的終端機與 agent 等子程序（server 由別的實例開著時不含）。',
   '',
   '| 日期 | 量的版本 | commit | 狀態 | app 程序數 | app CPU（核） | app 記憶體（MB） | 全部記憶體（MB） |',
   '| --- | --- | --- | --- | --- | --- | --- | --- |'

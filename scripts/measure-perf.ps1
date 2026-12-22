@@ -2,7 +2,7 @@
 # 用法：pwsh -NoProfile -File scripts/measure-perf.ps1 [-Seconds 10] [-Json]
 # 改了常駐的東西（輪詢、視窗、動畫）前後各量一次，把兩次的數字寫進回報。見 CLAUDE.md「量測」。
 # -Json：輸出一行 JSON 給 perf-snapshot.ps1 讀；另外算「只有工坊＋WebView2」的數字：
-#   開發版開著時如果 3100 的 server 是它開的，node 與 agent 的程序也會算進整棵樹，只看 app 本身比較能跨次比較
+#   開發版開著時如果 3100 的 server 是它開的，終端機裡的 agent 程序也會算進整棵樹，只看 app 本身比較能跨次比較
 param([int]$Seconds = 10, [switch]$Json)
 
 $exe = (Resolve-Path (Join-Path $PSScriptRoot '..\target\debug\pixel-agents-app.exe')).Path

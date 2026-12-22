@@ -1,7 +1,11 @@
 # 快速換版：把目前的程式碼編成免安裝版，換掉桌面的免安裝版並重開。
 # 跟 release-windows.ps1 的差別：不升版號、不 commit、不編安裝版、不建 GitHub Release，工作區有沒 commit 的改動也沒關係。
 # 可以在工坊裡面的 Claude 跑，session 不會中斷：編譯完後，換檔、開新版、請舊版關視窗交給脫離這個程序樹的背景程序
-# （swap-desktop.ps1）。新版先開並連上同一個 pixel-agents server，舊版才關視窗，所以 agent 與終端機都留著。
+# （swap-desktop.ps1）。新版先開並當客戶端連上舊版開的 server，舊版才關視窗（留在背景顧 server），所以 agent 與終端機都留著。
+# 限制：server 仍是舊版的程式，改了 crates/server 要等全部工坊關掉重開才生效。
+#
+# 前端用子模組已經建好的 pixel-agents/dist（不在這裡重建；改了前端先在子模組跑 npm run package），
+# 或設 PA_FRONTEND_DIST 指到別的 dist。
 #
 # 用法：pwsh.exe -NoProfile -File scripts/quick-swap.ps1
 # 最後一行印出 RESULT {json}
@@ -21,7 +25,19 @@ if ($LASTEXITCODE) { throw '編輔助程式失敗' }
 New-Item -ItemType Directory -Force $embedDir | Out-Null
 Copy-Item (Join-Path $releaseDir 'claude-shim.exe'), (Join-Path $releaseDir 'pixel-agents-mcp.exe') -Destination $embedDir -Force
 
+# server 的前端與 hook 程式（跟 build-windows.sh 的第 2 步一樣）：沒內嵌的話換上去的版本找不到前端
+$frontendDist = if ($env:PA_FRONTEND_DIST) { $env:PA_FRONTEND_DIST } else { Join-Path $root 'pixel-agents\dist' }
+if (-not (Test-Path (Join-Path $frontendDist 'webview\index.html')) -or -not (Test-Path (Join-Path $frontendDist 'assets'))) {
+  throw "找不到建好的前端：$frontendDist（先在 pixel-agents/ 跑 npm ci; npm run package，或設 PA_FRONTEND_DIST）"
+}
+cargo build --release -p pixel-agents-server --bin pixel-agents-hook
+if ($LASTEXITCODE) { throw '編 hook 程式失敗' }
+$serverBundle = Join-Path $embedDir 'server-bundle.zip'
+python scripts/build-server-bundle.py --dist $frontendDist --hook (Join-Path $releaseDir 'pixel-agents-hook.exe') --out $serverBundle
+if ($LASTEXITCODE) { throw '打包 server 檔案失敗' }
+
 $env:PA_EMBED_DIR = $embedDir
+$env:PA_SERVER_BUNDLE_ZIP = $serverBundle
 npx --yes @tauri-apps/cli@2 build --no-bundle
 if ($LASTEXITCODE) { throw '編主程式失敗' }
 

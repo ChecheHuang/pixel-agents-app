@@ -86,7 +86,7 @@ function Update-PinnedShortcuts([string]$folder, [string[]]$patterns, [string]$t
 $taskbarPins = Join-Path $env:APPDATA 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar'
 $pinned = Update-PinnedShortcuts $taskbarPins $desktopPatterns $desktopCopy
 
-# 換桌面的檔：背景程序（swap-desktop.ps1）先開新版、新版連上同一個 pixel-agents server 後，才請舊版關視窗，session 不會中斷，
+# 換桌面的檔：背景程序（swap-desktop.ps1）先開新版、新版當客戶端連上舊版開的 server 後，才請舊版關視窗，session 不會中斷，
 # 所以在工坊裡面的 Claude 也能跑。用 WMI 建立，才不會被舊版關掉時一起收掉。原本沒開就只換檔，不會自己開
 $retire = if ($oldDesktopFiles) { $oldDesktopFiles[0].FullName } else { $desktopCopy }
 $instancesDir = Join-Path $env:LOCALAPPDATA 'pixel-agents-app\instances'

@@ -1,5 +1,5 @@
 # quick-swap.ps1 啟動的背景程序：先開新版、再讓舊版關視窗，session 不中斷。
-# 做法依 instances.rs 的多開機制：新開的小程式會連上 3100 已有的 pixel-agents server（agent 與終端機在 server 裡），
+# 做法依 instances.rs 的多開機制：新開的小程式看到 3100 已經是工坊的 server，就當客戶端連過去（agent 與終端機在 server 裡），
 # 舊版若是 server 的擁有者，關視窗後會留在背景等其他小程式都關了才結束，server 不會跟著掛。
 # 不要手動執行；結果寫在 $env:TEMP\pixel-agents-swap.log，換版失敗時看這裡。
 param(

@@ -3,12 +3,10 @@
 
 用法：python scripts/build-server-bundle.py --dist <dist 資料夾> --hook <pixel-agents-hook(.exe)> --out <server-bundle.zip>
 
-- --dist：pixel-agents 建好的 dist/（要有 webview/index.html 與 assets/）。只打包這兩個資料夾，cli.js 等 Node 的東西不要。
+- --dist：子模組 pixel-agents 建好的 dist/（要有 webview/index.html 與 assets/）。只打包這兩個資料夾，cli.js 等 Node 的東西不要。
 - --hook：`cargo build --release -p pixel-agents-server --bin pixel-agents-hook` 的成品。
 - zip 內容：bundle-id.txt、dist/webview/**、dist/assets/**、bin/pixel-agents-hook(.exe)。
 - bundle-id 是內容的雜湊：內容一變，使用者下次開就解到新資料夾，舊的被清掉（src/bundled_archive.rs）。
-
-暫時的：Node 拿掉之前，內建 server 只在 PIXEL_AGENTS_BACKEND=rust 時用到（見 docs/takeover-node-removal.md）。
 """
 import argparse
 import hashlib

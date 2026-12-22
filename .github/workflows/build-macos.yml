@@ -9,7 +9,10 @@ jobs:
   build:
     runs-on: macos-latest
     steps:
+      # 前端在子模組 pixel-agents/（自己的 fork），要一起抓下來
       - uses: actions/checkout@v4
+        with:
+          submodules: true
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -17,6 +20,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      # 只有建前端要用 Node；成品不帶 Node
       - uses: actions/setup-node@v4
         with:
           node-version: 20
@@ -27,14 +31,20 @@ jobs:
       - name: Build MCP server
         run: cargo build --release --target aarch64-apple-darwin --bin pixel-agents-mcp
 
-      # 內附 Node.js 與 pixel-agents（使用者不用自己裝 Node）：只能在 arm64 的 macOS 本機打包，
-      # 因為 node-pty 的預編譯檔是 npm 依本機平台挑的。打好的 runtime.zip 由主程式內嵌（build.rs 的 PA_RUNTIME_ZIP）
-      - name: Build bundled runtime (Node.js + pixel-agents)
-        run: python3 scripts/build-runtime.py --platform darwin-arm64 --out target/runtime/runtime.zip
+      - name: Build frontend (pixel-agents submodule)
+        working-directory: pixel-agents
+        run: npm ci && npm run package
+
+      # server 的前端與 hook 程式打成 server-bundle.zip，由主程式內嵌（build.rs 的 PA_SERVER_BUNDLE_ZIP）
+      - name: Build server bundle (frontend + hook program)
+        run: |
+          cargo build --release --target aarch64-apple-darwin -p pixel-agents-server --bin pixel-agents-hook
+          python3 scripts/build-server-bundle.py --dist pixel-agents/dist \
+            --hook target/aarch64-apple-darwin/release/pixel-agents-hook --out target/embed/server-bundle.zip
 
       - name: Build app and dmg
         env:
-          PA_RUNTIME_ZIP: ${{ github.workspace }}/target/runtime/runtime.zip
+          PA_SERVER_BUNDLE_ZIP: ${{ github.workspace }}/target/embed/server-bundle.zip
         run: npx --yes @tauri-apps/cli@2 build --target aarch64-apple-darwin --bundles app,dmg
 
       - uses: actions/upload-artifact@v4
