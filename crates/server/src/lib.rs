@@ -151,7 +151,6 @@ pub mod core;
 
 pub mod assets;
 pub mod client;
-#[allow(dead_code, unused_variables)]
 pub mod hooks;
 pub mod http;
 pub mod persistence;

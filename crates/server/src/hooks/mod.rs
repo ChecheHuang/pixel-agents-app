@@ -82,25 +82,52 @@ pub mod consent;
 pub mod delivery;
 pub mod handler;
 pub mod install;
+pub mod iso_time;
+pub mod plugin;
 pub mod router;
 
-use std::sync::Arc;
+
+use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
 
 use crate::core::messages::AgentId;
+use crate::core::paths::AppPaths;
 use crate::core::provider::HookProvider;
 use crate::core::schemas::HookEvent;
-use crate::core::world::World;
+use crate::core::world::{TimerId, World};
 
 /// hooks 區塊在 World 裡的狀態（session → agent 路由、還沒認領的 session 的暫存事件、SessionEnd 的寬限計時器）。
 /// `new()` 必須能在測試的 World 裡直接建立。
 pub struct HookState {
-    // worker：router::SessionRouter、pending SessionEnd 計時器……
-    _private: (),
+    router: router::SessionRouter,
+    /// 暫存事件的過期清理；暫存是空的時候是 None（不排計時器）。
+    prune_timer: Option<TimerId>,
+    /// SessionEnd(clear/resume) 的寬限計時器，每個 agent 最多一個。
+    grace_timers: HashMap<AgentId, TimerId>,
+    /// 協定版本不符的警告只印一次。
+    warned_protocol: bool,
+    lifecycle: handler::LifecycleSink,
 }
 
 impl HookState {
     pub fn new() -> Self {
-        Self { _private: () }
+        Self {
+            router: router::SessionRouter::default(),
+            prune_timer: None,
+            grace_timers: HashMap::new(),
+            warned_protocol: false,
+            lifecycle: handler::transcript_sink(),
+        }
+    }
+
+    /// 換掉生命週期反應的接收端（測試用；TS 的 setLifecycleCallbacks）。
+    pub fn set_lifecycle_sink(&mut self, sink: handler::LifecycleSink) {
+        self.lifecycle = sink;
+    }
+
+    /// 這個 session 目前對應的 agent。
+    pub fn agent_for_session(&self, session_id: &str) -> Option<AgentId> {
+        self.router.resolve(session_id)
     }
 }
 
@@ -110,10 +137,16 @@ impl Default for HookState {
     }
 }
 
-/// 依 id 找提供者（TS 的 `hookProviderById`；目前只有 `claude`）。
+/// 依 id 找提供者（TS 的 `hookProviderById`；目前只有 `claude`）。家目錄取自環境（`AppPaths::from_env`）；
+/// 已經有 World 的地方請直接用 `world.provider`。建立一次後重複使用。
 pub fn provider_by_id(id: &str) -> Option<Arc<dyn HookProvider>> {
-    let _ = id;
-    todo!("hooks 區塊")
+    static CLAUDE: OnceLock<Option<Arc<dyn HookProvider>>> = OnceLock::new();
+    if id != claude::CLAUDE_PROVIDER_ID {
+        return None;
+    }
+    CLAUDE
+        .get_or_init(|| AppPaths::from_env().map(|paths| Arc::new(claude::ClaudeProvider::new(Arc::new(paths))) as Arc<dyn HookProvider>))
+        .clone()
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -126,8 +159,7 @@ pub struct IncomingHookEvent {
 /// `POST /api/hooks/:providerId` 的事件：還沒有 agent 的 session 先暫存（`HOOK_EVENT_BUFFER_MS`），
 /// 有 agent 就依事件更新狀態並廣播；生命週期反應呼叫 transcript 區塊的 `on_*`。
 pub fn handle_hook_event(world: &mut World, incoming: IncomingHookEvent) {
-    let _ = (world, incoming);
-    todo!("hooks 區塊")
+    handler::handle_event(world, incoming);
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,17 +170,21 @@ pub struct SessionAgent {
 
 /// 登記 session → agent，並立刻處理這個 session 暫存的事件。
 pub fn register_session(world: &mut World, session: SessionAgent) {
-    let _ = (world, session);
-    todo!("hooks 區塊")
+    let flushed = world.hooks.router.register(session);
+    handler::stop_prune_timer_if_idle(world);
+    flushed.into_iter().for_each(|buffered| {
+        handle_hook_event(world, IncomingHookEvent { provider_id: buffered.provider_id, event: buffered.event });
+    });
 }
 
 pub fn unregister_session(world: &mut World, session_id: &str) {
-    let _ = (world, session_id);
-    todo!("hooks 區塊")
+    world.hooks.router.unregister(session_id);
 }
 
 /// 取消所有暫存與計時器（server 關閉）。
 pub fn dispose(world: &mut World) {
-    let _ = world;
-    todo!("hooks 區塊")
+    handler::stop_prune_timer(world);
+    let grace: Vec<TimerId> = world.hooks.grace_timers.drain().map(|(_, timer)| timer).collect();
+    grace.into_iter().for_each(|timer| world.scheduler.cancel(timer));
+    world.hooks.router.clear();
 }
