@@ -1,11 +1,13 @@
 //! 讓 Claude Desktop 透過 MCP 跟小程式互通的「小程式端」：
-//! - 頁面把 agent 名字（只存在頁面 localStorage）同步過來，寫成檔案給 pixel-agents-mcp 讀
 //! - 選單「安裝到 Claude Desktop」：把 pixel-agents-mcp 寫進 Claude Desktop 的 mcpServers
+//! - 確認方式的設定（desktop-confirm.json）：小程式寫、MCP 讀
+//!
+//! agent 名字以前由頁面每 2 秒寫成 agent-names.json 給 MCP 讀；現在名字由 pixel-agents server 擁有，MCP 直接從 /ws 拿
+//! （`agentNames` 訊息，見 crates/server 的 persistence/display_names.rs）。
 //!
 //! pixel-agents-mcp（src/bin/pixel-agents-mcp）也用 #[path] 引入這支，共用路徑與檔案格式。
 
 use std::{
-    collections::BTreeMap,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -20,11 +22,7 @@ const MCP_BIN_NAME: &str = "pixel-agents-mcp.exe";
 #[cfg(not(windows))]
 const MCP_BIN_NAME: &str = "pixel-agents-mcp";
 
-const NAMES_FILE: &str = "agent-names.json";
 const CLAUDE_CONFIG_FILE: &str = "claude_desktop_config.json";
-// 頁面端名字上限是 20 字；這裡放寬一點只為擋異常資料
-const MAX_NAMES: usize = 500;
-const MAX_NAME_CHARS: usize = 100;
 
 /// 跟 main.rs 的 platform::app_dir() 同一個資料夾；MCP bin 是另一個 crate，所以這裡自己算一份
 #[cfg(windows)]
@@ -35,20 +33,6 @@ pub fn app_dir() -> Option<PathBuf> {
 #[cfg(not(windows))]
 pub fn app_dir() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("HOME")?).join("Library/Application Support/pixel-agents-app"))
-}
-
-pub fn names_file() -> Option<PathBuf> {
-    Some(app_dir()?.join(NAMES_FILE))
-}
-
-/// 讀頁面同步過來的名字（agentId → 名字）；檔案不在或壞掉就當作沒有名字，不影響其他功能
-#[allow(dead_code)] // 只有 pixel-agents-mcp 用
-pub fn read_names() -> BTreeMap<u64, String> {
-    names_file()
-        .and_then(|path| std::fs::read_to_string(path).ok())
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .and_then(|value| serde_json::from_value(value.get("names")?.clone()).ok())
-        .unwrap_or_default()
 }
 
 /// Claude Desktop 的確認要出現在哪裡（設定面板的兩個勾選列）；小程式寫、MCP 讀
@@ -106,15 +90,6 @@ pub fn write_desktop_confirm(settings: DesktopConfirm) -> Result<(), String> {
     write_atomically(&dir.join(DESKTOP_CONFIRM_FILE), &text)
 }
 
-fn sanitize_names(names: BTreeMap<u64, String>) -> BTreeMap<u64, String> {
-    names
-        .into_iter()
-        .map(|(id, name)| (id, name.trim().chars().take(MAX_NAME_CHARS).collect::<String>()))
-        .filter(|(_, name)| !name.is_empty())
-        .take(MAX_NAMES)
-        .collect()
-}
-
 /// 先寫暫存檔再改名，讀的一方不會讀到寫一半的檔案
 fn write_atomically(path: &Path, content: &str) -> Result<(), String> {
     let parent = path.parent().ok_or("檔案路徑沒有上層資料夾")?;
@@ -124,14 +99,6 @@ fn write_atomically(path: &Path, content: &str) -> Result<(), String> {
     let temp = path.with_extension(format!("tmp{}", WRITE_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     std::fs::write(&temp, content).map_err(|e| format!("寫入 {} 失敗：{e}", temp.display()))?;
     std::fs::rename(&temp, path).map_err(|e| format!("取代 {} 失敗：{e}", path.display()))
-}
-
-/// 頁面（src/mcp-bridge.js）呼叫：名字有變就整份送過來
-#[tauri::command]
-pub fn sync_agent_names(names: BTreeMap<u64, String>) -> Result<(), String> {
-    let path = names_file().ok_or("找不到小程式資料夾")?;
-    let content = json!({ "names": sanitize_names(names) }).to_string();
-    write_atomically(&path, &content)
 }
 
 #[cfg(windows)]
@@ -333,11 +300,5 @@ mod tests {
     fn rejects_unexpected_shapes() {
         assert!(with_mcp_server(json!([]), "x").is_err());
         assert!(with_mcp_server(json!({ "mcpServers": [] }), "x").is_err());
-    }
-
-    #[test]
-    fn sanitizes_names() {
-        let names = BTreeMap::from([(1, "  前端  ".to_string()), (2, "   ".to_string())]);
-        assert_eq!(sanitize_names(names), BTreeMap::from([(1, "前端".to_string())]));
     }
 }

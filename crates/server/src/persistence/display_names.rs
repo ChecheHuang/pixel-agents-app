@@ -1,6 +1,6 @@
-//! 顯示名稱：agent 的名字（以 **session id** 為 key）與資料夾／專案的自訂名稱。Node 版沒有這個檔，是為了讓 server
-//! 接手工坊目前放在網頁 localStorage（`pixel-agents-app:agent-names`）、再鏡像到 `agent-names.json`（以每次重開都會
-//! 重新編號的 agent id 為 key）的名字。這一步只提供儲存與通知，還沒接到任何地方。
+//! 顯示名稱：agent 的名字（以 **session id** 為 key）與資料夾／專案的自訂名稱。Node 版沒有這個檔：工坊以前把名字放在
+//! 網頁 localStorage（`pixel-agents-app:agent-names`），再每 2 秒鏡像到 `agent-names.json` 給 MCP 讀。現在由 server 擁有，
+//! 經 `/ws` 讀寫（見 [`agent_names_message`]、[`rename_agent`]、[`import_session_names`]）。
 //!
 //! 檔案 `~/.pixel-agents/display-names.json`：
 //! ```json
@@ -10,8 +10,19 @@
 //! - `chosen`：使用者自己取的（不是自動產生的名字；工坊的 `pixel-agents-app:agent-names-chosen`）。
 //! - 名字去掉前後空白，空的＝刪掉；agent 名字最多 [`AGENT_NAME_MAX_CHARS`] 字、資料夾名最多 [`DIRECTORY_NAME_MAX_CHARS`] 字
 //!   （跟工坊 `agent-status.js`、`conversation-delete.js` 的上限一樣）。
+//! - 自動取的名字（`chosen: false`，例如每開一個 agent 就用資料夾名取一次）只留最新的 [`AUTO_NAMES_MAX`] 筆：
+//!   檔案每次改名都整份重寫，不能無限長大。使用者自己取的不刪。
 //! - 資料夾以 [`directory_key`] 正規化（`~`、結尾分隔符號、Windows 不分大小寫），同一個資料夾不同寫法是同一筆。
 //! - 不認得的欄位寫回時保留（之後的版本加的東西不會被舊版刪掉）。
+//!
+//! ## `/ws` 訊息（Node 版沒有，工坊專用）
+//!
+//! - client → server：`requestAgentNames`（只回給發訊者）、`renameAgent { id, name, chosen? }`（`chosen` 沒給就沿用原本的）、
+//!   `importAgentNames { sessions: { <sessionId>: { name, chosen } } }`（只補還沒有名字的 session，給 localStorage 的舊資料搬家用）。
+//! - server → client：`agentNames { agents: { <agentId>: { sessionId, name?, chosen } }, sessions: { <sessionId>: name } }`。
+//!   `agents` 是目前每個 agent 的 session 與名字；`sessions` 只放使用者自己取的（左邊對話清單用）。
+//!   名字變了（改名、搬家、別的程序改了檔）就廣播；agent 增減時不主動送，前端看到 agentCreated／existingAgents 再問
+//!   （agent 增減很少，這樣不必在每個建立 agent 的地方加通知）。
 
 use std::path::Path;
 use std::sync::Arc;
@@ -19,6 +30,7 @@ use std::sync::Arc;
 use indexmap::IndexMap;
 use serde_json::{Map, Value};
 
+use crate::core::messages::{AgentId, AgentNameEntry, ServerMessage};
 use crate::core::paths::AppPaths;
 use crate::core::world::{RuntimeHandle, World};
 
@@ -29,6 +41,8 @@ use super::json_file::{read_json_file, watch_json_file, write_json_atomic, JsonF
 pub const DISPLAY_NAMES_FILE_NAME: &str = "display-names.json";
 pub const AGENT_NAME_MAX_CHARS: usize = 20;
 pub const DIRECTORY_NAME_MAX_CHARS: usize = 40;
+/// 自動取的名字最多留幾筆（舊的先丟）。一筆約 80 bytes，500 筆約 40 KB。
+pub const AUTO_NAMES_MAX: usize = 500;
 
 const SESSIONS_KEY: &str = "sessions";
 const DIRECTORIES_KEY: &str = "directories";
@@ -60,11 +74,9 @@ fn clean_name(raw: &str, max_chars: usize) -> Option<String> {
     (!trimmed.is_empty()).then_some(trimmed)
 }
 
-/// 讀檔內容 → 名稱；壞掉的項目略過（跟其他設定檔一樣寬鬆）。純函式。
-pub fn display_names_from_value(value: &Value) -> DisplayNames {
-    let Some(raw) = value.as_object() else { return DisplayNames::default() };
-    let sessions = raw
-        .get(SESSIONS_KEY)
+/// `{ <sessionId>: { name, chosen } }` → 驗證過的名字；壞掉的項目略過。純函式。
+fn session_names_from(value: Option<&Value>) -> IndexMap<String, SessionName> {
+    value
         .and_then(Value::as_object)
         .map(|sessions| {
             sessions
@@ -77,7 +89,13 @@ pub fn display_names_from_value(value: &Value) -> DisplayNames {
                 })
                 .collect()
         })
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+/// 讀檔內容 → 名稱；壞掉的項目略過（跟其他設定檔一樣寬鬆）。純函式。
+pub fn display_names_from_value(value: &Value) -> DisplayNames {
+    let Some(raw) = value.as_object() else { return DisplayNames::default() };
+    let sessions = session_names_from(raw.get(SESSIONS_KEY));
     let directories = raw
         .get(DIRECTORIES_KEY)
         .and_then(Value::as_object)
@@ -165,6 +183,28 @@ impl DisplayNames {
         DisplayNames { sessions, ..self.clone() }
     }
 
+    /// 只補還沒有名字的 session（搬舊資料：server 已經有的以 server 為準）。純函式。
+    pub fn with_missing_sessions(&self, imported: &IndexMap<String, SessionName>) -> DisplayNames {
+        let mut sessions = self.sessions.clone();
+        imported.iter().filter(|(id, _)| !self.sessions.contains_key(*id)).for_each(|(id, entry)| {
+            sessions.insert(id.clone(), entry.clone());
+        });
+        DisplayNames { sessions, ..self.clone() }
+    }
+
+    /// 自動取的名字超過 `max_auto` 筆時丟掉最舊的（最早加進來的）；使用者自己取的都留著。純函式。
+    pub fn with_auto_names_capped(&self, max_auto: usize) -> DisplayNames {
+        let auto_count = self.sessions.values().filter(|entry| !entry.is_chosen).count();
+        let excess = auto_count.saturating_sub(max_auto);
+        if excess == 0 {
+            return self.clone();
+        }
+        let dropped: std::collections::HashSet<&String> =
+            self.sessions.iter().filter(|(_, entry)| !entry.is_chosen).map(|(id, _)| id).take(excess).collect();
+        let sessions = self.sessions.iter().filter(|(id, _)| !dropped.contains(id)).map(|(id, entry)| (id.clone(), entry.clone())).collect();
+        DisplayNames { sessions, ..self.clone() }
+    }
+
     pub fn with_directory_name(&self, request: (DirectoryRename<'_>, &Path)) -> DisplayNames {
         let (rename, home) = request;
         let key = directory_key(DirectoryKey { raw: rename.path, home });
@@ -181,114 +221,154 @@ impl DisplayNames {
     }
 }
 
+/// 一個 agent 的 id 與它目前的 session（給 [`agent_names_view`]）。
+#[derive(Debug, Clone, Copy)]
+pub struct LiveAgent<'a> {
+    pub id: AgentId,
+    pub session_id: &'a str,
+}
+
+/// `agentNames` 訊息：每個 agent 的 session 與名字，加上使用者自己取的 session 名字。純函式。
+pub fn agent_names_view<'a>(request: (&DisplayNames, &mut dyn Iterator<Item = LiveAgent<'a>>)) -> ServerMessage {
+    let (names, agents) = request;
+    let agents = agents
+        .map(|agent| {
+            let named = names.session(agent.session_id);
+            let entry = AgentNameEntry {
+                session_id: agent.session_id.to_owned(),
+                name: named.map(|entry| entry.name.clone()),
+                is_chosen: named.is_some_and(|entry| entry.is_chosen),
+            };
+            (agent.id, entry)
+        })
+        .collect();
+    let sessions = names.sessions.iter().filter(|(_, entry)| entry.is_chosen).map(|(id, entry)| (id.clone(), entry.name.clone())).collect();
+    ServerMessage::AgentNames { agents, sessions }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum DisplayNameError {
+    #[error("沒有 id 為 {0} 的 agent")]
+    UnknownAgent(AgentId),
     #[error("不是 session id：{0}")]
     InvalidSessionId(String),
-    #[error("資料夾路徑是空的")]
-    EmptyDirectoryPath,
     #[error("寫 {DISPLAY_NAMES_FILE_NAME} 失敗：{0}")]
     Write(#[from] std::io::Error),
 }
 
-pub type DisplayNamesListener = Box<dyn Fn(&DisplayNames) + Send + Sync>;
+// ── World 上的名字（server 擁有的那一份）──────────────────────
 
-/// server 擁有的名字：記憶體裡一份、改了就寫檔並通知訂閱者；別的程序改了檔用 [`watch_display_names`] 讀回來
-/// （再呼叫 [`DisplayNameStore::replace`]）。
-pub struct DisplayNameStore {
-    paths: Arc<AppPaths>,
-    names: DisplayNames,
-    listeners: Vec<DisplayNamesListener>,
+/// 記憶體裡的名字；第一次用到才讀檔（檔案很小，在 World 執行緒上讀可以）。
+fn cached(world: &mut World) -> &DisplayNames {
+    let paths = Arc::clone(&world.paths);
+    world.persistence.display_names.get_or_insert_with(|| read_display_names(&paths))
 }
 
-impl DisplayNameStore {
-    /// 讀檔建立（在 World 執行緒上：檔案很小）。
-    pub fn load(paths: Arc<AppPaths>) -> Self {
-        let names = read_display_names(&paths);
-        Self { paths, names, listeners: Vec::new() }
-    }
-
-    pub fn names(&self) -> &DisplayNames {
-        &self.names
-    }
-
-    pub fn subscribe(&mut self, listener: DisplayNamesListener) {
-        self.listeners.push(listener);
-    }
-
-    /// 改 agent 的名字；回傳有沒有變（沒變不寫檔、不通知）。寫檔失敗時記憶體裡的也不改。
-    pub fn rename_session(&mut self, rename: SessionRename<'_>) -> Result<bool, DisplayNameError> {
-        if !is_session_id(rename.session_id) {
-            return Err(DisplayNameError::InvalidSessionId(rename.session_id.to_owned()));
-        }
-        self.commit(self.names.with_session_name(rename))
-    }
-
-    /// 改資料夾的自訂名稱；回傳有沒有變。
-    pub fn rename_directory(&mut self, rename: DirectoryRename<'_>) -> Result<bool, DisplayNameError> {
-        if rename.path.trim().is_empty() {
-            return Err(DisplayNameError::EmptyDirectoryPath);
-        }
-        let next = self.names.with_directory_name((rename, self.paths.home()));
-        self.commit(next)
-    }
-
-    /// 別的程序改了檔：換成新內容，有變才通知（不寫檔）。
-    pub fn replace(&mut self, names: DisplayNames) -> bool {
-        if names == self.names {
-            return false;
-        }
-        self.names = names;
-        self.notify();
-        true
-    }
-
-    fn commit(&mut self, next: DisplayNames) -> Result<bool, DisplayNameError> {
-        if next == self.names {
-            return Ok(false);
-        }
-        write_display_names(&self.paths, &next)?;
-        self.names = next;
-        self.notify();
-        Ok(true)
-    }
-
-    fn notify(&self) {
-        self.listeners.iter().for_each(|listener| listener(&self.names));
-    }
+/// 目前的 `agentNames`。
+pub fn agent_names_message(world: &mut World) -> ServerMessage {
+    let names = cached(world).clone();
+    let mut agents = world.store.agents().iter().map(|(id, agent)| LiveAgent { id, session_id: agent.session_id.as_str() });
+    agent_names_view((&names, &mut agents))
 }
 
-/// 監看 display-names.json：別的程序（另一個工坊、使用者手改）改了就在 World 上呼叫 `on_change`；自己寫的不會回報。
-pub struct WatchDisplayNames {
-    pub runtime: RuntimeHandle,
-    pub on_change: Box<dyn Fn(&mut World, DisplayNames) + Send + Sync>,
+/// 換成新內容：沒變什麼都不做；變了就寫檔（`should_write`）、記住、廣播。寫檔失敗時記憶體裡的也不改。
+fn commit(world: &mut World, change: (DisplayNames, bool)) -> Result<bool, DisplayNameError> {
+    let (next, should_write) = change;
+    let next = next.with_auto_names_capped(AUTO_NAMES_MAX);
+    if *cached(world) == next {
+        return Ok(false);
+    }
+    if should_write {
+        write_display_names(&world.paths, &next)?;
+    }
+    world.persistence.display_names = Some(next);
+    let message = agent_names_message(world);
+    world.store.broadcast(message);
+    Ok(true)
 }
 
-pub fn watch_display_names(paths: &AppPaths, request: WatchDisplayNames) -> notify::Result<JsonFileWatcher> {
-    let on_change = request.on_change;
+#[derive(Debug, Clone, Copy)]
+pub struct AgentRename<'a> {
+    pub agent_id: AgentId,
+    /// 空的或只有空白＝拿掉名字。
+    pub name: &'a str,
+    /// None＝沿用原本的（沒有原本的就是 false）：程式自動取名時不要把使用者取過的標記洗掉。
+    pub is_chosen: Option<bool>,
+}
+
+/// 改 agent 的名字（存在它目前的 session 底下）；回傳有沒有變。
+pub fn rename_agent(world: &mut World, rename: AgentRename<'_>) -> Result<bool, DisplayNameError> {
+    let session_id = world.store.get(rename.agent_id).map(|agent| agent.session_id.clone()).ok_or(DisplayNameError::UnknownAgent(rename.agent_id))?;
+    if !is_session_id(&session_id) {
+        return Err(DisplayNameError::InvalidSessionId(session_id));
+    }
+    let current = cached(world);
+    let is_chosen = rename.is_chosen.unwrap_or_else(|| current.session(&session_id).is_some_and(|entry| entry.is_chosen));
+    let next = current.with_session_name(SessionRename { session_id: &session_id, name: rename.name, is_chosen });
+    commit(world, (next, true))
+}
+
+/// 搬舊資料：`{ <sessionId>: { name, chosen } }` 裡 server 還沒有的補進來；回傳有沒有變。
+pub fn import_session_names(world: &mut World, sessions: &Value) -> Result<bool, DisplayNameError> {
+    let imported = session_names_from(Some(sessions));
+    let next = cached(world).with_missing_sessions(&imported);
+    commit(world, (next, true))
+}
+
+/// 別的程序（另一個工坊、使用者手改）改了檔：換成新內容，有變才廣播（不寫檔）。
+pub fn replace_display_names(world: &mut World, names: DisplayNames) -> bool {
+    commit(world, (names, false)).unwrap_or(false)
+}
+
+/// 監看 display-names.json：別的程序改了就在 World 上換掉並廣播；自己寫的不會回報。
+pub fn watch_display_names(paths: &AppPaths, runtime: RuntimeHandle) -> notify::Result<JsonFileWatcher> {
     watch_json_file(WatchJsonFile {
         path: display_names_file(paths),
         label: "display names",
-        runtime: request.runtime,
-        on_change: Box::new(move |world: &mut World, value: Value| on_change(world, display_names_from_value(&value))),
+        runtime,
+        on_change: Box::new(|world: &mut World, value: Value| {
+            replace_display_names(world, display_names_from_value(&value));
+        }),
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::world::test_support::test_world;
+    use crate::core::agent::test_support::agent;
+    use crate::core::agent::AgentState;
+    use crate::core::provider::test_support::FakeProvider;
+    use crate::core::store::test_support::{received, subscribe};
+    use crate::core::store::Access;
+    use crate::core::world::WorldDeps;
     use crate::persistence::config::test_support::temp_paths;
     use serde_json::json;
-    use std::sync::Mutex;
     use std::time::{Duration, Instant};
 
     const S1: &str = "11111111-1111-4111-8111-111111111111";
     const S2: &str = "22222222-2222-4222-8222-222222222222";
+    const S3: &str = "33333333-3333-4333-8333-333333333333";
 
-    fn store() -> (tempfile::TempDir, DisplayNameStore) {
+    fn world_at(paths: AppPaths) -> World {
+        World::for_test(WorldDeps { provider: Arc::new(FakeProvider::default()), paths: Arc::new(paths), adapter: None })
+    }
+
+    /// 暫存家目錄的 World，裡面有 agent 1（S1）、2（S2）。
+    fn world_with_agents() -> (tempfile::TempDir, World) {
         let (home, paths) = temp_paths();
-        (home, DisplayNameStore::load(Arc::new(paths)))
+        let mut world = world_at(paths);
+        world.store.insert(AgentState { session_id: S1.into(), ..agent(1) });
+        world.store.insert(AgentState { session_id: S2.into(), ..agent(2) });
+        (home, world)
+    }
+
+    fn rename(world: &mut World, request: (AgentId, &str, Option<bool>)) -> Result<bool, DisplayNameError> {
+        let (agent_id, name, is_chosen) = request;
+        rename_agent(world, AgentRename { agent_id, name, is_chosen })
+    }
+
+    fn entry(name: &str, is_chosen: bool) -> SessionName {
+        SessionName { name: name.into(), is_chosen }
     }
 
     #[test]
@@ -312,78 +392,154 @@ mod tests {
             },
             "directories": { "/a": " 前端 ", "/b": 1, "/c": "" }
         }));
-        assert_eq!(names.session(S1), Some(&SessionName { name: "小明".into(), is_chosen: true }));
+        assert_eq!(names.session(S1), Some(&entry("小明", true)));
         assert_eq!(names.sessions.len(), 2);
         assert_eq!(names.sessions["44444444-4444-4444-8444-444444444444"].name.chars().count(), AGENT_NAME_MAX_CHARS);
         assert_eq!(names.directories.iter().collect::<Vec<_>>(), vec![(&"/a".to_owned(), &"前端".to_owned())]);
     }
 
     #[test]
-    fn renames_are_saved_notified_and_survive_a_restart_with_unknown_keys_kept() {
-        let (home, mut store) = store();
-        let file = display_names_file(&AppPaths::new(home.path().to_path_buf()));
+    fn directory_names_are_keyed_by_the_normalized_path() {
+        let (home, _paths) = temp_paths();
+        let project = home.path().join("proj").to_string_lossy().into_owned();
+        let names = DisplayNames::default().with_directory_name((DirectoryRename { path: &project, name: " 前端 " }, home.path()));
+        let trailing = format!("{project}{}", std::path::MAIN_SEPARATOR);
+        assert_eq!(names.directory(DirectoryKey { raw: &trailing, home: home.path() }), Some("前端"));
+        let cleared = names.with_directory_name((DirectoryRename { path: &project, name: "" }, home.path()));
+        assert!(cleared.directories.is_empty());
+    }
+
+    #[test]
+    fn importing_fills_only_sessions_without_a_name() {
+        let names = DisplayNames::default().with_session_name(SessionRename { session_id: S1, name: "server 的", is_chosen: false });
+        let imported = session_names_from(Some(&json!({
+            S1: { "name": "舊的", "chosen": true },
+            S2: { "name": "搬來的", "chosen": true },
+            "bad": { "name": "x" }
+        })));
+        let merged = names.with_missing_sessions(&imported);
+        assert_eq!(merged.session(S1), Some(&entry("server 的", false)));
+        assert_eq!(merged.session(S2), Some(&entry("搬來的", true)));
+        assert_eq!(merged.sessions.len(), 2);
+    }
+
+    #[test]
+    fn only_the_oldest_automatic_names_are_dropped_past_the_cap() {
+        let names = [(S1, "a", false), (S2, "b", true), (S3, "c", false)]
+            .into_iter()
+            .fold(DisplayNames::default(), |names, (session_id, name, is_chosen)| names.with_session_name(SessionRename { session_id, name, is_chosen }));
+        let capped = names.with_auto_names_capped(1);
+        assert_eq!(capped.sessions.keys().map(String::as_str).collect::<Vec<_>>(), vec![S2, S3]);
+        assert_eq!(names.with_auto_names_capped(2), names);
+    }
+
+    #[test]
+    fn the_view_lists_every_agent_and_only_chosen_session_names() {
+        let names = DisplayNames::default()
+            .with_session_name(SessionRename { session_id: S1, name: "小明", is_chosen: true })
+            .with_session_name(SessionRename { session_id: S3, name: "自動", is_chosen: false });
+        let mut agents = [LiveAgent { id: 1, session_id: S1 }, LiveAgent { id: 3, session_id: S2 }].into_iter();
+        let message = agent_names_view((&names, &mut agents));
+        assert_eq!(
+            serde_json::from_str::<Value>(&message.to_json()).expect("合法 JSON"),
+            json!({
+                "type": "agentNames",
+                "agents": { "1": { "sessionId": S1, "name": "小明", "chosen": true }, "3": { "sessionId": S2, "chosen": false } },
+                "sessions": { S1: "小明" }
+            })
+        );
+    }
+
+    #[test]
+    fn renaming_saves_broadcasts_once_and_survives_a_restart_with_unknown_keys_kept() {
+        let (home, mut world) = world_with_agents();
+        let file = display_names_file(&world.paths);
         std::fs::create_dir_all(file.parent().expect("有上層")).expect("建得了資料夾");
         std::fs::write(&file, r#"{"future":{"k":1},"sessions":{}}"#).expect("寫得進去");
-        let mut store_with_file = DisplayNameStore::load(Arc::new(AppPaths::new(home.path().to_path_buf())));
-        let seen: Arc<Mutex<Vec<usize>>> = Arc::new(Mutex::new(Vec::new()));
-        let sink = Arc::clone(&seen);
-        store_with_file.subscribe(Box::new(move |names| sink.lock().expect("鎖得到").push(names.sessions.len())));
+        let mut rx = subscribe(&world.store, Access::Privileged);
 
-        assert!(store_with_file.rename_session(SessionRename { session_id: S1, name: "小明", is_chosen: true }).expect("寫得進去"));
-        assert!(!store_with_file.rename_session(SessionRename { session_id: S1, name: " 小明 ", is_chosen: true }).expect("寫得進去"));
-        let project = home.path().join("proj");
-        let project_path = project.to_string_lossy().into_owned();
-        assert!(store_with_file.rename_directory(DirectoryRename { path: &project_path, name: "前端" }).expect("寫得進去"));
-        assert_eq!(*seen.lock().expect("鎖得到"), vec![1, 1]);
+        assert!(rename(&mut world, (1, "小明", Some(true))).expect("寫得進去"));
+        assert!(!rename(&mut world, (1, " 小明 ", None)).expect("寫得進去"), "一樣的名字不寫不廣播");
+        let sent = received(&mut rx);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["agents"]["1"], json!({ "sessionId": S1, "name": "小明", "chosen": true }));
 
-        let reloaded = DisplayNameStore::load(Arc::new(AppPaths::new(home.path().to_path_buf())));
-        assert_eq!(reloaded.names().session(S1).map(|s| s.name.as_str()), Some("小明"));
-        let trailing = format!("{project_path}{}", std::path::MAIN_SEPARATOR);
-        assert_eq!(reloaded.names().directory(DirectoryKey { raw: &trailing, home: home.path() }), Some("前端"));
+        let mut reloaded = world_at(AppPaths::new(home.path().to_path_buf()));
+        reloaded.store.insert(AgentState { session_id: S1.into(), ..agent(9) });
+        let ServerMessage::AgentNames { agents, .. } = agent_names_message(&mut reloaded) else { panic!("訊息種類") };
+        assert_eq!(agents[&9].name.as_deref(), Some("小明"), "重開後換了 agent id，名字跟著 session");
         let saved = read_json_file(&file).expect("讀得到").expect("有檔");
         assert_eq!(saved.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>()), Some(vec!["sessions".into(), "directories".into(), "future".into()]));
+    }
 
-        assert!(store_with_file.rename_session(SessionRename { session_id: S1, name: "", is_chosen: false }).expect("寫得進去"));
-        assert_eq!(store_with_file.names().session(S1), None);
-        assert!(store.rename_session(SessionRename { session_id: "agent:3", name: "x", is_chosen: false }).is_err());
-        assert!(store.rename_directory(DirectoryRename { path: " ", name: "x" }).is_err());
+    #[test]
+    fn automatic_names_keep_the_chosen_mark_and_clearing_removes_the_name() {
+        let (_home, mut world) = world_with_agents();
+        rename(&mut world, (1, "自己取的", Some(true))).expect("寫得進去");
+        rename(&mut world, (1, "程式取的", None)).expect("寫得進去");
+        assert_eq!(cached(&mut world).session(S1), Some(&entry("程式取的", true)));
+        rename(&mut world, (2, "自動", None)).expect("寫得進去");
+        assert_eq!(cached(&mut world).session(S2), Some(&entry("自動", false)));
+        assert!(rename(&mut world, (1, "  ", Some(false))).expect("寫得進去"));
+        assert_eq!(cached(&mut world).session(S1), None);
+    }
+
+    #[test]
+    fn unknown_agents_and_odd_session_ids_are_refused() {
+        let (_home, mut world) = world_with_agents();
+        world.store.insert(agent(5));
+        assert!(matches!(rename(&mut world, (4, "x", None)), Err(DisplayNameError::UnknownAgent(4))));
+        assert!(matches!(rename(&mut world, (5, "x", None)), Err(DisplayNameError::InvalidSessionId(_))));
     }
 
     #[test]
     fn a_failed_write_changes_nothing() {
-        let (home, mut store) = store();
-        std::fs::create_dir_all(display_names_file(&AppPaths::new(home.path().to_path_buf()))).expect("建得了資料夾");
-        assert!(store.rename_session(SessionRename { session_id: S1, name: "x", is_chosen: false }).is_err());
-        assert_eq!(store.names().session(S1), None);
+        let (_home, mut world) = world_with_agents();
+        std::fs::create_dir_all(display_names_file(&world.paths)).expect("建得了資料夾");
+        let mut rx = subscribe(&world.store, Access::Privileged);
+        assert!(rename(&mut world, (1, "x", None)).is_err());
+        assert_eq!(cached(&mut world).session(S1), None);
+        assert!(received(&mut rx).is_empty());
     }
 
     #[test]
-    fn an_external_edit_is_reported_and_an_own_write_is_not() {
-        let mut world = test_world();
-        let (home, mut store) = store();
-        let paths = AppPaths::new(home.path().to_path_buf());
-        let seen: Arc<Mutex<Vec<DisplayNames>>> = Arc::new(Mutex::new(Vec::new()));
-        let sink = Arc::clone(&seen);
-        let _watcher = watch_display_names(
-            &paths,
-            WatchDisplayNames { runtime: world.handle(), on_change: Box::new(move |_, names| sink.lock().expect("鎖得到").push(names)) },
-        )
-        .expect("掛得上監看");
-        store.rename_session(SessionRename { session_id: S1, name: "own", is_chosen: true }).expect("寫得進去");
+    fn importing_old_names_broadcasts_and_is_idempotent() {
+        let (_home, mut world) = world_with_agents();
+        let mut rx = subscribe(&world.store, Access::Privileged);
+        let old = json!({ S2: { "name": "舊名字", "chosen": true } });
+        assert!(import_session_names(&mut world, &old).expect("寫得進去"));
+        assert!(!import_session_names(&mut world, &old).expect("寫得進去"));
+        let sent = received(&mut rx);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["agents"]["2"]["name"], "舊名字");
+        assert_eq!(sent[0]["sessions"], json!({ S2: "舊名字" }));
+    }
+
+    #[test]
+    fn an_external_edit_is_broadcast_and_an_own_write_is_not() {
+        let (_home, mut world) = world_with_agents();
+        let mut rx = subscribe(&world.store, Access::Privileged);
+        let _watcher = watch_display_names(&world.paths.clone(), world.handle()).expect("掛得上監看");
+        rename(&mut world, (1, "own", Some(true))).expect("寫得進去");
+        assert_eq!(received(&mut rx).len(), 1);
         std::thread::sleep(Duration::from_millis(400));
         world.run_queued_jobs();
-        assert!(seen.lock().expect("鎖得到").is_empty());
+        assert!(received(&mut rx).is_empty(), "自己寫的不算外部修改");
 
-        std::fs::write(display_names_file(&paths), json!({ "sessions": { S2: { "name": "外面改的" } } }).to_string()).expect("寫得進去");
+        std::fs::write(display_names_file(&world.paths), json!({ "sessions": { S2: { "name": "外面改的" } } }).to_string()).expect("寫得進去");
         let start = Instant::now();
-        while seen.lock().expect("鎖得到").is_empty() && start.elapsed() < Duration::from_secs(5) {
+        let got = loop {
             world.run_queued_jobs();
+            let got = received(&mut rx);
+            if !got.is_empty() || start.elapsed() > Duration::from_secs(5) {
+                break got;
+            }
             std::thread::sleep(Duration::from_millis(20));
-        }
-        let got = seen.lock().expect("鎖得到").clone();
+        };
         assert_eq!(got.len(), 1);
-        assert_eq!(got[0].session(S2).map(|s| (s.name.as_str(), s.is_chosen)), Some(("外面改的", false)));
-        assert!(store.replace(got[0].clone()));
-        assert!(!store.replace(got[0].clone()));
+        assert_eq!(got[0]["agents"]["2"]["name"], "外面改的");
+        assert_eq!(got[0]["agents"]["1"].get("name"), None);
+        let current = cached(&mut world).clone();
+        assert!(!replace_display_names(&mut world, current));
     }
 }

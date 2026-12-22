@@ -1,17 +1,36 @@
 // 辦公室角色的疊加資訊：
 // - 頭上的「等你」圖示。「?」：AskUserQuestion、計畫等你核准（ExitPlanMode），pixel-agents 原本沒有任何標示；
 //   「!」：等你核准權限，原本的小泡泡不明顯，換成同一套會跳動的泡泡蓋在上面
-// - 名字：每個 agent 可以自己取（終端機上方的名字、或右鍵頭像卡片），用 sessionId 存在這裡。
+// - 名字：每個 agent 可以自己取（終端機上方的名字、或右鍵頭像卡片）。名字由 server 存（~/.pixel-agents/display-names.json，
+//   以 sessionId 為 key，見 crates/server 的 persistence/display_names.rs），經 /ws 讀寫：改名送 renameAgent，名字變了 server 廣播 agentNames。
+//   MCP 也從 server 讀同一份，不必再把名字寫成檔案給它。
 //   顯示（卡片下方、終端機上方、人物腳下、左邊對話清單）由 pixel-agents 自己畫：這裡只把名字交給它（window.__pixelAgents.setDisplayNames），
 //   改名的小輸入框也在這裡（setRenameHandler）
 // - 小程式外面開的 agent（VS Code、其他終端機）沒有終端機：點它、或在終端機畫面點它的頭像時跳提示說明
 // - 辦公室裡的人物和右上角頭像單擊就進終端機（pixel-agents 原本的行為）
 // 資料直接讀 pixel-agents 疊加層元件的 props（officeState、agentTools），座標換算照它的 wd() 算
+// 測試：node --test src/agent-status.test.js（純計算在最前面，Node 裡只匯出它們）
 (() => {
+  // ---- 純計算 ----
+  const SESSION_KEY_PREFIX = 'session:';
+  // server 的 agentNames → agentId 對名字（沒取名的是空字串）
+  const namesByAgent = (message) =>
+    new Map(Object.entries(message?.agents ?? {}).map(([agentId, entry]) => [Number(agentId), { name: entry?.name ?? '', isChosen: entry?.chosen === true }]));
+  // 舊版 localStorage 的名字（key 是 session:<id> 或這一輪的暫時 key）→ 給 server 的 importAgentNames。暫時 key 對不到 session，丟掉
+  const legacySessionNames = ({ names, chosen }) =>
+    Object.fromEntries(
+      Object.entries(names ?? {})
+        .filter(([key, name]) => key.startsWith(SESSION_KEY_PREFIX) && typeof name === 'string' && name.trim())
+        .map(([key, name]) => [key.slice(SESSION_KEY_PREFIX.length), { name, chosen: chosen?.[key] === true }]),
+    );
+  if (typeof module === 'object' && module.exports) {
+    module.exports = { namesByAgent, legacySessionNames };
+    return;
+  }
+
   const OFFICE_CANVAS = '[data-testid="office-canvas"]';
   // pixel-agents 疊加層的外框；它的父元素就是座標換算用的容器（containerRef）
   const OVERLAY_HOST = ':scope > .absolute.inset-0.z-0.pointer-events-none';
-  const NAMES_KEY = 'pixel-agents-app:agent-names';
   const NAME_MAX_LENGTH = 20;
   // 點到外部 agent 的小人（第一下只選取）：說明再點一下會叫出它所在的視窗（agent-control.js 的第二下交給 openExternalAgent）
   const EXTERNAL_HINT = '這個 agent 是在小程式外面開的（例如 VS Code、其他終端機）。再點一下叫出它所在的視窗';
@@ -139,32 +158,60 @@
 
   // ---- 名字 ----
 
-  const readNames = () => {
+  // server 給的名字：agentId → { name, isChosen }；sessions 是使用者自己取的 session 名字（左邊對話清單用）
+  const names = { agents: new Map(), sessions: {} };
+  const sendToServer = (message) => {
     try {
-      return app().dropStaleTempKeys(JSON.parse(localStorage.getItem(NAMES_KEY) ?? '{}'));
+      app().sendToServer(message);
+      return true;
+    } catch {
+      // 還沒連上：名字等連上後的 agentNames 再補，不必重送
+      return false;
+    }
+  };
+  // 舊版把名字存在 localStorage；第一次收到 agentNames（代表 server 認得這組訊息）時交給 server（只補它還沒有的），送出才刪
+  const LEGACY_NAMES_KEY = 'pixel-agents-app:agent-names';
+  const LEGACY_CHOSEN_KEY = 'pixel-agents-app:agent-names-chosen';
+  const readLegacy = (key) => {
+    try {
+      return JSON.parse(localStorage.getItem(key) ?? '{}') ?? {};
     } catch {
       return {};
     }
   };
-  const writeNames = (names) => localStorage.setItem(NAMES_KEY, JSON.stringify(names));
-  // 哪些名字是使用者自己取的（右鍵改名），不是程式自動取的（資料夾名、「對話」…）：左邊對話清單只換成自己取的名字。
-  // 格式是 { key: true }，key 跟名字一樣會從暫時的 agent key 搬到 session key
-  const CHOSEN_KEY = 'pixel-agents-app:agent-names-chosen';
-  const readChosen = () => {
-    try {
-      return app().dropStaleTempKeys(JSON.parse(localStorage.getItem(CHOSEN_KEY) ?? '{}'));
-    } catch {
-      return {};
-    }
+  const migrateLegacyNames = () => {
+    if (localStorage.getItem(LEGACY_NAMES_KEY) === null && localStorage.getItem(LEGACY_CHOSEN_KEY) === null) return;
+    const sessions = legacySessionNames({ names: readLegacy(LEGACY_NAMES_KEY), chosen: readLegacy(LEGACY_CHOSEN_KEY) });
+    if (Object.keys(sessions).length > 0 && !sendToServer({ type: 'importAgentNames', sessions })) return;
+    localStorage.removeItem(LEGACY_NAMES_KEY);
+    localStorage.removeItem(LEGACY_CHOSEN_KEY);
   };
-  const writeChosen = (chosen) => localStorage.setItem(CHOSEN_KEY, JSON.stringify(chosen));
-  const nameOf = (agentId) => readNames()[app().keyOf(agentId)] ?? '';
-  const setName = ({ agentId, name }) => {
-    const { [app().keyOf(agentId)]: _old, ...rest } = readNames();
-    const trimmed = name.trim().slice(0, NAME_MAX_LENGTH);
-    writeNames(trimmed ? { ...rest, [app().keyOf(agentId)]: trimmed } : rest);
+  const applyAgentNames = (message) => {
+    names.agents = namesByAgent(message);
+    names.sessions = message.sessions ?? {};
+    migrateLegacyNames();
     scheduleDisplayNames();
   };
+  // agent 增減時 server 不主動送名字：看到 agentCreated／existingAgents 再問（同一輪的多則合併成一次）
+  const nameRequest = { isScheduled: false };
+  const requestNames = () => {
+    if (nameRequest.isScheduled) return;
+    nameRequest.isScheduled = true;
+    queueMicrotask(() => {
+      nameRequest.isScheduled = false;
+      sendToServer({ type: 'requestAgentNames' });
+    });
+  };
+  const nameOf = (agentId) => names.agents.get(agentId)?.name ?? '';
+  // 先在畫面上換掉（server 的 agentNames 回來為準）。isChosen 沒給＝沿用原本的：程式自動取名不會洗掉「自己取的」標記
+  const rename = ({ agentId, name, isChosen }) => {
+    const trimmed = name.trim().slice(0, NAME_MAX_LENGTH);
+    const isNowChosen = Boolean(trimmed) && (isChosen ?? names.agents.get(agentId)?.isChosen ?? false);
+    names.agents = new Map(names.agents).set(agentId, { name: trimmed, isChosen: isNowChosen });
+    scheduleDisplayNames();
+    sendToServer({ type: 'renameAgent', id: agentId, name: trimmed, ...(isChosen === undefined ? {} : { chosen: isChosen }) });
+  };
+  const setName = ({ agentId, name }) => rename({ agentId, name });
 
   const closeRename = () => document.getElementById('pa-rename-popover')?.remove();
   // 取名的小輸入框（agent 名字、專案名稱共用，見 conversation-delete.js）：hints 是輸入框下面的說明，一行一個
@@ -201,12 +248,8 @@
     input.focus();
     input.select();
   };
-  // 使用者自己取名：存名字，並記下「這是自己取的」；清空就兩邊都拿掉
-  const chooseName = ({ agentId, name }) => {
-    const { [app().keyOf(agentId)]: _old, ...rest } = readChosen();
-    writeChosen(name.trim() ? { ...rest, [app().keyOf(agentId)]: true } : rest);
-    setName({ agentId, name });
-  };
+  // 使用者自己取名：記下「這是自己取的」（左邊對話清單只換成這種名字）；清空就是拿掉名字
+  const chooseName = ({ agentId, name }) => rename({ agentId, name, isChosen: true });
   // 卡片、改名框顯示的資料夾。
   // 外部 agent：server 給的資料夾名只取路徑最後一個「-」之後（pixel-agents-app → app），不能用；
   // 改用對話清單裡它那一筆所在的資料夾（agent-info.js 的 conversationFolderOf），清單裡沒有就不顯示
@@ -394,23 +437,15 @@
   const displayNameOf = (agentId) => nameOf(agentId) || app().titleOf(agentId) || `Agent ${agentId}`;
   // 只留有值的欄位：沒取名、沒資料夾的 agent 不必送
   const withoutEmpty = (entry) => Object.fromEntries(Object.entries(entry).filter(([, value]) => value));
-  const SESSION_PREFIX = 'session:';
   // agents：每個 agent 的名字、卡片第二行的資料夾、外部 agent 是用什麼開的（card-badges.js 查的）；
-  // sessions：左邊對話清單只換成使用者自己取的名字（自動取的資料夾名、「終端機」不換）
+  // sessions：左邊對話清單只換成使用者自己取的名字（自動取的資料夾名、「終端機」不換；server 只送這種）
   const displayNames = () => {
-    const names = readNames();
-    const chosen = readChosen();
     const agents = Object.fromEntries(
       (window.__pixelAgents?.getState()?.agentIds ?? [])
-        .map((agentId) => [agentId, withoutEmpty({ name: names[app().keyOf(agentId)], folder: folderOf(agentId), host: app().externalHostOf?.(agentId)?.short })])
+        .map((agentId) => [agentId, withoutEmpty({ name: nameOf(agentId), folder: folderOf(agentId), host: app().externalHostOf?.(agentId)?.short })])
         .filter(([, entry]) => Object.keys(entry).length > 0),
     );
-    const sessions = Object.fromEntries(
-      Object.keys(chosen)
-        .filter((key) => key.startsWith(SESSION_PREFIX) && names[key])
-        .map((key) => [key.slice(SESSION_PREFIX.length), names[key]]),
-    );
-    return { agents, sessions };
+    return { agents, sessions: names.sessions };
   };
   // 名字、資料夾、外部 agent 的主機變了才送：同一格畫面內的多次變動合併成一次，內容一樣就不送（pixel-agents 收到才重畫）
   const lastDisplayNames = { key: '', isScheduled: false };
@@ -431,6 +466,8 @@
   }
   // 會改到資料夾、對話標題、agent 清單的 server 訊息
   const NAME_MESSAGES = new Set(['agentCreated', 'agentClosed', 'existingAgents', 'directoriesLoaded', 'directorySaved', 'conversationsLoaded']);
+  // agent 清單變了（多了新 agent、或重新連上）：要跟 server 拿新 agent 的 session 與名字
+  const AGENT_LIST_MESSAGES = new Set(['agentCreated', 'existingAgents']);
   const startDisplayNames = () => {
     const api = window.__pixelAgents;
     if (!api?.setDisplayNames) return;
@@ -444,7 +481,13 @@
       seen.terminalAgentIds = state.terminalAgentIds;
       scheduleDisplayNames();
     });
-    app().onServerMessage((message) => NAME_MESSAGES.has(message.type) && scheduleDisplayNames());
+    app().onServerMessage((message) => {
+      if (message.type === 'agentNames') return applyAgentNames(message);
+      if (AGENT_LIST_MESSAGES.has(message.type)) requestNames();
+      if (NAME_MESSAGES.has(message.type)) scheduleDisplayNames();
+    });
+    // 這支比第一則 existingAgents 晚掛上時也要有名字
+    requestNames();
     scheduleDisplayNames();
   };
 
@@ -492,11 +535,6 @@
     document.addEventListener('click', onOfficeClick, true);
     document.addEventListener('click', onCardClick, true);
     document.addEventListener('contextmenu', onCardContextMenu, true);
-    app().onSessionsChange(() => {
-      writeNames(app().adoptTempKeys(readNames()));
-      writeChosen(app().adoptTempKeys(readChosen()));
-      scheduleDisplayNames();
-    });
     // card-badges.js 查到外部 agent 是用什麼開的：名牌要跟著換
     app().refreshDisplayNames = scheduleDisplayNames;
     startDisplayNames();

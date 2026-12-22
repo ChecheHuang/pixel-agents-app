@@ -223,11 +223,11 @@ fn require_terminal(agent: &Agent) -> Result<(), String> {
     ))
 }
 
-fn describe_agent(agent: &Agent, names: &std::collections::BTreeMap<u64, String>) -> Value {
+fn describe_agent(agent: &Agent) -> Value {
     let status = agent.status();
     json!({
         "id": agent.id,
-        "name": names.get(&agent.id),
+        "name": agent.name,
         "title": agent.title,
         "folder": agent.directory_name,
         "folderPath": agent.directory_path,
@@ -240,8 +240,7 @@ fn describe_agent(agent: &Agent, names: &std::collections::BTreeMap<u64, String>
 
 fn list_agents() -> Result<String, String> {
     let office = snapshot()?;
-    let names = mcp_bridge::read_names();
-    let agents: Vec<Value> = office.agents.values().map(|agent| describe_agent(agent, &names)).collect();
+    let agents: Vec<Value> = office.agents.values().map(describe_agent).collect();
     if agents.is_empty() {
         return Ok("目前沒有 agent。".into());
     }
@@ -349,8 +348,8 @@ fn preview_within(text: &str, max_chars: usize) -> String {
     if text.chars().count() > max_chars { format!("{shown}…（還有 {} 字）", text.chars().count() - max_chars) } else { shown }
 }
 
-fn display_name(agent: &Agent, names: &std::collections::BTreeMap<u64, String>) -> String {
-    names.get(&agent.id).cloned().unwrap_or_else(|| agent.title.clone().unwrap_or_else(|| format!("agent {}", agent.id)))
+fn display_name(agent: &Agent) -> String {
+    agent.name.clone().or_else(|| agent.title.clone()).unwrap_or_else(|| format!("agent {}", agent.id))
 }
 
 /// 呼叫這個 MCP 的 agent（小程式裡的）
@@ -360,16 +359,16 @@ struct CallerAgent {
 }
 
 /// 用呼叫者的 session 對到小程式裡的 agent；對不到（Claude Desktop 等）就是 None
-fn caller_agent(office: &Office, names: &std::collections::BTreeMap<u64, String>) -> Option<CallerAgent> {
+fn caller_agent(office: &Office) -> Option<CallerAgent> {
     let session = caller::current()?.session;
     let agent = office.agents.values().find(|agent| transcript::session_of(agent, office).as_deref() == Some(session.as_str()))?;
-    Some(CallerAgent { id: agent.id, name: display_name(agent, names) })
+    Some(CallerAgent { id: agent.id, name: display_name(agent) })
 }
 
 /// 確認視窗標題用的「誰在要求」；查不到呼叫者就用通稱
 pub(crate) fn caller_label() -> String {
     snapshot()
-        .map(|office| sender_of(&caller_agent(&office, &mcp_bridge::read_names())).label())
+        .map(|office| sender_of(&caller_agent(&office)).label())
         .unwrap_or_else(|_| "有個 agent".to_string())
 }
 
@@ -420,7 +419,6 @@ fn batch_items(arguments: &Value, caller: &Option<CallerAgent>, office: &Office)
     if items.is_empty() || items.len() > MAX_BATCH {
         return Err(format!("items 要有 1 到 {MAX_BATCH} 個"));
     }
-    let names = mcp_bridge::read_names();
     let parsed = items
         .iter()
         .map(|item| {
@@ -431,7 +429,7 @@ fn batch_items(arguments: &Value, caller: &Option<CallerAgent>, office: &Office)
             require_terminal(agent)?;
             require_free_prompt(agent)?;
             require_no_menu_on_screen(agent_id)?;
-            Ok(BatchItem { agent_id, target: display_name(agent, &names), text })
+            Ok(BatchItem { agent_id, target: display_name(agent), text })
         })
         .collect::<Result<Vec<_>, String>>()?;
     let ids: std::collections::BTreeSet<u64> = parsed.iter().map(|item| item.agent_id).collect();
@@ -443,7 +441,7 @@ fn batch_items(arguments: &Value, caller: &Option<CallerAgent>, office: &Office)
 
 fn send_to_agents(arguments: &Value) -> Result<String, String> {
     let office = snapshot()?;
-    let caller = caller_agent(&office, &mcp_bridge::read_names());
+    let caller = caller_agent(&office);
     let items = batch_items(arguments, &caller, &office)?;
     let sender = sender_of(&caller);
     let detail = items
@@ -510,7 +508,6 @@ fn handoff_agent(arguments: &Value) -> Result<String, String> {
     }
     let note = arguments.get("note").and_then(Value::as_str).unwrap_or_default();
     let office = snapshot()?;
-    let names = mcp_bridge::read_names();
     let from = find_agent(&office, from_id)?;
     let to = find_agent(&office, to_id)?;
     require_terminal(from)?;
@@ -518,10 +515,10 @@ fn handoff_agent(arguments: &Value) -> Result<String, String> {
     require_free_prompt(to)?;
     require_no_menu_on_screen(to_id)?;
     let output = transcript::latest_result(from, &office, handoff::HANDOFF_LINES)?;
-    let (from_name, to_name) = (display_name(from, &names), display_name(to, &names));
+    let (from_name, to_name) = (display_name(from), display_name(to));
     let text = terminal::sanitize_input(&handoff::compose(handoff::Handoff { from_name: &from_name, from_id, output: &output, note }))?;
     let task = if note.trim().is_empty() { "（沒有另外交代，請它接手繼續做）" } else { note.trim() };
-    let caller = caller_agent(&office, &names);
+    let caller = caller_agent(&office);
     ask_before_send(
         &format!("{} 想把「{from_name}」的成果交給「{to_name}」接手", sender_of(&caller).label()),
         &format!("交代：{}\n\n會附上「{from_name}」最後的回覆（讀不到對話紀錄時用終端機最後 {} 行）。", preview(task), handoff::HANDOFF_LINES),
@@ -544,8 +541,7 @@ fn browser_eval(arguments: &Value) -> Result<String, String> {
     let label = target["label"].as_str().unwrap_or_default();
     let title = {
         let office = snapshot()?;
-        let names = mcp_bridge::read_names();
-        format!("{} 在內建瀏覽器的頁面執行了 JavaScript", sender_of(&caller_agent(&office, &names)).label())
+        format!("{} 在內建瀏覽器的頁面執行了 JavaScript", sender_of(&caller_agent(&office)).label())
     };
     let detail = format!("{label}\n（腳本共 {} 字）\n\n{script}", script.chars().count());
     let _ = browser::request("desktop_log", json!({ "title": title, "detail": detail, "answer": "allow", "place": "session" }));
@@ -565,8 +561,7 @@ fn browser_upload(arguments: &Value) -> Result<String, String> {
     let target: Value = serde_json::from_str(&browser::request("eval_target", arguments.clone())?).map_err(|e| format!("小程式回應看不懂：{e}"))?;
     let title = {
         let office = snapshot()?;
-        let names = mcp_bridge::read_names();
-        format!("{} 想把本機檔案上傳到內建瀏覽器的頁面", sender_of(&caller_agent(&office, &names)).label())
+        format!("{} 想把本機檔案上傳到內建瀏覽器的頁面", sender_of(&caller_agent(&office)).label())
     };
     let detail = format!("{}\n\n{}", target["label"].as_str().unwrap_or_default(), files.join("\n"));
     ask_user_permission_with_grant(&title, &detail, None, UPLOAD_CONFIRM_SECS)?;
@@ -578,15 +573,14 @@ fn send_to_agent(arguments: &Value) -> Result<String, String> {
     let text = arguments.get("text").and_then(Value::as_str).ok_or("缺少 text")?;
     let text = terminal::sanitize_input(text)?;
     let office = snapshot()?;
-    let names = mcp_bridge::read_names();
-    let caller = caller_agent(&office, &names);
+    let caller = caller_agent(&office);
     reject_self_target(&caller, agent_id)?;
     let agent = find_agent(&office, agent_id)?;
     require_terminal(agent)?;
     require_free_prompt(agent)?;
     require_no_menu_on_screen(agent_id)?;
     let was_working = agent.status() == Status::Working;
-    let target = display_name(agent, &names);
+    let target = display_name(agent);
     let sender = sender_of(&caller);
     ask_before_send(&format!("{} 想對「{target}」送出這段話", sender.label()), &preview(&text))?;
     send_if_free(agent_id, &handoff::envelope(handoff::Message { sender, body: &text }))?;
@@ -763,7 +757,7 @@ fn report_issue(arguments: &Value) -> Result<String, String> {
     if text("title").trim().is_empty() {
         return Err("缺少 title".into());
     }
-    let reporter = match caller_agent(&snapshot()?, &mcp_bridge::read_names()) {
+    let reporter = match caller_agent(&snapshot()?) {
         Some(agent) => handoff::Sender::Agent { name: &agent.name, id: agent.id }.label(),
         None => handoff::Sender::Desktop.label(),
     };

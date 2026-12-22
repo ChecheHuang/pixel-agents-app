@@ -263,6 +263,12 @@ pub enum ServerMessage {
     AgentDiagnostics {
         agents: Vec<AgentDiagnosticsEntry>,
     },
+    /// Node 版沒有（工坊專用）：每個 agent 的 session 與名字、使用者自己取的 session 名字。見 `persistence::display_names`。
+    AgentNames {
+        agents: BTreeMap<AgentId, AgentNameEntry>,
+        /// session id → 名字，只放使用者自己取的（左邊對話清單用）。
+        sessions: IndexMap<String, String>,
+    },
 }
 
 impl ServerMessage {
@@ -315,6 +321,7 @@ impl ServerMessage {
             Self::TerminalSessionOpened { .. } => "terminalSessionOpened",
             Self::TerminalSessionClosed { .. } => "terminalSessionClosed",
             Self::AgentDiagnostics { .. } => "agentDiagnostics",
+            Self::AgentNames { .. } => "agentNames",
         }
     }
 
@@ -571,6 +578,18 @@ pub struct FoundConversation {
     pub conversation: Conversation,
 }
 
+/// `agentNames` 裡的一個 agent。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentNameEntry {
+    pub session_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// 使用者自己取的（不是程式自動取的）。
+    #[serde(rename = "chosen")]
+    pub is_chosen: bool,
+}
+
 /// 除錯面板的連線診斷（agentDiagnostics.ts 的 AgentDiagnosticsEntry）。`lastDataAt` 是 0 代表「從來沒有」，照樣送。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -721,6 +740,20 @@ pub enum ClientMessage {
     /// resumeRequest 讀整個物件。
     ResumeConversation(serde_json::Map<String, Value>),
     RequestDiagnostics,
+    /// 以下三個 Node 版沒有（工坊專用，見 `persistence::display_names`）。回 `agentNames` 給發訊者。
+    RequestAgentNames,
+    /// 改 agent 的名字（存在它目前的 session 底下）；`chosen` 沒給＝沿用原本的。
+    RenameAgent {
+        id: AgentId,
+        name: String,
+        #[serde(default)]
+        chosen: Option<bool>,
+    },
+    /// 搬舊資料：`{ <sessionId>: { name, chosen } }`，只補還沒有名字的 session。
+    ImportAgentNames {
+        #[serde(default)]
+        sessions: Value,
+    },
     /// 不認得的 type：照 Node 的 default 分支忽略。
     #[serde(other)]
     Unknown,
@@ -836,6 +869,20 @@ mod tests {
         assert_eq!(unknown, ClientMessage::Unknown);
         let ready: ClientMessage = serde_json::from_value(json!({ "type": "webviewReady" })).expect("可解析");
         assert_eq!(ready, ClientMessage::WebviewReady);
+    }
+
+    #[test]
+    fn workshop_name_messages_parse_with_optional_chosen() {
+        let rename: ClientMessage = serde_json::from_value(json!({ "type": "renameAgent", "id": 3, "name": "小明" })).expect("可解析");
+        assert_eq!(rename, ClientMessage::RenameAgent { id: 3, name: "小明".into(), chosen: None });
+        let chosen: ClientMessage =
+            serde_json::from_value(json!({ "type": "renameAgent", "id": 3, "name": "", "chosen": true })).expect("可解析");
+        assert_eq!(chosen, ClientMessage::RenameAgent { id: 3, name: String::new(), chosen: Some(true) });
+        assert!(serde_json::from_value::<ClientMessage>(json!({ "type": "renameAgent", "id": "3", "name": "x" })).is_err());
+        let request: ClientMessage = serde_json::from_value(json!({ "type": "requestAgentNames" })).expect("可解析");
+        assert_eq!(request, ClientMessage::RequestAgentNames);
+        let import: ClientMessage = serde_json::from_value(json!({ "type": "importAgentNames" })).expect("可解析");
+        assert_eq!(import, ClientMessage::ImportAgentNames { sessions: Value::Null });
     }
 
     #[test]

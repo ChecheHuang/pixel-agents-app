@@ -18,7 +18,7 @@ use crate::persistence::characters::{self, SaveProfiles, SaveProfilesOutcome};
 use crate::persistence::conversations::{self, ListConversations, ResumeInput, SearchConversations};
 use crate::persistence::directories::{self, DirectoryEdit, DirectoryMessage, DirectoryReply, ListDirectories};
 use crate::persistence::suggestions::{self, CollectSuggestions};
-use crate::persistence::{card_order, config, layout, palette, recent};
+use crate::persistence::{card_order, config, display_names, layout, palette, recent};
 use crate::terminal::launcher::{self, LaunchAgent, LaunchOptions, ResumeTarget};
 use crate::terminal::TerminalSessions;
 
@@ -166,6 +166,19 @@ fn apply_world_step(world: &mut World, target: &StepTarget, step: WorldStep) {
         }
         WorldStep::SaveDirectory(message) => edit_directory(world, target, DirectoryEdit::Save(&message)),
         WorldStep::RemoveDirectory(message) => edit_directory(world, target, DirectoryEdit::Remove(&message)),
+        WorldStep::AgentNames => Outgoing::Message(display_names::agent_names_message(world)).send(channel),
+        // 改了才廣播（給每個辦公室與 MCP）；失敗只記 log，前端下一次 agentNames 會把樂觀顯示的名字改回來。
+        WorldStep::RenameAgent { id, name, is_chosen } => {
+            if let Err(error) = display_names::rename_agent(world, display_names::AgentRename { agent_id: id, name: &name, is_chosen }) {
+                eprintln!("[Pixel Agents] 改 agent 名字失敗：{error}");
+                Outgoing::Message(display_names::agent_names_message(world)).send(channel);
+            }
+        }
+        WorldStep::ImportAgentNames(sessions) => {
+            if let Err(error) = display_names::import_session_names(world, &sessions) {
+                eprintln!("[Pixel Agents] 搬舊的 agent 名字失敗：{error}");
+            }
+        }
     }
 }
 

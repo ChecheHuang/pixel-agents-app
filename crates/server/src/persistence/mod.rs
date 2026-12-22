@@ -25,7 +25,8 @@
 //! - hooks（c）：[`config`] 的同意紀錄與 hook 偏好。
 //! - client（d）：幾乎全部。
 //! - http（g）：[`usage_limits::record_usage_report`]、[`state_adapter::FileStateAdapter`]、各檔的監看
-//!   （[`characters::watch_character_profiles`]、[`layout::watch_layout_file`]）。
+//!   （[`characters::watch_character_profiles`]、[`display_names::watch_display_names`]；
+//!   [`layout::watch_layout_file`] 有寫但沒接上，跟 Node standalone 一樣不監看版面檔）。
 //!
 //! ## 檔案 I/O 放哪裡
 //!
@@ -70,6 +71,8 @@ pub struct PersistenceState {
     pub(crate) external_character_count: u32,
     /// usage-limits.json 的內容（提供者 id → 最後一次回報）；None＝還沒讀。
     pub(crate) usage: Option<serde_json::Map<String, serde_json::Value>>,
+    /// display-names.json 的內容（agent 與資料夾的名字）；None＝還沒讀。
+    pub(crate) display_names: Option<display_names::DisplayNames>,
 }
 
 impl PersistenceState {

@@ -98,7 +98,7 @@ fn message_type(text: &str) -> Option<&str> {
     Some(&rest[..rest.find('"')?])
 }
 
-const RELEVANT_TYPES: [&str; 14] = [
+const RELEVANT_TYPES: [&str; 15] = [
     "existingAgents",
     "agentCreated",
     "agentClosed",
@@ -113,6 +113,7 @@ const RELEVANT_TYPES: [&str; 14] = [
     "conversationsLoaded",
     "agentDiagnostics",
     "officeAccess",
+    "agentNames",
 ];
 
 fn parse_relevant(text: &str) -> Option<Value> {
@@ -163,8 +164,10 @@ pub struct Agent {
     pub directory_name: Option<String>,
     pub directory_path: Option<String>,
     pub title: Option<String>,
-    /// 對話清單（conversationsLoaded）才有；用它找對話紀錄（見 transcript.rs）
+    /// 用它找對話紀錄（見 transcript.rs）。server 的 agentNames 每個 agent 都有；對話清單（conversationsLoaded）也會給
     pub session_id: Option<String>,
+    /// 名字（server 的 agentNames；使用者在工坊取的或自動取的）。沒取名是 None
+    pub name: Option<String>,
     pub is_external: bool,
     pub has_terminal: bool,
     is_active: bool,
@@ -243,6 +246,20 @@ impl Office {
         })
     }
 
+    /// server 的名字與 session：只更新已知的 agent（名字訊息比 agent 清單晚到也一樣）
+    fn apply_names(self, message: &Value) -> Self {
+        let Some(entries) = message.get("agents").and_then(Value::as_object) else { return self };
+        entries.iter().fold(self, |office, (key, entry)| {
+            let Ok(id) = key.parse::<u64>() else { return office };
+            let name = str_field(entry, "name").filter(|name| !name.is_empty());
+            let session_id = str_field(entry, "sessionId");
+            office.update_known(id, |agent| {
+                agent.name = name;
+                agent.session_id = agent.session_id.take().or(session_id);
+            })
+        })
+    }
+
     fn apply_conversations(self, message: &Value) -> Self {
         let directories = message.get("directories").and_then(Value::as_array).cloned().unwrap_or_default();
         directories.iter().fold(self, |office, directory| {
@@ -268,6 +285,7 @@ impl Office {
         match (kind, id) {
             ("existingAgents", _) => self.apply_existing(message),
             ("conversationsLoaded", _) => self.apply_conversations(message),
+            ("agentNames", _) => self.apply_names(message),
             ("officeAccess", _) => {
                 self.is_privileged = message.get("readOnly").and_then(Value::as_bool) == Some(false);
                 self
@@ -331,12 +349,13 @@ pub struct Session {
     pub office: Office,
 }
 
-/// 照頁面的流程送 webviewReady 拿到目前狀態。server 依序處理訊息，
-/// 所以緊接著送的 requestDiagnostics 一回來，代表 webviewReady 的回應（同步送出的部分）都收齊了
+/// 照頁面的流程送 webviewReady 拿到目前狀態，再要對話清單與名字。server 依序處理訊息，
+/// 所以緊接著送的 requestDiagnostics 一回來，代表前面幾則的回應都收齊了
 pub fn open_session() -> Result<Session, String> {
     let mut socket = connect("/ws", SNAPSHOT_TIMEOUT)?;
     send_json(&mut socket, &json!({ "type": "webviewReady" }))?;
     send_json(&mut socket, &json!({ "type": "requestConversations" }))?;
+    send_json(&mut socket, &json!({ "type": "requestAgentNames" }))?;
     send_json(&mut socket, &json!({ "type": "requestDiagnostics" }))?;
     let deadline = Instant::now() + SNAPSHOT_TIMEOUT;
     let mut office = Office::default();
@@ -437,6 +456,25 @@ mod tests {
         assert!(!office.agents.contains_key(&1));
         assert!(office.agents[&2].has_terminal);
         assert!(office.agents[&2].status() == Status::Working);
+    }
+
+    #[test]
+    fn names_and_sessions_come_from_the_server() {
+        let office = fold(&[
+            json!({ "type": "existingAgents", "agents": [1, 2] }),
+            json!({ "type": "conversationsLoaded", "directories": [{ "path": "/a", "conversations": [{ "agentId": 1, "sessionId": "from-list" }] }] }),
+            json!({ "type": "agentNames", "agents": {
+                "1": { "sessionId": "from-server", "name": "小明", "chosen": true },
+                "2": { "sessionId": "s2", "chosen": false },
+                "3": { "sessionId": "s3", "name": "還不認得" }
+            }, "sessions": {} }),
+        ]);
+        assert_eq!(office.agents[&1].name.as_deref(), Some("小明"));
+        assert_eq!(office.agents[&1].session_id.as_deref(), Some("from-list"), "對話清單給過的不換");
+        assert_eq!(office.agents[&2].name, None);
+        assert_eq!(office.agents[&2].session_id.as_deref(), Some("s2"));
+        assert!(!office.agents.contains_key(&3));
+        assert!(parse_relevant(&json!({ "type": "agentNames", "agents": {} }).to_string()).is_some());
     }
 
     #[test]
