@@ -1257,6 +1257,7 @@ fn main() {
             browser::browser_pick, browser::browser_selection, browser::browser_capture, browser::browser_capture_region, browser::browser_prefer, browser::browser_sessions, downloads::download_reveal, browser::browser_tab_close, browser::browser_popout, browser::browser_popin, browser::browser_window_new_tab, browser::browser_history_panel, browser::browser_reopen_closed, browser_history::browser_history_list, browser_history::browser_history_clear, browser_history::browser_history_remove, browser_history::browser_history_exclude, browser_history::browser_history_include, browser::browser_switch_placement, browser::browser_toggle, browser::browser_dock_rect, browser::browser_dock_cover, browser::browser_placement_state, browser::browser_window_show, browser::browser_window_state, browser::browser_pop_send, browser::browser_pop_owner, browser::browser_pop_chat, browser::browser_pop_annotate, browser::browser_pop_annotating, browser::browser_describe_point, browser::browser_record_start, browser::browser_record_stop, recording::browser_record_status, browser::browser_countdown, claude_sessions::claude_live_sessions, claude_sessions::external_focus, claude_sessions::external_hosts, attention::attention_badge, attention::attention_show_main,
             conversations::delete_conversation,
             git::git_status,
+            git::git_repos,
             git::git_diff,
             git::git_log,
             git::git_commit_files,

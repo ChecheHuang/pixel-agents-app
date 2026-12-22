@@ -149,6 +149,7 @@
     "allow-attention-badge",
     "allow-attention-show-main",
     "allow-git-status",
+    "allow-git-repos",
     "allow-git-diff",
     "allow-git-log",
     "allow-git-commit-files",

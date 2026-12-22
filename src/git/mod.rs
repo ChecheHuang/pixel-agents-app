@@ -5,6 +5,7 @@
 
 mod diffview;
 mod graph;
+mod repos;
 mod status;
 mod watch;
 // 開在獨立分支（worktree）的 agent：建立、合併回原分支、丟棄
@@ -152,6 +153,38 @@ pub async fn git_status(dir: String, known: Option<String>) -> Result<Value, Str
     });
     let signature = signature_of(&value.to_string());
     Ok(answer_with_signature(value, signature, known.as_deref()))
+}
+
+/// 一個 repo 在 Repo 選單上要顯示的東西；查不到狀態（壞掉的 repo）就只有名字
+fn repo_entry(path: String, name: String, is_root: bool) -> Value {
+    let summary = repo_root(&path).and_then(|root| read_status(&root)).ok();
+    json!({
+        "path": path,
+        "name": name,
+        "isRoot": is_root,
+        "branch": summary.as_ref().and_then(|status| status.branch.clone()),
+        "changes": summary.map(|status| status.changes.len()),
+    })
+}
+
+fn repos_of(dir: &str) -> Vec<Value> {
+    let base = Path::new(dir);
+    // 資料夾本身在某個 repo 裡：排第一個，名字用資料夾名
+    let own = repo_root(dir).ok().map(|root| (dir.to_string(), root.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| dir.to_string()), true));
+    let nested = repos::find_nested(base).into_iter().map(|repo| (repo.to_string_lossy().into_owned(), repos::display_name(base, &repo), false));
+    let all: Vec<(String, String, bool)> = own.into_iter().chain(nested).collect();
+    // 每個 repo 要開一次 git 查狀態：一起查，不要一個一個等
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = all.into_iter().map(|(path, name, is_root)| scope.spawn(move || repo_entry(path, name, is_root))).collect();
+        workers.into_iter().filter_map(|worker| worker.join().ok()).collect()
+    })
+}
+
+/// 這個資料夾能看的 repo：[{ path, name, isRoot, branch, changes }]。isRoot 是資料夾本身所在的 repo（有的話排第一），
+/// 其餘是往下兩層找到的。頁面只在換 agent、打開 Repo 選單時問，不定時輪詢
+#[tauri::command]
+pub async fn git_repos(dir: String) -> Result<Vec<Value>, String> {
+    tauri::async_runtime::spawn_blocking(move || repos_of(&dir)).await.map_err(|e| e.to_string())
 }
 
 /// 決定一個檔案 diff 結果的東西：檔案本身、index、HEAD 指到哪裡（HEAD 內容、它指的分支檔、packed-refs）。

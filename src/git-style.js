@@ -58,6 +58,12 @@
     /* 側欄收著：目前的側欄頁籤底線改成虛線（再點一次就展開） */
     #${PANEL_ID}[data-side-collapsed="true"] .pa-git-tab[aria-selected="true"]:not([data-tab="graph"]) { border-bottom-style: dashed; opacity: .85; }
     #${PANEL_ID} .pa-git-branch { font-weight: 700; color: var(--color-accent-bright, #8b7bff); white-space: nowrap; margin-left: 8px; }
+    #${PANEL_ID} .pa-git-repo {
+      max-width: 260px; height: 24px; margin-left: 8px; padding: 0 4px; font: inherit; color: inherit; cursor: pointer;
+      background: var(--color-bg-dark, #00000040); border: 1px solid var(--color-border, #4a4a6a);
+    }
+    #${PANEL_ID} .pa-git-repo:focus-visible { outline: 2px solid var(--color-accent-bright, #8b7bff); outline-offset: 1px; }
+    #${PANEL_ID} .pa-git-repo option { color: #fff; background: #1e1e2e; }
     #${PANEL_ID} .pa-git-root {
       flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
       color: var(--color-text-muted, #ffffff80); direction: rtl; text-align: left;

@@ -92,6 +92,12 @@
       const [r, d] = [normalize(root ?? ''), normalize(dir ?? '')];
       return r && d.startsWith(`${r}/`) ? `${d.slice(r.length + 1)}/` : '';
     };
+    // Git 面板選的是資料夾底下的另一個 repo（Repo 選單）：git 路徑前面要補上那個 repo 相對於資料夾的路徑
+    const nestedOf = ({ root, dir }) => {
+      const trim = (path) => (path ?? '').replace(/\\/g, '/').replace(/\/+$/, '');
+      const [r, d] = [trim(root), trim(dir)];
+      return d && r.toLowerCase().startsWith(`${d.toLowerCase()}/`) ? `${r.slice(d.length + 1)}/` : '';
+    };
     const kindOf = ({ index, worktree }) =>
       index === 'U' || worktree === 'U' || (index === 'A' && worktree === 'A') || (index === 'D' && worktree === 'D')
         ? 'conflict'
@@ -103,11 +109,12 @@
     const statusMaps = () => {
       const snapshot = ctx.snapshot();
       const prefix = prefixOf({ root: snapshot.status?.root, dir: snapshot.dir });
+      const nested = nestedOf({ root: snapshot.status?.root, dir: snapshot.dir });
       const files = new Map();
       const folders = new Map();
       (snapshot.status?.changes ?? []).forEach((change) => {
         if (prefix && !change.path.toLowerCase().startsWith(prefix.toLowerCase())) return;
-        const path = prefix ? change.path.slice(prefix.length) : change.path;
+        const path = nested ? `${nested}${change.path}` : prefix ? change.path.slice(prefix.length) : change.path;
         const kind = kindOf(change);
         files.set(path, kind);
         for (let folder = parentOf(path); folder; folder = parentOf(folder)) {
