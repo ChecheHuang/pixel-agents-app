@@ -1,7 +1,9 @@
-//! 內嵌在主程式裡的 zip（內附的 Node 執行環境 runtime.rs、內建 server 的前端與 hook 程式 backend.rs）
+//! 內嵌在主程式裡的 zip（內建 server 的前端與 hook 程式，見 backend.rs）
 //! 第一次用到時解到小程式資料夾，之後內容沒變就直接用。
 //!
-//! zip 裡要有 `bundle-id.txt`：它決定解到哪個資料夾，內容一變 id 就變，舊資料夾會被清掉。
+//! zip 裡要有 `bundle-id.txt`：它決定解到哪個資料夾，內容一變 id 就變。
+//! 解壓縮不會清舊版本的資料夾：quick-swap 時舊版工坊還開著 server、正從它的資料夾送網頁。
+//! 確定沒人在用時由呼叫端呼叫 [`remove_other_versions_of`]。
 
 use std::{
     fs,
@@ -13,7 +15,7 @@ use zip::ZipArchive;
 const BUNDLE_ID_FILE: &str = "bundle-id.txt";
 /// 解壓縮完才寫；沒有它代表上次中途被關掉，要重來
 const COMPLETE_MARKER: &str = ".complete";
-/// 單一檔案解壓縮後的上限，擋壓縮炸彈（內附檔案最大的是 node 本身，約 90 MB）
+/// 單一檔案解壓縮後的上限，擋壓縮炸彈（內附檔案最大的是 hook 程式，幾 MB；上限留寬）
 const MAX_ENTRY_BYTES: u64 = 200_000_000;
 
 pub struct Extract<'a> {
@@ -54,7 +56,6 @@ pub fn ensure_extracted(Extract { bytes, root }: Extract) -> Result<PathBuf, Str
     let id = read_bundle_id(&mut archive)?;
     let target = root.join(&id);
     if is_complete(&target) {
-        remove_other_versions(root, &id);
         return Ok(target);
     }
 
@@ -84,7 +85,6 @@ pub fn ensure_extracted(Extract { bytes, root }: Extract) -> Result<PathBuf, Str
             return Err(format!("換上解壓縮好的資料夾失敗：{e}"));
         }
     }
-    remove_other_versions(root, &id);
     Ok(target)
 }
 
@@ -125,7 +125,14 @@ fn extract_all(archive: &mut ZipArchive<Cursor<&[u8]>>, dir: &Path) -> Result<()
     Ok(())
 }
 
-/// 清掉舊版本解壓縮的資料夾；刪不掉（還有程式在用）就留著，下次再清
+/// 清掉 `keep`（[`ensure_extracted`] 回傳的資料夾）以外的版本；刪不掉（還有程式在用）就留著，下次再清
+pub fn remove_other_versions_of(keep: &Path) {
+    let (Some(root), Some(keep_id)) = (keep.parent(), keep.file_name().and_then(|name| name.to_str())) else {
+        return;
+    };
+    remove_other_versions(root, keep_id);
+}
+
 fn remove_other_versions(root: &Path, keep_id: &str) {
     let Ok(entries) = fs::read_dir(root) else {
         return;
@@ -201,7 +208,10 @@ mod tests {
         fs::create_dir_all(root.join("old-version")).unwrap();
         fs::create_dir_all(root.join("new-id.tmp-99999")).unwrap();
         let zip = build_zip(&[(BUNDLE_ID_FILE, b"new-id"), (PROGRAM, b"x")]);
-        extract(&zip, &root).unwrap();
+        let dir = extract(&zip, &root).unwrap();
+        // 解壓縮本身不清：舊版工坊可能還在用
+        assert!(root.join("old-version").exists());
+        remove_other_versions_of(&dir);
         assert!(!root.join("old-version").exists());
         assert!(root.join("new-id.tmp-99999").exists());
         assert!(root.join("new-id").is_dir());

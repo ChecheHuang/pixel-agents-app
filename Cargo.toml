@@ -3,7 +3,7 @@ name = "pixel-agents-app"
 version = "0.10.15"
 edition = "2021"
 default-run = "pixel-agents-app"
-description = "把 npx pixel-agents 包成獨立視窗"
+description = "工坊：pixel-agents 加上 Rust 後端的桌面程式"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -22,8 +22,8 @@ serde_json = { version = "1", features = ["preserve_order"] }
 serde = { version = "1", features = ["derive"] }
 # pixel-agents-mcp：連本機 pixel-agents server 的 WebSocket、把終端機畫面排版成純文字
 tungstenite = "0.30"
-# 連線入口（gateway.rs）的非同步轉送；tauri 本來就帶著 tokio，這裡只是開要用的功能
-tokio = { version = "1", features = ["net", "io-util", "time"] }
+# 內建 server 專屬的多執行緒 runtime 與關閉逾時（backend.rs）；tauri 本來就帶著 tokio，這裡只是開要用的功能
+tokio = { version = "1", features = ["rt-multi-thread", "time", "net"] }
 vt100 = "0.18"
 # 「瀏覽…」叫出系統的選資料夾視窗
 rfd = "0.15"

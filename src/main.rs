@@ -2,7 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app_port;
-// 暫時的切換：PIXEL_AGENTS_BACKEND=rust 改用程序內的 Rust server（驗證完就刪 Node，見 docs/takeover-node-removal.md）
+// pixel-agents 的後端：程序內的 Rust server（crates/server）
 mod backend;
 mod bmad;
 mod bundled_archive;
@@ -23,10 +23,8 @@ mod browser_history;
 mod conversations;
 #[cfg(windows)]
 mod embedded_helpers;
-mod runtime;
 mod file_drop;
 mod files;
-mod gateway;
 mod git;
 // 信封（Sender、envelope）只有 pixel-agents-mcp 用
 #[allow(dead_code)]
@@ -64,18 +62,14 @@ mod phone_push;
 mod lan_tls;
 mod port_proxy;
 mod instances;
+#[cfg(any(unix, test))]
+mod login_path;
+mod plugin_hook;
 mod weather;
 mod webview_memory;
 mod skills;
 
-use std::{
-    net::{SocketAddr, TcpStream},
-    path::PathBuf,
-    process::{Child, Stdio},
-    sync::Mutex,
-    thread,
-    time::{Duration, Instant},
-};
+use std::{path::PathBuf, thread, time::Duration};
 
 use tauri::{
     menu::{Menu, MenuBuilder},
@@ -86,15 +80,6 @@ use tauri::{
 fn port() -> u16 {
     app_port::port()
 }
-/// pixel-agents 的 Node server 實際聽的埠：對外的 3100 由工坊自己的入口（gateway.rs）接，再轉給它。
-/// 固定加一個數字，重開後才認得出上次留下的登記檔
-const NODE_PORT_OFFSET: u16 = 10_000;
-fn node_port() -> u16 {
-    port() + NODE_PORT_OFFSET
-}
-const STARTUP_TIMEOUT: Duration = Duration::from_secs(90);
-const PROBE_INTERVAL: Duration = Duration::from_millis(300);
-const PROBE_TIMEOUT: Duration = Duration::from_millis(200);
 const MAIN_WINDOW: &str = "main";
 // 開發版（cargo build 的 target\debug）常和正式版同時開著驗收，標題要一眼分得出來
 const MAIN_WINDOW_TITLE: &str = if cfg!(debug_assertions) { "工坊（開發版）" } else { "工坊" };
@@ -232,11 +217,9 @@ fn claude_settings_json(theme: &str) -> String {
 const PLUGIN_DIR: &str = "plugin";
 
 /// plugin 內容編進執行檔，啟動時寫出，不必另外打包檔案
-const PLUGIN_FILES: [(&str, &str); 18] = [
+/// （hooks/hooks.json 不在這裡：要看 hook 程式在不在才決定內容，見 plugin_hook.rs）
+const PLUGIN_FILES: [(&str, &str); 15] = [
     (".claude-plugin/plugin.json", include_str!("../plugin/.claude-plugin/plugin.json")),
-    ("hooks/hooks.json", include_str!("../plugin/hooks/hooks.json")),
-    ("hooks/zh-tw-context.js", include_str!("../plugin/hooks/zh-tw-context.js")),
-    ("hooks/trim-build-output.js", include_str!("../plugin/hooks/trim-build-output.js")),
     ("skills/ask-me/SKILL.md", include_str!("../plugin/skills/ask-me/SKILL.md")),
     ("skills/connect-browser/SKILL.md", include_str!("../plugin/skills/connect-browser/SKILL.md")),
     (
@@ -572,6 +555,11 @@ fn write_claude_assets(app_dir: &std::path::Path) -> Option<()> {
 }
 ")?;
     }
+    // hook 程式這時可能還沒放（第一次啟動）：先照現況寫，放好之後 plugin_hook::sync 會再寫一次
+    write_file(
+        &plugin_dir.join(plugin_hook::HOOKS_JSON_PATH),
+        &plugin_hook::hooks_json(plugin_hook::binary_path(&plugin_dir).is_file()),
+    )?;
     write_file(&plugin_dir.join(HTML_SKILL_PATH), &html_skill_md(is_html_proactive()))?;
     sync_coding_style_skill(&plugin_dir, is_coding_style_on())?;
     write_file(&plugin_dir.join(".mcp.json"), &plugin_mcp_json())
@@ -589,17 +577,11 @@ fn plugin_mcp_json() -> String {
     config.to_string()
 }
 
-/// 自己開的 server；程式結束時 drop 它來收掉整棵 node 程序樹
-static OWNED_SERVER: Mutex<Option<OwnedServer>> = Mutex::new(None);
-
 #[cfg(windows)]
 mod platform {
-    use std::{os::windows::process::CommandExt, process::Command};
     use win32job::{ExtendedLimitInfo, Job};
 
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-    /// Job 設了 kill-on-close：drop 或程式當掉時作業系統關閉 handle，整棵程序樹一起結束
+    /// Job 設了 kill-on-close：drop 或程式當掉時作業系統關閉 handle，整棵程序樹（終端機與裡面的 claude）一起結束
     pub struct ProcessTreeGuard {
         _job: Job,
     }
@@ -612,7 +594,7 @@ mod platform {
         info.limit_kill_on_job_close();
         job.set_extended_limit_info(&info)
             .map_err(|e| format!("設定 Job 失敗：{e}"))?;
-        // 把自己放進 Job，之後產生的 cmd → npx → node 都會繼承，不會有指派前就生出孫程序的空窗
+        // 把自己放進 Job，之後開的終端機與裡面的 claude 都會繼承，不會有指派前就生出孫程序的空窗
         job.assign_current_process()
             .map_err(|e| format!("加入 Job 失敗：{e}"))?;
         Ok(ProcessTreeGuard { _job: job })
@@ -661,70 +643,19 @@ mod platform {
         Some(dir)
     }
 
-    /// 內建 server 用：它開的終端機直接繼承工坊自己的 PATH，shim 資料夾要加在工坊自己身上（見 prepare_env_for_embedded_server）
+    /// server 開的終端機直接繼承工坊自己的 PATH，shim 資料夾要加在工坊自己身上（見 prepare_env_for_server）
     pub fn claude_shim_dir() -> Option<std::path::PathBuf> {
         prepare_claude_shim()
     }
-
-    /// 把這些資料夾放到 command 的 PATH 最前面（排在前面的優先）
-    fn prepend_path(command: &mut Command, dirs: impl IntoIterator<Item = std::path::PathBuf>) {
-        let path = std::env::var_os("PATH").unwrap_or_default();
-        let joined = std::env::join_paths(dirs.into_iter().chain(std::env::split_paths(&path)));
-        if let Ok(joined) = joined {
-            command.env("PATH", joined);
-        }
-    }
-
-    /// tool：npx、npm、node（npm／npx 是 .cmd，要經 cmd 才跑得起來）
-    pub fn node_tool_command(tool: &str, args: &[String]) -> Command {
-        let mut command = Command::new("cmd");
-        command
-            .args(["/c", tool])
-            .args(args)
-            .creation_flags(CREATE_NO_WINDOW);
-        prepend_path(&mut command, prepare_claude_shim());
-        command
-    }
-
-    /// 用內附的 node 直接執行（不經 cmd）。內附 node 所在資料夾也放進 PATH，終端機裡的 hook 與 `node ...` 才找得到
-    pub fn bundled_node_command(runtime: &super::runtime::Runtime, args: &[String]) -> Command {
-        let mut command = Command::new(runtime.node());
-        command.args(args).creation_flags(CREATE_NO_WINDOW);
-        prepend_path(
-            &mut command,
-            prepare_claude_shim().into_iter().chain([runtime.bin_dir().to_path_buf()]),
-        );
-        command
-    }
-
-    pub fn on_spawned(_guard: &ProcessTreeGuard, _pid: u32) {}
 }
 
 #[cfg(unix)]
 mod platform {
-    use std::{os::unix::process::CommandExt, process::Command};
-
-    /// 子程序自成一個程序群組，drop 時對整組送 SIGTERM。
-    /// 跟 Windows 不同：本程式被強制結束時收不到，node 會殘留；下次啟動會偵測到 port 被佔用而直接沿用
-    pub struct ProcessTreeGuard {
-        pgid: std::sync::atomic::AtomicI32,
-    }
-
-    impl Drop for ProcessTreeGuard {
-        fn drop(&mut self) {
-            let pgid = self.pgid.load(std::sync::atomic::Ordering::SeqCst);
-            if pgid > 0 {
-                unsafe {
-                    libc::killpg(pgid, libc::SIGTERM);
-                }
-            }
-        }
-    }
+    /// unix 沒有 Job 可用：終端機子程序由 server 關閉時收（backend::shutdown），工坊被強制結束時可能殘留
+    pub struct ProcessTreeGuard;
 
     pub fn prepare() -> Result<ProcessTreeGuard, String> {
-        Ok(ProcessTreeGuard {
-            pgid: std::sync::atomic::AtomicI32::new(0),
-        })
+        Ok(ProcessTreeGuard)
     }
 
     /// 放在 PATH 最前面的 `claude`：從 PATH 找下一個真正的 claude，帶上小程式的設定與 plugin 再執行
@@ -808,92 +739,19 @@ exit 127
         Some(dir)
     }
 
-    /// 內建 server 用（同 Windows 版）。注意：不經 login shell，從 Finder 開時 PATH 沒有使用者 shell 設定裡的路徑
+    /// 同 Windows 版。從 Finder 開時的 PATH 由 prepare_env_for_server 先向 login shell 補齊（login_path.rs）
     pub fn claude_shim_dir() -> Option<std::path::PathBuf> {
         prepare_claude_shim()
     }
-
-    /// 單引號包起來給 sh；路徑裡有空白（Application Support）
-    fn shell_quote(text: &str) -> String {
-        format!("'{}'", text.replace('\'', r"'\''"))
-    }
-
-    /// 從 Finder／Dock 開的 app 不會載入使用者 shell 的 PATH（nvm、Homebrew 的 node 會找不到），所以走 login shell。
-    /// shim 資料夾要在 login shell 載入設定之後才加到 PATH 最前面，不然 path_helper 會把它排到後面
-    /// tool：npx、npm、node。參數一律加引號（小程式資料夾在 Application Support，路徑有空白）
-    pub fn node_tool_command(tool: &str, args: &[String]) -> Command {
-        login_shell_command(&LoginShellCommand { program: tool, args, extra_path_dirs: &[] })
-    }
-
-    /// 用內附的 node 執行。內附 node 所在資料夾也放進 PATH，終端機裡的 hook 與 `node ...` 才找得到；
-    /// 仍走 login shell，這樣使用者 shell 設定裡的 PATH（找得到 claude）照樣載入
-    pub fn bundled_node_command(runtime: &super::runtime::Runtime, args: &[String]) -> Command {
-        login_shell_command(&LoginShellCommand {
-            program: &shell_quote(&runtime.node().to_string_lossy()),
-            args,
-            extra_path_dirs: &[runtime.bin_dir().to_path_buf()],
-        })
-    }
-
-    struct LoginShellCommand<'a> {
-        /// 已經是 shell 能直接吃的字串（路徑有空白時呼叫端要先加引號）
-        program: &'a str,
-        args: &'a [String],
-        extra_path_dirs: &'a [std::path::PathBuf],
-    }
-
-    fn login_shell_command(spec: &LoginShellCommand) -> Command {
-        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
-        let path_dirs: Vec<String> = prepare_claude_shim()
-            .iter()
-            .chain(spec.extra_path_dirs)
-            .map(|dir| shell_quote(&dir.to_string_lossy()))
-            .collect();
-        let prepend_path = if path_dirs.is_empty() {
-            String::new()
-        } else {
-            format!("export PATH={}:\"$PATH\"; ", path_dirs.join(":"))
-        };
-        let quoted: Vec<String> = spec.args.iter().map(|arg| shell_quote(arg)).collect();
-        let mut command = Command::new(shell);
-        command
-            .args(["-lc", &format!("{prepend_path}exec {} {}", spec.program, quoted.join(" "))])
-            .process_group(0);
-        command
-    }
-
-    pub fn on_spawned(guard: &ProcessTreeGuard, pid: u32) {
-        // process_group(0) 讓群組 id 等於子程序 pid
-        guard
-            .pgid
-            .store(pid as i32, std::sync::atomic::Ordering::SeqCst);
-    }
-}
-
-struct OwnedServer {
-    child: Child,
-    // 宣告在 child 之後：drop 時先放掉 child 再收程序樹
-    _guard: platform::ProcessTreeGuard,
-}
-
-fn server_addr() -> SocketAddr {
-    SocketAddr::from(([127, 0, 0, 1], port()))
-}
-
-fn is_server_up() -> bool {
-    TcpStream::connect_timeout(&server_addr(), PROBE_TIMEOUT).is_ok()
-}
-
-fn is_node_up() -> bool {
-    TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], node_port())), PROBE_TIMEOUT).is_ok()
 }
 
 fn home_dir() -> PathBuf {
     std::env::home_dir().expect("找不到家目錄")
 }
 
+/// 當客戶端時用：開 server 的那個工坊（或舊版的 Node server）把 token 寫在 ~/.pixel-agents/standalone-token
 fn read_token() -> Result<String, String> {
-    let path = home_dir().join(".pixel-agents").join("standalone-token");
+    let path = pixel_agents_server::core::paths::AppPaths::new(home_dir()).standalone_token_file();
     std::fs::read_to_string(&path)
         .map(|s| s.trim().to_owned())
         .map_err(|e| format!("讀不到 token（{}）：{e}", path.display()))
@@ -910,16 +768,23 @@ const INHERITED_TERMINAL_VARS: [&str; 6] = [
     "CLAUDE_CODE_ENTRYPOINT",
 ];
 
-/// 內建 server 的終端機直接繼承工坊自己的環境（crates/server 的 terminal::env 讀 std::env::vars()，沒有另外給環境的參數），
-/// 所以 spawn_server 設在 node 子程序上的那幾個值，改設在自己身上。
+/// server 的終端機直接繼承工坊自己的環境（crates/server 的 terminal::env 讀 std::env::vars()，沒有另外給環境的參數），
+/// 所以要給 Claude 的那幾個值設在工坊自己身上。
 /// 只在 main 一開頭、還沒開任何執行緒時呼叫：有別的執行緒在讀環境變數時改它不安全。
 /// 副作用：工坊自己開的其他程式也會吃到這些值（例如 Git 面板產生 commit 訊息的 claude 會經過 claude-shim），
 /// 見 docs/takeover-node-removal.md 第 3 節
-fn prepare_env_for_embedded_server() {
+fn prepare_env_for_server() {
     INHERITED_TERMINAL_VARS.iter().for_each(|name| std::env::remove_var(name));
     std::env::set_var("TERM", "xterm-256color");
     std::env::set_var("COLORTERM", "truecolor");
+    // 讓終端機裡的 Claude 自動連上工作資料夾相符的 VS Code（跟 VS Code 內建終端機一樣看得到目前開的檔案和選取的行）
     std::env::set_var("CLAUDE_CODE_AUTO_CONNECT_IDE", "true");
+    // Mac 從 Finder 開時 PATH 只有系統預設：向 login shell 問一次，claude、Homebrew、nvm 的路徑才找得到
+    #[cfg(unix)]
+    if let Some(login) = login_path::read() {
+        let current = std::env::var("PATH").unwrap_or_default();
+        std::env::set_var("PATH", login_path::merge(&login, &current));
+    }
     let Some(shim_dir) = platform::claude_shim_dir() else {
         return;
     };
@@ -928,81 +793,6 @@ fn prepare_env_for_embedded_server() {
         Ok(joined) => std::env::set_var("PATH", joined),
         Err(e) => eprintln!("[backend] 沒辦法把 claude-shim 加進 PATH，「+」開的 Claude 不會帶工坊的設定：{e}"),
     }
-}
-
-/// pixel-agents 固定版本：工坊依賴它內部的寫法，換版本要先一起測過再改這裡。
-/// 用的是自己的 fork（官方版＋給工坊用的接口 window.__pixelAgents），版本號是「官方版本-workshop.第幾版」
-const PIXEL_AGENTS_VERSION: &str = "1.6.0-workshop.3";
-/// fork 每一版打包好的 .tgz 放在它的 GitHub Release；{version} 換成上面的版本（scripts/build-runtime.py 也讀這兩行）
-const PIXEL_AGENTS_PACKAGE: &str = "https://github.com/ChecheHuang/pixel-agents/releases/download/v{version}/pixel-agents-{version}.tgz";
-
-/// 給 npm／npx 的套件位置
-fn pixel_agents_package() -> String {
-    PIXEL_AGENTS_PACKAGE.replace("{version}", PIXEL_AGENTS_VERSION)
-}
-/// 小程式資料夾裡放 pixel-agents 的地方；裝的時候先放 SERVER_STAGING_DIR，裝好才換過來，中途被關掉也不會留下半套
-const SERVER_DIR: &str = "server";
-const SERVER_STAGING_DIR: &str = "server-installing";
-
-/// 小程式資料夾裡裝好、版本也對的 pixel-agents 的 cli.js
-fn installed_server_cli() -> Option<PathBuf> {
-    let package = platform::app_dir()?.join(SERVER_DIR).join("node_modules").join("pixel-agents");
-    let manifest: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(package.join("package.json")).ok()?).ok()?;
-    let cli = package.join("dist").join("cli.js");
-    (manifest["version"] == PIXEL_AGENTS_VERSION && cli.is_file()).then_some(cli)
-}
-
-/// 開發版直接跑子模組 pixel-agents/ 建好的 cli.js：改了 fork 只要在那裡 `npm run build:extension`／`build:webview`，
-/// 不必打包、發 Release、改版本常數。沒建過（沒有 dist）就回 None，照舊用裝好的或 npx
-fn local_fork_cli() -> Option<PathBuf> {
-    let cli = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("pixel-agents").join("dist").join("cli.js");
-    (cfg!(debug_assertions) && cli.is_file()).then_some(cli)
-}
-
-/// 背景把固定版本裝進小程式資料夾，下次開就直接用 node 跑；裝不起來只是下次還是走 npx
-fn install_server_in_background() {
-    let Some(app_dir) = platform::app_dir() else {
-        return;
-    };
-    thread::spawn(move || {
-        let staging = app_dir.join(SERVER_STAGING_DIR);
-        let _ = std::fs::remove_dir_all(&staging);
-        if let Err(e) = std::fs::create_dir_all(&staging) {
-            return eprintln!("[server] 建立安裝資料夾失敗：{e}");
-        }
-        let args = [
-            "install".to_string(),
-            pixel_agents_package(),
-            "--prefix".to_string(),
-            staging.to_string_lossy().into_owned(),
-            "--no-audit".to_string(),
-            "--no-fund".to_string(),
-            "--loglevel=error".to_string(),
-        ];
-        let status = platform::node_tool_command("npm", &args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-        if !matches!(status, Ok(ref s) if s.success()) {
-            let _ = std::fs::remove_dir_all(&staging);
-            return eprintln!("[server] 安裝 pixel-agents {PIXEL_AGENTS_VERSION} 失敗：{status:?}");
-        }
-        let target = app_dir.join(SERVER_DIR);
-        let _ = std::fs::remove_dir_all(&target);
-        if let Err(e) = std::fs::rename(&staging, &target) {
-            eprintln!("[server] 換上新裝的 pixel-agents 失敗：{e}");
-        }
-    });
-}
-
-/// 內附的 runtime（第一次啟動要解壓縮，約幾秒）；沒內附或解壓縮失敗回 None，呼叫端退回系統的 node
-fn bundled_runtime() -> Option<runtime::Runtime> {
-    let app_dir = platform::app_dir()?;
-    runtime::prepare(&app_dir).unwrap_or_else(|e| {
-        eprintln!("[runtime] 內附的執行環境準備失敗，改用系統的 Node.js：{e}");
-        None
-    })
 }
 
 /// pixel-agents 的 server 登記檔（記 PID 與 port）
@@ -1016,8 +806,8 @@ fn record_points_at_port(record: &str, port: u16) -> bool {
 /// pixel-agents 啟動時讀 ~/.pixel-agents/servers/<pid>-<port>.json（與舊的 server.json）：記的 PID 只要還活著，
 /// 就「沿用」那個 server、自己不監聽。上次被強制結束或當機會留下登記檔，之後 Windows 把同一個 PID 給了不相干的程式，
 /// 新的 server 就永遠不開 port，工坊卡在載入畫面。走到這裡代表入口沒人在聽，指向我們 server 那個埠的登記一定是過期的，先刪掉。
-/// server_port：Node 是內部埠（node_port）；內建 server 直接聽對外的埠。內建 server 不沿用別人，但 hook 程式會照登記檔
-/// 送事件，留著的過期登記若跟我們同埠，同一個事件會送兩次
+/// （以前的 Node 版會因此不開 port；內建 server 不沿用別人，但 hook 程式會照登記檔送事件，留著的過期登記若跟我們同埠，
+/// 同一個事件會送兩次）
 fn clear_stale_server_records(server_port: u16) {
     let root = home_dir().join(".pixel-agents");
     let registry = std::fs::read_dir(root.join("servers")).into_iter().flatten().flatten().map(|entry| entry.path());
@@ -1028,77 +818,6 @@ fn clear_stale_server_records(server_port: u16) {
         .for_each(|path| {
             let _ = std::fs::remove_file(path);
         });
-}
-
-fn spawn_server() -> Result<OwnedServer, String> {
-    clear_stale_server_records(node_port());
-    // 先佔住入口再開 server：埠被別的程式佔走時馬上知道，不用等 server 起來
-    gateway::start(gateway::Ports { listen: port(), upstream: node_port() })?;
-    let guard = platform::prepare()?;
-    let port = node_port().to_string();
-    // 發布版內附 Node.js 與 pixel-agents：一律用內附的，使用者不用裝 Node，也不受他自己的 Node 版本影響。
-    // 開發版沒內附（或解壓縮失敗）就退回系統的 node：裝好了直接用 node 跑（省掉 npx 找套件、查版本，約快 0.6 秒），
-    // 還沒裝就這次走 npx，背景裝好給下次用。
-    // npx 這條要給 fork 的套件位置（只寫 pixel-agents 會裝到官方版，沒有工坊用的接口）；只有還沒裝好的那一次會走到
-    let bundled = bundled_runtime();
-    let installed = if bundled.is_some() { None } else { local_fork_cli().or_else(installed_server_cli) };
-    let mut command = match (&bundled, &installed) {
-        (Some(runtime), _) => {
-            platform::bundled_node_command(runtime, &[runtime.server_cli().to_string_lossy().into_owned(), "--port".to_string(), port])
-        }
-        (None, Some(cli)) => platform::node_tool_command("node", &[cli.to_string_lossy().into_owned(), "--port".to_string(), port]),
-        (None, None) => platform::node_tool_command("npx", &["--yes".to_string(), pixel_agents_package(), "--port".to_string(), port]),
-    };
-    if bundled.is_none() && installed.is_none() {
-        install_server_in_background();
-    }
-    INHERITED_TERMINAL_VARS.iter().for_each(|name| {
-        command.env_remove(name);
-    });
-    // 從 Finder／檔案總管開啟時沒有這兩個值；內嵌的 xterm.js 支援 256 色與全彩
-    let child = command
-        .env("TERM", "xterm-256color")
-        // 讓終端機裡的 Claude 自動連上工作資料夾相符的 VS Code（跟 VS Code 內建終端機一樣看得到目前開的檔案和選取的行）
-        .env("CLAUDE_CODE_AUTO_CONNECT_IDE", "true")
-        .env("COLORTERM", "truecolor")
-        .current_dir(home_dir())
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("無法啟動 pixel-agents（有裝 Node.js 嗎？）：{e}"))?;
-    platform::on_spawned(&guard, child.id());
-
-    Ok(OwnedServer {
-        child,
-        _guard: guard,
-    })
-}
-
-/// 等 server 開始聽 port；npx 先結束代表啟動失敗
-fn wait_until_ready() -> Result<(), String> {
-    let deadline = Instant::now() + STARTUP_TIMEOUT;
-    while Instant::now() < deadline {
-        // 自己開的 server：入口一佔到就連得上，要等的是後面的 Node；沿用別人的就只看入口
-        let is_ready = if owns_server() { is_node_up() } else { is_server_up() };
-        if is_ready {
-            return Ok(());
-        }
-        let exited = OWNED_SERVER
-            .lock()
-            .ok()
-            .and_then(|mut owned| owned.as_mut().and_then(|s| s.child.try_wait().ok().flatten()));
-        if let Some(status) = exited {
-            let hint = if runtime::is_bundled() {
-                "可以關掉工坊、刪掉資料夾裡的 runtime 資料夾後重開"
-            } else {
-                "請確認已安裝 Node.js 20 以上"
-            };
-            return Err(format!("pixel-agents 啟動失敗（{status}）。{hint}"));
-        }
-        thread::sleep(PROBE_INTERVAL);
-    }
-    Err(format!("等了 {} 秒 server 還沒起來", STARTUP_TIMEOUT.as_secs()))
 }
 
 /// 主視窗可以去的地方：啟動畫面（app 打包的 index.html，Windows 是 http(s)://tauri.localhost、Mac 是 tauri://localhost）
@@ -1114,10 +833,6 @@ fn is_app_navigation(url: &Url) -> bool {
     }
 }
 
-fn office_url() -> Result<Url, String> {
-    office_url_for(&read_token()?)
-}
-
 fn office_url_for(token: &str) -> Result<Url, String> {
     Url::parse(&format!("http://127.0.0.1:{}/?token={token}", port())).map_err(|e| e.to_string())
 }
@@ -1129,22 +844,14 @@ fn show_error(window: &WebviewWindow, message: &str) {
     ));
 }
 
-/// Node 後端。3100 已有 server（例如手動跑的 npx、另一個工坊）就直接連，不接管、也不在關閉時停掉它（backend::plan_port）
-fn start_and_open(window: WebviewWindow) {
-    match backend::plan_port(backend::PortCheck { backend: backend::Backend::Node, port: port(), is_port_served: is_server_up() }) {
-        backend::PortPlan::StartOwn => match spawn_server() {
-            Ok(owned) => {
-                if let Ok(mut slot) = OWNED_SERVER.lock() {
-                    *slot = Some(owned);
-                }
-            }
-            Err(e) => return show_error(&window, &e),
-        },
-        backend::PortPlan::UseExisting => {}
-        backend::PortPlan::Refuse(reason) => return show_error(&window, &reason),
-    }
+/// 阻塞的工作（探埠、解壓縮、讀寫檔）丟到 spawn_blocking，不佔 async 的工作執行緒
+async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(work).await.map_err(|e| format!("背景工作異常結束：{e}"))
+}
 
-    match wait_until_ready().and_then(|_| office_url()) {
+/// 啟動主流程：埠上已經是工坊的 server 就當客戶端連過去，沒人在聽就自己開，被別的程式佔走就顯示原因
+async fn open_office(window: WebviewWindow) {
+    match connect_or_start(&window).await.and_then(|token| office_url_for(&token)) {
         Ok(url) => {
             let _ = window.navigate(url);
         }
@@ -1152,50 +859,54 @@ fn start_and_open(window: WebviewWindow) {
     }
 }
 
-/// 內建（Rust）後端：在 Tauri 的 async runtime 上啟動，不經 gateway、不開 node。
-/// `start` 回來時已經綁好埠，不必像 Node 那樣輪詢等它起來；token 也直接拿 server 的，不讀檔
-async fn open_with_embedded_server(window: WebviewWindow) {
+/// 回傳主畫面網址要帶的 token
+async fn connect_or_start(window: &WebviewWindow) -> Result<String, String> {
     let port = port();
-    // 探埠與清登記檔都是阻塞的 I/O（探埠最多 PROBE_TIMEOUT），不放在 async 工作執行緒上
-    let checked = tauri::async_runtime::spawn_blocking(move || {
-        let plan = backend::plan_port(backend::PortCheck { backend: backend::Backend::Embedded, port, is_port_served: is_server_up() });
-        if plan == backend::PortPlan::StartOwn {
-            clear_stale_server_records(port);
-        }
-        plan
-    })
-    .await;
-    let plan = match checked {
-        Ok(plan) => plan,
-        Err(e) => return show_error(&window, &format!("檢查埠的工作異常結束：{e}")),
-    };
-    match plan {
-        backend::PortPlan::StartOwn => {}
-        // 內建後端不會走到 UseExisting（plan_port 只給 Node），保險起見當成拒絕
-        backend::PortPlan::UseExisting => return show_error(&window, "內建 server 不沿用別人的 server"),
-        backend::PortPlan::Refuse(reason) => return show_error(&window, &reason),
+    let app_dir = platform::app_dir();
+    let for_probe = app_dir.clone();
+    // 解開內嵌套件：自己開 server 要前端，當客戶端也要（plugin 的 hook 程式從這裡拿）
+    let (state, located) = blocking(move || (backend::probe_port(port), backend::locate(for_probe.as_deref()))).await?;
+    // plugin 的 hook 程式在導向主畫面前放好：頁面一開就可能接回對話、開出 Claude
+    let hook_source = located.as_ref().ok().and_then(|located| backend::locate_hook(&located.layout()));
+    if let Some(plugin_dir) = app_dir.as_ref().map(|dir| dir.join(PLUGIN_DIR)) {
+        blocking(move || plugin_hook::sync(&plugin_dir, hook_source.as_deref())).await?;
     }
-    let request = backend::EmbeddedStart { port, app_dir: platform::app_dir(), home: home_dir() };
-    match backend::start(window.app_handle(), request).await.and_then(|token| office_url_for(&token)) {
-        Ok(url) => {
-            let _ = window.navigate(url);
-        }
-        Err(e) => show_error(&window, &e),
+    match backend::plan_port(port, state) {
+        backend::PortPlan::UseExisting => blocking(read_token).await?,
+        backend::PortPlan::Refuse(reason) => Err(reason),
+        backend::PortPlan::StartOwn => start_own_server(StartOwn { window, port, app_dir, located: located? }).await,
     }
 }
 
-fn owns_server() -> bool {
-    OWNED_SERVER.lock().map(|slot| slot.is_some()).unwrap_or(false)
+struct StartOwn<'a> {
+    window: &'a WebviewWindow,
+    port: u16,
+    app_dir: Option<PathBuf>,
+    located: backend::Located,
+}
+
+async fn start_own_server(StartOwn { window, port, app_dir, located }: StartOwn<'_>) -> Result<String, String> {
+    let files = backend::locate_files(&located.layout())?;
+    blocking(move || clear_stale_server_records(port)).await?;
+    let request = backend::EmbeddedStart { port, home: home_dir(), files };
+    match backend::start(window.app_handle(), request).await {
+        Ok(token) => {
+            // 埠現在是自己的：沒有別的工坊在用舊版本的檔案，可以清
+            if let Some(app_dir) = app_dir {
+                tauri::async_runtime::spawn_blocking(move || backend::remove_leftovers(&app_dir, &located));
+            }
+            Ok(token)
+        }
+        // 跟同時開的另一個工坊搶埠輸了：它的 server 已經開好就改連它
+        Err(e) => match blocking(move || backend::probe_port(port)).await? {
+            backend::PortState::Workshop => blocking(read_token).await?,
+            _ => Err(e),
+        },
+    }
 }
 
 // 開 server 的小程式關掉視窗後，多久看一次別的小程式關了沒
 const OTHERS_POLL: Duration = Duration::from_secs(2);
-
-fn stop_owned_server() {
-    if let Ok(mut slot) = OWNED_SERVER.lock() {
-        slot.take();
-    }
-}
 
 fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     // macOS 第一個選單固定是 App 選單；沒有 Edit 選單的話網頁裡的 Cmd+C／V 也會失效
@@ -1229,8 +940,8 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     MenuBuilder::new(app).build()
 }
 
-/// 再開一個工坊視窗（Ctrl+Shift+N／設定面板）：同一支程式再跑一次，
-/// 多開的視窗共用同一個 pixel-agents server，看到的是同一批 agent（見 instances.rs）
+/// 再開一個工坊視窗（Ctrl+Shift+N／設定面板）：同一支程式再跑一次。新的那個看到埠上已經是工坊的 server，
+/// 就當客戶端連過去（backend::plan_port），看到的是同一批 agent（見 instances.rs）
 #[tauri::command]
 async fn open_new_window() -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -1284,12 +995,10 @@ fn set_page_zoom(webview: tauri::Webview, factor: f64) -> Result<(), String> {
 }
 
 fn main() {
-    // 要在任何執行緒開起來之前改環境變數（見 prepare_env_for_embedded_server）
-    if backend::selected() == backend::Backend::Embedded {
-        prepare_env_for_embedded_server();
-    }
+    // 要在任何執行緒開起來之前改環境變數（見 prepare_env_for_server）
+    prepare_env_for_server();
     tauri::Builder::default()
-        // 內建 server 開起來後放這裡（Node 後端時一直是空的）
+        // 自己開的 server 放這裡（當客戶端連別人的 server 時一直是空的）
         .manage(backend::EmbeddedServer::default())
         .invoke_handler(tauri::generate_handler![
             set_page_zoom,
@@ -1579,14 +1288,7 @@ fn main() {
                 }
             });
             webview_memory::lower_if_left_in_background(app.handle());
-            match backend::selected() {
-                backend::Backend::Node => {
-                    thread::spawn(move || start_and_open(window));
-                }
-                backend::Backend::Embedded => {
-                    tauri::async_runtime::spawn(open_with_embedded_server(window));
-                }
-            }
+            tauri::async_runtime::spawn(open_office(window));
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -1595,7 +1297,7 @@ fn main() {
             // 多開（instances.rs）：server 是這個小程式開的、還有別的小程式在用它，就先不結束（視窗已關、在背景等），
             // 公開網址先關掉；等別的都關了再結束（app.exit 帶 code，不會再進這裡）
             if let RunEvent::ExitRequested { api, code: None, .. } = &event {
-                if (owns_server() || backend::is_running(app)) && instances::others_alive() {
+                if backend::is_running(app) && instances::others_alive() {
                     api.prevent_exit();
                     // 視窗都關了就不該還有人能從外面連進來：公開網址、手機連線、LINE、IDE 橋接一起關
                     tunnels::close_all();
@@ -1618,9 +1320,8 @@ fn main() {
                 lan::shutdown();
                 line::shutdown();
                 ide::shutdown();
-                // 內建 server：等終端機結束、刪登記檔，最多 backend::SHUTDOWN_LIMIT
+                // 自己開的 server：等終端機結束、刪登記檔，最多 backend::SHUTDOWN_LIMIT
                 backend::shutdown(app);
-                stop_owned_server();
             }
         });
 }
@@ -1629,11 +1330,14 @@ fn main() {
 mod tests {
     use super::*;
 
-    /// crates/server 在編譯時讀 .cargo/config.toml 的 PIXEL_AGENTS_VERSION 當畫面上的 pixel-agents 版本，
-    /// 要跟 Node 路徑用的版本常數一致（兩個後端切換時右下角的版本不該變）
+    /// crates/server 在編譯時讀 .cargo/config.toml 的 PIXEL_AGENTS_VERSION 當畫面右下角的 pixel-agents 版本，
+    /// 要跟子模組前端自己的版本一致。子模組沒抓下來（例如 git worktree）就不比
     #[test]
-    fn embedded_server_reports_the_same_pixel_agents_version() {
-        assert_eq!(option_env!("PIXEL_AGENTS_VERSION"), Some(PIXEL_AGENTS_VERSION));
+    fn shown_pixel_agents_version_matches_the_frontend() {
+        let package = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("pixel-agents").join("package.json");
+        let Ok(text) = std::fs::read_to_string(&package) else { return };
+        let manifest: serde_json::Value = serde_json::from_str(&text).expect("package.json 要是合法的 JSON");
+        assert_eq!(option_env!("PIXEL_AGENTS_VERSION"), manifest["version"].as_str());
     }
 
     /// Claude 主題跟著小程式主題：淡色→light、Dracula→dark-ansi（吃終端機的 16 色），其他深色不指定
@@ -1642,23 +1346,6 @@ mod tests {
         assert_eq!(claude_theme_of("latte"), Some("light"));
         assert_eq!(claude_theme_of("dracula"), Some("dark-ansi"));
         assert_eq!(claude_theme_of("purple"), None);
-    }
-
-    /// agent 終端機裡的 hook 與 `node ...am.mjs` 靠 PATH 找 node：內附 node 的資料夾要在最前面，蓋過使用者自己的 Node
-    #[cfg(windows)]
-    #[test]
-    fn bundled_node_dir_comes_first_in_the_path_of_the_server() {
-        let runtime_dir = std::path::PathBuf::from(r"C:\\pa-test\\runtime\\id");
-        let command = platform::bundled_node_command(&runtime::Runtime::at(runtime_dir.clone()), &["x.js".to_string()]);
-        assert_eq!(command.get_program(), runtime_dir.join("node.exe").as_os_str());
-        let path = command
-            .get_envs()
-            .find(|(name, _)| *name == "PATH")
-            .and_then(|(_, value)| value)
-            .expect("PATH 要被設定");
-        let dirs: Vec<_> = std::env::split_paths(path).collect();
-        // claude shim 資料夾（有的話）排在最前面，內附 node 緊接在後
-        assert!(dirs.iter().take(2).any(|dir| dir == &runtime_dir), "內附 node 要在 PATH 最前面：{dirs:?}");
     }
 
     #[test]

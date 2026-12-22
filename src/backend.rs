@@ -1,18 +1,24 @@
-//! pixel-agents 的後端怎麼起來：Node（預設：子程序＋gateway.rs 轉送，程式在 main.rs 的 spawn_server 一帶），
-//! 或內建的 Rust server（crates/server，在這個程序裡跑，自己聽對外的埠，不經 gateway）。
+//! pixel-agents 的後端：內建的 Rust server（crates/server），在這個程序裡跑、自己聽對外的埠。
+//! 以前的 Node 版（子程序＋gateway 轉送）在 2026-12 拿掉了（docs/takeover-node-removal.md）。
 //!
-//! ⚠️ 暫時的鷹架：`PIXEL_AGENTS_BACKEND=rust` 只是為了驗證 Rust 後端。已經決定驗證通過就直接刪掉 Node 路徑與這個開關
-//! （docs/takeover-plan.md「Node 不留後路」；要刪什麼列在 docs/takeover-node-removal.md），所以不要在這上面長功能，
-//! 也不要讓使用者依賴它。
+//! 多開與 quick-swap：埠上已經是工坊的 server 時，這個程序只當客戶端連過去（[`plan_port`]），不開自己的。
+//! server 的狀態（`RunningServer`、終端機）只在開它的那個程序裡；開 server 的程序關視窗時若還有別的工坊開著，
+//! 會留在背景等它們都關了才結束（main.rs 的 `RunEvent::ExitRequested`、instances.rs），所以不必交接。
+//! 限制：quick-swap 換到新版的只有畫面與工坊本體，server 一直是舊版的程式，要全部關掉重開才會換。
+//! 工坊要在程序內呼叫 server（`pixel_agents_server::client::*`）的功能，只有開 server 的那個程序拿得到，
+//! 當客戶端的程序要改經 `/ws`。
 //!
-//! 內建 server 跟 Node 版的差別（呼叫端要知道的）：
-//! - server 的狀態在這個程序裡（`RunningServer` 放在 Tauri state），別的工坊程序拿不到也接不走。
-//!   所以埠已經有人在聽時不「沿用」，直接拒絕並說明原因（見 [`plan_port`]），免得以為在測 Rust、其實連到別人的 server。
-//! - 關閉要 await（等終端機子程序結束、刪登記檔），在 `RunEvent::Exit` 呼叫 [`shutdown`]，最多等 [`SHUTDOWN_LIMIT`]。
+//! 關閉要 await（等終端機子程序結束、刪登記檔），在 `RunEvent::Exit` 呼叫 [`shutdown`]，最多等 [`SHUTDOWN_LIMIT`]。
+//!
+//! server 跑在自己專屬的 tokio runtime（[`server_runtime`]）上，不跟工坊的 Tauri 指令共用 worker 與阻塞執行緒池：
+//! 工坊有些指令會在 worker 上做阻塞的事，共用時曾經讓 `/ws` 的請求超過 12 秒沒回應（以前 Node 是另一個程序，不會互相影響）。
+//! crates/server 的 World 執行緒在 `http::start` 裡用 `Handle::current()` 拿計時器用的 runtime，
+//! 所以 `start` 一定要在這個 runtime 上跑，不能在 Tauri 的 runtime 上 await。
 
 use std::{
+    net::{SocketAddr, TcpStream},
     path::{Path, PathBuf},
-    sync::{Mutex, OnceLock},
+    sync::Mutex,
     time::Duration,
 };
 
@@ -22,72 +28,80 @@ use pixel_agents_server::{
 };
 use tauri::{AppHandle, Manager};
 
-pub const BACKEND_ENV: &str = "PIXEL_AGENTS_BACKEND";
-const EMBEDDED_VALUE: &str = "rust";
-/// 跟 Node 版一樣由環境變數指定 hook 的除錯紀錄位置（server 會寫進登記檔轉交給 hook 程式）
+/// Claude 的 hook 與狀態列執行的小程式（crates/server 的 [[bin]]）；server 會把它複製到 ~/.pixel-agents/hooks/
+pub use pixel_agents_server::hooks::claude::constants::HOOK_BINARY_NAME;
+
+/// 由環境變數指定 hook 的除錯紀錄位置（server 會寫進登記檔轉交給 hook 程式）
 const DEBUG_LOG_ENV: &str = "PIXEL_AGENTS_DEBUG_LOG";
 
 /// 關閉時最多等多久：server 自己等 HTTP 收尾最多 SERVE_DRAIN_TIMEOUT，再留一點時間給終端機子程序結束。
 /// 超過就放手讓程式結束（Windows 上 Job 會收掉剩下的子程序；登記檔留著，下次啟動會清）
 pub const SHUTDOWN_LIMIT: Duration = Duration::from_secs(http::SERVE_DRAIN_TIMEOUT.as_secs() + 3);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Backend {
-    Node,
-    Embedded,
-}
-
-/// 環境變數的值 → 用哪個後端；只有 `rust`（不分大小寫）是內建的，其他（含沒設）都是 Node（純計算）
-pub fn parse(value: Option<&str>) -> Backend {
-    match value {
-        Some(text) if text.trim().eq_ignore_ascii_case(EMBEDDED_VALUE) => Backend::Embedded,
-        _ => Backend::Node,
-    }
-}
-
-/// 啟動時讀一次就固定：中途改環境變數不該讓同一個程序前後用不同的後端
-pub fn selected() -> Backend {
-    static SELECTED: OnceLock<Backend> = OnceLock::new();
-    *SELECTED.get_or_init(|| parse(std::env::var(BACKEND_ENV).ok().as_deref()))
-}
-
 // ---- 埠 ----
+
+/// 探一次 TCP 連線最多等多久
+const CONNECT_TIMEOUT: Duration = Duration::from_millis(200);
+/// 問 /api/health 最多等多久：server 忙的時候（剛開、正在還原很多終端機）回得慢，給寬一點
+const HEALTH_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// 埠上現在是什麼
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PortState {
+    Free,
+    /// 工坊的 server（另一個工坊視窗；也可能是舊版工坊的 Node server，quick-swap 從舊版換上來時就是這樣）
+    Workshop,
+    /// 別的程式佔著
+    Other,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PortPlan {
     /// 自己開 server
     StartOwn,
-    /// 埠上已經有 server（別的工坊或手動跑的 npx）：直接連它，不接管、關閉時也不停它
+    /// 連到已經在跑的工坊 server，不接管、關閉時也不停它
     UseExisting,
     /// 不開也不連，畫面顯示原因
     Refuse(String),
 }
 
-pub struct PortCheck {
-    pub backend: Backend,
-    pub port: u16,
-    pub is_port_served: bool,
+/// 埠的狀態 → 怎麼做（純計算）
+pub fn plan_port(port: u16, state: PortState) -> PortPlan {
+    match state {
+        PortState::Free => PortPlan::StartOwn,
+        PortState::Workshop => PortPlan::UseExisting,
+        PortState::Other => PortPlan::Refuse(format!(
+            "127.0.0.1:{port} 被別的程式佔走了（不是工坊的 server），工坊開不起來。請關掉佔用這個埠的程式後再開工坊。"
+        )),
+    }
 }
 
-/// 埠上已經有人時怎麼辦（純計算）。
-/// Node：沿用（多開與 quick-swap 靠這個：新開的工坊連到舊的那個的 server，舊的關視窗後留在背景，見 instances.rs）。
-/// 內建：拒絕。在聽的可能是 Node 版或另一個工坊程序裡的 Rust server，這個程序分不出來，也拿不到它的 `RunningServer`；
-/// 連過去會看起來能用，但測到的不是自己的後端
-pub fn plan_port(PortCheck { backend, port, is_port_served }: PortCheck) -> PortPlan {
-    match (backend, is_port_served) {
-        (_, false) => PortPlan::StartOwn,
-        (Backend::Node, true) => PortPlan::UseExisting,
-        (Backend::Embedded, true) => PortPlan::Refuse(format!(
-            "127.0.0.1:{port} 已經有 server 在聽（另一個工坊視窗，或其他程式）。{BACKEND_ENV}={EMBEDDED_VALUE} 的內建 server \
-             在自己的程序裡跑，不能沿用別人的 server。請先關掉其他工坊，或用開發版加上 PIXEL_AGENTS_APP_PORT 換一個埠再開。"
-        )),
+/// `/api/health` 的回應是不是工坊的 server（純計算）。
+/// Rust 與以前的 Node 版都回 `{ status: "ok", uptime: <秒>, pid }`；三個欄位都對才算，隨便一個回 200 的服務不會被當成工坊
+pub fn is_workshop_health(body: &str) -> bool {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else { return false };
+    value["status"] == "ok" && value["uptime"].is_u64() && value["pid"].is_u64()
+}
+
+fn fetch_health(port: u16) -> Option<String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(HEALTH_TIMEOUT)).build().into();
+    let mut response = agent.get(format!("http://127.0.0.1:{port}/api/health")).call().ok()?;
+    response.body_mut().read_to_string().ok()
+}
+
+/// 看埠上是誰（阻塞的 I/O：連線最多 CONNECT_TIMEOUT、問 health 最多 HEALTH_TIMEOUT，呼叫端放在 spawn_blocking）
+pub fn probe_port(port: u16) -> PortState {
+    if TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], port)), CONNECT_TIMEOUT).is_err() {
+        return PortState::Free;
+    }
+    match fetch_health(port) {
+        Some(body) if is_workshop_health(&body) => PortState::Workshop,
+        _ => PortState::Other,
     }
 }
 
 // ---- 前端檔案與 hook 程式的位置 ----
 
-/// Claude 的 hook 與狀態列執行的小程式（crates/server 的 [[bin]]）；server 會把它複製到 ~/.pixel-agents/hooks/
-pub const HOOK_BINARY_NAME: &str = if cfg!(windows) { "pixel-agents-hook.exe" } else { "pixel-agents-hook" };
 /// 內嵌套件解開後的版面（scripts/build-server-bundle.py 寫的）
 const BUNDLE_DIST_DIR: &str = "dist";
 const BUNDLE_BIN_DIR: &str = "bin";
@@ -104,7 +118,7 @@ pub struct FileLayout<'a> {
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct ServerFiles {
-    /// 裡面有 `webview/`（前端）與 `assets/`（內建素材），跟 npm 套件的 `dist/` 同樣的版面
+    /// 裡面有 `webview/`（前端）與 `assets/`（內建素材）
     pub dist_root: PathBuf,
     /// None：找不到 hook 程式，server 不安裝 hook（畫面照常，但 agent 狀態只能靠讀對話紀錄）
     pub hook_binary: Option<PathBuf>,
@@ -115,27 +129,34 @@ fn is_dist_root(path: &Path) -> bool {
     http::static_dir(path).join("index.html").is_file() && http::bundled_assets_dir(path).is_dir()
 }
 
-/// 依 [`FileLayout`] 的順序找前端與 hook 程式；前端一個都找不到就回錯誤（列出找過的地方）
-pub fn locate_files(layout: FileLayout) -> Result<ServerFiles, String> {
-    let dist_candidates: Vec<PathBuf> = layout
+/// 依 [`FileLayout`] 的順序找前端；一個都找不到就回錯誤（列出找過的地方）
+pub fn locate_dist(layout: &FileLayout) -> Result<PathBuf, String> {
+    let candidates: Vec<PathBuf> = layout
         .bundle_dir
         .map(|dir| dir.join(BUNDLE_DIST_DIR))
         .into_iter()
         .chain(layout.dev_dist.map(Path::to_path_buf))
         .collect();
-    let dist_root = dist_candidates.iter().find(|path| is_dist_root(path)).cloned().ok_or_else(|| {
-        let tried: Vec<String> = dist_candidates.iter().map(|path| path.display().to_string()).collect();
+    candidates.iter().find(|path| is_dist_root(path)).cloned().ok_or_else(|| {
+        let tried: Vec<String> = candidates.iter().map(|path| path.display().to_string()).collect();
         let tried = if tried.is_empty() { "（這個執行檔沒有內嵌前端，也不是開發版）".to_string() } else { tried.join("、") };
         format!("找不到 pixel-agents 的前端（要有 webview/index.html 與 assets/）。找過：{tried}")
-    })?;
-    let hook_binary = layout
+    })
+}
+
+/// 依 [`FileLayout`] 的順序找 hook 程式；找不到回 None
+pub fn locate_hook(layout: &FileLayout) -> Option<PathBuf> {
+    layout
         .bundle_dir
         .map(|dir| dir.join(BUNDLE_BIN_DIR))
         .into_iter()
         .chain(layout.exe_dir.map(Path::to_path_buf))
         .map(|dir| dir.join(HOOK_BINARY_NAME))
-        .find(|path| path.is_file());
-    Ok(ServerFiles { dist_root, hook_binary })
+        .find(|path| path.is_file())
+}
+
+pub fn locate_files(layout: &FileLayout) -> Result<ServerFiles, String> {
+    Ok(ServerFiles { dist_root: locate_dist(layout)?, hook_binary: locate_hook(layout) })
 }
 
 // ---- 內嵌的 server 套件（打包版）----
@@ -148,7 +169,7 @@ const SERVER_BUNDLE_ZIP: Option<&[u8]> = Some(include_bytes!(env!("PA_SERVER_BUN
 const SERVER_BUNDLE_ZIP: Option<&[u8]> = None;
 const SERVER_BUNDLE_DIR: &str = "server-bundle";
 
-/// 解開內嵌的套件；沒內嵌（開發版）回 Ok(None)
+/// 解開內嵌的套件；沒內嵌（開發版）回 Ok(None)。不清舊版本：舊版工坊可能還開著 server、正從它的資料夾送網頁
 fn extract_server_bundle(app_dir: Option<&Path>) -> Result<Option<PathBuf>, String> {
     let Some(bytes) = SERVER_BUNDLE_ZIP else {
         return Ok(None);
@@ -162,40 +183,83 @@ fn dev_dist() -> Option<PathBuf> {
     cfg!(debug_assertions).then(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("pixel-agents").join("dist"))
 }
 
-/// 會碰檔案（解壓縮、找檔案），呼叫端放在 spawn_blocking
-fn resolve_files(app_dir: Option<&Path>) -> Result<ServerFiles, String> {
-    let bundle_dir = extract_server_bundle(app_dir)?;
-    let exe_dir = std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf));
-    let dev_dist = dev_dist();
-    locate_files(FileLayout { bundle_dir: bundle_dir.as_deref(), exe_dir: exe_dir.as_deref(), dev_dist: dev_dist.as_deref() })
+/// 解開內嵌套件（第一次）後的檔案位置。會碰檔案，呼叫端放在 spawn_blocking
+pub struct Located {
+    bundle_dir: Option<PathBuf>,
+    exe_dir: Option<PathBuf>,
+    dev_dist: Option<PathBuf>,
+}
+
+impl Located {
+    pub fn layout(&self) -> FileLayout<'_> {
+        FileLayout { bundle_dir: self.bundle_dir.as_deref(), exe_dir: self.exe_dir.as_deref(), dev_dist: self.dev_dist.as_deref() }
+    }
+}
+
+pub fn locate(app_dir: Option<&Path>) -> Result<Located, String> {
+    Ok(Located {
+        bundle_dir: extract_server_bundle(app_dir)?,
+        exe_dir: std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf)),
+        dev_dist: dev_dist(),
+    })
+}
+
+/// 自己開了 server 之後才清：這時埠是自己的，不會有別的工坊（含舊版）還在用舊的套件資料夾或 Node 的資料夾。
+/// 清的東西：舊版本解開的 server 套件、以前 Node 版留下的 `server`、`server-installing`（npm 裝的 pixel-agents）與 `runtime`（內附的 Node）。
+/// 刪不掉的（還有程式在用）留著，下次再清
+pub fn remove_leftovers(app_dir: &Path, located: &Located) {
+    if let Some(keep) = located.bundle_dir.as_deref() {
+        crate::bundled_archive::remove_other_versions_of(keep);
+    }
+    ["server", "server-installing", "runtime"].iter().map(|name| app_dir.join(name)).filter(|dir| dir.is_dir()).for_each(|dir| {
+        if let Err(e) = std::fs::remove_dir_all(&dir) {
+            eprintln!("[backend] 清不掉以前 Node 版留下的 {}：{e}", dir.display());
+        }
+    });
 }
 
 // ---- 啟動與關閉 ----
 
+/// server 專屬 runtime 的 worker 數：server 的工作多半是 I/O 等待，重的讀檔走阻塞池，不必佔滿 CPU
+const SERVER_WORKER_THREADS: usize = 4;
+/// 阻塞池上限（tokio 預設 512）：讀對話紀錄、設定檔、終端機的阻塞工作都在這裡，限制住免得資料量大時開出幾百條執行緒
+const SERVER_MAX_BLOCKING_THREADS: usize = 64;
+/// 關閉 runtime 時最多再等阻塞池裡還沒結束的工作多久（server.shutdown 已經等過該等的）
+const RUNTIME_SHUTDOWN_GRACE: Duration = Duration::from_secs(1);
+
+fn server_runtime() -> std::io::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(SERVER_WORKER_THREADS)
+        .max_blocking_threads(SERVER_MAX_BLOCKING_THREADS)
+        .thread_name("pa-server")
+        .enable_all()
+        .build()
+}
+
 struct Running {
     server: RunningServer,
-    /// 跟 Node 路徑一樣把自己放進 kill-on-close 的 Job（Windows）：關閉逾時或當掉時，終端機裡的 claude 也會跟著結束。
+    /// server 專屬的 runtime。只能在不是 async 的地方收（[`shutdown`] 在主執行緒），在 async 裡 drop 會 panic
+    runtime: tokio::runtime::Runtime,
+    /// 把自己放進 kill-on-close 的 Job（Windows）：關閉逾時或當掉時，終端機裡的 claude 也會跟著結束。
     /// None：建不起來（已記 log），少了這層保險但 server 照常用
     process_tree: Option<crate::platform::ProcessTreeGuard>,
 }
 
-/// Tauri state：自己開的內建 server。之後工坊要在程序內直接呼叫 server（`pixel_agents_server::client::*`）就從這裡拿 context
+/// Tauri state：自己開的內建 server 與它的 runtime。之後工坊要在程序內直接呼叫 server（`pixel_agents_server::client::*`）就從這裡拿 context，
+/// 而且要在 `runtime` 上跑，不要丟到 Tauri 的 runtime
 #[derive(Default)]
 pub struct EmbeddedServer(Mutex<Option<Running>>);
 
 pub struct EmbeddedStart {
     pub port: u16,
-    pub app_dir: Option<PathBuf>,
     pub home: PathBuf,
+    pub files: ServerFiles,
 }
 
 /// 在 Tauri 的 async runtime 上啟動內建 server，放進 state，回傳主畫面網址要帶的 token。
 /// 埠要先由呼叫端確認沒人在聽（[`plan_port`]）；回來時已經綁好埠
 pub async fn start(app: &AppHandle, request: EmbeddedStart) -> Result<String, String> {
-    let EmbeddedStart { port, app_dir, home } = request;
-    let files = tauri::async_runtime::spawn_blocking(move || resolve_files(app_dir.as_deref()))
-        .await
-        .map_err(|e| format!("找 server 檔案的工作異常結束：{e}"))??;
+    let EmbeddedStart { port, home, files } = request;
     if files.hook_binary.is_none() {
         eprintln!("[backend] 找不到 {HOOK_BINARY_NAME}，這次不安裝 Claude hook（開發版要先 cargo build -p pixel-agents-server --bin pixel-agents-hook）");
     }
@@ -203,16 +267,27 @@ pub async fn start(app: &AppHandle, request: EmbeddedStart) -> Result<String, St
         port,
         paths: AppPaths::new(home.clone()),
         dist_root: files.dist_root,
-        // Node 版的主機資料夾是 server 的 cwd，工坊一直設成家目錄
+        // 主機資料夾（server 的 cwd 概念）一直是家目錄
         host_directory: home,
         hook_binary_source: files.hook_binary,
         debug_log: std::env::var(DEBUG_LOG_ENV).ok(),
     };
-    // 另外 spawn 一層：server 某個區塊 panic 時（crate 還沒完成的 todo!()）變成錯誤訊息顯示在畫面上，不會卡在載入中
-    let server = tauri::async_runtime::spawn(http::start(options))
-        .await
-        .map_err(|e| format!("內建 server 啟動時當掉了：{e}"))?
-        .map_err(|e| format!("內建 server 啟動失敗：{e}"))?;
+    let runtime = server_runtime().map_err(|e| format!("建不了 server 的執行環境：{e}"))?;
+    // 在 server 自己的 runtime 上啟動（JoinHandle 在別的 runtime 上 await 沒問題）；
+    // 另外 spawn 一層也讓 server 某個區塊 panic 時變成錯誤訊息顯示在畫面上，不會卡在載入中
+    let started = runtime.spawn(http::start(options)).await;
+    let server = match started {
+        Ok(Ok(server)) => server,
+        failed => {
+            // 這裡是 async 環境，不能 drop runtime（會 panic）；shutdown_background 不等、可以在這裡用
+            runtime.shutdown_background();
+            return Err(match failed {
+                Err(e) => format!("內建 server 啟動時當掉了：{e}"),
+                Ok(Err(e)) => format!("內建 server 啟動失敗：{e}"),
+                Ok(Ok(_)) => unreachable!(),
+            });
+        }
+    };
     let token = server.token.clone();
     // server 開成功之後才建 Job：Job 的 handle 一放掉，Job 裡的程序（含工坊自己）都會被結束，
     // 先建的話啟動失敗時 return 會把工坊自己收掉，錯誤訊息都來不及顯示。
@@ -223,7 +298,7 @@ pub async fn start(app: &AppHandle, request: EmbeddedStart) -> Result<String, St
     let state = app.state::<EmbeddedServer>();
     // 鎖壞了（別的執行緒拿著鎖時 panic）也照樣放進去：server 已經在跑，丟掉它就沒人能在結束時關它
     let mut slot = state.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    *slot = Some(Running { server, process_tree });
+    *slot = Some(Running { server, runtime, process_tree });
     Ok(token)
 }
 
@@ -237,13 +312,15 @@ pub fn is_running(app: &AppHandle) -> bool {
 /// 在 RunEvent::Exit（主執行緒、不在 tokio 裡）呼叫，所以可以 block_on
 pub fn shutdown(app: &AppHandle) {
     let Some(state) = app.try_state::<EmbeddedServer>() else { return };
-    let Some(Running { server, process_tree }) = state.0.lock().ok().and_then(|mut slot| slot.take()) else { return };
-    // timeout 要在 runtime 裡面建立（它一建立就要找計時器），所以包進 async 區塊，不能先建好再交給 block_on
-    let finished = tauri::async_runtime::block_on(async { tokio::time::timeout(SHUTDOWN_LIMIT, server.shutdown()).await });
+    let Some(Running { server, runtime, process_tree }) = state.0.lock().ok().and_then(|mut slot| slot.take()) else { return };
+    // 在 server 自己的 runtime 上關。timeout 要在 runtime 裡面建立（它一建立就要找計時器），所以包進 async 區塊
+    let finished = runtime.block_on(async { tokio::time::timeout(SHUTDOWN_LIMIT, server.shutdown()).await });
     if finished.is_err() {
         eprintln!("[backend] 內建 server {} 秒內沒關完，直接結束", SHUTDOWN_LIMIT.as_secs());
     }
-    // 最後才放掉 Job：Windows 上它一關，Job 裡剩下的程序（含自己）都會結束，跟 Node 路徑的 stop_owned_server 一樣
+    // 收掉 runtime：阻塞池裡還卡著的工作最多再等一下就放手
+    runtime.shutdown_timeout(RUNTIME_SHUTDOWN_GRACE);
+    // 最後才放掉 Job：Windows 上它一關，Job 裡剩下的程序（含自己）都會結束
     drop(process_tree);
 }
 
@@ -253,23 +330,23 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn only_rust_selects_the_embedded_backend() {
-        assert_eq!(parse(Some("rust")), Backend::Embedded);
-        assert_eq!(parse(Some(" RUST ")), Backend::Embedded);
-        assert_eq!(parse(None), Backend::Node);
-        assert_eq!(parse(Some("")), Backend::Node);
-        assert_eq!(parse(Some("node")), Backend::Node);
-        assert_eq!(parse(Some("rust2")), Backend::Node);
+    fn a_workshop_server_is_joined_and_anything_else_is_refused() {
+        assert_eq!(plan_port(3199, PortState::Free), PortPlan::StartOwn);
+        assert_eq!(plan_port(3199, PortState::Workshop), PortPlan::UseExisting);
+        let PortPlan::Refuse(reason) = plan_port(3199, PortState::Other) else { panic!("別的程式佔的埠不能連過去") };
+        assert!(reason.contains("3199"), "{reason}");
     }
 
     #[test]
-    fn a_served_port_is_reused_by_node_but_refused_by_the_embedded_server() {
-        let check = |backend, is_port_served| plan_port(PortCheck { backend, port: 3199, is_port_served });
-        assert_eq!(check(Backend::Node, false), PortPlan::StartOwn);
-        assert_eq!(check(Backend::Embedded, false), PortPlan::StartOwn);
-        assert_eq!(check(Backend::Node, true), PortPlan::UseExisting);
-        let PortPlan::Refuse(reason) = check(Backend::Embedded, true) else { panic!("內建 server 不該沿用別人的埠") };
-        assert!(reason.contains("3199"), "{reason}");
+    fn only_the_workshop_health_reply_counts_as_a_workshop_server() {
+        assert!(is_workshop_health(r#"{"status":"ok","uptime":12,"pid":4321}"#));
+        // 以前的 Node 版欄位一樣（quick-swap 從舊版換上來時連的是它）
+        assert!(is_workshop_health(r#"{ "status": "ok", "uptime": 0, "pid": 1 }"#));
+        assert!(!is_workshop_health(r#"{"status":"ok"}"#));
+        assert!(!is_workshop_health(r#"{"status":"healthy","uptime":1,"pid":1}"#));
+        assert!(!is_workshop_health(r#"{"status":"ok","uptime":"1","pid":1}"#));
+        assert!(!is_workshop_health("<!doctype html><title>Vite</title>"));
+        assert!(!is_workshop_health(""));
     }
 
     fn temp_dir(name: &str) -> PathBuf {
@@ -298,7 +375,7 @@ mod tests {
         let dev = root.join("dev-dist");
         make_dist(&dev);
 
-        let files = locate_files(FileLayout { bundle_dir: Some(&bundle), exe_dir: Some(&exe_dir), dev_dist: Some(&dev) }).unwrap();
+        let files = locate_files(&FileLayout { bundle_dir: Some(&bundle), exe_dir: Some(&exe_dir), dev_dist: Some(&dev) }).unwrap();
         assert_eq!(files, ServerFiles { dist_root: bundle.join("dist"), hook_binary: Some(bundle.join("bin").join(HOOK_BINARY_NAME)) });
         let _ = fs::remove_dir_all(&root);
     }
@@ -312,7 +389,7 @@ mod tests {
         let dev = root.join("pixel-agents").join("dist");
         make_dist(&dev);
 
-        let files = locate_files(FileLayout { bundle_dir: None, exe_dir: Some(&exe_dir), dev_dist: Some(&dev) }).unwrap();
+        let files = locate_files(&FileLayout { bundle_dir: None, exe_dir: Some(&exe_dir), dev_dist: Some(&dev) }).unwrap();
         assert_eq!(files, ServerFiles { dist_root: dev, hook_binary: Some(exe_dir.join(HOOK_BINARY_NAME)) });
         let _ = fs::remove_dir_all(&root);
     }
@@ -322,16 +399,22 @@ mod tests {
         let root = temp_dir("missing");
         let dev = root.join("dist");
         make_dist(&dev);
-        let files = locate_files(FileLayout { bundle_dir: None, exe_dir: Some(&root), dev_dist: Some(&dev) }).unwrap();
+        let files = locate_files(&FileLayout { bundle_dir: None, exe_dir: Some(&root), dev_dist: Some(&dev) }).unwrap();
         assert_eq!(files.hook_binary, None);
 
         // 只有 webview、沒有 assets（例如只建了前端）不算
         let half = root.join("half");
         fs::create_dir_all(half.join("webview")).unwrap();
         fs::write(half.join("webview").join("index.html"), b"x").unwrap();
-        let error = locate_files(FileLayout { bundle_dir: None, exe_dir: None, dev_dist: Some(&half) }).unwrap_err();
+        let error = locate_files(&FileLayout { bundle_dir: None, exe_dir: None, dev_dist: Some(&half) }).unwrap_err();
         assert!(error.contains(&half.display().to_string()), "{error}");
-        assert!(locate_files(FileLayout { bundle_dir: None, exe_dir: None, dev_dist: None }).is_err());
+        assert!(locate_files(&FileLayout { bundle_dir: None, exe_dir: None, dev_dist: None }).is_err());
+        // 當客戶端時只要 hook：前端找不到也拿得到 hook
+        let exe_dir = root.join("exe");
+        fs::create_dir_all(&exe_dir).unwrap();
+        fs::write(exe_dir.join(HOOK_BINARY_NAME), b"hook").unwrap();
+        let layout = FileLayout { bundle_dir: None, exe_dir: Some(&exe_dir), dev_dist: None };
+        assert_eq!(locate_hook(&layout), Some(exe_dir.join(HOOK_BINARY_NAME)));
         let _ = fs::remove_dir_all(&root);
     }
 }
