@@ -22,6 +22,8 @@ serde_json = { version = "1", features = ["preserve_order"] }
 serde = { version = "1", features = ["derive"] }
 # pixel-agents-mcp：連本機 pixel-agents server 的 WebSocket、把終端機畫面排版成純文字
 tungstenite = "0.30"
+# 連線入口（gateway.rs）的非同步轉送；tauri 本來就帶著 tokio，這裡只是開要用的功能
+tokio = { version = "1", features = ["net", "io-util", "time"] }
 vt100 = "0.18"
 # 「瀏覽…」叫出系統的選資料夾視窗
 rfd = "0.15"

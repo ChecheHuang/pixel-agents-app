@@ -22,6 +22,7 @@ mod embedded_helpers;
 mod runtime;
 mod file_drop;
 mod files;
+mod gateway;
 mod git;
 // 信封（Sender、envelope）只有 pixel-agents-mcp 用
 #[allow(dead_code)]
@@ -81,6 +82,12 @@ const DEFAULT_PORT: u16 = 3100;
 fn port() -> u16 {
     let override_port = if cfg!(debug_assertions) { std::env::var("PIXEL_AGENTS_APP_PORT").ok().and_then(|value| value.parse().ok()) } else { None };
     override_port.unwrap_or(DEFAULT_PORT)
+}
+/// pixel-agents 的 Node server 實際聽的埠：對外的 3100 由工坊自己的入口（gateway.rs）接，再轉給它。
+/// 固定加一個數字，重開後才認得出上次留下的登記檔
+const NODE_PORT_OFFSET: u16 = 10_000;
+fn node_port() -> u16 {
+    port() + NODE_PORT_OFFSET
 }
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(90);
 const PROBE_INTERVAL: Duration = Duration::from_millis(300);
@@ -864,6 +871,10 @@ fn is_server_up() -> bool {
     TcpStream::connect_timeout(&server_addr(), PROBE_TIMEOUT).is_ok()
 }
 
+fn is_node_up() -> bool {
+    TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], node_port())), PROBE_TIMEOUT).is_ok()
+}
+
 fn home_dir() -> PathBuf {
     std::env::home_dir().expect("找不到家目錄")
 }
@@ -906,6 +917,13 @@ fn installed_server_cli() -> Option<PathBuf> {
     let manifest: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(package.join("package.json")).ok()?).ok()?;
     let cli = package.join("dist").join("cli.js");
     (manifest["version"] == PIXEL_AGENTS_VERSION && cli.is_file()).then_some(cli)
+}
+
+/// 開發版直接跑子模組 pixel-agents/ 建好的 cli.js：改了 fork 只要在那裡 `npm run build:extension`／`build:webview`，
+/// 不必打包、發 Release、改版本常數。沒建過（沒有 dist）就回 None，照舊用裝好的或 npx
+fn local_fork_cli() -> Option<PathBuf> {
+    let cli = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("pixel-agents").join("dist").join("cli.js");
+    (cfg!(debug_assertions) && cli.is_file()).then_some(cli)
 }
 
 /// 背景把固定版本裝進小程式資料夾，下次開就直接用 node 跑；裝不起來只是下次還是走 npx
@@ -964,14 +982,14 @@ fn record_points_at_port(record: &str, port: u16) -> bool {
 
 /// pixel-agents 啟動時讀 ~/.pixel-agents/servers/<pid>-<port>.json（與舊的 server.json）：記的 PID 只要還活著，
 /// 就「沿用」那個 server、自己不監聽。上次被強制結束或當機會留下登記檔，之後 Windows 把同一個 PID 給了不相干的程式，
-/// 新的 server 就永遠不開 port，工坊卡在載入畫面。走到這裡代表 3100 沒人在聽，指向 3100 的登記一定是過期的，先刪掉
+/// 新的 server 就永遠不開 port，工坊卡在載入畫面。走到這裡代表入口沒人在聽，指向我們 server 那個埠的登記一定是過期的，先刪掉
 fn clear_stale_server_records() {
     let root = home_dir().join(".pixel-agents");
     let registry = std::fs::read_dir(root.join("servers")).into_iter().flatten().flatten().map(|entry| entry.path());
     std::iter::once(root.join("server.json"))
         .chain(registry)
         .filter(|path| path.extension().is_some_and(|extension| extension == "json"))
-        .filter(|path| std::fs::read_to_string(path).is_ok_and(|record| record_points_at_port(&record, port())))
+        .filter(|path| std::fs::read_to_string(path).is_ok_and(|record| record_points_at_port(&record, node_port())))
         .for_each(|path| {
             let _ = std::fs::remove_file(path);
         });
@@ -979,14 +997,16 @@ fn clear_stale_server_records() {
 
 fn spawn_server() -> Result<OwnedServer, String> {
     clear_stale_server_records();
+    // 先佔住入口再開 server：埠被別的程式佔走時馬上知道，不用等 server 起來
+    gateway::start(gateway::Ports { listen: port(), upstream: node_port() })?;
     let guard = platform::prepare()?;
-    let port = port().to_string();
+    let port = node_port().to_string();
     // 發布版內附 Node.js 與 pixel-agents：一律用內附的，使用者不用裝 Node，也不受他自己的 Node 版本影響。
     // 開發版沒內附（或解壓縮失敗）就退回系統的 node：裝好了直接用 node 跑（省掉 npx 找套件、查版本，約快 0.6 秒），
     // 還沒裝就這次走 npx，背景裝好給下次用。
     // npx 這條要給 fork 的套件位置（只寫 pixel-agents 會裝到官方版，沒有工坊用的接口）；只有還沒裝好的那一次會走到
     let bundled = bundled_runtime();
-    let installed = if bundled.is_some() { None } else { installed_server_cli() };
+    let installed = if bundled.is_some() { None } else { local_fork_cli().or_else(installed_server_cli) };
     let mut command = match (&bundled, &installed) {
         (Some(runtime), _) => {
             platform::bundled_node_command(runtime, &[runtime.server_cli().to_string_lossy().into_owned(), "--port".to_string(), port])
@@ -1024,7 +1044,9 @@ fn spawn_server() -> Result<OwnedServer, String> {
 fn wait_until_ready() -> Result<(), String> {
     let deadline = Instant::now() + STARTUP_TIMEOUT;
     while Instant::now() < deadline {
-        if is_server_up() {
+        // 自己開的 server：入口一佔到就連得上，要等的是後面的 Node；沿用別人的就只看入口
+        let is_ready = if owns_server() { is_node_up() } else { is_server_up() };
+        if is_ready {
             return Ok(());
         }
         let exited = OWNED_SERVER
