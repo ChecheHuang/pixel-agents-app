@@ -11,7 +11,7 @@
 //! 再排一個工作回 World 讀新的行。沒有 notify 可用（測試用的 World、建立失敗、資料夾還不存在）的 agent 才退回
 //! TS 的輪詢（`FILE_WATCHER_POLL_INTERVAL_MS`）。為什麼留哪些輪詢見 [`super`] 的模組說明。
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -66,6 +66,10 @@ pub(crate) struct Watches {
     notify: Option<NotifyState>,
     /// notify 建立失敗過就不再試（每個 agent 都退回輪詢）。
     notify_failed: bool,
+    /// 已經排了「接著讀下一段」工作的 agent。每個 agent 同時只留一條讀取鏈：大量積壓還沒讀完時，
+    /// 每次 notify 事件或輪詢都再開一條鏈的話，World 的佇列會跟著事件數一直變長，所有 `runtime.call`
+    /// （`/ws` 的清單、診斷、開場）都要排在它們後面。
+    queued_reads: HashSet<AgentId>,
 }
 
 struct WatchedFile {
@@ -339,8 +343,22 @@ fn read_chunk(path: &str, offset: u64) -> std::io::Result<Option<Chunk>> {
 }
 
 /// 從 `file_offset` 讀新的位元組，湊成完整的行交給 `parser::process_transcript_line`。
-/// 一次最多 `MAX_READ_BYTES`，還有剩就排一個工作接著讀。
+/// 一次最多 `MAX_READ_BYTES`，還有剩就排一個工作接著讀。已經排了接著讀的工作時什麼都不做：
+/// 那個工作從同一個 offset 讀到檔尾，這次的新資料不會漏。
 pub fn read_new_lines(world: &mut World, read: ReadNewLines) {
+    if world.transcript.watches.queued_reads.contains(&read.agent_id) {
+        return;
+    }
+    read_chunk_now(world, read);
+}
+
+/// 排好的「接著讀」工作：先放掉這個 agent 的鏈，再讀下一段（還有剩會再排一個）。
+fn continue_reading(world: &mut World, read: ReadNewLines) {
+    world.transcript.watches.queued_reads.remove(&read.agent_id);
+    read_chunk_now(world, read);
+}
+
+fn read_chunk_now(world: &mut World, read: ReadNewLines) {
     let ReadNewLines { agent_id, locate } = read;
     let Some((path, offset)) = locate(world).0.get(agent_id).map(|a| (a.jsonl_file.clone(), a.file_offset)) else { return };
     if path.is_empty() {
@@ -364,9 +382,9 @@ pub fn read_new_lines(world: &mut World, read: ReadNewLines) {
         .iter()
         .filter(|line| !line.trim().is_empty())
         .for_each(|line| process_transcript_line(world, TranscriptLine { agent_id, line, locate }));
-    if chunk.more {
-        // World 停了就沒有要讀的了。
-        let _ = world.handle().exec(move |world| read_new_lines(world, ReadNewLines { agent_id, locate }));
+    // World 停了就沒有要讀的了（exec 失敗時也不留記號：不會再有工作來清它）。
+    if chunk.more && world.handle().exec(move |world| continue_reading(world, ReadNewLines { agent_id, locate })).is_ok() {
+        world.transcript.watches.queued_reads.insert(agent_id);
     }
     if agent_id >= SHADOW_ID_BASE {
         subagents::flush(world);

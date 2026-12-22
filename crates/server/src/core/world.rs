@@ -142,6 +142,12 @@ impl World {
         }
     }
 
+    /// 測試用：已經排進來、還沒執行的工作數。
+    #[cfg(test)]
+    pub fn queued_jobs(&self) -> usize {
+        self.test_inbox.as_ref().map_or(0, |inbox| inbox.len())
+    }
+
     /// 測試用：手動時鐘往前走 `ms` 毫秒，依時間順序執行到期的計時器（每個計時器之後也執行排進來的工作）。
     /// 只能用在 `for_test` 建的 World。
     pub fn advance_time(&mut self, ms: u64) {

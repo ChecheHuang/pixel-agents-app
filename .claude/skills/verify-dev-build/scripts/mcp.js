@@ -4,7 +4,7 @@ const { spawn } = require('child_process');
 const EXE = process.env.PA_MCP_EXE ?? require('path').resolve(__dirname, '../../../../target/debug/pixel-agents-mcp.exe');
 const [, , tool, argJson] = process.argv;
 const CDP = async (expression) => {
-  const page = (await (await fetch(`http://127.0.0.1:${process.env.PA_CDP_PORT ?? 9333}/json`)).json()).find((t) => t.type === 'page' && t.url.includes('127.0.0.1:3100'));
+  const page = (await (await fetch(`http://127.0.0.1:${process.env.PA_CDP_PORT ?? 9333}/json`)).json()).find((t) => t.type === 'page' && t.url.includes(`127.0.0.1:${process.env.PIXEL_AGENTS_APP_PORT ?? 3100}`));
   const ws = new WebSocket(page.webSocketDebuggerUrl);
   await new Promise((resolve) => { ws.onopen = resolve; });
   const result = await new Promise((resolve) => { ws.onmessage = (e) => resolve(JSON.parse(e.data)); ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, returnByValue: true } })); });

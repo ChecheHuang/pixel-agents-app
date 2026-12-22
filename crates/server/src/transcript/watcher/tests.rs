@@ -132,6 +132,29 @@ fn a_large_backlog_is_read_in_chunks_through_queued_jobs() {
 }
 
 #[test]
+fn new_data_during_a_backlog_does_not_start_another_read_chain() {
+    let mut fx = Fixture::new(TestProvider::new(None));
+    let record = line(json!({"type": "file-history-snapshot", "pad": "x".repeat(1000)}));
+    let lines = 1000; // 約 1MB：要排十幾個工作才讀得完
+    let path = fx.transcript("s.jsonl", &record.repeat(lines), 0);
+    watched_agent(&mut fx.world, &path);
+    read_new_lines(&mut fx.world, ReadNewLines { agent_id: 1, locate: main_store });
+    // 還沒讀完時，notify 事件（或輪詢）又來了好幾次：只能留一條讀取鏈，World 的佇列不能跟著事件數變長。
+    for _ in 0..5 {
+        append(&path, &record);
+        read_new_lines(&mut fx.world, ReadNewLines { agent_id: 1, locate: main_store });
+    }
+    assert_eq!(fx.world.queued_jobs(), 1);
+    fx.world.run_queued_jobs();
+    // 那條鏈把事件期間追加的也讀完了；讀完之後新的事件照常讀。
+    assert_eq!(fx.world.store.get(1).unwrap().lines_processed, (lines + 5) as u64);
+    append(&path, &record);
+    read_new_lines(&mut fx.world, ReadNewLines { agent_id: 1, locate: main_store });
+    assert_eq!(fx.world.store.get(1).unwrap().lines_processed, (lines + 6) as u64);
+    assert_eq!(fx.world.queued_jobs(), 0);
+}
+
+#[test]
 fn a_missing_transcript_is_quietly_skipped() {
     let mut fx = Fixture::new(TestProvider::new(None));
     let path = fx.dir.path().join("later.jsonl").to_string_lossy().into_owned();
