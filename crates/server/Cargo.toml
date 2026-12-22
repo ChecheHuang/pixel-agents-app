@@ -13,13 +13,19 @@ path = "src/lib.rs"
 name = "pixel-agents-hook"
 path = "src/bin/pixel_agents_hook.rs"
 
+# 獨立執行的 server（取代 `node cli.js --port <n>`）：給 scripts/server-conformance 驅動與手動測試。工坊本體不用它，
+# 而是在自己的程序裡呼叫 `http::start`。
+[[bin]]
+name = "pixel-agents-server"
+path = "src/bin/pixel_agents_server.rs"
+
 [dependencies]
 # 非同步執行環境：HTTP／WebSocket、計時器、spawn_blocking
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "fs", "io-util", "signal"] }
 # HTTP 與 WebSocket（/api/*、/ws、/terminal/<id>）
 axum = { version = "0.8", features = ["ws"] }
-# 前端靜態檔（原本的 @fastify/static）
-tower-http = { version = "0.6", features = ["fs"] }
+# 靜態檔的 Last-Modified／If-Modified-Since（HTTP 日期格式；hyper 本來就依賴它）
+httpdate = "1"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 # preserve_order：版面（layout.json）這類原樣轉送的 JSON 要保留 key 順序，跟 Node 的 JSON.stringify 一樣
 serde = { version = "1", features = ["derive"] }
@@ -53,3 +59,5 @@ libc = "0.2"
 
 [dev-dependencies]
 tempfile = "3"
+# 測 /ws 的客戶端（axum 的 WebSocket 本來就用同一版）
+tokio-tungstenite = "0.29"
