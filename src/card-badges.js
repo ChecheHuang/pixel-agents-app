@@ -19,7 +19,8 @@
   // 外部 agent 是用什麼開的：agentId → { short, full }。查一次要掃程序與視窗，所以隔幾秒才查、同時只查一次
   const HOSTS_MS = 5000;
   const hosts = { byAgent: new Map(), last: 0, isLoading: false };
-  const refreshHosts = async (externalIds) => {
+  // claimedSessions：畫面上所有 agent 的 session，Rust 用它避免把別的 agent 的 Claude 對給已經結束的外部 agent
+  const refreshHosts = async ({ externalIds, claimedSessions }) => {
     if (hosts.isLoading || externalIds.length === 0 || Date.now() - hosts.last < HOSTS_MS) return;
     const invoke = window.__TAURI_INTERNALS__?.invoke;
     if (!invoke) return;
@@ -27,7 +28,7 @@
     hosts.last = Date.now();
     try {
       const agents = externalIds.map((agentId) => ({ agentId, session: app().sessionOf?.(agentId) ?? null, folder: app().directoryNameOf?.(agentId) ?? null }));
-      const found = await invoke('external_hosts', { agents });
+      const found = await invoke('external_hosts', { agents, claimed: claimedSessions });
       hosts.byAgent = new Map(Object.entries(found ?? {}).map(([agentId, host]) => [Number(agentId), host]));
     } catch (error) {
       console.warn('查不到外部 agent 是用什麼開的', error);
@@ -50,6 +51,9 @@
     /* 外部 agent 的卡片：虛線框＋頭像變淡，跟可以進去的區分開 */
     [data-pa-agent-id][data-pa-external="true"] { outline: 1px dashed #e0a030; outline-offset: -1px; }
     [data-pa-agent-id][data-pa-external="true"] canvas { opacity: .55; }
+    /* 已經關掉的外部 agent：卡片先藏起來，不用等 external-agents.js 的自動清（要連續兩次確認，最久一分鐘）。
+       只是藏，不是拿掉：萬一是剛啟動被誤判，下一次查到還活著就會再出現 */
+    [data-pa-agent-id][data-pa-ended="true"] { display: none !important; }
   `;
 
   // 這張卡片要顯示哪些徽章（純計算，不碰畫面）
@@ -92,7 +96,11 @@
     const workspace = window.__paWorkspace;
     if (!app()) return;
     const cards = [...document.querySelectorAll('[data-pa-agent-id]')].filter((el) => el.querySelector('canvas'));
-    refreshHosts([...new Set(cards.map((card) => Number(card.dataset.paAgentId)))].filter((agentId) => app().isExternalAgent?.(agentId)));
+    const cardAgentIds = [...new Set(cards.map((card) => Number(card.dataset.paAgentId)))];
+    refreshHosts({
+      externalIds: cardAgentIds.filter((agentId) => app().isExternalAgent?.(agentId)),
+      claimedSessions: cardAgentIds.flatMap((agentId) => app().sessionOf?.(agentId) ?? []),
+    });
     // 頭像卡片：辦公室畫面時在右上角、有終端機時在左邊那一欄，兩種都要（用「裡面有頭像畫布」認卡片，其他帶 agent id 的提示元素不算）
     cards.forEach((card) => {
       const agentId = Number(card.dataset.paAgentId);
@@ -102,6 +110,11 @@
       const isBrowserBusy = isBusy(boundBrowser);
       const isExternal = Boolean(app().isExternalAgent?.(agentId));
       if (card.dataset.paExternal !== String(isExternal)) card.dataset.paExternal = String(isExternal);
+      const isEnded = isExternal && Boolean(hosts.byAgent.get(agentId)?.isEnded);
+      if ((card.dataset.paEnded === 'true') !== isEnded) {
+        if (isEnded) card.dataset.paEnded = 'true';
+        else delete card.dataset.paEnded;
+      }
       const links = window.__paLinks?.of(agentId) ?? { incoming: [], outgoing: [] };
       const peer = window.__paChatLink?.peerOf(agentId) ?? null;
       const badges = badgesFor({ agentId, summary, isBrowserBusy, isExternal, host: hosts.byAgent.get(agentId), links, peer });

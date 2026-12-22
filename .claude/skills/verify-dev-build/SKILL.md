@@ -13,7 +13,7 @@ description: 工坊（pixel-agents-app）改完功能後，自己開開發版並
 | --- | --- |
 | `cdp.js eval "<JS>"` / `cdp.js shot <png>` | 在主視窗頁面執行 JS（可呼叫 `window.__paLinks`、`__TAURI_INTERNALS__.invoke(...)` 等）、截圖。截圖用 Read 看 |
 | `mcp.js <工具名> '<JSON>'` | 起一個 `pixel-agents-mcp.exe` 做 stdio JSON-RPC，呼叫 list_agents、launch_agent、send_to_agent、handoff_agent、read_agent_reply、browser_* 等。會跳確認視窗的工具預設用 CDP 自動按「允許」；`NOAUTO=1` 關掉自動允許 |
-| `key.js <agentId> '<按鍵>'` | 直接寫按鍵進 agent 終端機（選單用，如 `'\u001b[B'`、`'\r'`） |
+| `key.js <agentId> '<按鍵>'` | 直接寫按鍵進 agent 終端機（選單用，如 `'\u001bOB'`、`'\r'`）。下方向鍵要送 `\u001bOB`：Claude 的選單不吃 `\u001b[B` |
 | `cleanup.js <資料夾關鍵字> [--kill]` | 列出（加 `--kill` 結束）工作目錄含該關鍵字的 Claude 程序，收尾用 |
 
 測試頁 `assets/test-page.html`：含 select、`role=switch`、藏起來的 checkbox、假金鑰，用來驗 browser_* 工具（用 `node -e` 起一個 http 伺服器在 127.0.0.1 提供，再 `mcp.js browser_open`）。各項驗收的做法見 [references/recipes.md](references/recipes.md)。

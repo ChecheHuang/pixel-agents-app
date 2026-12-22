@@ -51,16 +51,20 @@
     }
     return null;
   };
+  // pixel-agents 的正式接口（自己的 fork 才有）；官方版沒有，退回從 React 內部結構找
+  const extensionActions = () => window.__pixelAgents?.getActions() ?? null;
   const resume = ({ sessionId, directory }) => {
+    const actions = extensionActions();
+    if (actions) return actions.resume(sessionId, directory);
     const props = findProps((p) => typeof p.onResume === 'function');
     if (!props) throw new Error('找不到「繼續對話」的功能');
     props.onResume(sessionId, directory);
   };
   const closeAgent = (agentId) =>
     new Promise((resolve, reject) => {
-      const props = findProps((p) => typeof p.onCloseAgent === 'function');
-      if (!props) return reject(new Error('找不到「關閉 agent」的功能'));
-      props.onCloseAgent(agentId);
+      const close = extensionActions()?.closeAgent ?? findProps((p) => typeof p.onCloseAgent === 'function')?.onCloseAgent;
+      if (!close) return reject(new Error('找不到「關閉 agent」的功能'));
+      close(agentId);
       const deadline = Date.now() + CLOSE_WAIT_MS;
       const poll = () => {
         if (!app().terminalState().agentIds.includes(agentId)) return resolve();

@@ -97,17 +97,32 @@
     return waitUntilReady(tries + 1);
   };
   const folderLabelOf = (directory) => app().directoryLabelOf?.(directory) ?? app().folderNameOf?.(directory) ?? directory;
-  const resumeAll = (sessions) =>
-    sessions.reduce(async (pending, { sessionId, directory, name }, index) => {
+  // 工坊關掉後 Claude 跟著結束，但 pixel-agents 重開時會把剛結束的對話當成「外面開的 agent」撿回辦公室，
+  // 之後它就說「這段對話已經在辦公室裡」，不理接回的請求（也不回錯誤）。所以接回前先把那個殘留的拿掉；
+  // 那段對話如果真的還在別的地方跑著（例如後來在 VS Code 接回了）就不動它，改成回報接不回來
+  const GHOST_CLOSE_WAIT_MS = 1500;
+  const clearGhost = async ({ sessionId, live }) => {
+    const ghost = app().agentSummaries().find(({ agentId }) => app().sessionOf?.(agentId) === sessionId);
+    if (!ghost) return;
+    if (live.some((entry) => entry.session === sessionId)) throw new Error('這段對話正在別的地方開著');
+    await app().closeAgent(ghost.agentId);
+    await sleep(GHOST_CLOSE_WAIT_MS);
+  };
+  const resumeAll = async (sessions) => {
+    // 查不到哪些 Claude 還活著就不清殘留（寧可這次接不回，也不要關錯還在跑的）
+    const live = await window.__TAURI_INTERNALS__?.invoke('claude_live_sessions').catch(() => null);
+    return sessions.reduce(async (pending, { sessionId, directory, name }, index) => {
       const failures = await pending;
       if (index > 0) await sleep(RESUME_GAP_MS);
       try {
+        if (live) await clearGhost({ sessionId, live });
         window.__paResumeConversation({ sessionId, directory });
         return failures;
       } catch (error) {
         return [...failures, `${name || sessionId}：${String(error?.message ?? error)}`];
       }
     }, Promise.resolve([]));
+  };
   const offerRestore = async (saved) => {
     if (!(await waitUntilReady())) return;
     const openSessionIds = new Set((currentSnapshot()?.sessions ?? []).map(({ sessionId }) => sessionId));

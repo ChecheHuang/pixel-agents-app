@@ -107,6 +107,16 @@ fn pick_session(files: &[(u32, Value)], running: &HashSet<u32>, session: Option<
         .map(|(pid, info)| Picked { pid: *pid, cwd: cwd_of(info), is_desktop: info["entrypoint"].as_str() == Some("claude-desktop") })
 }
 
+/// 別的 agent 已經認走的 Claude，不能再靠「資料夾名稱一樣」對給這個 agent：工坊重開後，上一輪的對話會變成殘留的外部 agent，
+/// 在同一個資料夾再開一個 agent 時，殘留的那個會被當成還活著、一直留在畫面上。claimed＝畫面上所有 agent 的 session（純計算）
+fn without_claimed(files: &[(u32, Value)], claimed: &HashSet<&str>, own: Option<&str>) -> Vec<(u32, Value)> {
+    files
+        .iter()
+        .filter(|(_, info)| info["sessionId"].as_str().is_none_or(|session| Some(session) == own || !claimed.contains(session)))
+        .cloned()
+        .collect()
+}
+
 /// Claude 桌面版開的 Claude：它的視窗就是桌面版的主視窗（程式檔名 Claude.exe，跟命令列的 claude.exe 同名但沒有視窗）（純計算）
 fn desktop_window(windows: &[TopWindow], exe_of: impl Fn(u32) -> Option<String>) -> Option<(isize, u32)> {
     windows
@@ -321,18 +331,21 @@ pub async fn external_focus(session: Option<String>, folder: Option<String>) -> 
 }
 
 /// 卡片徽章要寫外部 agent 是用什麼開的：agents 是 [{ agentId, session, folder }]，
-/// 回傳 { agentId: { short, full } }（short 放卡片上、full 放滑鼠提示）。已經結束的回「已結束」
+/// claimed 是畫面上所有 agent（含工坊自己開的）的 session，見 without_claimed。
+/// 回傳 { agentId: { short, full } }（short 放卡片上、full 放滑鼠提示）。已經結束的多帶 isEnded（卡片會先藏起來，見 card-badges.js）
 #[tauri::command]
-pub async fn external_hosts(agents: Vec<Value>) -> Value {
+pub async fn external_hosts(agents: Vec<Value>, claimed: Option<Vec<String>>) -> Value {
     #[cfg(windows)]
     {
         let files = session_files();
         let running = running_pids();
         let all = processes();
         let windows = top_windows();
+        let claimed: HashSet<&str> = claimed.iter().flatten().map(String::as_str).collect();
         let label = |agent: &Value| {
-            let Some(picked) = pick_session(&files, &running, agent["session"].as_str(), agent["folder"].as_str()) else {
-                return json!({ "short": "已結束", "full": "這個 Claude 已經關掉了（可以右鍵清掉）" });
+            let candidates = without_claimed(&files, &claimed, agent["session"].as_str());
+            let Some(picked) = pick_session(&candidates, &running, agent["session"].as_str(), agent["folder"].as_str()) else {
+                return json!({ "short": "已結束", "full": "這個 Claude 已經關掉了（可以右鍵清掉）", "isEnded": true });
             };
             match location_of(&picked, &all, &windows) {
                 Location::Window { owner, .. } => {
@@ -348,7 +361,7 @@ pub async fn external_hosts(agents: Vec<Value>) -> Value {
     }
     #[cfg(not(windows))]
     {
-        let _ = agents;
+        let _ = (agents, claimed);
         json!({})
     }
 }
@@ -356,6 +369,18 @@ pub async fn external_hosts(agents: Vec<Value>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 殘留的外部 agent（session 已經不在）不能因為「同一個資料夾有別的 agent 的 Claude」就被當成還活著
+    #[test]
+    fn a_claude_owned_by_another_agent_is_not_matched_by_folder() {
+        let files = vec![(10, json!({ "sessionId": "new", "cwd": r"C:\work\app" })), (20, json!({ "sessionId": "rotated", "cwd": r"C:\work\web" }))];
+        let running = HashSet::from([10, 20]);
+        let claimed = HashSet::from(["old", "new", "stale"]);
+        let pid = |session, folder| pick_session(&without_claimed(&files, &claimed, session), &running, session, folder).map(|picked| picked.pid);
+        assert_eq!(pid(Some("old"), Some("app")), None, "app 資料夾那個 Claude 是別的 agent 的");
+        assert_eq!(pid(Some("new"), Some("app")), Some(10), "自己的 session 照樣對得到");
+        assert_eq!(pid(Some("stale"), Some("web")), Some(20), "沒人認走的（Claude 換了 session）還是用資料夾對");
+    }
 
     #[test]
     fn keeps_only_sessions_whose_process_is_running() {
@@ -449,7 +474,7 @@ mod tests {
             .enumerate()
             .map(|(index, (_, info))| json!({ "agentId": index, "session": info["sessionId"], "folder": base_name(info["cwd"].as_str().unwrap_or("")) }))
             .collect();
-        println!("徽章：{}", tauri::async_runtime::block_on(external_hosts(agents)));
+        println!("徽章：{}", tauri::async_runtime::block_on(external_hosts(agents, None)));
     }
 
     #[test]
