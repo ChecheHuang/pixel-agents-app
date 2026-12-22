@@ -7,6 +7,7 @@
 //! - cloudflared 不內建（60 MB 以上）：第一次用到、使用者同意後才下載到小程式資料夾；PATH 上已經有就用那一支。
 //! - 公開網址等於把東西放到網路上，所以一律由使用者手動開、手動關；小程式結束時全部關掉。
 
+use crate::page_notice::PageNotice;
 use crate::verified_download::{self, DownloadTo, PinnedDownload};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter};
@@ -96,6 +97,13 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 // 訪客的留言：{ id, path（哪一頁）, name, text, at（Unix 毫秒） }，新的在後面
 static FEEDBACK: Mutex<Vec<Value>> = Mutex::new(Vec::new());
 static NEXT_FEEDBACK_ID: AtomicU64 = AtomicU64::new(1);
+
+/// 清單變了（開了、關了、程序自己結束）：通知主畫面重抓（share-panel.js 的 __paTunnelsChanged）
+static TUNNELS_CHANGED: PageNotice = PageNotice::new("window.__paTunnelsChanged?.()");
+/// 通道程序（cloudflared／devtunnel）自己結束時不會通知我們，只能看它還在不在：有通道開著時每隔這麼久看一次。
+/// 只是查本機程序的狀態（try_wait），不開新程序、不連網路；沒有通道時這個執行緒就收掉
+const LIVENESS_CHECK: Duration = Duration::from_secs(5);
+static IS_WATCHING: AtomicBool = AtomicBool::new(false);
 
 fn with_tunnels<T>(f: impl FnOnce(&mut HashMap<u64, Tunnel>) -> T) -> Result<T, String> {
     let mut tunnels = TUNNELS.lock().map_err(|e| e.to_string())?;
@@ -426,16 +434,61 @@ fn stop(mut tunnel: Tunnel) -> Option<std::thread::JoinHandle<()>> {
     tunnel.dev_tunnel_id.map(|id| std::thread::spawn(move || crate::devtunnels::delete(&id)))
 }
 
-/// 設定面板與連接埠面板要的狀態：有沒有 cloudflared、目前開著哪些公開網址。
-/// async：每 5 秒被問一次，不要佔主執行緒（同步的 command 會在主執行緒跑）
-#[tauri::command]
-pub async fn tunnel_status() -> Result<Value, String> {
-    // cloudflared 自己結束了（被關掉、斷線）的通道已經失效：從清單拿掉，不要再顯示一個連不上的網址
+/// try_wait 的結果 → 程序是不是已經不在了（純計算）。查不到狀態也當作不在：留著一個連不上的網址比拿掉更糟
+fn has_ended<T>(waited: &std::io::Result<Option<T>>) -> bool {
+    !matches!(waited, Ok(None))
+}
+
+/// cloudflared／devtunnel 自己結束了（被關掉、斷線）的通道已經失效：從清單拿掉並收乾淨，回傳拿掉了幾條
+fn remove_ended() -> Result<usize, String> {
     let ended = with_tunnels(|tunnels| {
-        let gone: Vec<u64> = tunnels.iter_mut().filter_map(|(id, tunnel)| (!matches!(tunnel.child.try_wait(), Ok(None))).then_some(*id)).collect();
+        let gone: Vec<u64> = tunnels.iter_mut().filter_map(|(id, tunnel)| has_ended(&tunnel.child.try_wait()).then_some(*id)).collect();
         gone.iter().filter_map(|id| tunnels.remove(id)).collect::<Vec<_>>()
     })?;
+    let count = ended.len();
     ended.into_iter().for_each(|tunnel| drop(stop(tunnel)));
+    Ok(count)
+}
+
+/// 清單變了：通知頁面，並確定有人在看通道程序還在不在
+fn announce(app: &AppHandle) {
+    TUNNELS_CHANGED.send(app);
+    watch_processes(app);
+}
+
+/// 有通道開著時才跑的執行緒：程序結束就拿掉並通知頁面；清單空了就收掉自己。
+/// 「清單空了」與「放開 IS_WATCHING」在同一把鎖裡做：register 先放進清單再呼叫這裡，兩邊不會錯過彼此
+fn watch_processes(app: &AppHandle) {
+    if IS_WATCHING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(LIVENESS_CHECK);
+        if remove_ended().unwrap_or(0) > 0 {
+            TUNNELS_CHANGED.send(&app);
+        }
+        let is_done = with_tunnels(|tunnels| {
+            let is_empty = tunnels.is_empty();
+            if is_empty {
+                IS_WATCHING.store(false, Ordering::SeqCst);
+            }
+            is_empty
+        });
+        if is_done.unwrap_or_else(|_| {
+            IS_WATCHING.store(false, Ordering::SeqCst);
+            true
+        }) {
+            break;
+        }
+    });
+}
+
+/// 設定面板與連接埠面板要的狀態：有沒有 cloudflared、目前開著哪些公開網址。
+/// 頁面載入時問一次，之後清單變了才問（TUNNELS_CHANGED）。async：不要佔主執行緒（同步的 command 會在主執行緒跑）
+#[tauri::command]
+pub async fn tunnel_status() -> Result<Value, String> {
+    remove_ended()?;
     let mut list = with_tunnels(|tunnels| tunnels.iter().map(|(id, tunnel)| describe(*id, tunnel)).collect::<Vec<_>>())?;
     list.sort_by_key(|item| item["id"].as_u64());
     Ok(json!({ "installed": find_binary().is_some(), "canInstall": DOWNLOAD.is_some(), "tunnels": list }))
@@ -494,7 +547,8 @@ pub async fn tunnel_open(app: AppHandle, port: u16, provider: Option<String>, he
         return Err("連接埠要是 1 到 65535".to_string());
     }
     ensure_room()?;
-    tauri::async_runtime::spawn_blocking(move || {
+    let notifier = app.clone();
+    let opened = tauri::async_runtime::spawn_blocking(move || {
         let Some(head) = head else {
             let (child, url, dev_tunnel_id) = start_tunnel(port, provider.as_deref())?;
             return register(Tunnel { port, url, kind: "port", label: String::new(), child, dev_tunnel_id, server_stop: None });
@@ -521,7 +575,9 @@ pub async fn tunnel_open(app: AppHandle, port: u16, provider: Option<String>, he
         }
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+    announce(&notifier);
+    Ok(opened)
 }
 
 /// 分享 Claude 做的一個頁面：開一個只回那一頁的小伺服器，再把通道接上去
@@ -531,7 +587,8 @@ pub async fn tunnel_open(app: AppHandle, port: u16, provider: Option<String>, he
 pub async fn page_share(app: AppHandle, path: String, head: Option<String>, provider: Option<String>) -> Result<Value, String> {
     let page = crate::pages::resolve(&path)?;
     ensure_room()?;
-    tauri::async_runtime::spawn_blocking(move || {
+    let notifier = app.clone();
+    let shared = tauri::async_runtime::spawn_blocking(move || {
         let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| format!("開不了本機伺服器：{e}"))?;
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
         let server_stop = Arc::new(AtomicBool::new(false));
@@ -550,14 +607,17 @@ pub async fn page_share(app: AppHandle, path: String, head: Option<String>, prov
         }
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+    announce(&notifier);
+    Ok(shared)
 }
 
 /// 關掉一個公開網址（已經不在的當作成功）
 #[tauri::command]
-pub async fn tunnel_close(id: u64) -> Result<(), String> {
+pub async fn tunnel_close(app: AppHandle, id: u64) -> Result<(), String> {
     if let Some(tunnel) = with_tunnels(|tunnels| tunnels.remove(&id))? {
         drop(stop(tunnel));
+        TUNNELS_CHANGED.send(&app);
     }
     Ok(())
 }
@@ -883,6 +943,13 @@ mod tests {
         let item = feedback_from(body.as_bytes(), Path::new("連接埠 5173")).unwrap();
         assert_eq!(item["attachments"][0]["kind"], "image");
         assert_eq!(item["attachments"][0]["image"], "iVBORw0KGgo=");
+    }
+
+    #[test]
+    fn a_tunnel_counts_as_ended_unless_its_process_is_known_to_run() {
+        assert!(!has_ended::<i32>(&Ok(None)), "還在跑");
+        assert!(has_ended(&Ok(Some(0))), "已經結束");
+        assert!(has_ended::<i32>(&Err(std::io::Error::other("查不到"))), "查不到也當作不在");
     }
 
     #[test]

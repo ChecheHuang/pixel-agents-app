@@ -30,6 +30,7 @@ mod handoff;
 mod ide;
 mod mcp_bridge;
 mod notify;
+mod page_notice;
 mod pages;
 mod recording;
 mod recording_audio;
@@ -1243,6 +1244,8 @@ fn main() {
             skills::skill_delete,
             weather::weather_locate,
             weather::weather_fetch,
+            weather::weather_live_watch,
+            weather::weather_live_current,
             weather::weather_search,
             pages::pages_list,
             pages::pages_find_projects,
@@ -1354,6 +1357,7 @@ fn main() {
             phone_push::phone_push_send,
             phone_push::phone_push_test,
             update_check::check_update,
+            update_check::update_watch,
             update_check::open_update_page,
             lan::lan_status,
             lan::lan_start,

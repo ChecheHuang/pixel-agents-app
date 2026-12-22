@@ -1,8 +1,18 @@
 //! 檢查有沒有新版：問 GitHub 的最新 Release，比對版本號，回給前端（update-check.js）。
 //! 只做「通知＋開下載頁」，不自己下載或換檔；下載頁固定開 RELEASES_PAGE，網址不由前端傳進來。
+//! 自動檢查的排程也在這裡（update_watch）：啟動後稍等一下查一次，之後每 24 小時一次；同一個新版只提示一次（記在檔案）。
+//! 有要提示的新版才通知頁面（__paUpdateChanged），頁面來拿（拿走就算提示過），所以頁面當下沒在聽也不會漏。
 
+use crate::page_notice::PageNotice;
 use serde_json::{json, Value};
-use std::time::Duration;
+use std::{
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 const LATEST_RELEASE_API: &str = "https://api.github.com/repos/ChecheHuang/pixel-agents-app/releases/latest";
 const RELEASES_PAGE: &str = "https://github.com/ChecheHuang/pixel-agents-app/releases/latest";
@@ -46,12 +56,112 @@ fn fetch_latest_release() -> Result<String, String> {
     response.body_mut().read_to_string().map_err(|e| format!("讀不到 GitHub 的回應：{e}"))
 }
 
+fn check_blocking() -> Result<Value, String> {
+    let current = env!("CARGO_PKG_VERSION").to_string();
+    let latest = latest_version_of(&fetch_latest_release()?)?;
+    Ok(json!({ "isNewer": is_newer(&latest, &current), "current": current, "latest": latest }))
+}
+
 /// 查最新版。回 { current, latest, isNewer }；網路不通或 GitHub 沒回就丟出說明
 #[tauri::command]
 pub async fn check_update() -> Result<Value, String> {
-    let current = env!("CARGO_PKG_VERSION").to_string();
-    let latest = tauri::async_runtime::spawn_blocking(|| latest_version_of(&fetch_latest_release()?)).await.map_err(|e| e.to_string())??;
-    Ok(json!({ "isNewer": is_newer(&latest, &current), "current": current, "latest": latest }))
+    tauri::async_runtime::spawn_blocking(check_blocking).await.map_err(|e| e.to_string())?
+}
+
+// ---- 自動檢查 ----
+
+const STARTUP_DELAY: Duration = Duration::from_secs(20);
+const CHECK_INTERVAL_MS: u64 = 24 * 60 * 60 * 1000;
+/// 每隔多久醒來對一次時鐘：電腦睡眠時單調時鐘不走，不能一次睡 24 小時；沒網路時也是隔這麼久再試
+const TICK: Duration = Duration::from_secs(60 * 60);
+/// 已經提示過的版本（一行版本號）
+const NOTIFIED_FILE: &str = "update-notified.txt";
+
+static IS_WATCHING: AtomicBool = AtomicBool::new(false);
+/// 查到、還沒交給頁面的新版 { current, latest, isNewer }
+static OFFER: Mutex<Option<Value>> = Mutex::new(None);
+static UPDATE_CHANGED: PageNotice = PageNotice::new("window.__paUpdateChanged?.()");
+
+struct DueCheck {
+    now: u64,
+    last_checked_at: Option<u64>,
+}
+
+/// 該不該查了（純計算）：從沒成功查過、或距離上次成功超過 24 小時
+fn is_check_due(DueCheck { now, last_checked_at }: DueCheck) -> bool {
+    last_checked_at.is_none_or(|last| now.saturating_sub(last) >= CHECK_INTERVAL_MS)
+}
+
+struct OfferCheck<'a> {
+    result: &'a Value,
+    notified: Option<&'a str>,
+}
+
+/// 查到的結果要不要提示（純計算）：比較新，而且不是已經提示過的那一版
+fn should_offer(OfferCheck { result, notified }: OfferCheck) -> bool {
+    result["isNewer"].as_bool() == Some(true) && result["latest"].as_str().is_some_and(|latest| Some(latest) != notified)
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_millis() as u64)
+}
+
+fn notified_path() -> Option<PathBuf> {
+    Some(crate::platform::app_dir()?.join(NOTIFIED_FILE))
+}
+
+fn read_notified() -> Option<String> {
+    let text = std::fs::read_to_string(notified_path()?).ok()?;
+    Some(text.trim().to_string()).filter(|version| !version.is_empty())
+}
+
+fn write_notified(version: &str) {
+    let Some(path) = notified_path() else { return };
+    // 寫不進去只是下次啟動可能再提示一次
+    if let Err(e) = std::fs::write(path, version) {
+        eprintln!("[update_check] 提示紀錄寫入失敗：{e}");
+    }
+}
+
+fn watch(app: tauri::AppHandle) {
+    std::thread::sleep(STARTUP_DELAY);
+    let mut last_checked_at = None;
+    loop {
+        if is_check_due(DueCheck { now: now_ms(), last_checked_at }) {
+            // 沒網路、GitHub 沒回都安靜略過，下一個 TICK 再試
+            if let Ok(result) = check_blocking() {
+                last_checked_at = Some(now_ms());
+                if should_offer(OfferCheck { result: &result, notified: read_notified().as_deref() }) {
+                    if let Ok(mut offer) = OFFER.lock() {
+                        *offer = Some(result);
+                    }
+                    UPDATE_CHANGED.send(&app);
+                }
+            }
+        }
+        std::thread::sleep(TICK);
+    }
+}
+
+/// 頁面載入時、收到 __paUpdateChanged 時呼叫：第一次呼叫時開始自動檢查；有還沒提示過的新版就交出去（並記成提示過），沒有回 null。
+/// legacy_notified：舊版記在頁面 localStorage 的「提示過的版本」，檔案還沒有時搬過來，升級後不會重複提示
+#[tauri::command]
+pub async fn update_watch(app: tauri::AppHandle, legacy_notified: Option<String>) -> Result<Option<Value>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if let (None, Some(legacy)) = (read_notified(), legacy_notified.filter(|version| !version.trim().is_empty())) {
+            write_notified(legacy.trim());
+        }
+        if !IS_WATCHING.swap(true, Ordering::SeqCst) {
+            std::thread::spawn(move || watch(app));
+        }
+        let offer = OFFER.lock().map_err(|e| e.to_string())?.take();
+        if let Some(latest) = offer.as_ref().and_then(|offer| offer["latest"].as_str()) {
+            write_notified(latest);
+        }
+        Ok(offer)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// 用預設瀏覽器開 Release 下載頁
@@ -80,6 +190,25 @@ mod tests {
         assert!(!is_newer("0.8.0", "0.8.0"));
         assert!(!is_newer("0.7.0", "0.8.0"));
         assert!(!is_newer("garbage", "0.8.0"));
+    }
+
+    #[test]
+    fn checks_at_start_and_then_once_a_day() {
+        let due = |now: u64, last_checked_at: Option<u64>| is_check_due(DueCheck { now, last_checked_at });
+        assert!(due(0, None), "啟動後還沒查過");
+        assert!(!due(CHECK_INTERVAL_MS - 1, Some(0)));
+        assert!(due(CHECK_INTERVAL_MS, Some(0)));
+        assert!(!due(5, Some(10)), "時鐘往回調不算到期，也不能溢位");
+    }
+
+    #[test]
+    fn the_same_new_version_is_offered_once() {
+        let newer = json!({ "isNewer": true, "latest": "0.11.0", "current": "0.10.0" });
+        let offer = |result: &Value, notified: Option<&str>| should_offer(OfferCheck { result, notified });
+        assert!(offer(&newer, None));
+        assert!(offer(&newer, Some("0.10.5")), "提示過的是更舊的新版");
+        assert!(!offer(&newer, Some("0.11.0")));
+        assert!(!offer(&json!({ "isNewer": false, "latest": "0.10.0" }), None));
     }
 
     #[test]

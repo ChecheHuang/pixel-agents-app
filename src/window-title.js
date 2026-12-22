@@ -9,7 +9,9 @@
   if (!internals || !windowLabel) return;
 
   const SEPARATOR = ' — ';
+  // 切換 agent、改名都是頁面自己的狀態：交給 __paOnUiChange，畫面有變才對（最快每 CHECK_MS 一次）；沒訊號時每 IDLE_MS 保底一次
   const CHECK_MS = 500;
+  const IDLE_MS = 5000;
 
   const app = () => window.__pixelAgentsApp;
   const state = { baseTitle: null, lastTitle: null, isRunning: false, isBroken: false };
@@ -24,7 +26,7 @@
   // 提示（card-callout.js 的「誰在等你」）接在最後：滑到工作列圖示上看得到，不用點進去
   const titleOf = ({ baseTitle, name, tip }) => `${name ? `${name}${SEPARATOR}${baseTitle}` : baseTitle}${tip?.trim() ? ` · ${tip.trim()}` : ''}`;
 
-  // 只在標題真的變了才問系統（每半秒看一次，絕大多數時候什麼都不做）
+  // 只在標題真的變了才問系統（畫面有變才看，絕大多數時候什麼都不做）
   const sync = async () => {
     if (state.isRunning || state.isBroken || !app()?.terminalState) return;
     state.isRunning = true;
@@ -46,5 +48,5 @@
 
   // 提示變了馬上寫（視窗看不到時 __paEvery 不跑，但工作列上正需要看到提示）
   window.__paWindowTitleSync = sync;
-  window.__paEvery(sync, CHECK_MS);
+  window.__paOnUiChange({ task: sync, pollMs: CHECK_MS, idleMs: IDLE_MS });
 })();

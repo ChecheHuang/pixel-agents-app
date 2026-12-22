@@ -17,8 +17,6 @@
   // 登入 Dev Tunnels 時畫面最上方的提示條：不是對話框，內建瀏覽器的網頁不會被凍結，可以直接在裡面登入
   const LOGIN_BAR_ID = 'pa-devtunnel-login';
   const LOGIN_DONE_MS = 4000;
-  // 網址可能自己失效（cloudflared／devtunnel 結束），每隔一段時間對一次清單
-  const STATUS_POLL_MS = 5000;
   const FEEDBACK_EVENT = 'page-feedback';
   const TOAST_MS = 3200;
   const MAX_PORT = 65535;
@@ -146,8 +144,9 @@
     render();
   };
 
-  // 只對開著的網址清單（devtunnel_status 會跑一次 devtunnel，不適合一直問）
-  const pollTunnels = async () => {
+  // 只對開著的網址清單（devtunnel_status 會跑一次 devtunnel，不適合一直問）。
+  // 清單變了（開、關、cloudflared／devtunnel 自己結束）由 tunnels.rs 通知（__paTunnelsChanged），不必定時問
+  const reloadTunnels = async () => {
     const status = await invoke('tunnel_status').catch(() => null);
     if (!status || JSON.stringify(status.tunnels) === JSON.stringify(state.tunnels)) return;
     state.tunnels = status.tunnels;
@@ -689,7 +688,7 @@
       refresh();
     });
     invoke('plugin:event|listen', { event: FEEDBACK_EVENT, target: { kind: 'Any' }, handler }).catch(() => {});
-    setInterval(pollTunnels, STATUS_POLL_MS);
+    window.__paTunnelsChanged = reloadTunnels;
     refresh();
   };
   if (document.head) start();

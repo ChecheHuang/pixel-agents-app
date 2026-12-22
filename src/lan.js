@@ -3,7 +3,7 @@
 // - 右上角「☰」左邊一顆 📱（排法見 ui-kit.js 的 __paTopbar），直接打開同一個視窗；手機連線開著時亮起來
 // - snapshot：手機要看的 agent 清單（名字、狀態跟畫面上一樣），Rust 收到手機的請求時才來問，不定時跑
 // - folders／launch／closeAgent：手機開新 agent、關掉 agent（Rust 收到手機的請求時才呼叫）
-// - 視窗開著時每 2 秒問一次狀態，看手機綁定了沒（視窗關掉就停）
+// - 手機綁上時 Rust 通知（__paLanChanged）才重問狀態：📱 鈕跟著變、開著的視窗顯示「已連上」；不定時問
 (() => {
   if (location.hostname !== '127.0.0.1') return;
   const invoke = window.__TAURI_INTERNALS__?.invoke;
@@ -78,7 +78,6 @@
 
   const make = (tag, props = {}) => Object.assign(document.createElement(tag), props);
 
-  const PAIR_CHECK_MS = 2000;
   // 綁定成功後讓使用者看到「已連上」這一下再關
   const PAIRED_CLOSE_MS = 1200;
   // 設定面板那一列的尾巴：目前是未開、等手機、還是已綁定
@@ -93,9 +92,10 @@
   };
   const refreshRows = async () => {
     const status = await invoke('lan_status').catch(() => null);
-    if (!status) return;
+    if (!status) return null;
     document.querySelectorAll('[data-pa-lan]').forEach((row) => ui()?.setRowTail({ row, status: statusText(status) }));
     showButtonState(status);
+    return status;
   };
   const close = () => {
     const dialog = document.getElementById(DIALOG_ID);
@@ -110,17 +110,17 @@
     setTimeout(() => box.isConnected && close(), PAIRED_CLOSE_MS);
   };
 
-  // 視窗開著才問（等手機掃描、看綁定了沒）；狀態沒變就不重畫，免得按鈕焦點跳掉
-  const watchPairing = ({ box, wasPaired }) => {
-    const timer = setInterval(async () => {
-      if (!box.isConnected || box.dataset.isClosing === 'true') return clearInterval(timer);
-      const status = await invoke('lan_status').catch(() => null);
-      if (!status?.isRunning) return;
-      showButtonState(status);
-      if (status.isPaired && !wasPaired) return closeBecausePaired(box);
-      const key = JSON.stringify({ isRunning: status.isRunning, isPaired: status.isPaired, url: status.url, error: '' });
-      if (key !== box.dataset.key) render({ box, status });
-    }, PAIR_CHECK_MS);
+  // 開著的視窗與打開時綁定了沒（打開時已經綁定的，綁定不會再變，視窗不自己關）
+  const pairing = { box: null, wasPaired: false };
+
+  // lan.rs 說狀態變了（手機剛綁上）：更新 📱 鈕與設定面板那一列；視窗開著就跟著變。狀態沒變就不重畫，免得按鈕焦點跳掉
+  const onLanChanged = async () => {
+    const status = await refreshRows();
+    const { box, wasPaired } = pairing;
+    if (!status || !box?.isConnected || box.dataset.isClosing === 'true' || !status.isRunning) return;
+    if (status.isPaired && !wasPaired) return closeBecausePaired(box);
+    const key = JSON.stringify({ isRunning: status.isRunning, isPaired: status.isPaired, url: status.url, error: '' });
+    if (key !== box.dataset.key) render({ box, status });
   };
 
   const render = ({ box, status, error = '' }) => {
@@ -167,16 +167,15 @@
     backdrop.addEventListener('mousedown', (event) => event.target === backdrop && close());
     backdrop.addEventListener('keydown', (event) => event.key === 'Escape' && (event.stopPropagation(), close()));
     document.body.append(backdrop);
-    let wasPaired = false;
+    Object.assign(pairing, { box, wasPaired: false });
     try {
       const status = await invoke('lan_status');
-      wasPaired = Boolean(status.isPaired);
+      pairing.wasPaired = Boolean(status.isPaired);
       render({ box, status });
     } catch (error) {
       render({ box, status: { isRunning: false }, error: errorText(error) });
     }
     box.querySelector('button')?.focus();
-    watchPairing({ box, wasPaired });
   };
 
   // 設定面板的一列（樣式複製面板裡既有的列，同 settings-integration.js）
@@ -201,6 +200,7 @@
   };
 
   window.__paLan = { open, snapshot, settingsRow, folders, launch, closeAgent };
+  window.__paLanChanged = onLanChanged;
   if (document.body) start();
   else document.addEventListener('DOMContentLoaded', start, { once: true });
 })();

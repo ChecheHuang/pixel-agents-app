@@ -1,9 +1,19 @@
 //! 即時天氣（前端是 weather-live.js）：Windows 定位服務拿目前位置、Open-Meteo 查天氣與搜尋城市，
 //! 把天氣代碼換成終端機背景的天氣特效（terminal-weather.js）與密度。
 //! 隱私：座標只留到小數第一位（約 10 公里）再送出；查天氣只送座標，不送其他資料。
+//! 即時天氣的排程與快取也在這裡（weather_live_watch）：每 30 分鐘查一次、結果存檔，變了才通知頁面；頁面只負責畫。
 
+use crate::page_notice::PageNotice;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::time::Duration;
+use std::{
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Condvar, Mutex,
+    },
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const FORECAST_URL: &str = "https://api.open-meteo.com/v1/forecast";
@@ -84,20 +94,26 @@ fn weather_of(current: &Value) -> Result<Value, String> {
     Ok(json!({ "code": code, "isDay": is_day, "temp": current["temperature_2m"].as_f64(), "effect": effect, "intensity": intensity, "label": label }))
 }
 
+fn fetch_weather(Coordinates { lat, lon }: Coordinates) -> Result<Value, String> {
+    let request = agent()
+        .get(FORECAST_URL)
+        .query("latitude", coarse(lat).to_string())
+        .query("longitude", coarse(lon).to_string())
+        .query("current", "weather_code,temperature_2m,is_day")
+        .query("timezone", "auto");
+    weather_of(&get_json(request)?["current"])
+}
+
+#[derive(Clone, Copy)]
+struct Coordinates {
+    lat: f64,
+    lon: f64,
+}
+
 /// 查這個位置現在的天氣：{ code, isDay, temp, effect, intensity, label }
 #[tauri::command]
 pub async fn weather_fetch(lat: f64, lon: f64) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let request = agent()
-            .get(FORECAST_URL)
-            .query("latitude", coarse(lat).to_string())
-            .query("longitude", coarse(lon).to_string())
-            .query("current", "weather_code,temperature_2m,is_day")
-            .query("timezone", "auto");
-        weather_of(&get_json(request)?["current"])
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || fetch_weather(Coordinates { lat, lon })).await.map_err(|e| e.to_string())?
 }
 
 const MAX_RESULTS: usize = 5;
@@ -155,6 +171,187 @@ pub async fn weather_search(name: String) -> Result<Vec<Value>, String> {
 #[tauri::command]
 pub async fn weather_locate() -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(locate).await.map_err(|e| e.to_string())?
+}
+
+// ---- 即時天氣：排程與快取 ----
+// 只有頁面真的要即時天氣（有 session 選了「📍 即時天氣」，weather-live.js 的 ensure）才開始；之後頁面看不看得到都照排程查，
+// 30 分鐘一次只是一個小請求，換來頁面暫停時不必靠頁面的計時器。
+
+const LIVE_REFRESH_MS: u64 = 30 * 60 * 1000;
+/// 查不到（沒網路、沒權限）時，過幾分鐘再試
+const LIVE_RETRY_MS: u64 = 5 * 60 * 1000;
+/// 執行緒最多睡多久就醒來對一次時鐘：電腦睡眠時單調時鐘不走，只靠一次睡 30 分鐘，醒來後天氣會舊上好一陣子
+const LIVE_MAX_SLEEP_MS: u64 = 60 * 1000;
+const LIVE_CACHE_FILE: &str = "live-weather.json";
+const GPS_NAME: &str = "目前位置";
+
+/// 使用者選的城市（weather-live.js 記在 localStorage，會跟著設定匯出）
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct City {
+    name: String,
+    lat: f64,
+    lon: f64,
+}
+
+/// 要查哪裡：選了城市就是城市，None＝用 Windows 定位
+type Source = Option<City>;
+
+struct Live {
+    wanted: Source,
+    /// 上次查的是哪裡（不管成功失敗）；None＝還沒查過。跟 wanted 不同就要馬上查（換了城市）
+    fetched_for: Option<Source>,
+    place: Option<City>,
+    weather: Option<Value>,
+    error: Option<String>,
+    next_at: u64,
+    is_loading: bool,
+}
+
+static LIVE: Mutex<Live> = Mutex::new(Live { wanted: None, fetched_for: None, place: None, weather: None, error: None, next_at: 0, is_loading: false });
+/// 換了城市時叫醒排程
+static LIVE_WAKE: Condvar = Condvar::new();
+static IS_LIVE_STARTED: AtomicBool = AtomicBool::new(false);
+/// 天氣、錯誤或「查詢中」變了：頁面重問 weather_live_current（weather-live.js 的 __paLiveWeatherChanged）
+static LIVE_CHANGED: PageNotice = PageNotice::new("window.__paLiveWeatherChanged?.()");
+
+/// 排程的下一步（純計算）
+#[derive(Debug, PartialEq)]
+enum NextStep {
+    FetchNow,
+    Sleep(Duration),
+}
+
+struct Schedule<'a> {
+    now: u64,
+    next_at: u64,
+    wanted: &'a Source,
+    fetched_for: &'a Option<Source>,
+}
+
+fn next_step(Schedule { now, next_at, wanted, fetched_for }: Schedule) -> NextStep {
+    if fetched_for.as_ref() != Some(wanted) || now >= next_at {
+        return NextStep::FetchNow;
+    }
+    NextStep::Sleep(Duration::from_millis((next_at - now).min(LIVE_MAX_SLEEP_MS)))
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_millis() as u64)
+}
+
+fn snapshot_of(live: &Live) -> Value {
+    json!({ "place": live.place, "weather": live.weather, "error": live.error, "isLoading": live.is_loading })
+}
+
+fn cache_path() -> Option<PathBuf> {
+    Some(crate::platform::app_dir()?.join(LIVE_CACHE_FILE))
+}
+
+/// 存檔的上次結果：{ source, place, weather, fetchedAt }
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Cached {
+    source: Source,
+    place: City,
+    weather: Value,
+    fetched_at: u64,
+}
+
+fn read_cache() -> Option<Cached> {
+    serde_json::from_str(&std::fs::read_to_string(cache_path()?).ok()?).ok()
+}
+
+fn write_cache(cached: &Cached) {
+    let Some(path) = cache_path() else { return };
+    // 存不進去只是下次開工坊要重查一次
+    if let Err(e) = serde_json::to_string(cached).map_err(|e| e.to_string()).and_then(|text| std::fs::write(&path, text).map_err(|e| e.to_string())) {
+        eprintln!("[weather] 天氣快取寫入失敗：{e}");
+    }
+}
+
+fn place_of(source: &Source) -> Result<City, String> {
+    if let Some(city) = source {
+        return Ok(city.clone());
+    }
+    let position = locate()?;
+    let coordinate = |key: &str| position[key].as_f64().ok_or_else(|| "拿不到目前位置".to_string());
+    Ok(City { name: GPS_NAME.to_string(), lat: coordinate("lat")?, lon: coordinate("lon")? })
+}
+
+fn fetch_live(source: &Source) -> Result<(City, Value), String> {
+    let place = place_of(source)?;
+    let weather = fetch_weather(Coordinates { lat: place.lat, lon: place.lon })?;
+    Ok((place, weather))
+}
+
+fn run_live(app: tauri::AppHandle) {
+    loop {
+        let Ok(mut live) = LIVE.lock() else { return };
+        let step = next_step(Schedule { now: now_ms(), next_at: live.next_at, wanted: &live.wanted, fetched_for: &live.fetched_for });
+        if let NextStep::Sleep(wait) = step {
+            // 醒來（到時間或換了城市）再重新判斷
+            drop(LIVE_WAKE.wait_timeout(live, wait));
+            continue;
+        }
+        let source = live.wanted.clone();
+        live.is_loading = true;
+        drop(live);
+        LIVE_CHANGED.send(&app);
+        let result = fetch_live(&source);
+        let Ok(mut live) = LIVE.lock() else { return };
+        let now = now_ms();
+        live.is_loading = false;
+        live.fetched_for = Some(source.clone());
+        match result {
+            Ok((place, weather)) => {
+                write_cache(&Cached { source, place: place.clone(), weather: weather.clone(), fetched_at: now });
+                live.place = Some(place);
+                live.weather = Some(weather);
+                live.error = None;
+                live.next_at = now + LIVE_REFRESH_MS;
+            }
+            Err(error) => {
+                live.error = Some(error);
+                live.next_at = now + LIVE_RETRY_MS;
+            }
+        }
+        drop(live);
+        LIVE_CHANGED.send(&app);
+    }
+}
+
+/// 頁面要即時天氣了（或換了城市／改回定位）：記下要查哪裡，第一次呼叫時開始排程（先讀上次存的結果，畫面不用等網路）。
+/// 回傳目前的狀態 { place, weather, error, isLoading }；之後有變由 __paLiveWeatherChanged 通知
+#[tauri::command]
+pub async fn weather_live_watch(app: tauri::AppHandle, city: Option<City>) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let is_first = !IS_LIVE_STARTED.swap(true, Ordering::SeqCst);
+        let cached = if is_first { read_cache() } else { None };
+        let snapshot = {
+            let mut live = LIVE.lock().map_err(|e| e.to_string())?;
+            if let Some(Cached { source, place, weather, fetched_at }) = cached {
+                live.fetched_for = Some(source);
+                live.place = Some(place);
+                live.weather = Some(weather);
+                live.next_at = fetched_at + LIVE_REFRESH_MS;
+            }
+            live.wanted = city;
+            snapshot_of(&live)
+        };
+        LIVE_WAKE.notify_all();
+        if is_first {
+            std::thread::spawn(move || run_live(app));
+        }
+        Ok(snapshot)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// 目前的即時天氣（頁面收到 __paLiveWeatherChanged 時來問）
+#[tauri::command]
+pub async fn weather_live_current() -> Result<Value, String> {
+    LIVE.lock().map(|live| snapshot_of(&live)).map_err(|e| e.to_string())
 }
 
 #[cfg(windows)]
@@ -220,6 +417,29 @@ mod tests {
         assert_eq!(look_of(45, true).effect, "fog");
         assert_eq!(look_of(3, true).effect, "clouds");
         assert_eq!(look_of(1234, true).effect, "none");
+    }
+
+    fn city(name: &str) -> City {
+        City { name: name.to_string(), lat: 25.0, lon: 121.5 }
+    }
+
+    #[test]
+    fn live_weather_is_fetched_first_time_and_when_the_city_changes() {
+        let schedule = |wanted: &Source, fetched_for: &Option<Source>| next_step(Schedule { now: 1_000, next_at: 999_999, wanted, fetched_for });
+        assert_eq!(schedule(&None, &None), NextStep::FetchNow, "還沒查過");
+        assert_eq!(schedule(&Some(city("台北")), &Some(None)), NextStep::FetchNow, "從定位換成城市");
+        assert_eq!(schedule(&Some(city("台北")), &Some(Some(city("高雄")))), NextStep::FetchNow, "換了城市");
+        assert!(matches!(schedule(&Some(city("台北")), &Some(Some(city("台北")))), NextStep::Sleep(_)), "同一個地方還沒到時間就等");
+    }
+
+    #[test]
+    fn live_weather_waits_until_due_but_wakes_up_at_least_every_minute() {
+        let fetched_for = Some(None);
+        let at = |now: u64, next_at: u64| next_step(Schedule { now, next_at, wanted: &None, fetched_for: &fetched_for });
+        assert_eq!(at(10_000, 10_000), NextStep::FetchNow, "到時間了");
+        assert_eq!(at(10_001, 10_000), NextStep::FetchNow);
+        assert_eq!(at(10_000, 40_000), NextStep::Sleep(Duration::from_millis(30_000)));
+        assert_eq!(at(0, LIVE_REFRESH_MS), NextStep::Sleep(Duration::from_millis(LIVE_MAX_SLEEP_MS)), "睡久了要醒來對時鐘（電腦睡眠時單調時鐘不走）");
     }
 
     #[test]

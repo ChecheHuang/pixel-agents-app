@@ -402,10 +402,9 @@ fn host_window(app: &AppHandle) -> Result<Window<Wry>, String> {
         .ok_or_else(|| "找不到主視窗".to_string())
 }
 
-/// 通知畫瀏覽器介面（網址列、分頁清單）的主畫面
-fn eval_ui(app: &AppHandle, _id: u64, script: String) {
-    eval_main(app, script);
-}
+/// 分頁清單變了：通知主畫面重抓 browser_groups（browser.js 的 __paBrowserTabsChanged）。
+/// 一次操作常連發好幾下（建立、載入完、標題變；全部組一起重排），合併成一次
+static TABS_CHANGED: crate::page_notice::PageNotice = crate::page_notice::PageNotice::new("window.__paBrowserTabsChanged?.()");
 
 /// agent 要使用者接手這個瀏覽器（foreground／browser_show）：只讓放著它的視窗在工作列閃一下，
 /// 不切畫面、不還原最小化、不搶任何焦點（使用者決定的：瀏覽器的任何操作都像在背景完成）；使用者有空再自己點過去
@@ -554,7 +553,7 @@ fn layout_window(app: &AppHandle) {
 
 /// 分頁有變（開、關、切換、換網址或標題）：請頁面重畫分頁列，並重新放一次網頁
 fn notify_tabs(app: &AppHandle, id: u64) {
-    eval_ui(app, id, format!("window.__paBrowserTabsChanged?.({id})"));
+    TABS_CHANGED.send(app);
     if is_browser_shown() {
         layout_window(app);
         refresh_pop_bars(app);
