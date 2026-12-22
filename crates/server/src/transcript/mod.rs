@@ -13,7 +13,7 @@
 //! - `contextUsage.ts` → [`context_usage`]
 //!
 //! 新增（TS 沒有，給工坊在同一個程序裡直接呼叫）：[`query`]（agent 的 session id／對話紀錄／cwd／是否外部、
-//! 最後一則 assistant 回覆）。
+//! 最後一則 assistant 回覆）與 [`status`]（工坊用的「在等你」摘要狀態，純函式，還沒接到任何地方）。
 //!
 //! 不搬：fileWatcher 的 `setTerminalAdapter`／VS Code 終端機認領（`core/src/terminalAdapter.ts`）與它的
 //! `scanForNewJsonlFiles`、每個 agent 輪詢裡的 /clear 偵測（兩者都要 `terminalRef`，只有 VS Code 有，standalone
@@ -71,6 +71,7 @@ pub mod parser;
 pub mod query;
 pub mod runtime;
 pub mod spawns;
+pub mod status;
 pub mod subagents;
 pub mod watcher;
 
