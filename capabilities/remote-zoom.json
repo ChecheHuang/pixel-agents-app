@@ -59,6 +59,7 @@
     "allow-line-inbox",
     "allow-line-inbox-remove",
     "allow-agent-last-reply",
+    "allow-activity-overview",
     "allow-agent-detail",
     "allow-worktree-create",
     "allow-worktree-info",

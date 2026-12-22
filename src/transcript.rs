@@ -15,7 +15,7 @@ use crate::office::{Agent, Office};
 const TAIL_BYTES: u64 = 2 << 20;
 const SESSION_EXTENSION: &str = "jsonl";
 
-fn projects_dir() -> Option<PathBuf> {
+pub(crate) fn projects_dir() -> Option<PathBuf> {
     let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?;
     Some(PathBuf::from(home).join(".claude").join("projects"))
 }
@@ -26,7 +26,7 @@ fn is_session_id(id: &str) -> bool {
 }
 
 /// 一則 assistant 紀錄裡的文字（text 區塊接起來）；只有工具呼叫、沒有文字的回 None
-fn text_of(entry: &Value) -> Option<String> {
+pub(crate) fn text_of(entry: &Value) -> Option<String> {
     let content = &entry["message"]["content"];
     let text = match content {
         Value::String(text) => text.clone(),

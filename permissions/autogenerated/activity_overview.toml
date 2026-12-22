@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-activity-overview"
+description = "Enables the activity_overview command without any pre-configured scope."
+commands.allow = ["activity_overview"]
+
+[[permission]]
+identifier = "deny-activity-overview"
+description = "Denies the activity_overview command without any pre-configured scope."
+commands.deny = ["activity_overview"]

@@ -1,11 +1,54 @@
-// 收件匣：上方工具列一顆按鈕，展開有三個分頁
+// 收件匣：上方工具列一顆按鈕，展開有五個分頁
 // - 等你回答：哪些 agent 停在權限或提問選單、等了多久；點一下切到那個 agent
 // - 全部 agent：每個 agent 的狀態（工作中、閒置、等你）、維持多久、最後一則回覆；agent 一多，找清單比在辦公室找小人快
 //   最後一則回覆讀對話紀錄（agent_last_reply），只在打開這個分頁、或某個 agent 狀態變了（做完一輪）時才讀
 // - LINE：手機 LINE 傳來、先收著還沒派的訊息（設定開了「先收件匣」才有；資料在 line.js）；每則選好要派給哪個 agent（或新開一個）再送出
+// - 最近做了什麼：今天、昨天有動過的對話（包含已經關掉的），各附最後一則回覆的開頭；點一下回到那段對話（關掉的就接回來）
+// - 用量：最近 7 天各專案、各對話的估算用量與佔比（Rust 的 activity_overview 讀對話紀錄裡的 token 數；估算，不是 Claude 實際扣的額度）
+//   這兩個分頁共用一份資料，只在打開它們時才問 Rust，開著時每分鐘更新一次
+// 測試：node --test src/inbox.test.js（純計算在最前面，Node 裡只匯出它們）
 // 沒事時只剩一個「☰」（全部 agent 一直看得到）；有人在等就多一個圓點和數字，等超過 5 分鐘數字變紅。
 // 位置貼在 pixel-agents 原生「外觀」按鈕左邊（找不到就放右上角）。
 (() => {
+  // ---- 純計算 ----
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const folderOfPath = (path) => (path ?? '').split(/[\\/]/).filter(Boolean).pop() ?? '';
+  const tokensText = (tokens) => {
+    if (tokens >= 1e6) return `${(tokens / 1e6).toFixed(1)}M`;
+    if (tokens >= 1e3) return `${Math.round(tokens / 1e3)}K`;
+    return String(tokens);
+  };
+  const percentText = (share) => (share > 0 && share < 0.01 ? '<1%' : `${Math.round(share * 100)}%`);
+  // 用量：依專案（labelOf 給的名字）分組，專案與專案裡的對話都由多到少；沒有用量的不列。share 是佔全部的比例
+  const usageGroups = ({ sessions, labelOf }) => {
+    const used = sessions.filter(({ tokens }) => tokens > 0);
+    const total = used.reduce((sum, { tokens }) => sum + tokens, 0);
+    const byLabel = used.reduce((groups, session) => {
+      const label = labelOf(session);
+      return groups.set(label, [...(groups.get(label) ?? []), session]);
+    }, new Map());
+    return [...byLabel]
+      .map(([label, members]) => {
+        const tokens = members.reduce((sum, member) => sum + member.tokens, 0);
+        return { label, tokens, share: tokens / total, sessions: [...members].sort((a, b) => b.tokens - a.tokens).map((member) => ({ ...member, share: member.tokens / total })) };
+      })
+      .sort((a, b) => b.tokens - a.tokens);
+  };
+  // 最近做了什麼：今天與昨天（依這台電腦的時區）有動過的對話，新的在前；沒有的那天不列
+  const recentDays = ({ sessions, now }) => {
+    const today = new Date(now).setHours(0, 0, 0, 0);
+    const yesterday = new Date(today - DAY_MS / 2).setHours(0, 0, 0, 0);
+    const newestFirst = [...sessions].sort((a, b) => b.lastActiveMs - a.lastActiveMs);
+    return [
+      { heading: '今天', sessions: newestFirst.filter(({ lastActiveMs }) => lastActiveMs >= today) },
+      { heading: '昨天', sessions: newestFirst.filter(({ lastActiveMs }) => lastActiveMs >= yesterday && lastActiveMs < today) },
+    ].filter((day) => day.sessions.length);
+  };
+  if (typeof module === 'object' && module.exports) {
+    module.exports = { folderOfPath, tokensText, percentText, usageGroups, recentDays };
+    return;
+  }
+
   if (location.hostname !== '127.0.0.1') return;
 
   const BUTTON_ID = 'pa-inbox';
@@ -18,6 +61,9 @@
   const STATUS_TEXT = { ...KIND_TEXT, working: '工作中', idle: '閒置' };
   // 最後一則回覆在清單裡最多顯示這麼多字（點進去看完整的）
   const REPLY_PREVIEW_CHARS = 140;
+  // 「最近做了什麼」「用量」的資料超過這麼久才重問（Rust 那邊沒變的檔不重讀，但還是要列一次資料夾）
+  const ACTIVITY_STALE_MS = 60_000;
+  const ACTIVITY_TABS = ['recent', 'usage'];
 
   const invoke = window.__TAURI_INTERNALS__?.invoke;
   const app = () => window.__pixelAgentsApp;
@@ -63,7 +109,14 @@ const lineItems = () => window.__paLine?.inboxItems?.() ?? [];
     #${PANEL_ID} .pa-ib-status[data-status="working"] { background: #3a6a9a; }
     #${PANEL_ID} .pa-ib-status[data-status="question"], #${PANEL_ID} .pa-ib-status[data-status="permission"] { background: #a8701a; }
     #${PANEL_ID} .pa-ib-reply { font-size: var(--pa-font-size-small); color: var(--color-text-muted, #ffffffb0); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-    #${PANEL_ID}[data-tab="agents"] { width: min(520px, calc(100vw - 24px)); max-height: min(72vh, 640px); }
+    #${PANEL_ID}[data-tab="agents"], #${PANEL_ID}[data-tab="recent"], #${PANEL_ID}[data-tab="usage"] { width: min(520px, calc(100vw - 24px)); max-height: min(72vh, 640px); }
+    #${PANEL_ID} .pa-ib-heading { padding: 8px 12px 2px; font-size: var(--pa-font-size-small); font-weight: 700; color: var(--color-accent-bright, #8b7bff); }
+    #${PANEL_ID} .pa-ib-note { padding: 6px 12px 2px; font-size: var(--pa-font-size-small); color: var(--color-text-muted, #ffffff80); }
+    #${PANEL_ID} .pa-ib-bar { height: 4px; background: #ffffff14; }
+    #${PANEL_ID} .pa-ib-bar > i { display: block; height: 100%; background: var(--color-accent-bright, #8b7bff); }
+    #${PANEL_ID} .pa-ib-row[data-level="project"] .pa-ib-bar > i { background: #ffb020; }
+    #${PANEL_ID} .pa-ib-row[data-level="session"] { padding-left: 24px; }
+    #${PANEL_ID} .pa-ib-row[data-level="session"] .pa-ib-name { font-weight: 400; }
     #${PANEL_ID} .pa-ib-empty { padding: 14px 12px; color: var(--color-text-muted, #ffffff80); }
     #${PANEL_ID}[data-tab="line"] { width: min(900px, calc(100vw - 24px)); height: min(72vh, 600px); max-height: none; }
     #${PANEL_ID}[data-tab="line"] .pa-ib-list { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 0; overflow: hidden; }
@@ -83,7 +136,7 @@ const lineItems = () => window.__paLine?.inboxItems?.() ?? [];
 
   // 每個「agent＋等待種類」第一次看到的時間，算等了多久
   const firstSeen = new Map();
-  const state = { tab: 'waiting', drawn: '', targets: new Map(), selectedLine: null, buttonKey: '' };
+  const state = { tab: 'waiting', drawn: '', targets: new Map(), selectedLine: null, buttonKey: '', activity: { sessions: null, isLoading: false, loadedAt: 0, error: '' } };
   // 全部 agent：每個 agent 目前狀態從什麼時候開始（算「維持多久」）、最後一則回覆（依 sessionId 存）與上次讀回覆時的狀態
   const statusSince = new Map();
   const replies = new Map();
@@ -218,6 +271,109 @@ const lineItems = () => window.__paLine?.inboxItems?.() ?? [];
     });
   };
 
+  // ---- 最近做了什麼、用量：共用 activity_overview 的資料 ----
+
+  // 同時只問一次；問完（成功或失敗）重畫
+  const loadActivity = async () => {
+    const { activity } = state;
+    if (!invoke || activity.isLoading || Date.now() - activity.loadedAt < ACTIVITY_STALE_MS) return;
+    activity.isLoading = true;
+    try {
+      Object.assign(activity, { sessions: await invoke('activity_overview'), error: '' });
+    } catch (error) {
+      activity.error = String(error?.message ?? error);
+    }
+    Object.assign(activity, { isLoading: false, loadedAt: Date.now() });
+    renderPanel({ isForced: true });
+  };
+  // 還沒有資料可畫時的說明；有資料回 null
+  const activityNotice = () => {
+    const { sessions, error } = state.activity;
+    if (error && !sessions) return [make({ className: 'pa-ib-empty', text: `讀不到對話紀錄：${error}` })];
+    return sessions ? null : [make({ className: 'pa-ib-empty', text: '正在讀對話紀錄…' })];
+  };
+  const projectLabelOf = ({ cwd }) => {
+    if (!cwd) return '（不知道資料夾）';
+    if (window.__paIsChatFolder?.(cwd)) return '💬 對話';
+    return app()?.directoryLabelOf?.(cwd) ?? folderOfPath(cwd);
+  };
+  const titleOfSession = ({ title, sessionId }) => title || `（沒有標題）${sessionId.slice(0, 8)}`;
+  // 現在開著的對話：sessionId → agent
+  const openAgents = () => new Map((app()?.agentSummaries?.() ?? []).map((agent) => [app().sessionOf?.(agent.agentId), agent]).filter(([sessionId]) => sessionId));
+  // 回到那段對話：開著就切過去（外部的叫出它的視窗），關掉了就接回來
+  const openSession = ({ session, agent }) => {
+    closePanel();
+    if (agent) return agent.isExternal ? app()?.openExternalAgent?.(agent.agentId) : app()?.activateAgent?.(agent.agentId);
+    if (!session.cwd) return window.__paUi.notice({ title: '接不回這段對話', lines: ['紀錄裡沒有它的資料夾。'] });
+    try {
+      window.__paResumeConversation({ sessionId: session.sessionId, directory: session.cwd });
+    } catch (error) {
+      window.__paUi.notice({ title: '接不回這段對話', lines: [String(error?.message ?? error)] });
+    }
+  };
+  const sessionRow = ({ session, agent, meta, extra = [] }) => {
+    const row = make({ tag: 'button', className: 'pa-ib-row' });
+    row.type = 'button';
+    const line = make({ className: 'pa-ib-line' });
+    line.append(make({ className: 'pa-ib-name', text: titleOfSession(session) }), make({ className: 'pa-ib-meta', text: meta }));
+    row.append(line, ...extra);
+    row.title = [agent ? `開著（${agent.name}）：點一下切過去` : '已經關掉：點一下接回這段對話', session.lastReply ? `最後一則回覆：\n${session.lastReply}` : ''].filter(Boolean).join('\n\n');
+    row.addEventListener('click', () => openSession({ session, agent }));
+    return row;
+  };
+
+  const recentRows = () => {
+    const notice = activityNotice();
+    if (notice) return notice;
+    // 開了就關、什麼都沒說的對話不列
+    const days = recentDays({ sessions: state.activity.sessions.filter(({ title, lastReply }) => title || lastReply), now: Date.now() });
+    if (!days.length) return [make({ className: 'pa-ib-empty', text: '今天和昨天都沒有動過的對話。' })];
+    const agents = openAgents();
+    return days.flatMap(({ heading, sessions }) => [
+      make({ className: 'pa-ib-heading', text: `${heading}（${sessions.length}）` }),
+      ...sessions.map((session) => {
+        const agent = agents.get(session.sessionId);
+        const sub = [projectLabelOf(session), agent ? `開著：${agent.name}` : ''].filter(Boolean).join('　·　');
+        const reply = session.lastReply ? [make({ className: 'pa-ib-reply', text: session.lastReply.replace(/\s+/g, ' ').slice(0, REPLY_PREVIEW_CHARS) })] : [];
+        return sessionRow({ session, agent, meta: clockText(session.lastActiveMs), extra: [make({ className: 'pa-ib-sub', text: sub }), ...reply] });
+      }),
+    ]);
+  };
+
+  const barOf = (share) => {
+    const bar = make({ className: 'pa-ib-bar' });
+    const fill = make({ tag: 'i' });
+    fill.style.width = `${Math.max(1, Math.round(share * 100))}%`;
+    bar.append(fill);
+    return bar;
+  };
+  const usageRows = () => {
+    const notice = activityNotice();
+    if (notice) return notice;
+    const groups = usageGroups({ sessions: state.activity.sessions, labelOf: projectLabelOf });
+    if (!groups.length) return [make({ className: 'pa-ib-empty', text: '最近 7 天沒有用量紀錄。' })];
+    const agents = openAgents();
+    const usageText = ({ share, tokens }) => `${percentText(share)}　${tokensText(tokens)}`;
+    return [
+      make({ className: 'pa-ib-note', text: '最近 7 天，依對話紀錄的 token 數估算（輸出、快取依價格比例加權）。只用來比誰用得多，不等於 Claude 實際扣的額度。' }),
+      ...groups.flatMap((group) => {
+        const project = make({ className: 'pa-ib-row' });
+        project.dataset.level = 'project';
+        const line = make({ className: 'pa-ib-line' });
+        line.append(make({ className: 'pa-ib-name', text: `${group.label}（${group.sessions.length}）` }), make({ className: 'pa-ib-meta', text: usageText(group) }));
+        project.append(line, barOf(group.share));
+        return [
+          project,
+          ...group.sessions.map((session) => {
+            const row = sessionRow({ session, agent: agents.get(session.sessionId), meta: usageText(session), extra: [barOf(session.share)] });
+            row.dataset.level = 'session';
+            return row;
+          }),
+        ];
+      }),
+    ];
+  };
+
   const nameOf = (agentId) => app()?.agentNameOf?.(agentId) || app()?.titleOf?.(agentId) || `Agent ${agentId}`;
   const dispatchTargets = () => app()?.terminalState?.().agentIds ?? [];
   const isWaitingAgent = (agentId) => (app()?.waitingAgents?.() ?? []).some((waiting) => waiting.agentId === agentId);
@@ -305,7 +461,7 @@ const lineItems = () => window.__paLine?.inboxItems?.() ?? [];
 
   // 內容沒變就不重畫（每秒重畫會吃掉鍵盤焦點與滑鼠 hover）；「等了幾分鐘」以分鐘為單位變
   const signatureOf = ({ waiting, items, agents }) =>
-    JSON.stringify([state.tab, agents.map(({ agentId, status, since, context, name, folder }) => [agentId, status, Math.floor((Date.now() - since) / 60000), context, name, folder]), waiting.map(({ agentId, kind, name, waitedMs }) => [agentId, kind, name, Math.floor(waitedMs / 60000)]), items.map(({ id }) => id), state.tab === 'line' ? [state.selectedLine, dispatchTargets().map((agentId) => [agentId, nameOf(agentId), isWaitingAgent(agentId)])] : null]);
+    JSON.stringify([state.tab, agents.map(({ agentId, status, since, context, name, folder }) => [agentId, status, Math.floor((Date.now() - since) / 60000), context, name, folder]), waiting.map(({ agentId, kind, name, waitedMs }) => [agentId, kind, name, Math.floor(waitedMs / 60000)]), items.map(({ id }) => id), ACTIVITY_TABS.includes(state.tab) ? [state.activity.loadedAt, [...openAgents()].map(([sessionId, { name }]) => [sessionId, name])] : null, state.tab === 'line' ? [state.selectedLine, dispatchTargets().map((agentId) => [agentId, nameOf(agentId), isWaitingAgent(agentId)])] : null]);
 
   const renderPanel = ({ isForced = false } = {}) => {
     const panel = document.getElementById(PANEL_ID);
@@ -315,6 +471,7 @@ const lineItems = () => window.__paLine?.inboxItems?.() ?? [];
     // 「全部 agent」只在那個分頁才算（要讀辦公室狀態、可能讀對話紀錄）
     const agents = state.tab === 'agents' ? agentsNow() : [];
     if (state.tab === 'agents') refreshReplies(agents);
+    if (ACTIVITY_TABS.includes(state.tab)) loadActivity();
     const signature = signatureOf({ waiting, items, agents });
     if (!isForced && signature === state.drawn) return placePanel(panel);
     state.drawn = signature;
@@ -333,9 +490,9 @@ const lineItems = () => window.__paLine?.inboxItems?.() ?? [];
       node.setAttribute('aria-selected', String(state.tab === id));
       return node;
     };
-    tabs.append(tab({ id: 'waiting', text: `等你回答（${waiting.length}）` }), tab({ id: 'agents', text: '全部 agent' }), tab({ id: 'line', text: `LINE（${items.length}）` }));
+    tabs.append(tab({ id: 'waiting', text: `等你回答（${waiting.length}）` }), tab({ id: 'agents', text: '全部 agent' }), tab({ id: 'line', text: `LINE（${items.length}）` }), tab({ id: 'recent', text: '最近做了什麼' }), tab({ id: 'usage', text: '用量' }));
     const list = make({ className: 'pa-ib-list' });
-    const ROWS = { waiting: () => waitingRows(waiting), agents: () => agentRows(agents), line: () => lineRows(items) };
+    const ROWS = { waiting: () => waitingRows(waiting), agents: () => agentRows(agents), line: () => lineRows(items), recent: recentRows, usage: usageRows };
     list.append(...ROWS[state.tab]());
     const scroll = panel.querySelector('.pa-ib-list')?.scrollTop ?? 0;
     const pickScroll = panel.querySelector('.pa-ib-pick')?.scrollTop ?? 0;

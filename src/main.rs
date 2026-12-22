@@ -43,6 +43,8 @@ mod office;
 #[path = "bin/pixel-agents-mcp/terminal.rs"]
 #[allow(dead_code)]
 mod terminal;
+// 收件匣「最近做了什麼」「用量」：最近 7 天各對話的最後回覆與估算用量
+mod activity;
 // 讀 agent 對話紀錄的最後一則回覆（跨 agent 傳成果用）
 mod transcript;
 mod devtunnels;
@@ -1307,6 +1309,7 @@ fn main() {
             line::line_inbox,
             line::line_inbox_remove,
             desktop_ops::agent_last_reply,
+            activity::activity_overview,
             desktop_ops::agent_detail,
             git::worktree::worktree_create,
             git::worktree::worktree_info,
