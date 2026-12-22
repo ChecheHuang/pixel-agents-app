@@ -154,7 +154,6 @@ pub mod client;
 #[allow(dead_code, unused_variables)]
 pub mod hooks;
 pub mod http;
-#[allow(dead_code, unused_variables)]
 pub mod persistence;
 pub mod terminal;
 #[allow(dead_code, unused_variables)]
