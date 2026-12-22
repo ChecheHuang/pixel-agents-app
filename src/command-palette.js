@@ -6,7 +6,43 @@
 // - 另外動態列出：切到每個 agent、在「+」清單的每個資料夾開 agent
 // - 「快捷鍵一覽」用同一份表產生，改快捷鍵只要改這裡的說明
 // 用捕獲階段聽按鍵，終端機有焦點時也接得到；內建瀏覽器、頁面是另外的 webview，焦點在那裡時收不到（跟其他快捷鍵一樣）。
+// - 常用的排前面：每個指令用了幾次只記在這台電腦的 localStorage（不送出去、沒有計時器），從面板執行或直接按畫面上那顆按鈕都算
+// 測試：node --test src/command-palette.test.js（純計算在最前面，Node 裡只匯出它們）
 (() => {
+  // ---- 純計算 ----
+  const MAX_RESULTS = 60;
+  const usedTimes = ({ usage, command }) => usage[command.id] ?? 0;
+  const bumpedUsage = ({ usage, id }) => ({ ...usage, [id]: (usage[id] ?? 0) + 1 });
+  // 每個字（空白分開）都要出現在標題或關鍵字裡。排序：能用的在前 → 符合程度（標題開頭 > 標題裡有 > 只在關鍵字）→ 常用的 → 原本的順序
+  const matchCommands = ({ commands, query, usage = {} }) => {
+    const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const scoreOf = (command) => {
+      // 沒打字時全部一樣分，只列現在能用的，清單才不會太長
+      if (!words.length) return (command.isEnabled ?? true) ? 0 : -1;
+      const title = command.title.toLowerCase();
+      const haystack = `${title} ${command.keywords ?? ''} ${command.group}`.toLowerCase();
+      if (!words.every((word) => haystack.includes(word))) return -1;
+      if (title.startsWith(words[0])) return 3;
+      return words.every((word) => title.includes(word)) ? 2 : 1;
+    };
+    return commands
+      .map((command, index) => ({ command, score: scoreOf(command), index }))
+      .filter(({ score }) => score >= 0)
+      .sort(
+        (a, b) =>
+          Number(b.command.isEnabled ?? true) - Number(a.command.isEnabled ?? true) ||
+          b.score - a.score ||
+          usedTimes({ usage, command: b.command }) - usedTimes({ usage, command: a.command }) ||
+          a.index - b.index,
+      )
+      .slice(0, MAX_RESULTS)
+      .map(({ command }) => command);
+  };
+  if (typeof module === 'object' && module.exports) {
+    module.exports = { matchCommands, bumpedUsage, MAX_RESULTS };
+    return;
+  }
+
   if (location.hostname !== '127.0.0.1') return;
   const invoke = window.__TAURI_INTERNALS__?.invoke;
   if (!invoke) return;
@@ -16,7 +52,7 @@
   const IS_MAC = /Mac/.test(navigator.platform);
   const MOD = IS_MAC ? 'Cmd' : 'Ctrl';
   const PALETTE_KEY = `${MOD}+P`;
-  const MAX_RESULTS = 60;
+  const USAGE_KEY = 'pixel-agents-app:command-usage';
 
   const app = () => window.__pixelAgentsApp;
   const ui = () => window.__paUi;
@@ -28,7 +64,24 @@
   };
   const nativeButton = (text) => [...document.querySelectorAll('button')].find((button) => button.textContent.trim() === text) ?? null;
   // 「按某顆按鈕」型的指令
-  const clickOf = (selector) => ({ isAvailable: () => Boolean(visible(selector)), run: () => visible(selector)?.click() });
+  const clickOf = (selector) => ({ selector, isAvailable: () => Boolean(visible(selector)), run: () => visible(selector)?.click() });
+
+  // 每個指令用了幾次（只在這台電腦）；讀不到、存不了就當沒有，不影響執行
+  const readUsage = () => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(USAGE_KEY) ?? '{}');
+      return saved && typeof saved === 'object' ? saved : {};
+    } catch {
+      return {};
+    }
+  };
+  const noteUsed = (id) => {
+    try {
+      localStorage.setItem(USAGE_KEY, JSON.stringify(bumpedUsage({ usage: readUsage(), id })));
+    } catch {
+      // 存不了只是排序不準
+    }
+  };
   const terminalShown = () => [...document.querySelectorAll('.xterm')].some((node) => node.getClientRects().length > 0);
 
   // 指令現在不能用時，告訴使用者要先做什麼（依類別）
@@ -138,26 +191,6 @@
     [...STATIC_COMMANDS, ...agentCommands(), ...folderCommands()]
       .map((command) => ({ ...command, isEnabled: command.isAvailable() }))
       .sort((a, b) => Number(b.isEnabled) - Number(a.isEnabled));
-
-  // 每個字（空白分開）都要出現在標題或關鍵字裡；標題開頭符合的排最前、標題裡有的其次
-  const matchCommands = ({ commands, query }) => {
-    const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    // 沒打字時只列現在能用的，清單才不會太長
-    if (!words.length) return commands.filter((command) => command.isEnabled ?? true).slice(0, MAX_RESULTS);
-    const scoreOf = (command) => {
-      const title = command.title.toLowerCase();
-      const haystack = `${title} ${command.keywords ?? ''} ${command.group}`.toLowerCase();
-      if (!words.every((word) => haystack.includes(word))) return -1;
-      if (title.startsWith(words[0])) return 3;
-      return words.every((word) => title.includes(word)) ? 2 : 1;
-    };
-    return commands
-      .map((command, index) => ({ command, score: scoreOf(command), index }))
-      .filter(({ score }) => score >= 0)
-      .sort((a, b) => Number(b.command.isEnabled ?? true) - Number(a.command.isEnabled ?? true) || b.score - a.score || a.index - b.index)
-      .slice(0, MAX_RESULTS)
-      .map(({ command }) => command);
-  };
 
   // ---- 檔案：像 VS Code 的 Ctrl+P，輸入檔名或路徑就列出目前 agent 專案資料夾裡的檔案，Enter 在檔案面板打開 ----
 
@@ -309,6 +342,8 @@
       // 檔案清單還是上一個搜尋字的結果時不開，免得 Enter 開到舊的檔案
       if (command.kind === 'file' && view.filesFor !== queryNow()) return;
       close();
+      // 檔案不算（每個檔一個 id，會越記越多）
+      if (command.kind !== 'file') noteUsed(command.id);
       Promise.resolve()
         .then(() => command.run())
         .catch((error) => ui().notice({ title: '沒有執行成功', lines: [String(error?.message ?? error)] }));
@@ -338,7 +373,7 @@
       list.children[view.selected]?.scrollIntoView?.({ block: 'nearest' });
     };
     input.addEventListener('input', () => {
-      view.matched = matchCommands({ commands, query: commandText() });
+      view.matched = matchCommands({ commands, query: commandText(), usage: readUsage() });
       view.selected = 0;
       scheduleSearch();
       refreshShown();
@@ -356,7 +391,7 @@
       if (event.key === 'Escape') return void (event.preventDefault(), event.stopPropagation(), close());
     });
     input.value = query;
-    view.matched = matchCommands({ commands, query: commandText() });
+    view.matched = matchCommands({ commands, query: commandText(), usage: readUsage() });
     refreshShown();
     render();
     openOverlay(box);
@@ -364,6 +399,18 @@
   };
 
   window.__paPalette = { open, showShortcuts, matchCommands };
+
+  // 直接按畫面上那顆按鈕也算一次（只在真的點擊時跑；面板自己代按的 click 不是 isTrusted，已經在 runSelected 算過）
+  const CLICK_COMMANDS = STATIC_COMMANDS.filter(({ selector }) => typeof selector === 'string');
+  document.addEventListener(
+    'click',
+    (event) => {
+      if (!event.isTrusted) return;
+      const command = CLICK_COMMANDS.find(({ selector }) => event.target.closest?.(selector));
+      if (command) noteUsed(command.id);
+    },
+    true,
+  );
 
   window.addEventListener(
     'keydown',
