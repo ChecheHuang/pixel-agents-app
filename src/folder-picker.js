@@ -134,7 +134,9 @@
   const REMOVE_WAIT_MS = 5000;
 
   // 列元件的 props 有 directory：name、path、source（使用者自己加的是 'user'，其他是自動偵測的）
+  // 自己 fork 的 pixel-agents 有正式接口可問；官方版沒有，退回沿 React 內部結構往上找
   const directoryOf = (row) => {
+    if (window.__pixelAgents) return window.__pixelAgents.getElementData(row)?.directory ?? null;
     const find = (fiber, hops) => (!fiber || hops > MAX_FIBER_HOPS ? null : fiber.memoizedProps?.directory ?? find(fiber.return, hops + 1));
     return find(app().fiberOf(row), 0);
   };

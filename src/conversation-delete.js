@@ -17,7 +17,9 @@
   const app = () => window.__pixelAgentsApp;
 
   // 列元件（Nh）的 props 有 conversation：sessionId、title，跑著的 agent 會有 agentId
+  // 自己 fork 的 pixel-agents 有正式接口可問；官方版沒有，退回沿 React 內部結構往上找
   const conversationOf = (row) => {
+    if (window.__pixelAgents) return window.__pixelAgents.getElementData(row)?.conversation ?? null;
     const find = (fiber, hops) =>
       !fiber || hops > MAX_FIBER_HOPS ? null : fiber.memoizedProps?.conversation ?? find(fiber.return, hops + 1);
     return find(app().fiberOf(row), 0);

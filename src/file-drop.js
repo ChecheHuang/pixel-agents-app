@@ -73,7 +73,9 @@
 
   const isTerminal = (v) => typeof v.loadAddon === 'function' && v.options && 'fontSize' in v.options;
 
+  // terminal.js 排在本檔前面載入，有接口時由它處理；它不在時才用下面自己的 fiber 寫法
   const findTerminal = (xtermEl) => {
+    if (window.__pixelAgents && window.__pixelAgentsApp?.terminalOf) return window.__pixelAgentsApp.terminalOf(xtermEl);
     let fiber = fiberOf(xtermEl.parentElement ?? xtermEl);
     for (let depth = 0; fiber && depth < MAX_FIBER_DEPTH; depth++, fiber = fiber.return) {
       const terminal = refValuesOf(fiber).find(isTerminal);

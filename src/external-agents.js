@@ -44,8 +44,20 @@
     }
     return null;
   };
-  const closeAgent = (agentId) => rootProps((p) => typeof p.onCloseAgent === 'function')?.onCloseAgent(agentId);
+  // 有正式接口（自己的 fork）時直接用；官方版沒有，退回上面從 React 內部結構找
+  const closeAgent = (agentId) => {
+    const actions = window.__pixelAgents?.getActions();
+    if (actions) return actions.closeAgent(agentId);
+    return rootProps((p) => typeof p.onCloseAgent === 'function')?.onCloseAgent(agentId);
+  };
   const officeAgents = () => {
+    const api = window.__pixelAgents;
+    if (api) {
+      const characters = api.getOffice()?.officeState.characters;
+      const agentIds = api.getState()?.agentIds;
+      if (!characters || !agentIds) return [];
+      return agentIds.map((agentId) => ({ agentId, character: characters.get(agentId) }));
+    }
     const props = rootProps((p) => p.officeState?.characters instanceof Map && Array.isArray(p.agents));
     return props ? props.agents.map((agentId) => ({ agentId, character: props.officeState.characters.get(agentId) })) : [];
   };

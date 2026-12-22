@@ -888,7 +888,7 @@ const INHERITED_TERMINAL_VARS: [&str; 6] = [
 
 /// pixel-agents 固定版本：工坊依賴它內部的寫法，換版本要先一起測過再改這裡。
 /// 用的是自己的 fork（官方版＋給工坊用的接口 window.__pixelAgents），版本號是「官方版本-workshop.第幾版」
-const PIXEL_AGENTS_VERSION: &str = "1.6.0-workshop.1";
+const PIXEL_AGENTS_VERSION: &str = "1.6.0-workshop.2";
 /// fork 每一版打包好的 .tgz 放在它的 GitHub Release；{version} 換成上面的版本（scripts/build-runtime.py 也讀這兩行）
 const PIXEL_AGENTS_PACKAGE: &str = "https://github.com/ChecheHuang/pixel-agents/releases/download/v{version}/pixel-agents-{version}.tgz";
 

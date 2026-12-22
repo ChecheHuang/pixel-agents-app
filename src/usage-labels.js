@@ -98,7 +98,9 @@
     const root = document.querySelector(USAGE_ROOT);
     if (!root) return;
     const panel = root.querySelector(`:scope > .${PANEL_CLASS}`) ?? createPanel(root);
-    const limits = findLimits(window.__pixelAgentsApp.fiberOf(root));
+    // 自己 fork 的 pixel-agents 有正式接口；官方版沒有，退回從 React 內部結構找
+    const api = window.__pixelAgents;
+    const limits = api ? api.getState()?.usageLimits : findLimits(window.__pixelAgentsApp.fiberOf(root));
     const now = new Date();
     PERIODS.forEach(({ key }) => {
       const { used, usedText, reset } = viewOf({ period: limits?.[key], now });

@@ -42,7 +42,14 @@
       : fiber.memoizedProps?.onLaunch && Array.isArray(fiber.memoizedProps.directories)
         ? fiber.memoizedProps
         : findUp(fiber.return, hops + 1);
+  // 有接口時組出同樣形狀（只有這兩個欄位被用到）；接口在 app 還沒 render 完前拿不到，就回 null
   const toolbarProps = () => {
+    const api = window.__pixelAgents;
+    if (api) {
+      const directories = api.getState()?.directories;
+      const onLaunch = api.getActions()?.launch;
+      return directories && onLaunch ? { directories, onLaunch } : null;
+    }
     const launchButton = document.querySelector(LAUNCH_BUTTON);
     return launchButton ? findUp(app().fiberOf(launchButton)) : null;
   };

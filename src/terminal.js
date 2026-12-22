@@ -43,7 +43,20 @@
 
   const isTerminal = (v) => typeof v.loadAddon === 'function' && v.options && 'fontSize' in v.options;
 
+  // 有正式接口（自己的 fork）時，用 agent 的終端機實例比對它的 .xterm 元素，不必翻 React 內部結構
+  const findTerminalByApi = (api, xtermEl) => {
+    const agentIds = api.getState()?.terminalAgentIds ?? [];
+    for (const agentId of agentIds) {
+      const terminal = api.getTerminal(agentId);
+      const el = terminal?.element;
+      if (el && (el === xtermEl || el.contains(xtermEl) || xtermEl.contains(el))) return terminal;
+    }
+    return null;
+  };
+
   const findTerminal = (xtermEl) => {
+    const api = window.__pixelAgents;
+    if (api) return findTerminalByApi(api, xtermEl);
     let fiber = fiberOf(xtermEl.parentElement ?? xtermEl);
     for (let depth = 0; fiber && depth < MAX_FIBER_DEPTH; depth++, fiber = fiber.return) {
       const terminal = refValuesOf(fiber).find(isTerminal);

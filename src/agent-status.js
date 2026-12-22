@@ -169,7 +169,16 @@
   };
 
   // 疊加層元件（Bb）是外框 div 的子 fiber，props 有 officeState、agents、agentTools、zoom、panRef
+  // 有正式接口（自己 fork 的 pixel-agents）就用接口，組成同樣形狀讓下面的程式不用分兩套；官方版才退回 fiber
   const overlayPropsOf = (container) => {
+    const api = window.__pixelAgents;
+    if (api) {
+      const office = api.getOffice();
+      const state = api.getState();
+      if (!office || !state) return null;
+      // pan 是「問的當下」才讀的值，所以每次都重新組，不能快取
+      return { officeState: office.officeState, agents: state.agentIds, agentTools: state.agentTools, zoom: office.zoom, panRef: { current: office.pan } };
+    }
     const props = fiberOf(container.querySelector(OVERLAY_HOST))?.child?.memoizedProps;
     return props?.officeState && props?.panRef ? props : null;
   };
@@ -572,6 +581,12 @@
   // 列元件的 props 有 conversation（sessionId、title、跑著的話還有 agentId）與 where（資料夾顯示名稱）；跟 conversation-delete.js 一樣往上找
   const ROW_FIBER_HOPS = 6;
   const rowPropsOf = (row) => {
+    // 有接口時直接問；資料夾列（只有 directory）不是對話列，視同找不到
+    const api = window.__pixelAgents;
+    if (api) {
+      const data = api.getElementData(row);
+      return data?.conversation ? data : null;
+    }
     const find = (fiber, hops) => (!fiber || hops > ROW_FIBER_HOPS ? null : fiber.memoizedProps?.conversation ? fiber.memoizedProps : find(fiber.return, hops + 1));
     return find(app().fiberOf(row), 0);
   };
