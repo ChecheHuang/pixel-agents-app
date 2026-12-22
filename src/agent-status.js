@@ -1,24 +1,20 @@
 // 辦公室角色的疊加資訊：
 // - 頭上的「等你」圖示。「?」：AskUserQuestion、計畫等你核准（ExitPlanMode），pixel-agents 原本沒有任何標示；
 //   「!」：等你核准權限，原本的小泡泡不明顯，換成同一套會跳動的泡泡蓋在上面
-// - 名字：每個 agent 可以自己取（終端機工具列左邊的名字、或右鍵頭像卡片），顯示在人物腳下，用 sessionId 存
+// - 名字：每個 agent 可以自己取（終端機上方的名字、或右鍵頭像卡片），用 sessionId 存在這裡。
+//   顯示（卡片下方、終端機上方、人物腳下、左邊對話清單）由 pixel-agents 自己畫：這裡只把名字交給它（window.__pixelAgents.setDisplayNames），
+//   改名的小輸入框也在這裡（setRenameHandler）
 // - 小程式外面開的 agent（VS Code、其他終端機）沒有終端機：點它、或在終端機畫面點它的頭像時跳提示說明
 // - 辦公室裡的人物和右上角頭像單擊就進終端機（pixel-agents 原本的行為）
-// - 頭像卡片 hover 的提示原本是「Agent 2」，改成名字（沒取名就用對話標題）；名字也直接顯示在卡片下方，不必 hover
 // 資料直接讀 pixel-agents 疊加層元件的 props（officeState、agentTools），座標換算照它的 wd() 算
 (() => {
   const OFFICE_CANVAS = '[data-testid="office-canvas"]';
   // pixel-agents 疊加層的外框；它的父元素就是座標換算用的容器（containerRef）
   const OVERLAY_HOST = ':scope > .absolute.inset-0.z-0.pointer-events-none';
-  const RESIZE_HANDLE = '[title="Drag to resize"], [title="拖曳調整大小"]';
   const NAMES_KEY = 'pixel-agents-app:agent-names';
   const NAME_MAX_LENGTH = 20;
-  // 名字標籤放在腳下，避開頭上的泡泡和 pixel-agents 的狀態標籤
-  const NAME_TAG_OFFSET = 8;
   // 點到外部 agent 的小人（第一下只選取）：說明再點一下會叫出它所在的視窗（agent-control.js 的第二下交給 openExternalAgent）
   const EXTERNAL_HINT = '這個 agent 是在小程式外面開的（例如 VS Code、其他終端機）。再點一下叫出它所在的視窗';
-  // 外部 agent 沒取名時名牌上顯示的字
-  const EXTERNAL_LABEL = '外部';
 
   const QUESTION_STATUSES = new Set(['Waiting for your answer', 'Using ExitPlanMode']);
   // 世界座標：一格 16px；角色腳底在 y，泡泡底部對齊 pixel-agents 原本泡泡的位置
@@ -27,24 +23,10 @@
   const TYPING_OFFSET = 10;
   const LAYER_CLASS = 'pa-status-layer';
   const HINT_MS = 3500;
-  // 泡泡、名牌每秒約 30 次；終端機上方名字（切換 agent 時要馬上出現）與卡片標籤定時更新
+  // 泡泡每秒約 30 次
   const BUBBLE_FRAME_MS = 1000 / 30;
-  const TERMINAL_NAME_REFRESH_MS = 200;
-  const CARD_LABEL_REFRESH_MS = 500;
-  // 沒有任何變動訊號時的保底間隔（見 ticker.js 的 __paOnUiChange）
-  const UI_IDLE_MS = 3000;
   // 提示被用量條擋到、往下移時，跟用量條之間留的距離
   const HINT_GAP = 8;
-  // 頭像卡片下方的名字：那一行的高度（卡片會多留這麼多空間）
-  const CARD_NAME_HEIGHT = 20;
-  const CARD_FOLDER_HEIGHT = 16;
-  const CARD_NAME_FONT_PX = 13;
-  const CARD_FOLDER_FONT_PX = 12;
-  const CARD_NAME_CLASS = 'pa-card-name';
-  // 名字比卡片寬時往兩邊撐開，最寬到這裡（頭像欄大約這麼寬），再長就用 … 截斷
-  const CARD_NAME_MAX_WIDTH = 68;
-  // 頭像欄裡的卡片（見 STYLE 的說明）
-  const CARD = `[data-pa-agent-id]:has(> .${CARD_NAME_CLASS})`;
 
   // 11×12 的像素泡泡：o 外框、w 底色、g 符號、空格透明
   const BUBBLE_ROWS = {
@@ -98,51 +80,6 @@
     .${LAYER_CLASS} { position: absolute; inset: 0; pointer-events: none; z-index: 1; overflow: hidden; }
     .${LAYER_CLASS} .pa-status-bubble { position: absolute; animation: pa-status-bob 0.9s step-end infinite; }
     @keyframes pa-status-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(calc(var(--pa-px) * -1)); } }
-    /* 外部 agent 的名牌：橘色虛線框，跟可以進去的區分開 */
-    .${LAYER_CLASS} .pa-name-tag[data-external="true"] { border: 1px dashed #e0a030; color: #ffd28a; opacity: .95; }
-    .${LAYER_CLASS} .pa-name-tag {
-      position: absolute; transform: translateX(-50%); padding: 0 4px; white-space: nowrap;
-      font-size: 12px; line-height: 16px; color: var(--color-text, #ffffffe6); background: rgba(24, 24, 40, 0.75);
-    }
-    /* 頭像卡片下方直接顯示名字：卡片多留一行的空間，名字用絕對定位放在卡片外框底下；太長用 … 截斷，完整名字在 hover 提示裡。
-       選卡片不用 .pa-card：pixel-agents 換選取、狀態時會整串改寫 className，class 被洗掉到下次補回之前，名字會壓到下面的「+」。
-       data-pa-agent-id 與名字元素是我們加的，React 不會動 */
-    ${CARD} { margin-bottom: ${CARD_NAME_HEIGHT + 6}px; }
-    .${CARD_NAME_CLASS} {
-      position: absolute; left: 50%; transform: translateX(-50%); top: 100%; margin-top: 4px;
-      width: max-content; max-width: ${CARD_NAME_MAX_WIDTH}px; height: ${CARD_NAME_HEIGHT}px;
-      line-height: ${CARD_NAME_HEIGHT}px; text-align: center; font-size: ${CARD_NAME_FONT_PX}px; font-family: var(--pa-font); white-space: nowrap; overflow: hidden;
-      text-overflow: ellipsis; pointer-events: none; color: var(--color-text, #ffffffe6);
-    }
-    /* 目前所在的 session：原生只有一圈細邊框，不好認。原生用 border-accent 標記它（terminal.js 也靠這個），這裡加強：亮色邊框＋內發光＋底色加亮，名字變亮色粗體。
-       用內陰影：頭像欄是 overflow 捲動的，外發光會被裁掉 */
-    ${CARD}.border-accent {
-      border-color: var(--color-accent-bright, #b9b8f2);
-      background: color-mix(in srgb, var(--color-accent, #8b7bff) 35%, var(--color-active-bg, #2a2a3e));
-      box-shadow: inset 0 0 0 2px var(--color-accent-bright, #b9b8f2), inset 0 0 14px var(--color-accent, #8b7bff);
-    }
-    /* 兩行（名字＋資料夾）：卡片下面多留一行 */
-    ${CARD}:has(> .${CARD_NAME_CLASS}[data-two-line]) { margin-bottom: ${CARD_NAME_HEIGHT + CARD_FOLDER_HEIGHT + 6}px; }
-    .${CARD_NAME_CLASS}[data-two-line] { height: auto; line-height: normal; }
-    /* pixel-agents 的全域樣式會把 div 換成像素字型（英數字很小）：名字的兩行沿用標籤自己的字型 */
-    .${CARD_NAME_CLASS} > div { overflow: hidden; text-overflow: ellipsis; font-family: inherit; }
-    .${CARD_NAME_CLASS}[data-two-line] .pa-card-name-main { height: ${CARD_NAME_HEIGHT}px; line-height: ${CARD_NAME_HEIGHT}px; }
-    .pa-card-name-folder { height: ${CARD_FOLDER_HEIGHT}px; line-height: ${CARD_FOLDER_HEIGHT}px; font-size: ${CARD_FOLDER_FONT_PX}px; font-weight: 400; color: var(--color-text-muted, #ffffff80); }
-    /* 左邊對話清單：有取名的大字換成名字（原本的標題字縮到 0，見 labelConversationRows） */
-    [data-pa-name] { font-size: 0 !important; }
-    [data-pa-name]::before { content: attr(data-pa-name); font-size: var(--pa-name-size, 14px); }
-    /* 左邊對話清單的兩行字：pixel-agents 用 leading-none 加第二行 -mt-1 往上拉，中文的上下緣會疊在一起，拉開一點 */
-    [data-testid="conversation-row"] > span.flex-col > span { line-height: 1.3 !important; }
-    [data-testid="conversation-row"] > span.flex-col > span + span { margin-top: 0 !important; }
-    ${CARD}.border-accent .${CARD_NAME_CLASS} { color: var(--color-accent-bright, #b9b8f2); font-weight: 700; }
-    .pa-agent-name {
-      position: absolute; top: 8px; left: 36px; z-index: 20; height: 26px; max-width: 45%; padding: 0 8px;
-      display: flex; align-items: center; gap: 6px; cursor: pointer; font: inherit; font-size: 14px;
-      background: var(--color-bg, #1e1e2e); color: var(--color-text, #ffffffe6);
-      border: 2px solid var(--color-border, #4a4a6a); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-    }
-    .pa-agent-name[data-empty="true"] { color: var(--color-text-muted, #ffffff80); }
-    .pa-agent-name:hover { border-color: var(--color-text-muted, #ffffff80); }
     #pa-rename-popover {
       position: fixed; z-index: 1000; padding: 8px; display: flex; flex-direction: column; gap: 6px;
       background: var(--color-bg, #1e1e2e); color: var(--color-text, #ffffffe6); font-size: 13px;
@@ -199,7 +136,6 @@
     ].some(isOwnAt);
   };
   const terminalAgentIds = () => app().terminalState().agentIds;
-  const terminalArea = () => document.querySelector(RESIZE_HANDLE)?.nextElementSibling ?? null;
 
   // ---- 名字 ----
 
@@ -227,6 +163,7 @@
     const { [app().keyOf(agentId)]: _old, ...rest } = readNames();
     const trimmed = name.trim().slice(0, NAME_MAX_LENGTH);
     writeNames(trimmed ? { ...rest, [app().keyOf(agentId)]: trimmed } : rest);
+    scheduleDisplayNames();
   };
 
   const closeRename = () => document.getElementById('pa-rename-popover')?.remove();
@@ -266,15 +203,14 @@
   };
   // 使用者自己取名：存名字，並記下「這是自己取的」；清空就兩邊都拿掉
   const chooseName = ({ agentId, name }) => {
-    setName({ agentId, name });
     const { [app().keyOf(agentId)]: _old, ...rest } = readChosen();
     writeChosen(name.trim() ? { ...rest, [app().keyOf(agentId)]: true } : rest);
+    setName({ agentId, name });
   };
-  // 卡片、改名框顯示的資料夾。外部 agent（VS Code 等開的）server 給的資料夾名不可靠（只是工作目錄的一段），不顯示
+  // 卡片、改名框顯示的資料夾。
   // 外部 agent：server 給的資料夾名只取路徑最後一個「-」之後（pixel-agents-app → app），不能用；
-  // 改用左邊「最近」那一列顯示的資料夾（labelConversationRows 順手記下），列表裡沒有就不顯示
-  const externalFolders = new Map();
-  const folderOf = (agentId) => (isExternalAgent(agentId) ? externalFolders.get(agentId) ?? '' : app().directoryNameOf?.(agentId) ?? '');
+  // 改用對話清單裡它那一筆所在的資料夾（agent-info.js 的 conversationFolderOf），清單裡沒有就不顯示
+  const folderOf = (agentId) => (isExternalAgent(agentId) ? app().conversationFolderOf?.(agentId) ?? '' : app().directoryNameOf?.(agentId) ?? '');
   const openRename = ({ agentId, anchor }) => {
     const folder = folderOf(agentId);
     openNamePopover({
@@ -285,30 +221,6 @@
       hints: [...(folder ? [`資料夾：${folder}`] : []), 'Enter 儲存、Esc 取消；清空就是拿掉名字'],
       onSave: (name) => chooseName({ agentId, name }),
     });
-  };
-
-  // 終端機工具列左邊：顯示正在看的 agent 的名字，點一下改名
-  const renderTerminalName = () => {
-    const area = terminalArea();
-    const { shownAgentId } = app().terminalState();
-    const existing = area?.querySelector(':scope > .pa-agent-name');
-    if (!area || shownAgentId == null) return existing?.remove();
-    const button = existing ?? document.createElement('button');
-    if (!existing) {
-      button.type = 'button';
-      button.className = 'pa-agent-name';
-      button.title = '幫這個 agent 取名字';
-      button.addEventListener('click', (event) => {
-        event.stopPropagation();
-        openRename({ agentId: Number(button.dataset.agentId), anchor: button });
-      });
-      area.appendChild(button);
-    }
-    const name = nameOf(shownAgentId);
-    const text = name ? `✎ ${name}` : '✎ 取名字';
-    if (button.textContent !== text) button.textContent = text;
-    button.dataset.agentId = String(shownAgentId);
-    button.dataset.empty = String(!name);
   };
 
   // 同 pixel-agents 的 wd()：畫布置中＋平移，再除以 devicePixelRatio 回到 CSS px
@@ -352,42 +264,6 @@
     return layer;
   };
 
-  const nameTags = new Map();
-  const renderNameTags = ({ layer, map, props }) => {
-    const names = readNames();
-    // 外部 agent（在小程式外面開的，這裡進不去它的終端機）：沒取名也掛名牌，前面加鎖頭，一眼看得出來不能進去
-    const terminalIds = terminalAgentIds();
-    const shown = (props.agents ?? [])
-      .map((agentId) => {
-        const isExternal = !terminalIds.includes(agentId);
-        const given = names[app().keyOf(agentId)];
-        // 沒取名的外部 agent 寫出是用什麼開的（card-badges.js 查到的 VS Code、終端機…），還沒查到才寫「外部」
-        const host = isExternal ? app().externalHostOf?.(agentId)?.short : null;
-        return { character: props.officeState.characters.get(agentId), isExternal, name: isExternal ? `🔒 ${given || host || EXTERNAL_LABEL}` : given };
-      })
-      .filter(({ character, name }) => character && name);
-    const shownIds = new Set(shown.map(({ character }) => character.id));
-    [...nameTags.keys()].filter((id) => !shownIds.has(id) || !layer.contains(nameTags.get(id))).forEach((id) => {
-      nameTags.get(id).remove();
-      nameTags.delete(id);
-    });
-    shown.forEach(({ character, name, isExternal }) => {
-      const tag = nameTags.get(character.id) ?? document.createElement('div');
-      if (!nameTags.has(character.id)) {
-        tag.className = 'pa-name-tag';
-        layer.appendChild(tag);
-        nameTags.set(character.id, tag);
-      }
-      if (tag.textContent !== name) tag.textContent = name;
-      if (tag.dataset.external !== String(isExternal)) {
-        tag.dataset.external = String(isExternal);
-        tag.title = isExternal ? EXTERNAL_HINT : '';
-      }
-      tag.style.left = `${map.x(character.x)}px`;
-      tag.style.top = `${map.y(character.y + NAME_TAG_OFFSET)}px`;
-    });
-  };
-
   const bubbles = new Map();
   // 正在等使用者回應的 agent（給系統通知用）：kind 是 'question'（問問題）或 'permission'（等權限）
   const waitingAgents = () => {
@@ -427,7 +303,6 @@
     if (!props) return;
     const layer = layerOf(container);
     const map = screenMapper({ container, props });
-    renderNameTags({ layer, map, props });
     const shown = [...props.officeState.characters.values()]
       .map((character) => ({ character, kind: statusOf({ character, tools: props.agentTools?.[character.id] ?? [] }) }))
       .filter(({ kind }) => kind);
@@ -513,95 +388,63 @@
     if (isExternalAgent(agentId)) app().openExternalAgent?.(agentId);
   };
 
-  // ---- 頭像卡片的名字 ----
+  // ---- 名字交給 pixel-agents 畫 ----
 
-  // pixel-agents 的頭像卡片 title 是「Agent <id>」；第一次看到就記下 id，之後 title 換成名字
-  const AGENT_TITLE = /^Agent (\d+)$/;
   const displayNameOf = (agentId) => nameOf(agentId) || app().titleOf(agentId) || `Agent ${agentId}`;
-  const labelCards = () => {
-    // 先掃左邊清單：外部 agent 的資料夾從那裡來
-    labelConversationRows();
-    document.querySelectorAll('[title^="Agent "]').forEach((el) => {
-      const match = AGENT_TITLE.exec(el.getAttribute('title'));
-      if (match) el.dataset.paAgentId = match[1];
-    });
-    const column = app().avatarColumn();
-    document.querySelectorAll('[data-pa-agent-id]').forEach((el) => {
-      const agentId = Number(el.dataset.paAgentId);
-      const title = displayNameOf(agentId);
-      // 第二行小字是資料夾，跟左邊「最近」清單一樣；名字就是資料夾名（從「+」開、還沒改過）時不重複
-      const folder = folderOf(agentId);
-      const hasFolder = Boolean(folder) && folder !== title;
-      const tooltip = hasFolder ? `${title}\n資料夾：${folder}` : title;
-      if (el.getAttribute('title') !== tooltip) el.setAttribute('title', tooltip);
-      // 只有頭像欄裡的卡片才在下面放名字（其他地方也可能有「Agent N」的提示元素）；
-      // 卡片外面還包著一層（真實的 DOM：欄 → 包裝 → 卡片），所以用「在欄裡面」判斷
-      if (!column?.contains(el)) return;
-      el.classList.add('pa-card');
-      const label =
-        el.querySelector(`:scope > .${CARD_NAME_CLASS}`) ??
-        el.appendChild(Object.assign(document.createElement('div'), { className: CARD_NAME_CLASS }));
-      const key = JSON.stringify([title, folder]);
-      if (label.dataset.key === key) return;
-      label.dataset.key = key;
-      label.toggleAttribute('data-two-line', hasFolder);
-      label.replaceChildren(
-        Object.assign(document.createElement('div'), { className: 'pa-card-name-main', textContent: title }),
-        ...(hasFolder ? [Object.assign(document.createElement('div'), { className: 'pa-card-name-folder', textContent: folder })] : []),
-      );
-    });
-  };
-
-  // 左邊對話清單：有取名的對話，大字改成名字（跟卡片一樣），第二行照舊是資料夾，原本的對話標題放在提示裡。
-  // 標題的 span 是 pixel-agents（React）畫的，不改它的文字：用 data-pa-name 加 CSS 蓋上去，React 重畫也不會打架
-  const CONVERSATION_ROW = '[data-testid="conversation-row"]';
-  const labelConversationRows = () => {
+  // 只留有值的欄位：沒取名、沒資料夾的 agent 不必送
+  const withoutEmpty = (entry) => Object.fromEntries(Object.entries(entry).filter(([, value]) => value));
+  const SESSION_PREFIX = 'session:';
+  // agents：每個 agent 的名字、卡片第二行的資料夾、外部 agent 是用什麼開的（card-badges.js 查的）；
+  // sessions：左邊對話清單只換成使用者自己取的名字（自動取的資料夾名、「終端機」不換）
+  const displayNames = () => {
     const names = readNames();
     const chosen = readChosen();
-    document.querySelectorAll(CONVERSATION_ROW).forEach((row) => {
-      const titleSpan = row.querySelector(':scope > span.flex-col > span:first-child');
-      if (!titleSpan) return;
-      const props = rowPropsOf(row);
-      const conversation = props?.conversation;
-      if (conversation?.agentId != null && props.where) externalFolders.set(conversation.agentId, props.where);
-      labelChatWhere({ span: titleSpan.nextElementSibling, where: props?.where, title: conversation?.title });
-      const key = conversation?.sessionId ? `session:${conversation.sessionId}` : '';
-      const name = key && chosen[key] ? names[key] ?? '' : '';
-      const shown = name && name !== conversation.title ? name : '';
-      if ((titleSpan.dataset.paName ?? '') === shown) return;
-      if (shown) {
-        // 原本的字縮成 0 之前先記下它的字級，換上去的名字用一樣大
-        if (!titleSpan.dataset.paName) titleSpan.style.setProperty('--pa-name-size', getComputedStyle(titleSpan).fontSize);
-        titleSpan.dataset.paName = shown;
-        titleSpan.title = `對話：${conversation.title ?? ''}`;
-        return;
-      }
-      delete titleSpan.dataset.paName;
-      titleSpan.removeAttribute('title');
-    });
+    const agents = Object.fromEntries(
+      (window.__pixelAgents?.getState()?.agentIds ?? [])
+        .map((agentId) => [agentId, withoutEmpty({ name: names[app().keyOf(agentId)], folder: folderOf(agentId), host: app().externalHostOf?.(agentId)?.short })])
+        .filter(([, entry]) => Object.keys(entry).length > 0),
+    );
+    const sessions = Object.fromEntries(
+      Object.keys(chosen)
+        .filter((key) => key.startsWith(SESSION_PREFIX) && names[key])
+        .map((key) => [key.slice(SESSION_PREFIX.length), names[key]]),
+    );
+    return { agents, sessions };
   };
-  // 列元件的 props 有 conversation（sessionId、title、跑著的話還有 agentId）與 where（資料夾顯示名稱）；跟 conversation-delete.js 一樣往上找
-  const ROW_FIBER_HOPS = 6;
-  const rowPropsOf = (row) => {
-    // 有接口時直接問；資料夾列（只有 directory）不是對話列，視同找不到
+  // 名字、資料夾、外部 agent 的主機變了才送：同一格畫面內的多次變動合併成一次，內容一樣就不送（pixel-agents 收到才重畫）
+  const lastDisplayNames = { key: '', isScheduled: false };
+  const pushDisplayNames = () => {
+    lastDisplayNames.isScheduled = false;
     const api = window.__pixelAgents;
-    if (api) {
-      const data = api.getElementData(row);
-      return data?.conversation ? data : null;
-    }
-    const find = (fiber, hops) => (!fiber || hops > ROW_FIBER_HOPS ? null : fiber.memoizedProps?.conversation ? fiber.memoizedProps : find(fiber.return, hops + 1));
-    return find(app().fiberOf(row), 0);
+    if (!api?.setDisplayNames) return;
+    const next = displayNames();
+    const key = JSON.stringify(next);
+    if (key === lastDisplayNames.key) return;
+    lastDisplayNames.key = key;
+    api.setDisplayNames(next);
   };
-  // 💬 新對話的資料夾名就是對話標題，第二行會變成「💬 標題」重複一次：改顯示「💬 對話」（一樣用 data-pa-name 蓋字，不改 React 的文字）
-  const CHAT_PREFIX = '💬 ';
-  const CHAT_WHERE_LABEL = '💬 對話';
-  const labelChatWhere = ({ span, where, title }) => {
-    if (!span) return;
-    const shown = where?.startsWith(CHAT_PREFIX) && where.slice(CHAT_PREFIX.length) === title ? CHAT_WHERE_LABEL : '';
-    if ((span.dataset.paName ?? '') === shown) return;
-    if (!shown) return delete span.dataset.paName;
-    if (!span.dataset.paName) span.style.setProperty('--pa-name-size', getComputedStyle(span).fontSize);
-    span.dataset.paName = shown;
+  function scheduleDisplayNames() {
+    if (lastDisplayNames.isScheduled) return;
+    lastDisplayNames.isScheduled = true;
+    requestAnimationFrame(pushDisplayNames);
+  }
+  // 會改到資料夾、對話標題、agent 清單的 server 訊息
+  const NAME_MESSAGES = new Set(['agentCreated', 'agentClosed', 'existingAgents', 'directoriesLoaded', 'directorySaved', 'conversationsLoaded']);
+  const startDisplayNames = () => {
+    const api = window.__pixelAgents;
+    if (!api?.setDisplayNames) return;
+    api.setRenameHandler((agentId, anchor) => openRename({ agentId, anchor }));
+    // 狀態每次變都會通知（含工具進度，agent 忙的時候很頻繁）：只有 agent 清單、哪些有終端機變了才重算
+    const seen = { agentIds: null, terminalAgentIds: null };
+    api.subscribe(() => {
+      const state = api.getState();
+      if (!state || (state.agentIds === seen.agentIds && state.terminalAgentIds === seen.terminalAgentIds)) return;
+      seen.agentIds = state.agentIds;
+      seen.terminalAgentIds = state.terminalAgentIds;
+      scheduleDisplayNames();
+    });
+    app().onServerMessage((message) => NAME_MESSAGES.has(message.type) && scheduleDisplayNames());
+    scheduleDisplayNames();
   };
 
   const onCardContextMenu = (event) => {
@@ -610,7 +453,7 @@
     if (agentId == null) return;
     event.preventDefault();
     const rename = () => openRename({ agentId, anchor: card });
-    // 外部 agent 多了「從辦公室拿掉」「清掉已結束的」（external-agents.js）
+    // 外部 agent 多了「從辦公室拿掉」（external-agents.js）
     if (isExternalAgent(agentId) && window.__paExternalAgentMenu) return window.__paExternalAgentMenu({ agentId, x: event.clientX, y: event.clientY, rename });
     // 小程式開的 agent：改名＋「傳給…」（agent-handoff.js）
     if (window.__paAgentMenu) return window.__paAgentMenu({ agentId, x: event.clientX, y: event.clientY, rename });
@@ -651,9 +494,13 @@
     app().onSessionsChange(() => {
       writeNames(app().adoptTempKeys(readNames()));
       writeChosen(app().adoptTempKeys(readChosen()));
+      scheduleDisplayNames();
     });
+    // card-badges.js 查到外部 agent 是用什麼開的：名牌要跟著換
+    app().refreshDisplayNames = scheduleDisplayNames;
+    startDisplayNames();
     app().isOfficeVisible = isOfficeVisible;
-    // 泡泡與名牌跟著走動的角色：每秒約 30 次就跟得上（原本每個 frame 都查詢、改頁面，還會叫醒其他整頁監聽）；辦公室被蓋住或視窗不在前景就先停
+    // 泡泡跟著走動的角色：每秒約 30 次就跟得上（原本每個 frame 都查詢、改頁面，還會叫醒其他整頁監聽）；辦公室被蓋住或視窗不在前景就先停
     const bubbleFrame = { last: 0 };
     const loop = (now) => {
       requestAnimationFrame(loop);
@@ -662,9 +509,6 @@
       if (isOfficeVisible(officeContainer())) renderBubbles();
     };
     requestAnimationFrame(loop);
-    // 終端機上方的名字與卡片標籤不跟著動畫，定時更新就好
-    window.__paOnUiChange({ task: renderTerminalName, pollMs: TERMINAL_NAME_REFRESH_MS, idleMs: UI_IDLE_MS });
-    window.__paOnUiChange({ task: labelCards, pollMs: CARD_LABEL_REFRESH_MS, idleMs: UI_IDLE_MS });
   };
 
   if (document.body) start();

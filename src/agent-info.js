@@ -16,6 +16,8 @@
 
   const sessions = new Map();
   const titles = new Map();
+  // 對話清單裡 agent 那一筆所在的資料夾（清單上顯示的名稱）：外部 agent 的資料夾只能從這裡知道
+  const conversationFolders = new Map();
   const listeners = new Set();
 
   const readConversations = (message) =>
@@ -88,6 +90,9 @@
     if (DIRECTORY_MESSAGES.includes(message.type)) onDirectoryMessage(message);
     if (message.type !== CONVERSATIONS_MESSAGE) return;
     rememberDirectories(message.directories);
+    (message.directories ?? []).forEach((directory) =>
+      (directory.conversations ?? []).filter(({ agentId }) => agentId != null).forEach(({ agentId }) => conversationFolders.set(agentId, directory.name)),
+    );
     const conversations = readConversations(message);
     conversations.forEach(({ agentId, title }) => title && titles.set(agentId, title));
     const found = conversations.filter(({ agentId, sessionId }) => sessions.get(agentId) !== sessionId);
@@ -282,6 +287,7 @@
     dropStaleTempKeys,
     sessionOf: (agentId) => sessions.get(agentId) ?? null,
     titleOf: (agentId) => titles.get(agentId) ?? null,
+    conversationFolderOf: (agentId) => conversationFolders.get(agentId) ?? null,
     // 還沒拿到 sessionId 時先用「這一輪＋agentId」當暫時的 key，拿到後由使用端搬過去
     keyOf: (agentId) => (sessions.has(agentId) ? `session:${sessions.get(agentId)}` : `${TEMP_PREFIX}${agentId}`),
     onSessionsChange: (listener) => listeners.add(listener),

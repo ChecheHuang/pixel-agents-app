@@ -31,6 +31,8 @@
       const agents = externalIds.map((agentId) => ({ agentId, session: app().sessionOf?.(agentId) ?? null, folder: app().directoryNameOf?.(agentId) ?? null }));
       const found = await invoke('external_hosts', { agents, claimed: claimedSessions });
       hosts.byAgent = new Map(Object.entries(found ?? {}).map(([agentId, host]) => [Number(agentId), host]));
+      // 辦公室裡外部 agent 的名牌寫的是它用什麼開的（pixel-agents 畫，名字由 agent-status.js 交給它）
+      app().refreshDisplayNames?.();
     } catch (error) {
       console.warn('查不到外部 agent 是用什麼開的', error);
     } finally {
@@ -39,7 +41,6 @@
   };
 
   const STYLE = `
-    .pa-card { position: relative; }
     .${BADGES_CLASS} { position: absolute; top: 2px; right: 2px; max-width: calc(100% - 4px); display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px; pointer-events: none; z-index: 5; }
     .${BADGES_CLASS} span {
       font-size: 11px; line-height: 14px; padding: 0 3px; min-width: 14px; text-align: center; box-sizing: border-box;
@@ -52,13 +53,10 @@
     /* 外部 agent 的卡片：虛線框＋頭像變淡，跟可以進去的區分開 */
     [data-pa-agent-id][data-pa-external="true"] { outline: 1px dashed #e0a030; outline-offset: -1px; }
     [data-pa-agent-id][data-pa-external="true"] canvas { opacity: .55; }
-    /* 已經關掉的外部 agent：卡片先藏起來，不用等 external-agents.js 的自動清（要連續兩次確認，最久一分鐘）。
-       只是藏，不是拿掉：萬一是剛啟動被誤判，下一次查到還活著就會再出現 */
-    [data-pa-agent-id][data-pa-ended="true"] { display: none !important; }
   `;
 
   // 這張卡片要顯示哪些徽章（純計算，不碰畫面）
-  // 辦公室裡小人的名牌（agent-status.js）也用同一份：{ short, full } 或 null
+  // 辦公室裡小人的名牌（agent-status.js 交給 pixel-agents）也用同一份：{ short, full } 或 null
   app().externalHostOf = (agentId) => hosts.byAgent.get(agentId) ?? null;
 
   // 最近的交接關係（agent-handoff.js 的 __paLinks）：「← 來源」「→ 去向」，各最多顯示 2 個，名字太長截短
@@ -111,11 +109,6 @@
       const isBrowserBusy = isBusy(boundBrowser);
       const isExternal = Boolean(app().isExternalAgent?.(agentId));
       if (card.dataset.paExternal !== String(isExternal)) card.dataset.paExternal = String(isExternal);
-      const isEnded = isExternal && Boolean(hosts.byAgent.get(agentId)?.isEnded);
-      if ((card.dataset.paEnded === 'true') !== isEnded) {
-        if (isEnded) card.dataset.paEnded = 'true';
-        else delete card.dataset.paEnded;
-      }
       const links = window.__paLinks?.of(agentId) ?? { incoming: [], outgoing: [] };
       const peer = window.__paChatLink?.peerOf(agentId) ?? null;
       const badges = badgesFor({ agentId, summary, isBrowserBusy, isExternal, host: hosts.byAgent.get(agentId), links, peer });

@@ -1,6 +1,6 @@
 //! 還在跑的 Claude：Claude Code 每個執行中的程序會在 ~/.claude/sessions/<pid>.json 記下 session id 與工作資料夾，
 //! 程序結束後檔案可能留著，所以要再確認那個 pid 還活著。
-//! 頭像右鍵「清掉已結束的外部 agent」用它判斷哪些外部 agent 只是殘留（Claude 已經關了）。
+//! 重開工坊時問要不要接回對話（session-restore.js）用它判斷哪些對話還有 Claude 在跑。
 
 use std::{collections::HashSet, path::PathBuf};
 
@@ -332,7 +332,7 @@ pub async fn external_focus(session: Option<String>, folder: Option<String>) -> 
 
 /// 卡片徽章要寫外部 agent 是用什麼開的：agents 是 [{ agentId, session, folder }]，
 /// claimed 是畫面上所有 agent（含工坊自己開的）的 session，見 without_claimed。
-/// 回傳 { agentId: { short, full } }（short 放卡片上、full 放滑鼠提示）。已經結束的多帶 isEnded（卡片會先藏起來，見 card-badges.js）
+/// 回傳 { agentId: { short, full } }（short 放卡片上、full 放滑鼠提示）。已經結束的回「已結束」（pixel-agents 幾秒內就會自己拿掉它）
 #[tauri::command]
 pub async fn external_hosts(agents: Vec<Value>, claimed: Option<Vec<String>>) -> Value {
     #[cfg(windows)]
@@ -345,7 +345,7 @@ pub async fn external_hosts(agents: Vec<Value>, claimed: Option<Vec<String>>) ->
         let label = |agent: &Value| {
             let candidates = without_claimed(&files, &claimed, agent["session"].as_str());
             let Some(picked) = pick_session(&candidates, &running, agent["session"].as_str(), agent["folder"].as_str()) else {
-                return json!({ "short": "已結束", "full": "這個 Claude 已經關掉了（可以右鍵清掉）", "isEnded": true });
+                return json!({ "short": "已結束", "full": "這個 Claude 已經關掉了，很快會自己消失" });
             };
             match location_of(&picked, &all, &windows) {
                 Location::Window { owner, .. } => {

@@ -241,10 +241,7 @@
       if (!invoke) throw new Error('沒有 Tauri');
       await invoke('external_focus', { session: app().sessionOf?.(agentId) ?? null, folder: app().directoryNameOf?.(agentId) ?? null });
     } catch (error) {
-      // 叫不出來，多半是它已經結束了：確定結束（Claude 程序已經不在）就直接拿掉，卡片消失就是結果，
-      // 不必先帶出主視窗（先前這裡先等帶出視窗才拿掉，會看起來卡住）
-      if (await window.__paExternalAgents?.isEnded(agentId)) return window.__paExternalAgents.remove(agentId);
-      // 還在跑（只是找不到視窗）：帶出主視窗（可能是從工作列的泡泡點進來的，主視窗不在前面）切到它的卡片，並問要不要拿掉
+      // 已經結束的外部 agent pixel-agents 自己會拿掉（看 Claude 程序還在不在），這裡只剩還在跑、只是找不到視窗的：帶出主視窗（可能是從工作列的泡泡點進來的，主視窗不在前面）切到它的卡片，並問要不要拿掉
       await callInvoke('attention_show_main', { agentId }).catch(() => app().activateAgent?.(agentId));
       const isRemoving = await window.__paUi?.confirm({ title: '叫不出它所在的視窗', lines: [String(error?.message ?? error)], okText: '從辦公室拿掉', cancelText: '知道了' });
       if (isRemoving) window.__paExternalAgents?.remove(agentId);

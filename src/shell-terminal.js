@@ -20,9 +20,8 @@
   // 頭像欄有「+」時 <html> 上的記號；官方「+」那一組（launchGroup）上的記號（CSS 靠它們收起下方重複的按鈕）
   const HAS_AVATAR_ADD_ATTRIBUTE = 'data-pa-avatar-add';
   const LAUNCH_GROUP_ATTRIBUTE = 'data-pa-launch-group';
-  // 頭像卡片：agent-status.js 每 500ms 才把「Agent N」的 title 換成 data-pa-agent-id，
-  // 只認後者的話，剛開啟時要等那一輪才換版面（會先看到原本的版面），所以原始 title 也要認
-  const AVATAR_CARD = '[data-pa-agent-id], [title^="Agent "]';
+  // 頭像卡片：pixel-agents 畫卡片時就標上 data-pa-agent-id
+  const AVATAR_CARD = '[data-pa-agent-id]';
   const CHAT_NAME = '對話';
   const POPOVER_ID = 'pa-shell-popover';
   // 「+」的 title 會被 zh-tw.js 翻成中文，兩種都要認

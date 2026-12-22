@@ -12,9 +12,8 @@
   const ROOT_CLASSES = [FULL_CLASS, LEFT_CLASS];
   // 拖曳把手的 title 會被 zh-tw.js 翻成中文，兩種都要認
   const RESIZE_HANDLE = '[title="Drag to resize"], [title="拖曳調整大小"]';
-  // 頭像卡片：agent-status.js 每 500ms 才把「Agent N」的 title 換成 data-pa-agent-id，
-  // 只認後者的話，剛開啟時要等那一輪才換版面（會先看到原本的版面），所以原始 title 也要認
-  const AVATAR_CARD = '[data-pa-agent-id], [title^="Agent "]';
+  // 頭像卡片：pixel-agents 畫卡片時就標上 data-pa-agent-id
+  const AVATAR_CARD = '[data-pa-agent-id]';
 
   const css = `
     /* 用 order 把第 3 欄（頭像列）排到辦公室前面、側欄後面；終端機面板維持最後。
