@@ -2,6 +2,10 @@
 //!
 //! 見 `docs/takeover-inventory.md` §1：工坊現在自己讀對話紀錄找 cwd 與最後一則回覆（`src/transcript.rs`），
 //! 之後改問這裡。
+//!
+//! 2026-12-22 評估後**先不接**：工坊讀最後一則回覆是按需（交接、收件匣打開時）而非常駐，server 也沒有把回覆文字留在記憶體，
+//! 改問 server 一樣要讀同一個檔尾，只省掉找檔案的一次 `read_dir`；工坊的 Rust 要在程序內呼叫還得從 `backend.rs` 拿 context。
+//! MCP 原本要靠「同資料夾最新的紀錄」猜 session，現在改從 `agentNames` 拿每個 agent 確切的 session id（見 `persistence::display_names`）。
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};

@@ -30,8 +30,9 @@
 //!    外部角色數（還原時分配角色外觀要用）→ transcript `restore_external_agents`。
 //!    與 TS 的差別：TS 在每次 `webviewReady` 才還原（`clientMessageHandler.ts` 第 5 步），這裡在啟動時先還原一次，
 //!    讓 hook 事件與掃描在第一個分頁連上前就認得這些 agent；TS 的還原是冪等的（已在 store 的跳過）。
-//! 4. 監看：persistence `watch_character_profiles`。**不**監看 layout.json：Node standalone 沒有呼叫
-//!    `watchLayoutFile`（只有 VS Code 擴充套件用），開了會多出 Node 版沒有的 `layoutLoaded` 廣播。
+//! 4. 監看：persistence `watch_character_profiles`、`watch_display_names`（agent 名字，工坊專用，Node 版沒有這個檔）。
+//!    **不**監看 layout.json：Node standalone 沒有呼叫 `watchLayoutFile`（只有 VS Code 擴充套件用），開了會多出 Node 版
+//!    沒有的 `layoutLoaded` 廣播。`persistence::layout::watch_layout_file` 留著但沒接上。
 //! 5. `TerminalSessions::new`（不能用時照樣啟動：`terminalAvailability` 會帶原因）。
 //!    實作上 4、5 在第 6 步綁定成功之後、開始服務之前才做：綁定失敗時不必收拾它們（外部看不出差別）。
 //! 6. 綁定 `127.0.0.1:<port>`（0＝隨機），開始服務。綁定成功後才寫登記檔（[`registration::announce`]：先清掉程序已
@@ -245,10 +246,14 @@ pub async fn start(options: ServerOptions) -> Result<RunningServer, StartError> 
     };
 
     // 監看與終端機在綁定之後才開：綁定失敗時不必再收拾它們。
-    let watchers = crate::persistence::characters::watch_character_profiles(&paths, runtime.clone()).unwrap_or_else(|error| {
+    let profile_watchers = crate::persistence::characters::watch_character_profiles(&paths, runtime.clone()).unwrap_or_else(|error| {
         eprintln!("[Pixel Agents] 監看不了角色設定檔（別的程序改了不會即時更新）：{error}");
         Vec::new()
     });
+    let name_watcher = crate::persistence::display_names::watch_display_names(&paths, runtime.clone())
+        .map_err(|error| eprintln!("[Pixel Agents] 監看不了 agent 名字檔（別的程序改了不會即時更新）：{error}"))
+        .ok();
+    let watchers: Vec<JsonFileWatcher> = profile_watchers.into_iter().chain(name_watcher).collect();
     let terminals = Arc::new(TerminalSessions::new());
     if let Some(reason) = terminals.unavailable_reason() {
         eprintln!("[Pixel Agents] Terminal disabled: {reason}");

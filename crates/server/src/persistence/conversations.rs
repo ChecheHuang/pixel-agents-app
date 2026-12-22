@@ -12,6 +12,9 @@
 //!
 //! 工坊要的新功能（還沒接到任何地方）：[`delete_conversation`] 把對話紀錄移到資源回收筒，回傳刪了什麼，
 //! 呼叫端接著用 [`conversations_loaded_message`] 立刻廣播新的清單。
+//! 2026-12-22 評估後**先不接**：清單是每條連線各自帶 `limits` 問的（「顯示更多」），server 廣播一份預設筆數的清單會把
+//! 使用者展開的清單縮回去，所以工坊「刪除後先藏列」的做法暫時退不了場；只換掉刪檔本身（工坊 `conversations.rs` 的 Tauri 指令）
+//! 沒有使用者看得到的差別。等前端原生化、能在刪除成功後用自己的 limits 重問清單時再接。
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};

@@ -118,6 +118,23 @@ fn restores_external_agents_with_their_look_and_folder_name_and_watches_from_the
 }
 
 #[test]
+fn restoring_again_is_a_no_op_and_does_not_bring_back_a_removed_agent() {
+    // server 啟動時還原一次（http::start），之後每個分頁連上（webviewReady）再呼叫一次：第二次不能重複建立、
+    // 重複登記或重新廣播，啟動後被拿掉的（存檔已經更新）也不能回來。
+    let mut fx = Fixture::new(TestProvider::new(None));
+    save(&fx, vec![persisted(&fx, 1, "a.jsonl"), persisted(&fx, 2, "b.jsonl")]);
+    restore_external_agents(&mut fx.world);
+    let link_calls = fx.world.transcript.link_calls.len();
+    remove_agent(&mut fx.world, 2);
+    let mut sent = Sent::on(&fx.world.store);
+    restore_external_agents(&mut fx.world);
+    assert_eq!(fx.world.store.agents().ids(), vec![1]);
+    assert_eq!(fx.world.transcript.link_calls.len(), link_calls, "沒有重複登記");
+    assert!(sent.take().is_empty(), "沒有重新廣播 agentCreated");
+    assert_eq!(fx.world.store.next_agent_id, 10);
+}
+
+#[test]
 fn restore_skips_internal_missing_and_spawn_children_and_bumps_the_next_id() {
     let mut fx = Fixture::new(TestProvider::new(None));
     let internal = PersistedAgent { is_external: None, ..persisted(&fx, 1, "a.jsonl") };

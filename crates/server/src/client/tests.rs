@@ -197,6 +197,43 @@ async fn bypass_permissions_reaches_every_office_including_read_only_ones() {
     harness.stop();
 }
 
+#[tokio::test]
+async fn agent_names_are_answered_to_the_sender_and_renames_reach_every_office() {
+    // 工坊專用的名字訊息（Node 版沒有）：requestAgentNames 只回發訊者；renameAgent 改了才廣播（含唯讀的辦公室），
+    // 一樣的名字不再廣播；importAgentNames 只補沒有名字的 session；唯讀連線改不了名字。
+    const SESSION: &str = "11111111-1111-4111-8111-111111111111";
+    let harness = Harness::start();
+    harness.runtime.call(|world| world.store.insert(AgentState { session_id: SESSION.into(), ..agent(4) })).await.expect("World 還在");
+    let (sender, mut sender_rx) = harness.connect(Access::Privileged).await;
+    let (_viewer, mut viewer_rx) = harness.connect(Access::ReadOnly).await;
+    harness.send_all(&sender, vec![json!({ "type": "requestAgentNames" })]).await;
+    assert_eq!(
+        drain(&mut sender_rx),
+        vec![json!({ "type": "agentNames", "agents": { "4": { "sessionId": SESSION, "chosen": false } }, "sessions": {} })]
+    );
+    assert!(drain(&mut viewer_rx).is_empty(), "查詢不是廣播");
+
+    harness
+        .send_all(
+            &sender,
+            vec![
+                json!({ "type": "renameAgent", "id": 4, "name": "小明", "chosen": true }),
+                json!({ "type": "renameAgent", "id": 4, "name": "小明" }),
+                json!({ "type": "importAgentNames", "sessions": { SESSION: { "name": "舊的", "chosen": false } } }),
+            ],
+        )
+        .await;
+    let expected = vec![json!({
+        "type": "agentNames",
+        "agents": { "4": { "sessionId": SESSION, "name": "小明", "chosen": true } },
+        "sessions": { SESSION: "小明" }
+    })];
+    assert_eq!(drain(&mut sender_rx), expected);
+    assert_eq!(drain(&mut viewer_rx), expected);
+    assert!(matches!(route(json!({ "type": "renameAgent", "id": 4, "name": "x" }), Access::ReadOnly), Command::Refuse { .. }));
+    harness.stop();
+}
+
 #[test]
 fn agent_snapshots_list_agents_in_order_with_terminal_ownership() {
     let mut store = AgentStateStore::new();

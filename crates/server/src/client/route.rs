@@ -56,6 +56,10 @@ pub(crate) enum WorldStep {
     SaveAreaMappings(Value),
     SaveDirectory(Map<String, Value>),
     RemoveDirectory(Map<String, Value>),
+    /// 工坊專用（Node 版沒有）：agent 名字，見 `persistence::display_names`。
+    AgentNames,
+    RenameAgent { id: AgentId, name: String, is_chosen: Option<bool> },
+    ImportAgentNames(Value),
 }
 
 /// 改一個 adapter 設定，以及改完之後還要做的事。
@@ -190,6 +194,10 @@ fn command_for(message: ClientMessage) -> Command {
         M::SaveAreaMappings { .. } => Command::Ignore,
         M::SaveDirectory(message) => Command::OnWorld(WorldStep::SaveDirectory(message)),
         M::RemoveDirectory(message) => Command::OnWorld(WorldStep::RemoveDirectory(message)),
+        M::RequestAgentNames => Command::OnWorld(WorldStep::AgentNames),
+        M::RenameAgent { id, name, chosen } => Command::OnWorld(WorldStep::RenameAgent { id, name, is_chosen: chosen }),
+        M::ImportAgentNames { sessions } if sessions.is_object() => Command::OnWorld(WorldStep::ImportAgentNames(sessions)),
+        M::ImportAgentNames { .. } => Command::Ignore,
         M::RequestDirectorySuggestions => Command::DirectorySuggestions,
         M::RequestConversations { limits } => Command::Conversations { limits },
         M::SearchConversations(message) => match search_echo(&message) {

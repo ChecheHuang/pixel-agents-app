@@ -1,7 +1,8 @@
 //! 辦公室版面：`layoutPersistence.ts`。`~/.pixel-agents/layout.json`；版本（`layoutRevision`）比內建預設舊就重設。
 //!
-//! 跟 TS 的差別：Node 的獨立 server 不監看 layout.json（只有 VS Code 擴充有），這裡的 [`watch_layout_file`]
-//! 讓兩個工坊同時開時，一邊改版面另一邊跟著更新；自己寫的不會被當成外部修改。
+//! 監看：Node 的獨立 server 不監看 layout.json（只有 VS Code 擴充有），**http 區塊照 Node 也沒有接上**
+//! [`watch_layout_file`]（2026-12-22 確認）。函式留著：之後要讓兩個工坊同時開時一邊改版面另一邊跟著更新，
+//! 在 `http::start` 跟角色設定檔的監看放在一起就好；自己寫的不會被當成外部修改。
 
 use serde_json::Value;
 
