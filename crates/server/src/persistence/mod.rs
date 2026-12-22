@@ -45,6 +45,7 @@ pub mod characters;
 pub mod config;
 pub mod conversations;
 pub mod directories;
+pub mod display_names;
 pub mod json_file;
 pub mod layout;
 pub mod palette;
