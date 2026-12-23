@@ -16,6 +16,11 @@ fn is_session_id(id: &str) -> bool {
 /// 回傳移到回收筒的項目數；一個都找不到算失敗
 #[tauri::command]
 pub async fn delete_conversation(session_id: String) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || delete_conversation_now(session_id)).await.map_err(|e| e.to_string())?
+}
+
+/// delete_conversation 的本體：會讀檔或查系統，所以在背景執行緒跑，不佔住其他指令共用的執行緒
+fn delete_conversation_now(session_id: String) -> Result<usize, String> {
     if !is_session_id(&session_id) {
         return Err(format!("對話 id 格式不對：{session_id}"));
     }

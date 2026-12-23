@@ -69,6 +69,11 @@ pub(crate) fn session_files() -> Vec<(u32, Value)> {
 /// [{ session, cwd }]：還在跑的 Claude
 #[tauri::command]
 pub async fn claude_live_sessions() -> Vec<Value> {
+    tauri::async_runtime::spawn_blocking(move || claude_live_sessions_now()).await.unwrap_or_default()
+}
+
+/// claude_live_sessions 的本體：會讀檔或查系統，所以在背景執行緒跑，不佔住其他指令共用的執行緒
+fn claude_live_sessions_now() -> Vec<Value> {
     live_entries(session_files(), &running_pids())
 }
 
@@ -336,6 +341,11 @@ fn location_of(picked: &Picked, all: &std::collections::HashMap<u32, (u32, Strin
 /// 只能叫出視窗，沒辦法切到視窗裡的某個終端機分頁
 #[tauri::command]
 pub async fn external_focus(session: Option<String>, folder: Option<String>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || external_focus_now(session, folder)).await.map_err(|e| e.to_string())?
+}
+
+/// external_focus 的本體：會讀檔或查系統，所以在背景執行緒跑，不佔住其他指令共用的執行緒
+fn external_focus_now(session: Option<String>, folder: Option<String>) -> Result<(), String> {
     #[cfg(windows)]
     {
         let picked = pick_session(&session_files(), &running_pids(), session.as_deref(), folder.as_deref()).ok_or("找不到這個 Claude（可能已經關掉了）")?;
@@ -357,6 +367,11 @@ pub async fn external_focus(session: Option<String>, folder: Option<String>) -> 
 /// 回傳 { agentId: { short, full } }（short 放卡片上、full 放滑鼠提示）。已經結束的回「已結束」（pixel-agents 幾秒內就會自己拿掉它）
 #[tauri::command]
 pub async fn external_hosts(agents: Vec<Value>, claimed: Option<Vec<String>>) -> Value {
+    tauri::async_runtime::spawn_blocking(move || external_hosts_now(agents, claimed)).await.unwrap_or_else(|_| json!({}))
+}
+
+/// external_hosts 的本體：會讀檔或查系統，所以在背景執行緒跑，不佔住其他指令共用的執行緒
+fn external_hosts_now(agents: Vec<Value>, claimed: Option<Vec<String>>) -> Value {
     #[cfg(windows)]
     {
         let files = session_files();

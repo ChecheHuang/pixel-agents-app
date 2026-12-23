@@ -72,6 +72,11 @@ fn title_of(file: &Path) -> String {
 /// async：會逐行讀對話紀錄找標題，不要佔主執行緒（同步的 command 會在主執行緒跑）
 #[tauri::command]
 pub async fn chat_list() -> Vec<Value> {
+    tauri::async_runtime::spawn_blocking(move || chat_list_now()).await.unwrap_or_default()
+}
+
+/// chat_list 的本體：會讀檔或查系統，所以在背景執行緒跑，不佔住其他指令共用的執行緒
+fn chat_list_now() -> Vec<Value> {
     let (Some(root), Some(projects)) = (chats_root(), projects_dir()) else {
         return Vec::new();
     };
@@ -99,6 +104,11 @@ pub async fn chat_list() -> Vec<Value> {
 /// 把一段對話的紀錄從 from（對話資料夾）搬到 to（專案資料夾）。搬完回傳 to，前端再用 pixel-agents 的「繼續對話」在那裡接著聊
 #[tauri::command]
 pub async fn chat_move(session_id: String, from: String, to: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || chat_move_now(session_id, from, to)).await.map_err(|e| e.to_string())?
+}
+
+/// chat_move 的本體：會讀檔或查系統，所以在背景執行緒跑，不佔住其他指令共用的執行緒
+fn chat_move_now(session_id: String, from: String, to: String) -> Result<String, String> {
     if !is_session_id(&session_id) {
         return Err("對話編號不正確".to_string());
     }

@@ -361,6 +361,11 @@ fn list_all(roots: &[PathBuf]) -> Vec<Value> {
 /// async：讀檔不佔主執行緒（同步的 command 會在主執行緒跑，畫面會卡一下）
 #[tauri::command]
 pub async fn pages_list(folders: Vec<String>) -> Result<Vec<Value>, String> {
+    tauri::async_runtime::spawn_blocking(move || pages_list_now(folders)).await.map_err(|e| e.to_string())?
+}
+
+/// pages_list 的本體：會讀檔或查系統，所以在背景執行緒跑，不佔住其他指令共用的執行緒
+fn pages_list_now(folders: Vec<String>) -> Result<Vec<Value>, String> {
     remember_project_folders(&folders);
     let roots = page_roots()?;
     // 還沒監看的（新記起來的、或 am 剛建好的 .answers）補上監看，之後頁面一出現就會通知，不必等慢輪詢
@@ -375,6 +380,11 @@ pub async fn pages_list(folders: Vec<String>) -> Result<Vec<Value>, String> {
 /// 讀一個頁面。known 是上次拿到的簽章：檔案沒變就只回 unchanged，前端每隔幾秒問一次也不花什麼
 #[tauri::command]
 pub async fn page_read(path: String, known: Option<String>) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || page_read_now(path, known)).await.map_err(|e| e.to_string())?
+}
+
+/// page_read 的本體：會讀檔或查系統，所以在背景執行緒跑，不佔住其他指令共用的執行緒
+fn page_read_now(path: String, known: Option<String>) -> Result<Value, String> {
     let (_, page) = resolve_in(&page_roots()?, &path)?;
     let size = std::fs::metadata(&page).map_err(|e| e.to_string())?.len();
     if size > MAX_PAGE_BYTES {
