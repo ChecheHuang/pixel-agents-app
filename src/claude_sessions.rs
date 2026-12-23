@@ -140,6 +140,28 @@ pub(crate) fn ancestors(pid: u32, parents: &std::collections::HashMap<u32, u32>)
 /// 頂層視窗：(視窗代號, 所屬 pid, 標題)
 type TopWindow = (isize, u32, String);
 
+/// 終端機分頁：(分頁裡第一個程式的 pid, 分頁所在的視窗, 那個視窗屬於的 pid)。
+/// Windows 的新式終端機（Windows Terminal、VS Code／Cursor／JetBrains 的內建終端機、WezTerm…）每個分頁都有一個
+/// 看不到的 PseudoConsoleWindow，屬於分頁裡的殼層程序，它的 owner 就是分頁所在的那個視窗
+type ConsoleTab = (u32, isize, u32);
+
+/// 桌面上現在有的視窗
+#[derive(Default)]
+struct Desktop {
+    windows: Vec<TopWindow>,
+    consoles: Vec<ConsoleTab>,
+}
+
+/// 沿程序鏈往上找最近的終端機分頁，回它所在的視窗：同一個程式開了好幾個視窗也對得到正確的那一個，不必猜標題。
+/// 小程式自己的終端機不算（那是小程式裡的 agent）（純計算）
+fn console_host(chain: &[u32], consoles: &[ConsoleTab], own_pid: u32) -> Option<(isize, u32)> {
+    chain
+        .iter()
+        .take_while(|pid| **pid != own_pid)
+        .find_map(|pid| consoles.iter().find(|(client, _, host)| client == pid && *host != own_pid))
+        .map(|(_, hwnd, host)| (*hwnd, *host))
+}
+
 /// 要叫到前面的視窗：從 Claude 自己往上找第一個有視窗的程序（終端機、VS Code）。
 /// 同一個程序有好幾個視窗（VS Code 開了好幾個專案）時，挑標題含資料夾名稱的（純計算）
 fn pick_window(chain: &[u32], windows: &[TopWindow], folder: Option<&str>, own_pid: u32) -> Option<isize> {
@@ -177,8 +199,13 @@ enum Location {
     NoWindow,
 }
 
-/// 找它所在的視窗：先沿著程序鏈往上找，斷掉了再用資料夾名稱比對視窗標題（純計算）
-fn locate(chain: &[u32], windows: &[TopWindow], folder: Option<&str>, own_pid: u32) -> Location {
+/// 找它所在的視窗：先找它所在的終端機分頁，再沿著程序鏈往上找有視窗的程序（cmd、PowerShell 的舊式主控台視窗屬於殼層自己），
+/// 鏈斷掉了才用資料夾名稱比對視窗標題（純計算）
+fn locate(chain: &[u32], desktop: &Desktop, folder: Option<&str>, own_pid: u32) -> Location {
+    if let Some((hwnd, owner)) = console_host(chain, &desktop.consoles, own_pid) {
+        return Location::Window { hwnd, owner };
+    }
+    let windows = &desktop.windows;
     let hwnd = pick_window(chain, windows, folder, own_pid).or_else(|| window_by_title(windows, folder, own_pid));
     let owner = hwnd.and_then(|hwnd| windows.iter().find(|(other, _, _)| *other == hwnd)).map(|(_, owner, _)| *owner);
     match (hwnd, owner) {
@@ -197,11 +224,27 @@ fn host_label(exe: &str) -> (String, String) {
         "code - insiders" => ("VS Code", "Visual Studio Code Insiders"),
         "cursor" => ("Cursor", "Cursor"),
         "windsurf" => ("Windsurf", "Windsurf"),
-        "windowsterminal" => ("終端機", "Windows Terminal"),
+        "windowsterminal" | "wt" => ("終端機", "Windows Terminal"),
+        "mintty" | "bash" | "sh" | "git-bash" => ("終端機", "Git Bash"),
+        "wezterm-gui" | "wezterm" => ("終端機", "WezTerm"),
+        "alacritty" => ("終端機", "Alacritty"),
+        "tabby" => ("終端機", "Tabby"),
+        "hyper" => ("終端機", "Hyper"),
+        "warp" => ("終端機", "Warp"),
+        "conemu" | "conemu64" | "conemuc" | "conemuc64" => ("終端機", "ConEmu"),
+        "wsl" | "wslhost" => ("終端機", "WSL"),
+        "nu" => ("終端機", "Nushell"),
+        "zed" => ("Zed", "Zed"),
+        "kiro" => ("Kiro", "Kiro"),
+        "trae" => ("Trae", "Trae"),
+        "antigravity" => ("Antigravity", "Antigravity"),
+        "vscodium" => ("VSCodium", "VSCodium"),
+        "sublime_text" => ("Sublime", "Sublime Text"),
+        "devenv" => ("VS", "Visual Studio"),
         "cmd" | "conhost" | "openconsole" => ("終端機", "命令提示字元"),
         "powershell" | "pwsh" => ("終端機", "PowerShell"),
         "claude" => ("Claude", "Claude 桌面版"),
-        name if name.starts_with("idea") || name.starts_with("pycharm") || name.starts_with("webstorm") || name.starts_with("rider") => ("JetBrains", "JetBrains IDE"),
+        name if name.starts_with("idea") || name.starts_with("pycharm") || name.starts_with("webstorm") || name.starts_with("rider") || name.starts_with("goland") || name.starts_with("clion") || name.starts_with("phpstorm") || name.starts_with("rustrover") || name.starts_with("studio64") => ("JetBrains", "JetBrains IDE"),
         _ => return (exe.trim_end_matches(".exe").to_string(), exe.to_string()),
     };
     (short.to_string(), full.to_string())
@@ -273,35 +316,46 @@ pub(crate) fn parent_pids() -> std::collections::HashMap<u32, u32> {
         .collect()
 }
 
-/// 看得到、不是附屬視窗、有標題的頂層視窗
+/// 終端機分頁那個看不到的視窗的類別名稱
 #[cfg(windows)]
-fn top_windows() -> Vec<TopWindow> {
+const CONSOLE_TAB_CLASS: &str = "PseudoConsoleWindow";
+
+/// 看得到、不是附屬視窗、有標題的頂層視窗，加上每個終端機分頁所在的視窗（見 ConsoleTab）
+#[cfg(windows)]
+fn desktop() -> Desktop {
     use windows::{
         core::BOOL,
         Win32::{
             Foundation::{HWND, LPARAM},
-            UI::WindowsAndMessaging::{EnumWindows, GetWindow, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, GW_OWNER},
+            UI::WindowsAndMessaging::{EnumWindows, GetClassNameW, GetWindow, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, GW_OWNER},
         },
     };
     unsafe extern "system" fn collect(hwnd: HWND, lparam: LPARAM) -> BOOL {
-        let windows = &mut *(lparam.0 as *mut Vec<TopWindow>);
-        let has_owner = GetWindow(hwnd, GW_OWNER).is_ok_and(|owner| !owner.is_invalid());
-        if IsWindowVisible(hwnd).as_bool() && !has_owner {
-            let mut buffer = [0u16; 512];
+        let desktop = &mut *(lparam.0 as *mut Desktop);
+        let owner = GetWindow(hwnd, GW_OWNER).ok().filter(|owner| !owner.is_invalid());
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        let mut buffer = [0u16; 512];
+        if let Some(host) = owner {
+            let length = GetClassNameW(hwnd, &mut buffer);
+            if String::from_utf16_lossy(&buffer[..length.max(0) as usize]) == CONSOLE_TAB_CLASS {
+                let mut host_pid = 0u32;
+                GetWindowThreadProcessId(host, Some(&mut host_pid));
+                desktop.consoles.push((pid, host.0 as isize, host_pid));
+            }
+        } else if IsWindowVisible(hwnd).as_bool() {
             let length = GetWindowTextW(hwnd, &mut buffer);
-            let mut pid = 0u32;
-            GetWindowThreadProcessId(hwnd, Some(&mut pid));
             if length > 0 {
-                windows.push((hwnd.0 as isize, pid, String::from_utf16_lossy(&buffer[..length as usize])));
+                desktop.windows.push((hwnd.0 as isize, pid, String::from_utf16_lossy(&buffer[..length as usize])));
             }
         }
         true.into()
     }
-    let mut windows: Vec<TopWindow> = Vec::new();
+    let mut desktop = Desktop::default();
     unsafe {
-        let _ = EnumWindows(Some(collect), LPARAM(&mut windows as *mut Vec<TopWindow> as isize));
+        let _ = EnumWindows(Some(collect), LPARAM(&mut desktop as *mut Desktop as isize));
     }
-    windows
+    desktop
 }
 
 #[cfg(windows)]
@@ -326,15 +380,15 @@ fn bring_to_front(hwnd: isize) -> Result<(), String> {
 /// 找到的 Claude 在哪個視窗：桌面版開的找桌面版的主視窗；其他的沿程序鏈往上找，斷了再比對視窗標題。
 /// 比對標題用 Claude 自己記的真實資料夾名稱（卡片上的名稱可能是編碼過的）
 #[cfg(windows)]
-fn location_of(picked: &Picked, all: &std::collections::HashMap<u32, (u32, String)>, windows: &[TopWindow]) -> Location {
+fn location_of(picked: &Picked, all: &std::collections::HashMap<u32, (u32, String)>, desktop: &Desktop) -> Location {
     if picked.is_desktop {
-        if let Some((hwnd, owner)) = desktop_window(windows, |pid| all.get(&pid).map(|(_, exe)| exe.clone())) {
+        if let Some((hwnd, owner)) = desktop_window(&desktop.windows, |pid| all.get(&pid).map(|(_, exe)| exe.clone())) {
             return Location::Window { hwnd, owner };
         }
     }
     let parents: std::collections::HashMap<u32, u32> = all.iter().map(|(pid, (parent, _))| (*pid, *parent)).collect();
     let folder = Some(base_name(&picked.cwd)).filter(|name| !name.is_empty());
-    locate(&ancestors(picked.pid, &parents), windows, folder, std::process::id())
+    locate(&ancestors(picked.pid, &parents), desktop, folder, std::process::id())
 }
 
 /// 外部 agent 的提示泡泡被點：把那個 Claude 所在的視窗（VS Code、終端機）叫到最前面讓使用者回答。
@@ -349,7 +403,7 @@ fn external_focus_now(session: Option<String>, folder: Option<String>) -> Result
     #[cfg(windows)]
     {
         let picked = pick_session(&session_files(), &running_pids(), session.as_deref(), folder.as_deref()).ok_or("找不到這個 Claude（可能已經關掉了）")?;
-        match location_of(&picked, &processes(), &top_windows()) {
+        match location_of(&picked, &processes(), &desktop()) {
             Location::Window { hwnd, .. } => bring_to_front(hwnd),
             Location::Background => Err("它是小程式裡某個 agent 在背景開的 Claude，沒有自己的視窗可以叫出來".to_string()),
             Location::NoWindow => Err("找不到它所在的視窗（可能是從已經關掉的終端機開的）".to_string()),
@@ -377,7 +431,7 @@ fn external_hosts_now(agents: Vec<Value>, claimed: Option<Vec<String>>) -> Value
         let files = session_files();
         let running = running_pids();
         let all = processes();
-        let windows = top_windows();
+        let windows = desktop();
         let claimed: HashSet<&str> = claimed.iter().flatten().map(String::as_str).collect();
         let label = |agent: &Value| {
             let candidates = without_claimed(&files, &claimed, agent["session"].as_str());
@@ -492,7 +546,8 @@ mod tests {
         let files = session_files();
         let running = running_pids();
         let parents = parent_pids();
-        let windows = top_windows();
+        let desktop = desktop();
+        let windows = &desktop.windows;
         let own_pid = std::process::id();
         for (pid, info) in files.iter().filter(|(pid, _)| running.contains(pid)) {
             let session = info["sessionId"].as_str();
@@ -500,9 +555,14 @@ mod tests {
             let folder = Some(base_name(cwd));
             let found = pick_session(&files, &running, session, folder).map(|picked| picked.pid);
             let chain = ancestors(*pid, &parents);
-            let hwnd = pick_window(&chain, &windows, folder, own_pid).or_else(|| window_by_title(&windows, folder, own_pid));
+            let tab = console_host(&chain, &desktop.consoles, own_pid);
+            let how = if tab.is_some() { "終端機分頁" } else { "程序鏈或標題" };
+            let hwnd = match locate(&chain, &desktop, folder, own_pid) {
+                Location::Window { hwnd, .. } => Some(hwnd),
+                _ => None,
+            };
             let title = hwnd.and_then(|hwnd| windows.iter().find(|(other, _, _)| *other == hwnd)).map(|(_, owner, title)| format!("{title}（pid {owner}）"));
-            println!("pid {pid}｜{cwd}\n  找到的 pid：{found:?}｜程序鏈：{chain:?}\n  → {}", title.unwrap_or_else(|| "找不到視窗".to_string()));
+            println!("pid {pid}｜{cwd}\n  找到的 pid：{found:?}｜程序鏈：{chain:?}\n  → {}（{how}）", title.unwrap_or_else(|| "找不到視窗".to_string()));
         }
         // 卡片徽章會寫的名稱（用資料夾名稱查，跟卡片一樣）
         let agents: Vec<Value> = files
@@ -516,7 +576,7 @@ mod tests {
 
     #[test]
     fn locates_window_background_or_nothing() {
-        let windows = vec![(1, 100, "app - Visual Studio Code".to_string())];
+        let windows = Desktop { windows: vec![(1, 100, "app - Visual Studio Code".to_string())], consoles: vec![] };
         assert_eq!(locate(&[50, 60, 100], &windows, Some("app"), 1), Location::Window { hwnd: 1, owner: 100 });
         // 程序鏈碰到小程式自己（60），而且標題也對不到：背景開的
         assert_eq!(locate(&[50, 60], &windows, Some("沒有"), 60), Location::Background);
@@ -524,11 +584,32 @@ mod tests {
     }
 
     #[test]
+    fn terminal_tab_points_at_its_own_window() {
+        // Windows Terminal（pid 100）開了兩個視窗，標題都沒有資料夾名稱；Claude（50）的殼層（60）在第二個視窗的分頁裡
+        let desktop = Desktop {
+            windows: vec![(1, 100, "cmd".to_string()), (2, 100, "PowerShell".to_string())],
+            consoles: vec![(70, 1, 100), (60, 2, 100)],
+        };
+        assert_eq!(locate(&[50, 60, 100], &desktop, Some("app"), 9), Location::Window { hwnd: 2, owner: 100 });
+        // 程序鏈上沒有 Windows Terminal（從檔案總管開的殼層）也對得到
+        assert_eq!(locate(&[50, 60, 300], &desktop, Some("app"), 9), Location::Window { hwnd: 2, owner: 100 });
+        // 小程式自己的終端機（視窗屬於小程式 9）不算外部視窗
+        let own = Desktop { windows: vec![], consoles: vec![(60, 5, 9)] };
+        assert_eq!(console_host(&[50, 60, 9], &own.consoles, 9), None);
+        assert_eq!(locate(&[50, 60, 9], &own, Some("app"), 9), Location::Background);
+        // 小程式裡的 agent 再開的終端機分頁在別的程式裡時，鏈一碰到小程式就停
+        assert_eq!(console_host(&[50, 9, 60], &desktop.consoles, 9), None);
+    }
+
+    #[test]
     fn host_labels() {
         assert_eq!(host_label("Code - Insiders.exe"), ("VS Code".to_string(), "Visual Studio Code Insiders".to_string()));
         assert_eq!(host_label("WindowsTerminal.exe").0, "終端機");
         assert_eq!(host_label("pycharm64.exe").0, "JetBrains");
-        assert_eq!(host_label("Zed.exe"), ("Zed".to_string(), "Zed.exe".to_string()));
+        assert_eq!(host_label("Zed.exe"), ("Zed".to_string(), "Zed".to_string()));
+        assert_eq!(host_label("mintty.exe"), ("終端機".to_string(), "Git Bash".to_string()));
+        assert_eq!(host_label("wezterm-gui.exe").1, "WezTerm");
+        assert_eq!(host_label("Whatever.exe"), ("Whatever".to_string(), "Whatever.exe".to_string()));
     }
 
     #[test]
