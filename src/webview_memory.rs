@@ -65,7 +65,7 @@ mod platform {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
     };
-    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId, IsIconic};
     use windows_core::Interface;
 
     use super::Level;
@@ -88,9 +88,13 @@ mod platform {
     }
 
     pub fn is_app_in_foreground() -> bool {
+        let foreground = unsafe { GetForegroundWindow() };
         let mut process_id = 0u32;
-        unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut process_id)) };
-        process_id == std::process::id()
+        unsafe { GetWindowThreadProcessId(foreground, Some(&mut process_id)) };
+        // 縮到最小的視窗，系統仍可能回報它是前景視窗（縮小後沒有別的視窗接手時），但使用者看不到它：
+        // 少了這個判斷，把工坊縮到最小就永遠不會降記憶體（實測：縮小 75 秒後仍是 494 MB）
+        let is_minimized = unsafe { IsIconic(foreground) }.as_bool();
+        process_id == std::process::id() && !is_minimized
     }
 }
 
