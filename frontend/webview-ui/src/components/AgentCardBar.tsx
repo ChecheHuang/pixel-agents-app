@@ -1,12 +1,15 @@
 import type { ReactNode } from 'react';
+import { useEffect } from 'react';
 
 import { cardBadges, isExternalAgent } from '../cardBadges.js';
 import { TERMINAL_SIDEBAR_WIDTH_PX } from '../constants.js';
 import { cardLabel } from '../displayNames.js';
 import { useCardBadges } from '../hooks/useCardBadges.js';
 import { useDisplayNames } from '../hooks/useDisplayNames.js';
+import { isWorkshop } from '../workshopHost.js';
 import type { AgentAppearance, TabStatus } from './AgentCard.js';
 import { AgentCardList } from './AgentCardList.js';
+import { WorkshopCardBarButtons } from './WorkshopButtons.js';
 
 interface AgentCardBarProps {
   /** Agents to show, top to bottom (the shared card order). */
@@ -29,6 +32,9 @@ interface AgentCardBarProps {
   /** Drawn right below the cards (the terminal's hide ribbon). */
   trailing?: ReactNode;
 }
+
+/** On <html> while the card bar shows the workshop's "+" (read by shell-terminal.js's styles). */
+const WORKSHOP_CARD_BUTTONS_ATTRIBUTE = 'data-pa-avatar-add';
 
 /**
  * The column of agent cards along the office's right edge — the desktop
@@ -60,6 +66,14 @@ export function AgentCardBar({
   const names = useDisplayNames();
   const hostBadges = useCardBadges();
   const isExternal = (agentId: number) => isExternalAgent({ agentId, terminalAgentIds });
+  // The bar is only drawn with at least one card; while its "+" is there the workshop's styles
+  // fold the bottom toolbar's launch buttons away, keyed on this attribute.
+  const hasWorkshopButtons = isWorkshop && agentIds.length > 0;
+  useEffect(() => {
+    if (!hasWorkshopButtons) return;
+    document.documentElement.setAttribute(WORKSHOP_CARD_BUTTONS_ATTRIBUTE, '');
+    return () => document.documentElement.removeAttribute(WORKSHOP_CARD_BUTTONS_ATTRIBUTE);
+  }, [hasWorkshopButtons]);
   return (
     <AgentCardList
       agentIds={agentIds}
@@ -78,7 +92,16 @@ export function AgentCardBar({
       isExternal={isExternal}
       onSelect={onSelect}
       onClose={onClose}
-      trailing={trailing}
+      trailing={
+        hasWorkshopButtons ? (
+          <>
+            {trailing}
+            <WorkshopCardBarButtons />
+          </>
+        ) : (
+          trailing
+        )
+      }
     />
   );
 }

@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 
 import type { DirectoryCharacterOrder } from '../../../core/src/messages.js';
 import type { Directory } from '../hooks/useExtensionMessages.js';
+import { pickFolder } from '../workshopHost.js';
 import { DirectoryCharactersField } from './DirectoryCharactersField.js';
 import { Button } from './ui/Button.js';
 import { Modal } from './ui/Modal.js';
@@ -15,6 +16,16 @@ export interface DirectoryModalValues {
   /** Default characters for its launches, highest priority first. */
   characters: number[];
   characterOrder: DirectoryCharacterOrder;
+}
+
+/** The last segment of a path, whichever way its slashes lean. */
+function folderNameOf(path: string): string {
+  return (
+    path
+      .replace(/[\\/]+$/, '')
+      .split(/[\\/]/)
+      .pop() ?? ''
+  );
 }
 
 interface DirectoryModalProps {
@@ -63,6 +74,8 @@ export function DirectoryModal({
 }: DirectoryModalProps) {
   const [name, setName] = useState('');
   const [path, setPath] = useState('');
+  // The name this modal filled in from the path; null once it is the user's own (or an edit's).
+  const [autoName, setAutoName] = useState<string | null>(null);
   const [selectedAreas, setSelectedAreas] = useState<string[]>([]);
   const [characters, setCharacters] = useState<number[]>([]);
   const [characterOrder, setCharacterOrder] = useState<DirectoryCharacterOrder>('priority');
@@ -73,6 +86,7 @@ export function DirectoryModal({
     if (!isOpen) return;
     setName(editing?.name ?? '');
     setPath(editing?.path ?? '');
+    setAutoName(null);
     setSelectedAreas(assignedAreas);
     setCharacters(editing?.characters ?? []);
     setCharacterOrder(editing?.characterOrder ?? 'priority');
@@ -83,6 +97,23 @@ export function DirectoryModal({
   }, [isOpen, editing]);
 
   if (!isOpen) return null;
+
+  // However the path arrives (typed, a recent directory, the folder dialog), the name follows
+  // it with the folder's own name — while the name is empty or still the one filled in here.
+  const applyPath = (nextPath: string) => {
+    setPath(nextPath);
+    const folderName = folderNameOf(nextPath.trim());
+    const current = name.trim();
+    const isNameOurs = current === '' || current === autoName;
+    if (!folderName || !isNameOurs || current === folderName) return;
+    setName(folderName);
+    setAutoName(folderName);
+  };
+
+  const browse = async () => {
+    const picked = await pickFolder?.();
+    if (picked) applyPath(picked);
+  };
 
   const submit = () => {
     onSubmit({
@@ -151,9 +182,23 @@ export function DirectoryModal({
             type="text"
             value={path}
             placeholder="~/code/my-project"
-            onChange={(e) => setPath(e.target.value)}
+            onChange={(e) => applyPath(e.target.value)}
             className="text-sm py-2 px-4 bg-bg border-2 border-border rounded-none text-text"
           />
+          {pickFolder && (
+            <button
+              type="button"
+              title="從資料夾視窗選"
+              className="self-start mt-4 py-2 px-12 text-sm bg-btn-bg border-2 border-border rounded-none cursor-pointer text-text hover:bg-btn-hover"
+              // Inside the label: without this the click would hand focus to the input.
+              onClick={(e) => {
+                e.preventDefault();
+                void browse();
+              }}
+            >
+              瀏覽…
+            </button>
+          )}
         </label>
         {suggestions.length > 0 && (
           <div data-testid="directory-suggestions" className="flex flex-col gap-2">
@@ -166,7 +211,7 @@ export function DirectoryModal({
                 // into the max-height instead of overflowing.
                 <button
                   key={suggestion}
-                  onClick={() => setPath(suggestion)}
+                  onClick={() => applyPath(suggestion)}
                   title={suggestion}
                   className="shrink-0 text-sm text-left py-4 px-4 bg-transparent border-none rounded-none cursor-pointer text-text-muted hover:text-text hover:bg-btn-bg overflow-hidden text-ellipsis whitespace-nowrap"
                 >

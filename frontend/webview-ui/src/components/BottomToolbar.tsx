@@ -4,10 +4,12 @@ import { useHoverPin } from '../hooks/useHoverPin.js';
 import { popClass, usePresence } from '../hooks/usePresence.js';
 import { useRosterLaunch } from '../hooks/useRosterLaunch.js';
 import { isBrowserRuntime } from '../runtime.js';
+import { isWorkshop } from '../workshopHost.js';
 import { CharacterRow } from './CharacterPicker.js';
 import { LaunchDrawer } from './LaunchDrawer.js';
 import { Button } from './ui/Button.js';
 import { PixelIcon } from './ui/PixelIcon.js';
+import { WorkshopToolbarButtons } from './WorkshopButtons.js';
 
 interface BottomToolbarProps {
   isEditMode: boolean;
@@ -137,7 +139,7 @@ export function BottomToolbar({
         {/* The + and, right of it, the roster's arrow: one card, two buttons,
             as on the phone's bar. The arrow points up while the roster is
             shut and turns down while it is open; a press toggles it. */}
-        <div className="flex shrink-0">
+        <div className="flex shrink-0" data-pa-launch-group={isWorkshop ? '' : undefined}>
           {showUnavailable && (
             <button
               type="button"
@@ -213,6 +215,7 @@ export function BottomToolbar({
             </span>
           </button>
         </div>
+        {isWorkshop && canLaunch && <WorkshopToolbarButtons />}
         <Button
           variant={isEditMode ? 'active' : 'default'}
           onClick={onToggleEditMode}

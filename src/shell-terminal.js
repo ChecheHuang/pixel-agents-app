@@ -17,11 +17,9 @@
   const AVATAR_ADD_ID = 'pa-avatar-add';
   // 「+」下面的「💬」：一按就開新對話（不用打開選單再選）
   const AVATAR_CHAT_ID = 'pa-avatar-chat';
-  // 頭像欄有「+」時 <html> 上的記號；官方「+」那一組（launchGroup）上的記號（CSS 靠它們收起下方重複的按鈕）
+  // 頭像欄有「+」時 <html> 上的記號；「+」那一組（launchGroup）上的記號（都由前端標上，CSS 靠它們收起下方重複的按鈕）
   const HAS_AVATAR_ADD_ATTRIBUTE = 'data-pa-avatar-add';
   const LAUNCH_GROUP_ATTRIBUTE = 'data-pa-launch-group';
-  // 頭像卡片：pixel-agents 畫卡片時就標上 data-pa-agent-id
-  const AVATAR_CARD = '[data-pa-agent-id]';
   const CHAT_NAME = '對話';
   const POPOVER_ID = 'pa-shell-popover';
   // 「+」的 title 會被 zh-tw.js 翻成中文，兩種都要認
@@ -333,37 +331,6 @@
     if (!isOwnOpen) openPopover(options);
   };
 
-  const createButton = () => {
-    const button = document.createElement('button');
-    button.id = BUTTON_ID;
-    button.type = 'button';
-    button.title = '開終端機（不跑 Claude）';
-    button.setAttribute('aria-label', '開終端機');
-    button.setAttribute('aria-haspopup', 'menu');
-    button.setAttribute('aria-expanded', 'false');
-    button.textContent = '>_';
-    button.addEventListener('click', () => togglePopover({ anchor: button, heading: '在哪個資料夾開終端機？', placement: 'above', launch: launchShell, isListed: () => true }));
-    return button;
-  };
-
-  const createAvatarAddButton = () => {
-    const button = Object.assign(document.createElement('button'), { id: AVATAR_ADD_ID, type: 'button', textContent: '+', title: '再開一個 agent：選資料夾（跟左下的「+」一樣；要多開幾個就多按幾次）' });
-    button.setAttribute('aria-label', '開新的 agent');
-    button.setAttribute('aria-haspopup', 'menu');
-    button.setAttribute('aria-expanded', 'false');
-    // 對話資料夾不列（對話從 💬 開、從 ▲ 找，chat-tools.js）
-    // 下方的 💬 ▲ >_ 收起來之後，終端機與以前的對話都從這裡找；終端機要再選資料夾，所以接著開第二層選單
-    const shellItem = {
-      text: '⌨ 終端機（不跑 Claude）',
-      title: '開一個普通的終端機，可以打 git、npm',
-      onClick: () => openPopover({ anchor: button, heading: '在哪個資料夾開終端機？', placement: 'beside', launch: launchShell, isListed: () => true }),
-    };
-    const historyItem = { text: '🕘 以前的對話…', title: '接著聊以前的對話、搬到專案', onClick: () => window.__paChatHistory?.(button) };
-    button.addEventListener('click', () => togglePopover({ anchor: button, heading: '在哪個資料夾開 agent？', placement: 'beside', launch: launchAgent, isListed: (directory) => !window.__paIsChatFolder?.(directory.path), leading: [shellItem, historyItem] }));
-    return button;
-  };
-
-  // 放在「+」那一組的後面；React 重畫整列時會被拿掉，再補回去
   // 用本地時間當對話資料夾的名字，例如 2026-12-10-153012
   const chatFolderName = () => {
     const now = new Date();
@@ -479,58 +446,30 @@
       button.removeAttribute('aria-busy');
     }
   };
-  const createChatButton = () => {
-    const button = Object.assign(document.createElement('button'), { id: CHAT_ID, type: 'button', textContent: '💬', title: '新對話：不用選資料夾，直接跟 Claude 聊（每段對話有自己的空資料夾）\n以前的對話：按右邊的 ▲ 或對這顆按右鍵' });
-    button.setAttribute('aria-label', '新對話');
-    button.addEventListener('click', () => startChat(button));
-    return button;
+  // 五顆按鈕由前端畫（frontend 的 WorkshopButtons.tsx），這裡只管按了要做什麼；用 id 認，指令面板的 .click() 也走這裡
+  const openShellMenu = (button) => togglePopover({ anchor: button, heading: '在哪個資料夾開終端機？', placement: 'above', launch: launchShell, isListed: () => true });
+  const openAgentMenu = (button) => {
+    // 對話資料夾不列（對話從 💬 開、從 ▲ 找，chat-tools.js）
+    // 下方的 💬 ▲ >_ 收起來之後，終端機與以前的對話都從這裡找；終端機要再選資料夾，所以接著開第二層選單
+    const shellItem = {
+      text: '⌨ 終端機（不跑 Claude）',
+      title: '開一個普通的終端機，可以打 git、npm',
+      onClick: () => openPopover({ anchor: button, heading: '在哪個資料夾開終端機？', placement: 'beside', launch: launchShell, isListed: () => true }),
+    };
+    const historyItem = { text: '🕘 以前的對話…', title: '接著聊以前的對話、搬到專案', onClick: () => window.__paChatHistory?.(button) };
+    togglePopover({ anchor: button, heading: '在哪個資料夾開 agent？', placement: 'beside', launch: launchAgent, isListed: (directory) => !window.__paIsChatFolder?.(directory.path), leading: [shellItem, historyItem] });
   };
-
-  const createHistoryButton = () => {
-    const button = Object.assign(document.createElement('button'), { id: HISTORY_ID, type: 'button', textContent: '▲', title: '以前的對話：點一下接著聊、搬到專案' });
-    button.setAttribute('aria-label', '以前的對話');
-    button.addEventListener('click', () => window.__paChatHistory?.(button));
-    return button;
+  const BUTTON_ACTIONS = {
+    [BUTTON_ID]: openShellMenu,
+    [CHAT_ID]: (button) => startChat(button),
+    [HISTORY_ID]: (button) => window.__paChatHistory?.(button),
+    [AVATAR_ADD_ID]: openAgentMenu,
+    [AVATAR_CHAT_ID]: (button) => startChat(button),
   };
-
-  // 「+」那一組後面依序放「💬 新對話」「▲ 以前的對話」與「>_」；React 重畫整列時會被拿掉，再補回去。
-  // 三顆一起擺好才算數，免得跟其他也想貼在後面的按鈕（🌐、🎭）互相搶位置
-  const ensureButton = () => {
-    const launchGroup = document.querySelector(LAUNCH_BUTTON)?.closest('.flex.shrink-0');
-    if (!launchGroup) return;
-    if (!launchGroup.hasAttribute(LAUNCH_GROUP_ATTRIBUTE)) launchGroup.setAttribute(LAUNCH_GROUP_ATTRIBUTE, '');
-    const chat = document.getElementById(CHAT_ID);
-    const history = document.getElementById(HISTORY_ID);
-    if (launchGroup.nextElementSibling === chat && chat?.nextElementSibling === history && history?.nextElementSibling?.id === BUTTON_ID) return;
-    const chatButton = chat ?? createChatButton();
-    const historyButton = history ?? createHistoryButton();
-    const shellButton = document.getElementById(BUTTON_ID) ?? createButton();
-    launchGroup.after(chatButton, historyButton, shellButton);
-  };
-
-  const createAvatarChatButton = () => {
-    const button = Object.assign(document.createElement('button'), { id: AVATAR_CHAT_ID, type: 'button', textContent: '💬', title: '新對話：不用選資料夾，直接跟 Claude 聊（每段對話有自己的空資料夾）' });
-    button.setAttribute('aria-label', '新對話');
-    button.addEventListener('click', () => startChat(button));
-    return button;
-  };
-
-  // 頭像欄（pixel-agents 的元件）最後一張卡片下面放「+」和「💬」：新 agent 開出來，卡片往下長、這兩顆跟著往下推。
-  // 還沒有任何 agent 時 pixel-agents 不畫這一欄，那時只有下方的「+」。React 加新卡片會接在我們後面，所以每次都檢查是不是最後兩個
-  const ensureAvatarAddButton = () => {
-    const card = [...document.querySelectorAll(AVATAR_CARD)].find((el) => el.querySelector('canvas'));
-    const column = card?.closest('.overflow-y-auto');
-    const add = document.getElementById(AVATAR_ADD_ID);
-    const chat = document.getElementById(AVATAR_CHAT_ID);
-    const root = document.documentElement;
-    if (!column) {
-      root.removeAttribute(HAS_AVATAR_ADD_ATTRIBUTE);
-      add?.remove();
-      return chat?.remove();
-    }
-    if (!root.hasAttribute(HAS_AVATAR_ADD_ATTRIBUTE)) root.setAttribute(HAS_AVATAR_ADD_ATTRIBUTE, '');
-    if (add?.parentElement === column && column.lastElementChild === chat && chat.previousElementSibling === add) return;
-    column.append(add ?? createAvatarAddButton(), chat ?? createAvatarChatButton());
+  const BUTTONS = Object.keys(BUTTON_ACTIONS).map((id) => `#${id}`).join(', ');
+  const onButtonClick = (event) => {
+    const button = event.target instanceof Element ? event.target.closest(BUTTONS) : null;
+    if (button) BUTTON_ACTIONS[button.id](button);
   };
 
   const onPointerDown = (event) => {
@@ -546,14 +485,9 @@
     const style = document.createElement('style');
     style.textContent = css;
     document.head.append(style);
-    window.__paOnDomChange(() => {
-      ensureButton();
-      ensureAvatarAddButton();
-    });
+    document.addEventListener('click', onButtonClick);
     document.addEventListener('pointerdown', onPointerDown, true);
     document.addEventListener('keydown', onKeyDown);
-    ensureButton();
-    ensureAvatarAddButton();
     migrateLegacyAliases();
   };
 

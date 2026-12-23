@@ -1,5 +1,5 @@
-// 選資料夾不用自己打路徑：「新增資料夾」視窗的路徑欄旁邊加「瀏覽…」，叫出系統的選資料夾視窗（main.rs 的 pick_folder）。
-// 選完填進路徑欄。路徑不管怎麼來的（瀏覽、點「最近的工作目錄」、自己打），名稱欄空白或還是自動帶的，就帶入最後一層資料夾名稱。也開給 shell-terminal.js 的「>_」選單用（app().pickFolder）。
+// 「新增資料夾」視窗的「瀏覽…」按鈕與名稱自動帶入做在前端（frontend 的 DirectoryModal，叫 main.rs 的 pick_folder）；這裡剩下：
+// pickFolder、createFolder、folderNameOf 開給其他腳本用（shell-terminal.js 等）。
 // 「新增資料夾」按儲存（或 Enter）存好後，直接在那個資料夾開一個 Claude（編輯既有資料夾不會）。
 // 「+」上面的資料夾清單按右鍵：「在獨立分支開 Claude」（worktree.js）、「從清單移除」（只拿掉清單裡這一筆，資料夾本身不動）。
 (() => {
@@ -9,8 +9,6 @@
 
   const MODAL = '[data-testid="directory-modal"]';
   const PATH_INPUT = 'input[placeholder="~/code/my-project"]';
-  const NAME_INPUT = 'input[placeholder="Project name"], input[placeholder="專案名稱"]';
-  const BUTTON_CLASS = 'pa-browse-folder';
 
   const app = () => window.__pixelAgentsApp;
 
@@ -25,26 +23,6 @@
     return { name: name.trim(), path };
   };
   const folderNameOf = (path) => path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || path;
-
-  // React 受控輸入框：直接改 value 不會進 state，要走原生 setter 再發 input 事件
-  const fillInput = ({ input, value }) => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value);
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-  };
-
-  // 自動帶入的名稱記在輸入框上；使用者自己改過（跟記的不一樣）就不再動它
-  const AUTO_NAME_ATTR = 'data-pa-auto-name';
-  const syncName = (modal) => {
-    const path = modal.querySelector(PATH_INPUT)?.value.trim() ?? '';
-    const nameInput = modal.querySelector(NAME_INPUT);
-    if (!path || !nameInput) return;
-    const current = nameInput.value.trim();
-    const isAuto = current === '' || current === nameInput.getAttribute(AUTO_NAME_ATTR);
-    const name = folderNameOf(path);
-    if (!isAuto || current === name) return;
-    nameInput.setAttribute(AUTO_NAME_ATTR, name);
-    fillInput({ input: nameInput, value: name });
-  };
 
   // ---- 新增資料夾存好就開 agent ----
 
@@ -99,31 +77,6 @@
   const onSaveKey = (event) => {
     const modal = event.key === 'Enter' && event.target instanceof HTMLInputElement ? event.target.closest(MODAL) : null;
     if (modal && !event.isComposing) launchAfterSave(modal);
-  };
-
-  const browseInto = async (modal) => {
-    const path = await pickFolder();
-    const pathInput = modal.querySelector(PATH_INPUT);
-    if (!path || !pathInput) return;
-    fillInput({ input: pathInput, value: path });
-    syncName(modal);
-  };
-
-  const ensureBrowseButton = () => {
-    const modal = document.querySelector(MODAL);
-    const pathInput = modal?.querySelector(PATH_INPUT);
-    if (!pathInput || pathInput.parentElement.querySelector(`.${BUTTON_CLASS}`)) return;
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = BUTTON_CLASS;
-    button.textContent = '瀏覽…';
-    button.title = '從資料夾視窗選';
-    // 在 label 裡：不擋掉預設行為的話點按鈕會把焦點丟給輸入框
-    button.addEventListener('click', (event) => {
-      event.preventDefault();
-      browseInto(modal);
-    });
-    pathInput.after(button);
   };
 
   // ---- 資料夾清單右鍵：在獨立分支開、從清單移除 ----
@@ -227,12 +180,6 @@
     #${MENU_ID} button:hover { background: var(--color-panel-hover, #ffffff14); }
     #${MENU_ID} button.pa-danger { color: var(--color-status-error, #ff6b6b); }
     #${MENU_ID} .pa-menu-note { padding: 4px 10px; color: var(--color-status-error, #ff6b6b); white-space: normal; }
-    .${BUTTON_CLASS} {
-      align-self: flex-start; margin-top: 4px; padding: 2px 12px; cursor: pointer; font: inherit; font-size: 13px;
-      background: var(--color-btn-bg, #2a2a3e); color: var(--color-text, #ffffffe6);
-      border: 2px solid var(--color-border, #4a4a6a);
-    }
-    .${BUTTON_CLASS}:hover { background: var(--color-panel-hover, #3a3a52); }
   `;
 
   const start = () => {
@@ -243,17 +190,8 @@
     // capture：要在視窗關掉（React 拿掉元素）之前讀到路徑
     document.addEventListener('click', onSaveClick, true);
     document.addEventListener('keydown', onSaveKey, true);
-    // 點「最近的工作目錄」是 React 直接改 state，不會有 input 事件：等它畫完再比對
-    ['input', 'click'].forEach((type) =>
-      document.addEventListener(type, (event) => {
-        const modal = event.target instanceof Element ? event.target.closest(MODAL) : null;
-        // 在名稱欄打字（包括清空重打）不要被改回去
-        if (modal && !event.target.matches(NAME_INPUT)) requestAnimationFrame(() => syncName(modal));
-      }),
-    );
     document.addEventListener('pointerdown', (event) => event.target instanceof Element && !event.target.closest(`#${MENU_ID}`) && closeMenu(), true);
     document.addEventListener('keydown', (event) => event.key === 'Escape' && closeMenu());
-    window.__paOnDomChange(ensureBrowseButton);
   };
 
   app().pickFolder = pickFolder;
