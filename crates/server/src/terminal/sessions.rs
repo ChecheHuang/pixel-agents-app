@@ -23,7 +23,7 @@
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
@@ -37,6 +37,7 @@ use crate::core::constants::{
 use crate::core::messages::AgentId;
 
 use super::mirror::ScreenMirror;
+use super::nap::{self, Nap};
 use super::process::{self, ProcessTree, SpawnRequest};
 use super::recorder::{self, StartRecording, StreamRecorder};
 
@@ -46,6 +47,10 @@ const READ_BUFFER_BYTES: usize = 64 * 1024;
 const EXIT_OUTPUT_DRAIN_MS: u64 = 1_000;
 /// 讀不到結束碼時回報的值（`Child::wait` 本身失敗，極少見）。
 const UNKNOWN_EXIT_CODE: i64 = -1;
+/// 叫醒後輸出停這麼久就算畫好了
+const WAKE_QUIET_MS: u64 = 1_200;
+/// 一直沒停下來也不再等
+const WAKE_LIMIT_MS: u64 = 25_000;
 
 /// 終端機的欄列數。TS 的 `isValidDimension`：1～1000 的整數，超出就忽略那次 resize。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,6 +90,8 @@ pub struct CreateTerminal {
     pub env: BTreeMap<String, String>,
     /// None＝預設 80×24（`TERMINAL_DEFAULT_COLS`／`ROWS`）。
     pub size: Option<TerminalSize>,
+    /// 叫醒睡著的 agent：Claude 要幾秒才畫好畫面，[`TerminalSession::wait_ready`] 會等到那時
+    pub is_waking: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -262,6 +269,17 @@ pub struct TerminalSession {
     exit: Arc<watch::Sender<Option<TerminalExit>>>,
     tree: Arc<ProcessTree>,
     is_terminating: AtomicBool,
+    cwd: PathBuf,
+    /// 最後一次有人用它的時間（epoch ms）：送字進來、或正在被看（見 [`super::nap`]）
+    used_at: AtomicU64,
+    has_draft: AtomicBool,
+    /// 是睡著才結束的：agent 要留著
+    is_napping: AtomicBool,
+    ready: watch::Sender<bool>,
+}
+
+fn epoch_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|elapsed| elapsed.as_millis() as u64).unwrap_or(0)
 }
 
 impl TerminalSession {
@@ -276,6 +294,47 @@ impl TerminalSession {
 
     pub fn size(&self) -> TerminalSize {
         lock(&self.shared).size
+    }
+
+    /// 現在有人在用（算閒置時間）。
+    pub fn touch(&self) {
+        self.used_at.store(epoch_ms(), Ordering::Relaxed);
+    }
+
+    pub fn used_at(&self) -> u64 {
+        self.used_at.load(Ordering::Relaxed)
+    }
+
+    pub fn has_draft(&self) -> bool {
+        self.has_draft.load(Ordering::Relaxed)
+    }
+
+    pub fn is_napping(&self) -> bool {
+        self.is_napping.load(Ordering::SeqCst)
+    }
+
+    /// 等到可以送字：平常立刻回來；剛叫醒的等 Claude 畫好畫面（輸出停下來一陣子），或等到上限。
+    pub async fn wait_ready(&self) {
+        // 傳送端在 self 裡，不會失敗
+        let _ = self.ready.subscribe().wait_for(|ready| *ready).await;
+    }
+
+    async fn announce_ready(self: Arc<Self>) {
+        let mut output = self.attach().await.output;
+        let settled = async {
+            // 還沒有任何輸出時不算停下來
+            let mut has_output = false;
+            loop {
+                match tokio::time::timeout(Duration::from_millis(WAKE_QUIET_MS), output.recv()).await {
+                    Ok(Some(_)) => has_output = true,
+                    Ok(None) => return,
+                    Err(_) if has_output => return,
+                    Err(_) => {}
+                }
+            }
+        };
+        let _ = tokio::time::timeout(Duration::from_millis(WAKE_LIMIT_MS), settled).await;
+        self.ready.send_replace(true);
     }
 
     /// 還在跑時是 None。
@@ -308,6 +367,10 @@ impl TerminalSession {
     pub fn write(&self, data: &str) {
         if self.exit_status().is_some() {
             return;
+        }
+        self.touch();
+        if let Some(has_draft) = nap::draft_after(data) {
+            self.has_draft.store(has_draft, Ordering::Relaxed);
         }
         // 寫入執行緒只在寫入失敗（程序已經不在）時提早結束；那時輸入本來就沒地方去
         let _ = self.input.send(data.to_owned());
@@ -372,6 +435,7 @@ type SessionMap = Mutex<IndexMap<AgentId, Arc<TerminalSession>>>;
 /// 所有 agent 的終端機（以 agent id 為 key）。
 pub struct TerminalSessions {
     by_agent: Arc<SessionMap>,
+    naps: Mutex<IndexMap<AgentId, Nap>>,
     unavailable: Option<String>,
     /// 開發用的錄製資料夾（[`super::recorder`]）；None＝不錄。
     record_dir: Option<PathBuf>,
@@ -387,6 +451,7 @@ impl TerminalSessions {
     pub fn new() -> Self {
         Self {
             by_agent: Arc::new(Mutex::new(IndexMap::new())),
+            naps: Mutex::new(IndexMap::new()),
             unavailable: process::pty_unavailable_reason(),
             record_dir: recorder::record_dir_from_env(),
         }
@@ -408,12 +473,19 @@ impl TerminalSessions {
             return Err(TerminalError::Unavailable(reason.clone()));
         }
         self.dispose(request.agent_id);
+        let is_waking = request.is_waking;
         let session = spawn_session(SpawnSession {
             request,
             map: Arc::downgrade(&self.by_agent),
             record_dir: self.record_dir.as_deref(),
         })?;
         lock(&self.by_agent).insert(session.agent_id, Arc::clone(&session));
+        if is_waking {
+            match tokio::runtime::Handle::try_current() {
+                Ok(runtime) => drop(runtime.spawn(Arc::clone(&session).announce_ready())),
+                Err(_) => drop(session.ready.send_replace(true)),
+            }
+        }
         Ok(session)
     }
 
@@ -421,12 +493,49 @@ impl TerminalSessions {
         lock(&self.by_agent).get(&agent_id).cloned()
     }
 
+    /// 有沒有終端機；睡著的也算有（點進去就會醒）。
     pub fn has(&self, agent_id: AgentId) -> bool {
-        lock(&self.by_agent).contains_key(&agent_id)
+        lock(&self.by_agent).contains_key(&agent_id) || self.is_asleep(agent_id)
+    }
+
+    pub fn asleep_ids(&self) -> Vec<AgentId> {
+        lock(&self.naps).keys().copied().collect()
+    }
+
+    pub fn is_asleep(&self, agent_id: AgentId) -> bool {
+        lock(&self.naps).contains_key(&agent_id)
+    }
+
+    /// 收掉程序、記住怎麼接回。回傳有沒有睡著（已經結束的不睡）。
+    pub fn put_to_sleep(&self, agent_id: AgentId) -> bool {
+        let Some(session) = self.get(agent_id).filter(|session| session.exit_status().is_none()) else { return false };
+        session.is_napping.store(true, Ordering::SeqCst);
+        lock(&self.naps).insert(agent_id, Nap { cwd: session.cwd.clone(), size: session.size(), exit: Arc::clone(&session.exit) });
+        lock(&self.by_agent).shift_remove(&agent_id);
+        session.terminate();
+        true
+    }
+
+    /// 等睡著的那個程序真的結束；沒有在睡就立刻回來。
+    pub async fn wait_nap_exit(&self, agent_id: AgentId) {
+        let exit = lock(&self.naps).get(&agent_id).map(|nap| nap.exit.subscribe());
+        if let Some(mut exit) = exit {
+            let _ = exit.wait_for(Option::is_some).await;
+        }
+    }
+
+    pub fn take_nap(&self, agent_id: AgentId) -> Option<Nap> {
+        lock(&self.naps).shift_remove(&agent_id)
+    }
+
+    /// 叫不醒時放回去，下次再試
+    pub fn restore_nap(&self, agent_id: AgentId, nap: Nap) {
+        lock(&self.naps).insert(agent_id, nap);
     }
 
     /// 結束並忘掉一個 agent 的終端機；沒有就什麼都不做。結束整棵程序樹（見 [`super`] 的說明）。
     pub fn dispose(&self, agent_id: AgentId) {
+        self.take_nap(agent_id);
         let removed = lock(&self.by_agent).shift_remove(&agent_id);
         if let Some(session) = removed {
             session.terminate();
@@ -504,6 +613,11 @@ fn spawn_session(spawn: SpawnSession<'_>) -> Result<Arc<TerminalSession>, Termin
         exit: Arc::new(watch::channel(None).0),
         tree,
         is_terminating: AtomicBool::new(false),
+        cwd: request.cwd.clone(),
+        used_at: AtomicU64::new(epoch_ms()),
+        has_draft: AtomicBool::new(false),
+        is_napping: AtomicBool::new(false),
+        ready: watch::channel(!request.is_waking).0,
     });
     let waiter = Waiter {
         child,
@@ -724,7 +838,7 @@ mod pty_tests {
         } else {
             ("sh".to_owned(), Vec::new())
         };
-        CreateTerminal { agent_id, command, args, cwd: std::env::temp_dir(), env, size: None }
+        CreateTerminal { agent_id, command, args, cwd: std::env::temp_dir(), env, size: None, is_waking: false }
     }
 
     async fn read_until(output: &mut mpsc::UnboundedReceiver<TerminalOutput>, needle: &str) -> String {

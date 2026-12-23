@@ -179,8 +179,15 @@ pub(crate) async fn send_initial_state(ctx: &Arc<ServerContext>, connection: &Cl
         bridge_installed,
     };
     let channel = connection.channel.clone();
+    let asleep = ctx.terminals.asleep_ids();
     ctx.runtime
-        .call(move |world| initial_burst(gather_burst(world, &sources)).into_iter().for_each(|out| out.send(&channel)))
+        .call(move |world| {
+            initial_burst(gather_burst(world, &sources)).into_iter().for_each(|out| out.send(&channel));
+            // 排在開場之後：前端要先認得這些 agent
+            if privileged {
+                asleep.into_iter().for_each(|agent_id| Outgoing::Message(ServerMessage::AgentAsleep { agent_id, asleep: true }).send(&channel));
+            }
+        })
         .await?;
     send_hooks_status(ctx, connection).await
 }

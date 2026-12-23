@@ -49,6 +49,7 @@ mod burst;
 pub mod diagnostics;
 mod execute;
 mod hooks_flow;
+pub(crate) mod nap;
 mod route;
 mod views;
 

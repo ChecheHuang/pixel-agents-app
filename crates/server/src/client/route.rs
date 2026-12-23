@@ -33,6 +33,8 @@ pub(crate) enum Command {
     Launch { directory_path: Option<String>, palette: Value },
     Resume(Map<String, Value>),
     Close(AgentId),
+    SleepIdle { viewing: Vec<AgentId>, idle_ms: u64 },
+    Wake(AgentId),
     SetHooksEnabled { provider_id: String, enabled: bool },
     HooksConsent { provider_id: String, choice: Value },
     SetUsageBridge { provider_id: String, enabled: bool },
@@ -140,6 +142,8 @@ fn command_for(message: ClientMessage) -> Command {
         M::LaunchAgent { directory_path, palette } => Command::Launch { directory_path, palette },
         M::ResumeConversation(message) => Command::Resume(message),
         M::CloseAgent { id } => Command::Close(id),
+        M::WakeAgent { id } => Command::Wake(id),
+        M::SleepIdleAgents { viewing, idle_ms } => Command::SleepIdle { viewing, idle_ms },
         M::RequestDiagnostics => Command::OnWorld(WorldStep::Diagnostics),
         // TS：`if (msg.layout)`。
         M::SaveLayout { layout } if is_truthy(&layout) => Command::OnWorld(WorldStep::SaveLayout(layout)),

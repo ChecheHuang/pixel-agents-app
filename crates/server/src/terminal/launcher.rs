@@ -173,6 +173,7 @@ pub fn launch_standalone_agent(world: &mut World, request: LaunchAgent<'_>) -> O
         cwd: cwd.clone(),
         env,
         size: options.size,
+        is_waking: false,
     });
     let session = match created {
         Ok(session) => session,
@@ -200,6 +201,47 @@ pub fn launch_standalone_agent(world: &mut World, request: LaunchAgent<'_>) -> O
     };
     eprintln!("[Pixel Agents] Terminal: Agent {id} - {what}{pid} in {}", cwd.display());
     Some(id)
+}
+
+pub struct WakeAgent<'a> {
+    pub terminals: &'a Arc<TerminalSessions>,
+    pub agent_id: AgentId,
+    pub bypass_permissions: bool,
+}
+
+/// 叫醒睡著的 agent（見 [`super::nap`]）：同一個 agent id，用 `--resume` 接續同一段對話。
+/// 沒有在睡（別人先叫醒了、已經關掉）就什麼都不做。舊程序要先結束：呼叫端先等 `wait_nap_exit`。
+pub fn wake_agent(world: &mut World, wake: WakeAgent<'_>) {
+    let WakeAgent { terminals, agent_id, bypass_permissions } = wake;
+    let Some(session_id) = world.store.get(agent_id).map(|agent| agent.session_id.clone()) else { return };
+    let Some(nap) = terminals.take_nap(agent_id) else { return };
+    let provider = Arc::clone(&world.provider);
+    let launch = provider.build_launch_command(&LaunchRequest {
+        session_id: &session_id,
+        cwd: &nap.cwd,
+        options: provider::LaunchOptions { bypass_permissions, resume: true },
+    });
+    let env = agent_terminal_env(AgentEnv { provider: provider.as_ref(), parent: &parent_env(), launch: &launch.env });
+    let created = terminals.create(CreateTerminal {
+        agent_id,
+        command: launch.command,
+        args: launch.args,
+        cwd: nap.cwd.clone(),
+        env,
+        size: Some(nap.size),
+        is_waking: true,
+    });
+    match created {
+        Ok(session) => {
+            watch_exit(world, WatchExit { agent_id, session_id, session });
+            world.store.broadcast(ServerMessage::AgentAsleep { agent_id, asleep: false });
+            eprintln!("[Pixel Agents] Terminal: Agent {agent_id} - 叫醒");
+        }
+        Err(error) => {
+            terminals.restore_nap(agent_id, nap);
+            eprintln!("[Pixel Agents] Terminal: Agent {agent_id} - 叫不醒：{error}");
+        }
+    }
 }
 
 struct AdmitAgent {
@@ -239,6 +281,10 @@ fn watch_exit(world: &mut World, watch: WatchExit) {
     runtime.spawn(async move {
         let WatchExit { agent_id, session_id, session } = watch;
         let exit = session.wait_exit().await;
+        // 睡著的程序結束是預期的：agent 留在辦公室，終端機分頁也留著
+        if session.is_napping() {
+            return;
+        }
         let job = move |world: &mut World| {
             eprintln!("[Pixel Agents] Terminal: Agent {agent_id} - exited (code {})", exit.exit_code);
             // 結束碼一定在 i32 範圍（sessions 由 u32 轉成有號）；萬一不在就不帶

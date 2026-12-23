@@ -260,6 +260,11 @@ pub enum ServerMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         exit_code: Option<i32>,
     },
+    /// Node 版沒有（工坊專用）：agent 睡著或醒了，見 `terminal::nap`。
+    AgentAsleep {
+        agent_id: AgentId,
+        asleep: bool,
+    },
     AgentDiagnostics {
         agents: Vec<AgentDiagnosticsEntry>,
     },
@@ -320,6 +325,7 @@ impl ServerMessage {
             Self::TerminalAvailability { .. } => "terminalAvailability",
             Self::TerminalSessionOpened { .. } => "terminalSessionOpened",
             Self::TerminalSessionClosed { .. } => "terminalSessionClosed",
+            Self::AgentAsleep { .. } => "agentAsleep",
             Self::AgentDiagnostics { .. } => "agentDiagnostics",
             Self::AgentNames { .. } => "agentNames",
         }
@@ -753,6 +759,15 @@ pub enum ClientMessage {
     ImportAgentNames {
         #[serde(default)]
         sessions: Value,
+    },
+    /// 工坊專用：把閒置超過 `idleMs` 的 agent 收掉程序（見 `terminal::nap`）；`viewing` 是這個頁面正在看的。
+    SleepIdleAgents {
+        viewing: Vec<AgentId>,
+        idle_ms: u64,
+    },
+    /// 工坊專用：叫醒睡著的 agent（使用者點進它的終端機）。
+    WakeAgent {
+        id: AgentId,
     },
     /// 不認得的 type：照 Node 的 default 分支忽略。
     #[serde(other)]

@@ -44,6 +44,7 @@
 pub mod env;
 pub mod launcher;
 pub mod mirror;
+pub mod nap;
 pub mod process;
 pub mod recorder;
 pub mod routes;

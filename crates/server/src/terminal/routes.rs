@@ -110,15 +110,32 @@ async fn terminal_socket(
         &context.token,
     );
     // 數字太大（超過 AgentId）就一定沒有這個 agent
-    let session = verdict.and_then(|()| {
-        agent_id.parse::<AgentId>().ok().and_then(|id| context.terminals.get(id)).ok_or(NO_SESSION)
-    });
+    let agent_id = verdict.and_then(|()| agent_id.parse::<AgentId>().map_err(|_| NO_SESSION));
     upgrade.on_upgrade(move |socket| async move {
+        let session = match agent_id {
+            Ok(id) => awake_session(&context, id).await.ok_or(NO_SESSION),
+            Err(reason) => Err(reason),
+        };
         match session {
             Ok(session) => serve(socket, session).await,
             Err(reason) => close(socket, reason).await,
         }
     })
+}
+
+/// agent 的終端機；睡著的先叫醒，等它可以收字才回來（這段時間對方送來的字留在連線裡，接上後照順序收）。
+async fn awake_session(context: &Arc<ServerContext>, id: AgentId) -> Option<Arc<TerminalSession>> {
+    let was_asleep = context.terminals.is_asleep(id);
+    if was_asleep {
+        crate::client::nap::wake(context, id).await.ok()?;
+    }
+    let session = context.terminals.get(id)?;
+    // 只有「連上來才把它叫醒」的要等（MCP、手機送字：太早送會打進還在啟動的畫面）；
+    // 頁面是先送 wakeAgent 再連，要馬上看到啟動畫面
+    if was_asleep {
+        session.wait_ready().await;
+    }
+    Some(session)
 }
 
 async fn close(mut socket: WebSocket, reason: CloseReason) {
@@ -176,6 +193,10 @@ async fn serve(mut socket: WebSocket, session: Arc<TerminalSession>) {
             status = async { exit.wait_for(Option::is_some).await.ok().and_then(|value| *value) },
                 if !is_output_open && !is_exit_sent => {
                 is_exit_sent = true;
+                // 睡著不是結束：不送 exit（前端會寫「process exited」而且不再重連），直接關連線
+                if session.is_napping() {
+                    return;
+                }
                 let Some(status) = status else { continue };
                 let frame = TerminalServerFrame::Exit { exit_code: status.exit_code, signal: status.signal };
                 if socket.send(Message::Text(encode_server_frame(&frame).into())).await.is_err() {

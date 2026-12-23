@@ -50,6 +50,13 @@ pub(crate) async fn execute(ctx: &Arc<ServerContext>, connection: &ClientConnect
             let terminals = Arc::clone(&ctx.terminals);
             ctx.runtime.call(move |world| close_on_world(world, &terminals, id)).await.map(drop)
         }
+        Command::Wake(id) => super::nap::wake(ctx, id).await,
+        Command::SleepIdle { viewing, idle_ms } => {
+            // 要查程序、讀對話紀錄，不要讓這條連線後面的訊息等它
+            let ctx = Arc::clone(ctx);
+            tokio::spawn(async move { super::nap::sleep_idle(&ctx, super::nap::SleepIdle { viewing, idle_ms }).await.ok() });
+            Ok(())
+        }
         Command::SetHooksEnabled { provider_id, enabled } => {
             hooks_flow::set_hooks_enabled(ctx, channel, hooks_flow::HooksToggle { provider_id, enabled }).await
         }
@@ -231,7 +238,7 @@ impl LaunchInputs {
 }
 
 /// 權限姿態是主機的設定，不是每次開 agent 帶的欄位：前端只說在哪裡開。
-fn bypass_permissions(world: &World) -> bool {
+pub(crate) fn bypass_permissions(world: &World) -> bool {
     world.store.adapter().is_some_and(|a| a.setting_bool(AdapterSetting::BypassPermissions, false))
 }
 
