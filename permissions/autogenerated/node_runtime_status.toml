@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-node-runtime-status"
+description = "Enables the node_runtime_status command without any pre-configured scope."
+commands.allow = ["node_runtime_status"]
+
+[[permission]]
+identifier = "deny-node-runtime-status"
+description = "Denies the node_runtime_status command without any pre-configured scope."
+commands.deny = ["node_runtime_status"]

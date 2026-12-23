@@ -2,7 +2,7 @@
 const [, , cmd, arg] = process.argv;
 const main = async () => {
   const targets = await (await fetch(`http://127.0.0.1:${process.env.PA_CDP_PORT ?? 9333}/json`)).json();
-  const page = targets.find((t) => t.type === 'page' && t.url.includes('127.0.0.1:3100'));
+  const page = targets.find((t) => t.type === 'page' && t.url.includes(`127.0.0.1:${process.env.PIXEL_AGENTS_APP_PORT ?? 3199}`));
   if (!page) throw new Error('找不到主頁面');
   const ws = new WebSocket(page.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });

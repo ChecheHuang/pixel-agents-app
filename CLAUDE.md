@@ -75,7 +75,7 @@ pixel-agents 用的是自己的 fork（`pixel-agents/` 子模組，分支 `works
 - 閒置與「終端機一直輸出」兩種狀態都要量；只量閒置會漏掉最貴的部分。串流可以開一個普通終端機跑 `node -e "setInterval(()=>console.log(Date.now()),30)"`。
 - 用 CDP 的 `Performance.getMetrics`（`ScriptDuration`、`LayoutCount`、`RecalcStyleCount`）量一段時間的差，再用 `Profiler` 看是哪個進入點；要開 `Emulation.setFocusEmulationEnabled`，不然視窗在背景時定時工作根本不跑。
 - 前後要用**同一個情境**（幾個 agent、顯示哪個終端機、辦公室有沒有被蓋住）；機器忙的時候時間會整體變大，這時改成數「執行了幾次」。
-- 正式版開著時，帶除錯埠的開發版起不來（共用瀏覽器資料夾）：給開發版獨立的 `USERPROFILE`／`LOCALAPPDATA`／`APPDATA` 加 `PIXEL_AGENTS_APP_PORT=3199`。沒換埠的話開發版會看到 3100 已經是工坊的 server，當客戶端連到正式版的 server（不是在測自己的後端）。
+- 正式版開著時，帶除錯埠的開發版起不來（共用瀏覽器資料夾）：給開發版獨立的 `USERPROFILE`／`LOCALAPPDATA`／`APPDATA` 。開發版預設用 3199 開自己的 server；設 `PIXEL_AGENTS_APP_PORT=3100` 才會當客戶端連進正式版的 server（swap-version 的驗收用，不是在測自己的後端）。
 
 ## 其他 agent 回報的問題
 

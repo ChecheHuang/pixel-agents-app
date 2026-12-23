@@ -2,7 +2,9 @@
 //! 主程式與 pixel-agents-mcp 共用這一份（mcp 用 `#[path]` 引入），兩邊才不會一個連 3100、一個連開發版的埠。
 
 pub const DEFAULT_PORT: u16 = 3100;
-/// 開發版可以改埠（搭配另一個 USERPROFILE 錄影或測試，不跟正在跑的正式版共用 server）。
+/// 開發版沒指定時用的埠：跟正式版分開，才不會一開就連進使用者正在用的正式版 server。
+pub const DEV_DEFAULT_PORT: u16 = 3199;
+/// 開發版可以改埠；要連進正式版的 server（swap-version 的驗收）就明確設成 3100。
 pub const PORT_ENV: &str = "PIXEL_AGENTS_APP_PORT";
 
 /// 環境變數的值 → 埠；不是數字（或是 0）就當沒設（純計算）
@@ -13,8 +15,10 @@ pub fn parse_override(value: Option<&str>) -> Option<u16> {
 /// 發布版固定 3100：capabilities 只信任固定的埠，不給環境變數改。
 /// mcp 是由工坊裡的 agent（終端機繼承工坊的環境）或 Claude Desktop（沒有這個變數）啟動，讀同一個變數就會連到同一個 server
 pub fn port() -> u16 {
-    let override_port = if cfg!(debug_assertions) { parse_override(std::env::var(PORT_ENV).ok().as_deref()) } else { None };
-    override_port.unwrap_or(DEFAULT_PORT)
+    if !cfg!(debug_assertions) {
+        return DEFAULT_PORT;
+    }
+    parse_override(std::env::var(PORT_ENV).ok().as_deref()).unwrap_or(DEV_DEFAULT_PORT)
 }
 
 #[cfg(test)]

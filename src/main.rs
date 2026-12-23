@@ -64,6 +64,7 @@ mod port_proxy;
 mod instances;
 #[cfg(any(unix, test))]
 mod login_path;
+mod node_runtime;
 mod plugin_hook;
 mod weather;
 mod webview_memory;
@@ -1146,6 +1147,8 @@ fn main() {
             update_check::check_update,
             update_check::update_watch,
             update_check::open_update_page,
+            node_runtime::node_runtime_status,
+            node_runtime::node_runtime_install,
             lan::lan_status,
             lan::lan_start,
             lan::lan_stop,
@@ -1268,6 +1271,7 @@ fn main() {
                     .initialization_script(include_str!("lan.js"))
                     .initialization_script(include_str!("desktop-panel.js"))
                     .initialization_script(include_str!("update-check.js"))
+                    .initialization_script(include_str!("node-runtime.js"))
                     .initialization_script(include_str!("phone-push.js"))
                     .initialization_script(include_str!("phone-camera.js"))
                     .initialization_script(include_str!("window-title.js"))
@@ -1359,7 +1363,9 @@ mod tests {
 
     #[test]
     fn main_window_only_navigates_to_app_pages() {
-        ["http://tauri.localhost/index.html", "https://tauri.localhost/", "tauri://localhost/index.html", "http://127.0.0.1:3100/?token=x", "about:blank"]
+        // 埠跟著建置走（測試是開發版的埠），所以用 app_port 組，不寫死
+        let app_page = format!("http://127.0.0.1:{}/?token=x", app_port::port());
+        ["http://tauri.localhost/index.html", "https://tauri.localhost/", "tauri://localhost/index.html", app_page.as_str(), "about:blank"]
             .iter()
             .for_each(|url| assert!(is_app_navigation(&url.parse().unwrap()), "{url} should be allowed"));
         ["http://127.0.0.1:5173/", "http://127.0.0.1/", "http://localhost:3100/", "https://example.com/", "file:///C:/Windows/win.ini", "https://evil.example/tauri.localhost"]

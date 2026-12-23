@@ -12,8 +12,9 @@ description: 工坊（pixel-agents-app）改完功能後，讓使用者在正式
 1. `cargo test --bins`（有改純計算時），再 `cargo build`。改 JS 也要重編（`include_str!`）。
 2. 開 `target\debug\pixel-agents-app.exe`：
    ```powershell
-   Start-Process .\target\debug\pixel-agents-app.exe -PassThru
+   $env:PIXEL_AGENTS_APP_PORT = '3100'; Start-Process .\target\debug\pixel-agents-app.exe -PassThru
    ```
+   開發版預設用 3199（自己開一個 server，不碰正式版）；這裡明確設成 3100，才會連進正式版的 server、看到同一批 session。
    開發版主視窗標題是「工坊（開發版）」，正式版是「工坊」，兩個同時開也分得出來。用 `(Get-Process -Id <pid>).MainWindowTitle` 確認標題。
 3. 回報要請使用者在「（開發版）」視窗驗收的項目，**驗收完才 commit**（專案 CLAUDE.md 規定）。開發版留著讓使用者操作，不要自己關。
 4. 使用者驗收完說可以關，再用 `Stop-Process -Id <pid>` 關掉自己開的那個（只關自己啟動的 pid，不要用名稱殺，會誤殺使用者開的）。

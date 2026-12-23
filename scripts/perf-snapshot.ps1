@@ -24,8 +24,8 @@ try {
   do {
     Start-Sleep -Seconds 2
     $pages = try { Invoke-RestMethod "http://127.0.0.1:$cdpPort/json" -TimeoutSec 2 } catch { @() }
-  } until (($pages | Where-Object url -like '*127.0.0.1:3100*') -or (Get-Date) -gt $deadline)
-  if (-not ($pages | Where-Object url -like '*127.0.0.1:3100*')) { throw '開發版的畫面沒有出來' }
+  } until (($pages | Where-Object url -like '*127.0.0.1:3199*') -or (Get-Date) -gt $deadline)
+  if (-not ($pages | Where-Object url -like '*127.0.0.1:3199*')) { throw '開發版的畫面沒有出來' }
   Start-Sleep -Seconds $settleSec
 
   $measure = { pwsh -NoProfile -File (Join-Path $PSScriptRoot 'measure-perf.ps1') -Seconds $Seconds -Json | ConvertFrom-Json }

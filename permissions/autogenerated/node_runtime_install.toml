@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-node-runtime-install"
+description = "Enables the node_runtime_install command without any pre-configured scope."
+commands.allow = ["node_runtime_install"]
+
+[[permission]]
+identifier = "deny-node-runtime-install"
+description = "Denies the node_runtime_install command without any pre-configured scope."
+commands.deny = ["node_runtime_install"]

@@ -73,6 +73,8 @@
     "allow-check-update",
     "allow-update-watch",
     "allow-open-update-page",
+    "allow-node-runtime-status",
+    "allow-node-runtime-install",
     "allow-lan-status",
     "allow-lan-start",
     "allow-lan-stop",
