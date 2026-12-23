@@ -1345,6 +1345,16 @@ mod tests {
         assert_eq!(option_env!("PIXEL_AGENTS_VERSION"), manifest["version"].as_str());
     }
 
+    /// 啟動畫面分三段（工坊的啟動頁、前端的 index.html、LoadingScene）畫同一張場景圖；
+    /// 兩邊各放一份檔案，內容不一樣的話切換時畫面會跳一下
+    #[test]
+    fn boot_page_and_frontend_show_the_same_loading_scene() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let boot = std::fs::read(root.join("dist").join("loading-scene.png")).expect("dist/loading-scene.png 要在");
+        let frontend = std::fs::read(root.join("frontend").join("webview-ui").join("public").join("loading-scene.png")).expect("前端的 loading-scene.png 要在");
+        assert!(boot == frontend, "兩張 loading-scene.png 要是同一個檔");
+    }
+
     /// Claude 主題跟著小程式主題：淡色→light、Dracula→dark-ansi（吃終端機的 16 色），其他深色不指定
     #[test]
     fn claude_theme_follows_app_theme() {

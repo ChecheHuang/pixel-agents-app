@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { sheetToDirectionSprites } from '../../../core/src/assets/characterSheet.js';
 import { DEFAULT_CHARACTER_PROFILES } from '../../../core/src/defaultCharacterProfiles.js';
@@ -88,7 +88,7 @@ function LoadingText() {
   }, []);
   return (
     <span className="text-lg text-text-muted" role="status">
-      辦公室載入中
+      工坊啟動中
       <span aria-hidden="true">
         {'.'.repeat(dots)}
         <span className="invisible">{'.'.repeat(LOADING_MAX_DOTS - dots)}</span>
@@ -97,6 +97,11 @@ function LoadingText() {
   );
 }
 
+/** The scene at 0 s as a still (public/loading-scene.png): shown until the art has decoded, and
+ *  by the two pages that come before this component (index.html here, and the app's own boot
+ *  page), so startup is one unbroken picture. Redraw the scene -> recapture this file. */
+const LOADING_STILL_URL = '/loading-scene.png';
+
 /** The default characters the scene is cast from, by name. */
 const CAST_NAMES = { left: 'Suit', right: 'Dress', walker: 'Aura' } as const;
 
@@ -104,7 +109,7 @@ const CAST_NAMES = { left: 'Suit', right: 'Dress', walker: 'Aura' } as const;
  * The loading screen: while the office loads, a lamp-lit corner of it in a dark room — two of
  * the default characters typing at a table of PCs, a third walking circles around it, the cat
  * sitting on it, on a wood floor that fades into the dark. Drawn from art bundled with the
- * webview, so it needs nothing from the server; until that has decoded it is just the words.
+ * webview, so it needs nothing from the server; until that has decoded it is the still.
  * Dev preview with hot reload: `npm run dev` in webview-ui, then /loading.html.
  */
 export function LoadingScene() {
@@ -141,7 +146,8 @@ export function LoadingScene() {
   // The office's zoom rule: whole DEVICE pixels per sprite pixel.
   const zoom = isMobile ? LOADING_ZOOM : LOADING_ZOOM_DESKTOP;
 
-  useEffect(() => {
+  // Before paint, so the canvas never shows empty between the still image and its first frame.
+  useLayoutEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !art || !cast) return;
     const ctx = canvas.getContext('2d');
@@ -172,6 +178,7 @@ export function LoadingScene() {
       draw(0);
       return;
     }
+    draw(0);
     const start = performance.now();
     let frame = requestAnimationFrame(function tick(now) {
       draw((now - start) / 1000);
@@ -180,18 +187,26 @@ export function LoadingScene() {
     return () => cancelAnimationFrame(frame);
   }, [art, cast, zoom]);
 
+  const sceneSize = {
+    width: (LOADING_VIEW.w * zoom) / dpr,
+    height: (LOADING_VIEW.h * zoom) / dpr,
+  };
+
   return (
     <div
       ref={screenRef}
       className="w-full h-full flex flex-col items-center justify-center gap-16"
       style={{ background: LOADING_SCREEN_BG }}
     >
-      {art && cast && (
-        <canvas
-          ref={canvasRef}
+      {art && cast ? (
+        <canvas ref={canvasRef} aria-hidden="true" className="block" style={sceneSize} />
+      ) : (
+        <img
+          src={LOADING_STILL_URL}
+          alt=""
           aria-hidden="true"
           className="block"
-          style={{ width: (LOADING_VIEW.w * zoom) / dpr, height: (LOADING_VIEW.h * zoom) / dpr }}
+          style={{ ...sceneSize, imageRendering: 'pixelated' }}
         />
       )}
       <LoadingText />

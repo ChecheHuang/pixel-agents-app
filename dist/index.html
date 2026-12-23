@@ -3,26 +3,82 @@
   <head>
     <meta charset="utf-8" />
     <title>工坊</title>
+    <!-- 啟動的第一個畫面：後端還在準備時顯示，準備好就換成前端的頁面（frontend 的 index.html 與 LoadingScene）。
+         三個地方畫的是同一個畫面（同一張場景圖、同樣的字與位置），切換時看不出來；改這裡要跟著改那兩邊。
+         loading-scene.png 是 LoadingScene 第 0 秒的畫面，跟 frontend/webview-ui/public 的那張是同一個檔（main.rs 有測試比對）。
+         啟動失敗時 Rust 把原因寫進 #msg（main.rs 的 show_error）。 -->
     <style>
+      /* 只含「.」「…」的像素字型（frontend 的 FS Pixel Sans 取出來的，不到 1 KB）；中文字兩邊都用系統字型 */
+      @font-face {
+        font-family: 'FS Pixel Sans';
+        src: url(data:font/ttf;base64,AAEAAAALAIAAAwAwR1BPUwAZAAwAAAMIAAAAEE9TLzJukv4sAAABOAAAAGBjbWFwQC/gkwAAAaQAAAA8Z2x5Zgn2aBIAAAHoAAAAlmhlYWQvIDRqAAAAvAAAADZoaGVhC4IEhAAAAPQAAAAkaG10eAmAAAAAAAGYAAAADGxvY2EANgB2AAAB4AAAAAhtYXhwAAkAEgAAARgAAAAgbmFtZQbsDu4AAAKAAAAAZnBvc3QAzwBmAAAC6AAAACAAAQAAAAEAAFRqKLBfDzz1AAIIAAAAAADjuhlRAAAAAOdQz5wAAAAABQAGgAAAAAgAAgAAAAAAAAABAAAGgP6AAAAFgAAAAIAFAAABAAAAAAAAAAAAAAAAAAAAAwABAAAAAwAQAAUAAAAAAAIAAAAAAAAAAAAAAAAAAAAAAAIDiAGQAAUABAQABAAAAP9ABAAEAAAABAAAZgGZAAAAAAQAAAAAAAAAgAAAAQAAAAAAAAAAAAAAAEZTVFIAQAAuICYGgP6AAAAGgAGAAAAAAQAAAAACgAOAAAAAIAAABYAAAAEAAAADAAAAAAAAAgAAAAMAAAAUAAMAAQAAABQABAAoAAAABgAEAAEAAgAuICb//wAAAC4gJv///9Pf3AABAAAAAAAAAAAAKwA2AEsABQAAAAAFAAaAAAIABQAIAAsADwAAJQEBJwkCEQEnASEDESERBLr9xv3FEwI6/cYEnP3FEwI6+4tFBQAyAvr9BhMC+wL6+gsF9f0GEwL7+bIGgPmAAAABAAAAAACAAIAAAwAAMTUzFYCAgAAAAwAAAAACgACAAAMABwALAAAxNTMVMzUzFTM1MxWAgICAgICAgICAgAAAAAAAAAIAHgADAAEECQABADoAAAADAAEECQACAA4AOgBGAFMAIABQAGkAeABlAGwAIABTAGEAbgBzACAAVQBuAGkAYwBvAGQAZQAgAFIAZQBnAHUAbABhAHIAUgBlAGcAdQBsAGEAcgAAAAMAAAAAAAAAzABmAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAoADAAOAAAAAAAA) format('truetype');
+      }
       html,
       body {
         height: 100%;
         margin: 0;
-        background: #1e1e2e;
-        color: #cdd6f4;
-        font-family: system-ui, sans-serif;
-        display: grid;
-        place-items: center;
+        background: #000000;
       }
-      #msg {
+      body {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 16px;
+        color: rgba(255, 255, 255, 0.5);
+        font: 26px/39px 'FS Pixel Sans', sans-serif;
+      }
+      #scene {
+        display: block;
+        image-rendering: pixelated;
+      }
+      #line {
         max-width: 80%;
         text-align: center;
-        line-height: 1.6;
         white-space: pre-wrap;
+      }
+      /* 還沒出現的點也佔位置，字才不會左右晃（跟 LoadingScene 一樣） */
+      .unseen {
+        visibility: hidden;
       }
     </style>
   </head>
   <body>
-    <div id="msg">啟動 pixel-agents 中…</div>
+    <img id="scene" src="loading-scene.png" alt="" aria-hidden="true" />
+    <div id="line" role="status"><span id="msg">工坊啟動中</span><span id="dots" aria-hidden="true">...</span></div>
+    <script>
+      (() => {
+        // 跟 frontend 的 LOADING_VIEW × LOADING_ZOOM_DESKTOP、LOADING_DOTS_MS、LOADING_MAX_DOTS 一樣
+        const SCENE_DEVICE_PX = 528;
+        const DOTS_MS = 400;
+        const MAX_DOTS = 3;
+        const LOADING_TEXT = '工坊啟動中';
+        const scene = document.getElementById('scene');
+        const message = document.getElementById('msg');
+        const dots = document.getElementById('dots');
+        // 場景的一個像素要剛好佔整數個螢幕像素，所以大小跟著螢幕縮放比例算
+        const sceneCssPx = `${SCENE_DEVICE_PX / devicePixelRatio}px`;
+        scene.style.width = sceneCssPx;
+        scene.style.height = sceneCssPx;
+        const isStill = matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const state = { shown: MAX_DOTS };
+        const paint = () => {
+          // 換成錯誤訊息後就不要再跳點，場景也收起來把位置讓給訊息
+          if (message.textContent !== LOADING_TEXT) {
+            scene.hidden = true;
+            return dots.replaceChildren();
+          }
+          const seen = document.createTextNode('.'.repeat(state.shown));
+          const unseen = Object.assign(document.createElement('span'), { className: 'unseen', textContent: '.'.repeat(MAX_DOTS - state.shown) });
+          dots.replaceChildren(seen, unseen);
+        };
+        new MutationObserver(paint).observe(message, { childList: true, characterData: true, subtree: true });
+        if (isStill) return;
+        setInterval(() => {
+          state.shown = (state.shown + 1) % (MAX_DOTS + 1);
+          paint();
+        }, DOTS_MS);
+      })();
+    </script>
   </body>
 </html>

@@ -29,7 +29,39 @@
     <title>Pixel Agents</title>
   </head>
   <body>
-    <div id="root"></div>
+    <!-- 頁面的程式還沒跑起來之前先畫的畫面：跟工坊的啟動頁（repo 根目錄的 dist/index.html）、
+         LoadingScene 是同一個畫面，React 掛上去時會整個換掉。改這裡要跟著改那兩邊。 -->
+    <div id="root">
+      <div
+        style="
+          position: fixed;
+          inset: 0;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: center;
+          gap: 16px;
+          background: #000000;
+          color: rgba(255, 255, 255, 0.5);
+          font:
+            26px/39px 'FS Pixel Sans',
+            sans-serif;
+        "
+      >
+        <img
+          id="boot-scene"
+          src="/loading-scene.png"
+          alt=""
+          aria-hidden="true"
+          style="display: block; image-rendering: pixelated"
+        />
+        <span role="status">工坊啟動中...</span>
+      </div>
+      <script>
+        // 場景的一個像素要剛好佔整數個螢幕像素（528 = LOADING_VIEW × LOADING_ZOOM_DESKTOP）
+        document.getElementById('boot-scene').style.width = `${528 / devicePixelRatio}px`;
+      </script>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
