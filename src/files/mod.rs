@@ -77,7 +77,7 @@ fn entry_order(a: &(String, bool), b: &(String, bool)) -> std::cmp::Ordering {
 
 /// 問 git 哪些路徑被 .gitignore 忽略（路徑相對於 dir；資料夾要加結尾的 /，「xxx/」這種規則才認得）。
 /// 不是 git 專案或 git 出錯就當作都沒忽略
-fn ignored_paths(dir: &str, paths: &[String]) -> HashSet<String> {
+pub(crate) fn ignored_paths(dir: &str, paths: &[String]) -> HashSet<String> {
     if paths.is_empty() {
         return HashSet::new();
     }

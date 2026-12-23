@@ -3,9 +3,12 @@
 //!   路徑加進 .git/info/exclude（只影響這台電腦），不動 repo 的 .gitignore
 //! - 從哪個分支開的記在 git config 的 branch.<分支>.paBase，合併時合回那裡；分支刪掉時 git 會一起清掉這段設定
 //! - 合併在主資料夾做 `git merge`；有衝突就 `git merge --abort` 還原並列出衝突的檔案，不自動解
+//! - 專案根目錄有 .worktreeinclude（寫法跟 .gitignore 一樣）時，把清單裡、又被 git 忽略的檔案（例如 .env）複製到新的 worktree。
+//!   只複製檔案，不執行任何指令：專案可能是別人的，開個分支不該跑起它的腳本
 //! - 只認 .claude/worktrees/ 底下、分支是 agent/ 開頭的資料夾，免得刪到使用者自己的 worktree
 
-use super::{run_git, run_git_ok};
+use super::{is_safe_relative_path, run_git, run_git_ok};
+use crate::files::ignored_paths;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -13,6 +16,7 @@ const WORKTREES_DIR: [&str; 2] = [".claude", "worktrees"];
 const BRANCH_PREFIX: &str = "agent/";
 const BASE_KEY: &str = "paBase";
 const EXCLUDE_LINE: &str = "/.claude/worktrees/";
+const INCLUDE_FILE: &str = ".worktreeinclude";
 const MAX_SLUG_CHARS: usize = 40;
 // 名字撞到既有的分支或資料夾時加 -2、-3…，最多試這麼多次
 const MAX_SUFFIX: usize = 99;
@@ -88,6 +92,38 @@ fn free_slug(root: &Path, slug: &str) -> Result<String, String> {
         .ok_or_else(|| format!("「{slug}」這個名字用太多次了，換一個"))
 }
 
+/// 清單裡要帶去新 worktree 的檔案（相對路徑）：要符合 .worktreeinclude，而且真的被 git 忽略。
+/// 沒被忽略的不帶：帶過去會變成那個分支上的未追蹤檔案，agent 可能順手 commit
+fn included_files(root: &Path) -> Result<Vec<String>, String> {
+    if !root.join(INCLUDE_FILE).is_file() {
+        return Ok(Vec::new());
+    }
+    let output = run_git_ok(root, &["ls-files", "-z", "--others", "--ignored", &format!("--exclude-from={INCLUDE_FILE}")])?;
+    let wanted: Vec<String> = output.split('\0').filter(|path| !path.is_empty()).map(str::to_string).collect();
+    let ignored = ignored_paths(&root.to_string_lossy(), &wanted);
+    Ok(wanted.into_iter().filter(|path| ignored.contains(path) && is_safe_relative_path(path) && !path.starts_with(&EXCLUDE_LINE[1..])).collect())
+}
+
+/// 不覆蓋：worktree 裡已經有的檔案是 git 簽出來的版本
+fn copy_included(root: &Path, target: &Path, file: &str) -> Result<(), String> {
+    let destination = target.join(file);
+    if destination.exists() {
+        return Ok(());
+    }
+    let parent = destination.parent().ok_or("路徑不對")?;
+    std::fs::create_dir_all(parent).and_then(|_| std::fs::copy(root.join(file), &destination)).map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// 帶過去幾個、哪些沒成功。分支已經開好了，所以帶檔案失敗只回報，不讓整件事失敗
+fn bring_included(root: &Path, target: &Path) -> (usize, Vec<String>) {
+    let files = match included_files(root) {
+        Ok(files) => files,
+        Err(error) => return (0, vec![format!("{INCLUDE_FILE}：{error}")]),
+    };
+    let failed: Vec<String> = files.iter().filter_map(|file| copy_included(root, target, file).err().map(|error| format!("{file}：{error}"))).collect();
+    (files.len() - failed.len(), failed)
+}
+
 fn create(dir: &str, name: &str) -> Result<Value, String> {
     let slug = slug_of(name).ok_or("名字要有英文字母或數字（會拿來當分支名稱）")?;
     let root = PathBuf::from(trimmed(run_git_ok(Path::new(dir), &["rev-parse", "--show-toplevel"]).map_err(|e| format!("這個資料夾不是 git 專案（{e}）"))?));
@@ -102,7 +138,8 @@ fn create(dir: &str, name: &str) -> Result<Value, String> {
     add_exclude(&root)?;
     run_git_ok(&root, &["worktree", "add", "-b", &branch, &path.to_string_lossy(), &base])?;
     run_git_ok(&root, &["config", &format!("branch.{branch}.{BASE_KEY}"), &base])?;
-    Ok(json!({ "path": path.to_string_lossy(), "branch": branch, "base": base, "slug": slug }))
+    let (copied, failed) = bring_included(&root, &path);
+    Ok(json!({ "path": path.to_string_lossy(), "branch": branch, "base": base, "slug": slug, "copied": copied, "copyFailed": failed }))
 }
 
 struct Worktree {
@@ -299,6 +336,28 @@ mod tests {
         // 丟棄：沒合併的分支也刪得掉
         discard(&path).unwrap();
         assert!(!branch_exists(&repo, "agent/edit"));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn brings_only_listed_and_ignored_files() {
+        let (base, repo) = new_repo("include");
+        std::fs::create_dir_all(repo.join("apps/web")).unwrap();
+        [(".gitignore", ".env\n*.log\n"), (".env", "KEY=root"), ("apps/web/.env", "KEY=web"), ("debug.log", "x"), ("note.txt", "沒被忽略")]
+            .into_iter()
+            .for_each(|(file, text)| std::fs::write(repo.join(file), text).unwrap());
+        let root = repo.to_string_lossy().into_owned();
+        // 沒有清單就什麼都不帶
+        assert_eq!(create(&root, "plain").unwrap()["copied"], 0);
+
+        std::fs::write(repo.join(INCLUDE_FILE), "# 註解\n.env\nnote.txt\n").unwrap();
+        let created = create(&root, "with env").unwrap();
+        let path = PathBuf::from(created["path"].as_str().unwrap());
+        assert_eq!((created["copied"].clone(), created["copyFailed"].clone()), (json!(2), json!([])));
+        assert_eq!(std::fs::read_to_string(path.join(".env")).unwrap(), "KEY=root");
+        assert_eq!(std::fs::read_to_string(path.join("apps/web/.env")).unwrap(), "KEY=web");
+        assert!(!path.join("debug.log").exists(), "沒列在清單裡的不帶");
+        assert!(!path.join("note.txt").exists(), "沒被 git 忽略的不帶");
         let _ = std::fs::remove_dir_all(&base);
     }
 

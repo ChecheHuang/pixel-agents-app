@@ -26,13 +26,14 @@
   const launch = async ({ directory }) => {
     const name = await ui().ask({
       title: `在「${directory.name}」開獨立分支`,
-      lines: ['新的 agent 會在自己的資料夾、自己的分支上改，不會跟其他 agent 互相蓋掉。', '分支從目前的分支最新的 commit 開始；還沒 commit 的改動不會帶過去。', '名字會拿來當分支名稱（英文、數字、-）：'],
+      lines: ['新的 agent 會在自己的資料夾、自己的分支上改，不會跟其他 agent 互相蓋掉。', '分支從目前的分支最新的 commit 開始；還沒 commit 的改動不會帶過去。', '.env 這類被 git 忽略的檔案，要在專案根目錄的 .worktreeinclude 列出來才會一起複製（寫法跟 .gitignore 一樣）。', '名字會拿來當分支名稱（英文、數字、-）：'],
       placeholder: '例如：fix-login',
       okText: '開始',
     });
     if (!name) return;
     try {
       const created = await invoke('worktree_create', { dir: directory.path, name });
+      if (created.copyFailed.length) ui().notice({ title: '有些檔案沒帶到獨立分支', lines: ['分支已經開好了，但 .worktreeinclude 列的這些檔案沒複製成功：', ...created.copyFailed] });
       // ⎇ 這類符號一般字型沒有，名稱用中文標示
       const label = `${directory.name}（分支 ${created.slug}）`;
       const listed = (await window.__paEnsureDirectoryListed?.({ path: created.path, name: label })) ?? { name: label, path: created.path };

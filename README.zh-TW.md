@@ -100,7 +100,7 @@ Claude 產生的互動頁面開在終端機旁邊。在頁面上選一塊區域�
 
 - 設定面板最上面可以搜尋設定。
 - 收件匣（右上角「☰」）多了「全部 agent」分頁：每個 agent 的狀態、維持多久、context 用量、最後一則回覆，點一下切過去。
-- **開在獨立分支（git worktree）**：「+」資料夾清單右鍵或指令面板「在 X 開 Claude（獨立分支）」，新 agent 在 `<repo>/.claude/worktrees/<名字>`、分支 `agent/<名字>` 上改，不會跟其他 agent 互相蓋掉。做完在頭像卡片右鍵「合併回原分支」（有衝突就還原並列出衝突檔案，不自動解）或「丟棄這個分支」。
+- **開在獨立分支（git worktree）**：「+」資料夾清單右鍵或指令面板「在 X 開 Claude（獨立分支）」，新 agent 在 `<repo>/.claude/worktrees/<名字>`、分支 `agent/<名字>` 上改，不會跟其他 agent 互相蓋掉。做完在頭像卡片右鍵「合併回原分支」（有衝突就還原並列出衝突檔案，不自動解）或「丟棄這個分支」。專案根目錄放一個 `.worktreeinclude`（寫法跟 `.gitignore` 一樣），列在裡面、被 git 忽略的檔案（例如 `.env`）會一起複製到新分支的資料夾。
 
   <img src="docs/media/worktree.png" alt="指令面板中「在資料夾開 Claude（獨立分支 worktree）」" width="480">
 

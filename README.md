@@ -61,7 +61,7 @@ Claude's interactive HTML pages open as tabs next to the terminal. Select a regi
 
   <img src="docs/media/command-palette.png" alt="The command palette listing every action in one searchable list" width="480">
 
-- **Git worktree launcher**: start an agent on its own branch so agents never overwrite each other, then merge back or discard from the avatar card.
+- **Git worktree launcher**: start an agent on its own branch so agents never overwrite each other, then merge back or discard from the avatar card. List ignored files such as `.env` in a `.worktreeinclude` file (same syntax as `.gitignore`) and they are copied into each new branch folder.
 
   <img src="docs/media/worktree.png" alt="Command palette entries that start Claude on its own worktree branch" width="480">
 
