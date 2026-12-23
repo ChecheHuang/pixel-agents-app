@@ -3,32 +3,18 @@
  * (PNG), the whole cast (every sheet and config) in a zip, and profile configs (JSON).
  */
 
-import { isBrowserRuntime } from '../../runtime.js';
-import { transport } from '../../transport/index.js';
 import { sheetImage } from './pixelCanvas.js';
 
-/**
- * Offer a generated file. The browser downloads it; VS Code's webview can't, so the host
- * shows its save dialog.
- */
+/** Offer a generated file as a download. */
 export async function saveFile(filename: string, data: Blob): Promise<void> {
-  if (isBrowserRuntime) {
-    const url = URL.createObjectURL(data);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = filename;
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 0); // after the download has started
-    return;
-  }
-  const bytes = new Uint8Array(await data.arrayBuffer());
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  }
-  transport.send({ type: 'exportFile', filename, dataBase64: btoa(binary) });
+  const url = URL.createObjectURL(data);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 0); // after the download has started
 }
 
 /** Opens the file chooser; `onPick` gets what was chosen. */

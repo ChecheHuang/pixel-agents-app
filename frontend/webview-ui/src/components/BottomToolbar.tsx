@@ -3,7 +3,6 @@ import type { Directory } from '../hooks/useExtensionMessages.js';
 import { useHoverPin } from '../hooks/useHoverPin.js';
 import { popClass, usePresence } from '../hooks/usePresence.js';
 import { useRosterLaunch } from '../hooks/useRosterLaunch.js';
-import { isBrowserRuntime } from '../runtime.js';
 import { isWorkshop } from '../workshopHost.js';
 import { CharacterRow } from './CharacterPicker.js';
 import { LaunchDrawer } from './LaunchDrawer.js';
@@ -62,8 +61,8 @@ export function BottomToolbar({
   // doesn't, show the button disabled with the reason rather than hiding it —
   // silently missing UI reads as a bug, and the cause (a native module that
   // couldn't install) is not something a user would otherwise ever discover.
-  const canLaunch = !isBrowserRuntime || terminalAvailable;
-  const showUnavailable = isBrowserRuntime && !terminalAvailable;
+  const canLaunch = terminalAvailable;
+  const showUnavailable = !terminalAvailable;
 
   // The + opens its Directory drawer; the arrow beside it opens the roster
   // above the toolbar, and a pick opens the + button's drawer for that

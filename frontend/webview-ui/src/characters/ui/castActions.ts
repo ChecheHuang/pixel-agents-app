@@ -4,7 +4,6 @@ import {
   type CharacterProfile,
   MAX_CHARACTER_PROFILES,
 } from '../../../../core/src/characterProfiles.js';
-import { isBrowserRuntime } from '../../runtime.js';
 import { castStore } from '../castStore.js';
 import {
   fileBaseName,
@@ -34,10 +33,7 @@ export const useCastActions = (): CastActions => castActions(useStudio());
 
 export function castActions(studio: Studio): CastActions {
   const { renderer, cast, profile, setTab, status } = studio;
-  // the browser downloads at once; VS Code shows its own save dialog and notice
-  const saved = (filename: string) => {
-    if (isBrowserRuntime) status(`Saved ${filename}.`, 'ok');
-  };
+  const saved = (filename: string) => status(`Saved ${filename}.`, 'ok');
   const full = `角色名單最多 ${MAX_CHARACTER_PROFILES} 個角色。`;
   /** Add to the cast; false (and says so) when the roster is full. */
   const addOne = (p: CharacterProfile, at?: number) => {

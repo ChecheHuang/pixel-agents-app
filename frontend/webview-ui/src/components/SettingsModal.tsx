@@ -3,7 +3,6 @@ import { useRef, useState } from 'react';
 import { officeRadio } from '../music/musicEngine.js';
 import { useOfficeRadio } from '../music/useOfficeRadio.js';
 import { isSoundEnabled, setSoundEnabled } from '../notificationSound.js';
-import { isBrowserRuntime } from '../runtime.js';
 import { transport } from '../transport/index.js';
 import { useUsageBridge } from '../usage/useUsageBridge.js';
 import { Button } from './ui/Button.js';
@@ -20,8 +19,6 @@ interface SettingsModalProps {
   alwaysShowOverlay: boolean;
   onToggleAlwaysShowOverlay: () => void;
   /** Whether headless agents (adopted, no terminal to focus) render translucent. */
-  ghostHeadlessAgents: boolean;
-  onToggleGhostHeadlessAgents: () => void;
   externalAssetDirectories: string[];
   watchAllSessions: boolean;
   onToggleWatchAllSessions: () => void;
@@ -55,8 +52,6 @@ export function SettingsModal({
   onToggleDebugMode,
   alwaysShowOverlay,
   onToggleAlwaysShowOverlay,
-  ghostHeadlessAgents,
-  onToggleGhostHeadlessAgents,
   externalAssetDirectories,
   watchAllSessions,
   onToggleWatchAllSessions,
@@ -88,24 +83,9 @@ export function SettingsModal({
   return (
     <>
       <Modal isOpen={isOpen} onClose={onClose} title="設定">
-        {/* Open Sessions Folder opens an OS file manager — impossible in the browser. */}
-        {!isBrowserRuntime && (
-          <MenuItem
-            onClick={() => {
-              transport.send({ type: 'openSessionsFolder' });
-              onClose();
-            }}
-          >
-            開啟工作階段資料夾
-          </MenuItem>
-        )}
         <MenuItem
           onClick={() => {
-            if (isBrowserRuntime) {
-              onExportLayout();
-            } else {
-              transport.send({ type: 'exportLayout' });
-            }
+            onExportLayout();
             onClose();
           }}
         >
@@ -113,68 +93,50 @@ export function SettingsModal({
         </MenuItem>
         <MenuItem
           onClick={() => {
-            if (isBrowserRuntime) {
-              // Open the native file picker; the import is applied in onChange below.
-              fileInputRef.current?.click();
-            } else {
-              transport.send({ type: 'importLayout' });
-              onClose();
-            }
+            // Open the native file picker; the import is applied in onChange below.
+            fileInputRef.current?.click();
           }}
         >
           匯入格局
         </MenuItem>
-        {isBrowserRuntime && (
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="application/json"
-            className="hidden"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              // Reset the value so re-selecting the same file fires change again.
-              e.target.value = '';
-              if (file) {
-                onImportLayout(file);
-                onClose();
-              }
-            }}
-          />
-        )}
-        {/* Browser has no native directory picker, so accept a typed absolute path. */}
-        {isBrowserRuntime ? (
-          <div className="flex items-center gap-4 py-4 px-10">
-            <input
-              type="text"
-              value={assetDirDraft}
-              placeholder="素材資料夾的絕對路徑"
-              onChange={(e) => setAssetDirDraft(e.target.value)}
-              className="flex-1 min-w-0 text-xs py-2 px-4 bg-bg border-2 border-border rounded-none text-text"
-            />
-            <Button
-              variant="default"
-              size="sm"
-              onClick={() => {
-                const path = assetDirDraft.trim();
-                if (!path) return;
-                transport.send({ type: 'addExternalAssetDirectory', path });
-                setAssetDirDraft('');
-              }}
-              className="shrink-0"
-            >
-              新增
-            </Button>
-          </div>
-        ) : (
-          <MenuItem
-            onClick={() => {
-              transport.send({ type: 'addExternalAssetDirectory' });
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="application/json"
+          className="hidden"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            // Reset the value so re-selecting the same file fires change again.
+            e.target.value = '';
+            if (file) {
+              onImportLayout(file);
               onClose();
+            }
+          }}
+        />
+        {/* Browser has no native directory picker, so accept a typed absolute path. */}
+        <div className="flex items-center gap-4 py-4 px-10">
+          <input
+            type="text"
+            value={assetDirDraft}
+            placeholder="素材資料夾的絕對路徑"
+            onChange={(e) => setAssetDirDraft(e.target.value)}
+            className="flex-1 min-w-0 text-xs py-2 px-4 bg-bg border-2 border-border rounded-none text-text"
+          />
+          <Button
+            variant="default"
+            size="sm"
+            onClick={() => {
+              const path = assetDirDraft.trim();
+              if (!path) return;
+              transport.send({ type: 'addExternalAssetDirectory', path });
+              setAssetDirDraft('');
             }}
+            className="shrink-0"
           >
-            新增素材資料夾
-          </MenuItem>
-        )}
+            新增
+          </Button>
+        </div>
         {externalAssetDirectories.map((dir) => (
           <div key={dir} className="flex items-center justify-between py-4 px-10 gap-8">
             <span
@@ -241,15 +203,6 @@ export function SettingsModal({
           checked={alwaysShowOverlay}
           onChange={onToggleAlwaysShowOverlay}
         />
-        {/* Headless agents are the office's only terminal-less citizens in VS Code.
-          Standalone has no terminals at all, so nothing there would ever ghost. */}
-        {!isBrowserRuntime && (
-          <Checkbox
-            label="把無終端機的 agent 顯示成幽靈"
-            checked={ghostHeadlessAgents}
-            onChange={onToggleGhostHeadlessAgents}
-          />
-        )}
         {showAreasAvailable && (
           <Checkbox label="顯示區域" checked={showAreas} onChange={onToggleShowAreas} />
         )}
@@ -269,7 +222,7 @@ export function SettingsModal({
           host contributes: VS Code its workspace folders, standalone the
           directory the server was started from. */}
         <Checkbox
-          label={isBrowserRuntime ? '顯示啟動目錄' : '顯示工作區資料夾'}
+          label="顯示啟動目錄"
           checked={showHostDirectories}
           onChange={onToggleShowHostDirectories}
         />
