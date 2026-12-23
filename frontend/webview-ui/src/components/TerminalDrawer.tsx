@@ -54,7 +54,7 @@ export function TerminalDrawer({
     // left at its full width, so the panel slides out from behind the right
     // edge without the terminal re-fitting every frame. The overshoot shows
     // as a little more of the panel's background.
-    <div className={`h-full shrink-0 ${rendered ? 'flex' : 'hidden'}`}>
+    <div className={`pa-col-terminal h-full shrink-0 ${rendered ? 'flex' : 'hidden'}`}>
       <div
         className="h-full flex justify-start overflow-hidden bg-bg border-l-2 border-border"
         style={{ width: shown ? widthPx : 0, transition: panelTransition }}

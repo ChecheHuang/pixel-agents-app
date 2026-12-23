@@ -64,7 +64,7 @@ export function AgentCardBar({
     <AgentCardList
       agentIds={agentIds}
       axis="y"
-      className="relative z-30 h-full shrink-0 flex flex-col items-center gap-4 pt-4 overflow-y-auto pointer-events-none"
+      className="pa-col-cards relative z-30 h-full shrink-0 flex flex-col items-center gap-4 pt-4 overflow-y-auto pointer-events-none"
       style={{ width: TERMINAL_SIDEBAR_WIDTH_PX, marginLeft: -TERMINAL_SIDEBAR_WIDTH_PX }}
       onReorder={onReorder}
       activeAgentId={activeAgentId}

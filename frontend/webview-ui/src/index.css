@@ -908,3 +908,78 @@
     display: inline;
   }
 }
+
+/* Desktop columns. The row is "conversation sidebar | office | agent-card bar | terminal panel"
+   (.pa-col-sidebar, -office, -cards, -terminal; the sidebar is absent while collapsed). App puts
+   .pa-avatars-left on the row always and .pa-terminal-full while the terminal is open.
+   (Moved here from the workshop's injected layout.js, which polled the page to set them.) */
+
+/* The card bar goes left of the office, where it also sits beside an open terminal, so it does
+   not jump sides. Its -72px margin overlays the office's right edge; on the left it takes its
+   own space instead, clear of the office's top-left buttons. */
+.pa-avatars-left > .pa-col-cards {
+  order: 1;
+  margin-left: 0 !important;
+}
+.pa-avatars-left > .pa-col-office {
+  order: 2;
+}
+.pa-avatars-left > .pa-col-terminal {
+  order: 3;
+}
+/* The sidebar reads in the system font: the pixel font has no CJK, and mixing it with the
+   fallback makes Latin text look tiny. --pa-font comes from the workshop's ui-kit.js. */
+.pa-avatars-left > .pa-col-sidebar,
+.pa-avatars-left > .pa-col-sidebar * {
+  font-family: var(--pa-font, inherit) !important;
+}
+/* Terminal open: sidebar and office fold away, the terminal panel takes the row. */
+.pa-terminal-full > .pa-col-sidebar,
+.pa-terminal-full > .pa-col-office {
+  flex: 0 0 0 !important;
+  width: 0 !important;
+  min-width: 0 !important;
+  overflow: hidden !important;
+  border: 0 !important;
+}
+.pa-terminal-full > .pa-col-terminal {
+  flex: 1 1 auto !important;
+}
+.pa-terminal-full > .pa-col-terminal > div,
+.pa-terminal-full > .pa-col-terminal > div > div {
+  width: 100% !important;
+}
+/* The usage bars live in the office; with it folded they are pinned over the terminal's
+   toolbar instead (fixed, so the folded office's overflow does not clip them). */
+.pa-terminal-full > .pa-col-office .absolute.z-10.cursor-default.top-8 {
+  position: fixed !important;
+  top: 4px !important;
+  left: 50% !important;
+  transform: translateX(-50%);
+  z-index: 40 !important;
+}
+
+/* Terminal pane: back to the bottom of the scrollback (TerminalPane). */
+.pa-scroll-bottom {
+  position: absolute;
+  right: 18px;
+  bottom: 6px;
+  z-index: 16;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-size: 18px;
+  line-height: 1;
+  background: var(--color-bg);
+  color: var(--color-text);
+  border: 2px solid var(--color-border);
+  box-shadow: 2px 2px 0 var(--color-shadow, #0008);
+}
+.pa-scroll-bottom:hover {
+  color: var(--color-accent-bright);
+  border-color: var(--color-accent-bright);
+}

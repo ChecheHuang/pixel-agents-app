@@ -47,7 +47,7 @@ export function ConversationSidebar({
     // own, pinned to the right edge, so it slides out from behind the left.
     // The overshoot shows as a little more of the panel's background.
     <div
-      className="h-full shrink-0 flex justify-end overflow-hidden bg-bg border-r-2 border-border"
+      className="pa-col-sidebar h-full shrink-0 flex justify-end overflow-hidden bg-bg border-r-2 border-border"
       style={{ width: shown ? CONVERSATION_SIDEBAR_WIDTH_PX : 0, transition: panelTransition }}
       onTransitionEnd={onPanelTransitionEnd}
     >

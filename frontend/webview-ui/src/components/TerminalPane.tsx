@@ -1,7 +1,7 @@
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import type { CSSProperties } from 'react';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import {
   MOBILE_PASTE_PROMPT,
@@ -12,6 +12,7 @@ import {
   TERMINAL_THEME,
 } from '../constants.js';
 import { extensionStore } from '../extensionStore.js';
+import { useIsMobile } from '../hooks/useIsMobile.js';
 import { readClipboardText } from '../terminal/clipboard.js';
 import { attachClipboardInput } from '../terminal/clipboardInput.js';
 import { terminalLinkProvider } from '../terminal/linkProvider.js';
@@ -63,6 +64,9 @@ export function TerminalPane({
   const hostRef = useRef<HTMLDivElement>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const termRef = useRef<Terminal | null>(null);
+  // Scrolled up into the scrollback: the desktop pane then offers a button back to the bottom.
+  const [isScrolledUp, setIsScrolledUp] = useState(false);
+  const isMobile = useIsMobile();
 
   // Keep the latest callback reachable without making it an effect dependency:
   // a caller passing an inline arrow would otherwise tear down the terminal and
@@ -125,6 +129,11 @@ export function TerminalPane({
     void connection.connect();
 
     term.onData((data) => connection.write(data));
+    // Fires per printed line while at the bottom too; an unchanged value re-renders nothing.
+    term.onScroll(() => {
+      const buffer = term.buffer.active;
+      setIsScrolledUp(buffer.viewportY < buffer.baseY);
+    });
     // Keyboard copy (verbatim; Alt+C = copy as text) and paste, OSC 52 writes.
     const detachClipboard = attachClipboardInput(term, {
       isActive: () => isActiveRef.current,
@@ -267,6 +276,24 @@ export function TerminalPane({
           '--font-terminal': TERMINAL_FONT_FAMILY,
         } as CSSProperties
       }
-    />
+    >
+      {/* A child of the host, beside the .xterm element xterm appends: the workshop's scripts
+          count on .xterm sitting two levels under the pane. */}
+      {isScrolledUp && !isMobile && (
+        <button
+          type="button"
+          className="pa-scroll-bottom"
+          title="捲到最下面"
+          aria-label="捲到最下面"
+          onClick={(event) => {
+            event.stopPropagation();
+            termRef.current?.scrollToBottom();
+            termRef.current?.focus();
+          }}
+        >
+          ↓
+        </button>
+      )}
+    </div>
   );
 }

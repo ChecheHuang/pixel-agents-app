@@ -237,12 +237,8 @@
     return { agentIds: props?.agentIds ?? [], shownAgentId: props?.shownAgentId ?? null };
   };
 
-  // 頭像欄：版面根節點的第 3 欄，卡片依 agentIds 順序排在最前面
-  // 終端機畫面從拖曳把手往上找；辦公室畫面沒有把手，改用 layout.js 標的版面根節點的第 3 欄（頭像列）
-  const avatarColumn = () =>
-    document.querySelector(RESIZE_HANDLE)?.parentElement?.parentElement?.parentElement?.parentElement?.children[2] ??
-    document.querySelector('.pa-avatars-left > :nth-child(3)') ??
-    null;
+  // 頭像欄：前端標了 pa-col-cards（frontend 的 AgentCardBar），卡片依 agentIds 順序排在最前面
+  const avatarColumn = () => document.querySelector('.pa-col-cards');
   // 卡片的順序：有接口直接問，沒有就從卡片列元件的 props 讀
   const cardAgentIds = (cardEl) => {
     if (extension.api) return extension.api.getState()?.cardAgentIds ?? null;

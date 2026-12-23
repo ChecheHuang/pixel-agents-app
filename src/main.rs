@@ -1218,13 +1218,11 @@ fn main() {
                     // 共用介面元件（彈窗、按鈕、勾選列），要在其他功能腳本之前
                     .initialization_script(include_str!("ui-kit.js"))
                     .initialization_script(include_str!("scrollbar.js"))
-                    .initialization_script(include_str!("layout.js"))
                     .initialization_script(include_str!("space-pan.js"))
                     .initialization_script(include_str!("terminal.js"))
                     .initialization_script(include_str!("terminal-weather.js"))
                     .initialization_script(include_str!("weather-live.js"))
                     .initialization_script(include_str!("terminal-bg.js"))
-                    .initialization_script(include_str!("terminal-scroll.js"))
                     .initialization_script(include_str!("agent-status.js"))
                     .initialization_script(include_str!("pets.js"))
                     .initialization_script(include_str!("agent-control.js"))

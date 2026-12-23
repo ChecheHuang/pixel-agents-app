@@ -629,7 +629,7 @@
     // 右邊有瀏覽器右欄時（browser.js 把 #root 縮窄），以 #root 的右緣為準，不然會被右欄的網頁蓋住
     const rightEdge = document.getElementById('root')?.getBoundingClientRect().right || window.innerWidth;
     // 只看辦公室畫面的右半部：辦公室變窄時（例如右欄開著），左上角的縮放鈕不能算進來，不然外觀按鈕會一路退到左邊
-    const office = document.querySelector('.pa-avatars-left > :nth-child(2)')?.getBoundingClientRect();
+    const office = document.querySelector('.pa-col-office')?.getBoundingClientRect();
     const scanFrom = office?.width ? office.left + office.width / 2 : rightEdge / 2;
     // agent 的頭像卡片不是按鈕（是 div），要另外算進來，不然外觀按鈕會蓋在第一張卡片上
     const leftEdge = [...document.querySelectorAll('button, [role="button"], [data-pa-agent-id]')]

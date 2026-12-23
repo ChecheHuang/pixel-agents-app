@@ -585,7 +585,7 @@ function App() {
   const officeRegion = (
     <div
       ref={containerRef}
-      className={`relative h-full overflow-hidden ${isMobile ? 'w-full' : 'flex-1 min-w-0'}`}
+      className={`pa-col-office relative h-full overflow-hidden ${isMobile ? 'w-full' : 'flex-1 min-w-0'}`}
     >
       <OfficeCanvas
         officeState={officeState}
@@ -836,12 +836,20 @@ function App() {
     </div>
   );
 
+  // Desktop columns (index.css, "desktop columns"): the card bar sits left of the office, and an
+  // open terminal takes the whole row. Each column carries a pa-col-* class; the workshop's
+  // scripts read those and these two.
+  const isTerminalFull = terminalAvailable && terminalAgentIds.length > 0 && terminalDrawer.isOpen;
+  const desktopLayoutClass = isTerminalFull
+    ? 'pa-avatars-left pa-terminal-full'
+    : 'pa-avatars-left';
+
   return (
     // Desktop: split view — the office region flexes to fill the space left of
     // the terminal panel. Mobile: a column — the sliding office/terminal track
     // on top, the agent-card bar pinned along the bottom.
     <div
-      className={`w-full h-full relative overflow-hidden flex ${isMobile ? 'flex-col' : ''}`}
+      className={`w-full h-full relative overflow-hidden flex ${isMobile ? 'flex-col' : desktopLayoutClass}`}
       style={
         isMobile && keyboard.clampHeight !== null ? { height: keyboard.clampHeight } : undefined
       }
