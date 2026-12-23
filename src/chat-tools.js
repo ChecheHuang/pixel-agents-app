@@ -17,7 +17,6 @@
   const PILL_IDLE_MS = 3000;
   const CLOSE_WAIT_MS = 8000;
   const REOPEN_WAIT_MS = 10000;
-  const MAX_FIBER_NODES = 50000;
 
   const app = () => window.__pixelAgentsApp;
 
@@ -40,31 +39,16 @@
 
   // ---- pixel-agents 內部：繼續對話、關閉 agent ----
 
-  // 從 React 根節點往下找第一個 props 符合的元件（側欄收起來時也找得到）
-  const findProps = (isMatch) => {
-    const root = document.getElementById('root');
-    const key = root && Object.keys(root).find((name) => name.startsWith('__reactContainer$'));
-    const stack = key ? [root[key]] : [];
-    for (let visited = 0; stack.length && visited < MAX_FIBER_NODES; visited++) {
-      const fiber = stack.pop();
-      if (fiber.memoizedProps && isMatch(fiber.memoizedProps)) return fiber.memoizedProps;
-      if (fiber.sibling) stack.push(fiber.sibling);
-      if (fiber.child) stack.push(fiber.child);
-    }
-    return null;
-  };
-  // pixel-agents 的正式接口（自己的 fork 才有）；官方版沒有，退回從 React 內部結構找
+  // 前端的正式接口；頁面還沒準備好時拿不到
   const extensionActions = () => window.__pixelAgents?.getActions() ?? null;
   const resume = ({ sessionId, directory }) => {
     const actions = extensionActions();
-    if (actions) return actions.resume(sessionId, directory);
-    const props = findProps((p) => typeof p.onResume === 'function');
-    if (!props) throw new Error('找不到「繼續對話」的功能');
-    props.onResume(sessionId, directory);
+    if (!actions) throw new Error('找不到「繼續對話」的功能');
+    return actions.resume(sessionId, directory);
   };
   const closeAgent = (agentId) =>
     new Promise((resolve, reject) => {
-      const close = extensionActions()?.closeAgent ?? findProps((p) => typeof p.onCloseAgent === 'function')?.onCloseAgent;
+      const close = extensionActions()?.closeAgent;
       if (!close) return reject(new Error('找不到「關閉 agent」的功能'));
       close(agentId);
       const deadline = Date.now() + CLOSE_WAIT_MS;

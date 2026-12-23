@@ -10,8 +10,6 @@
 // - 自己 fork 的 pixel-agents 有正式接口 window.__pixelAgents（狀態、server 訊息、送訊息）：有就用它
 // - 官方版沒有接口：退回包 WebSocket 讀訊息、從 React 內部結構讀狀態（升級 pixel-agents 時容易壞的就是這條）
 (() => {
-  const RESIZE_HANDLE = '[title="Drag to resize"], [title="拖曳調整大小"]';
-  const MAX_FIBER_DEPTH = 12;
   const CONVERSATIONS_MESSAGE = 'conversationsLoaded';
 
   const sessions = new Map();
@@ -167,93 +165,24 @@
       }
     });
 
-  // DOM 節點上掛的 fiber 不一定是「目前」那棵樹：React 每次更新在兩份 fiber 間交替，舊的那份 props 是過期的。
-  // 照 React 的 findCurrentFiberUsingSlowPath（React DevTools 也用這個）往上比對兩份，走到根再看哪份是 current。
-  // 這是逐步比對 fiber 指標的演算法，用迴圈與可變變數照原樣寫，比較好跟原始碼對照
-  const childrenOf = (parent) => {
-    const list = [];
-    for (let child = parent?.child ?? null; child; child = child.sibling) list.push(child);
-    return list;
-  };
-  const currentFiber = (fiber) => {
-    const alternate = fiber.alternate;
-    if (!alternate) return fiber;
-    let a = fiber;
-    let b = alternate;
-    for (;;) {
-      const parentA = a.return;
-      if (!parentA) break;
-      const parentB = parentA.alternate;
-      if (!parentB) {
-        if (!parentA.return) break;
-        a = b = parentA.return;
-        continue;
-      }
-      // 兩份父節點共用同一串子節點：看 a、b 誰在裡面
-      if (parentA.child === parentB.child) {
-        const children = childrenOf(parentA);
-        if (children.includes(a)) return fiber;
-        if (children.includes(b)) return alternate;
-        return fiber;
-      }
-      if (a.return !== b.return) {
-        a = parentA;
-        b = parentB;
-        continue;
-      }
-      // 同一個 return：看 a、b 掛在哪一份父節點底下，掛在 parentA 的那個往 parentA 走
-      const childrenA = childrenOf(parentA);
-      const childrenB = childrenOf(parentB);
-      const [nextA, nextB] = childrenA.includes(a)
-        ? [parentA, parentB]
-        : childrenA.includes(b)
-          ? [parentB, parentA]
-          : childrenB.includes(a)
-            ? [parentB, parentA]
-            : [parentA, parentB];
-      a = nextA;
-      b = nextB;
-    }
-    return a.stateNode?.current === a ? fiber : alternate;
-  };
-  const fiberOf = (el) => {
-    const fiber = el?.[Object.keys(el).find((k) => k.startsWith('__reactFiber$'))];
-    return fiber ? currentFiber(fiber) : null;
-  };
-
-  const findProps = (fiber, isMatch, depth = 0) =>
-    !fiber || depth > MAX_FIBER_DEPTH
-      ? null
-      : isMatch(fiber.memoizedProps) ? fiber.memoizedProps : findProps(fiber.child, isMatch, depth + 1);
-
-  // 終端機面板元件：agentIds＝有終端機的 agent，shownAgentId＝正在顯示的
+  // agentIds＝有終端機的 agent，shownAgentId＝正在顯示的；接口在頁面的程式載入前還拿不到，那時是空的
   const terminalState = () => {
-    if (extension.api) {
-      const state = extension.api.getState();
-      return { agentIds: state?.terminalAgentIds ?? [], shownAgentId: state?.shownAgentId ?? null };
-    }
-    const area = document.querySelector(RESIZE_HANDLE)?.nextElementSibling;
-    const props = findProps(fiberOf(area)?.child, (p) => Array.isArray(p?.agentIds) && 'shownAgentId' in p);
-    return { agentIds: props?.agentIds ?? [], shownAgentId: props?.shownAgentId ?? null };
+    const state = extension.api?.getState();
+    return { agentIds: state?.terminalAgentIds ?? [], shownAgentId: state?.shownAgentId ?? null };
   };
 
   // 頭像欄：前端標了 pa-col-cards（frontend 的 AgentCardBar），卡片依 agentIds 順序排在最前面
   const avatarColumn = () => document.querySelector('.pa-col-cards');
-  // 卡片的順序：有接口直接問，沒有就從卡片列元件的 props 讀
-  const cardAgentIds = (cardEl) => {
-    if (extension.api) return extension.api.getState()?.cardAgentIds ?? null;
-    return cardEl ? (findPropsUp(fiberOf(cardEl), (p) => Array.isArray(p?.agentIds) && 'onSelect' in p)?.agentIds ?? null) : null;
-  };
+  // 卡片的順序
+  const cardAgentIds = () => extension.api?.getState()?.cardAgentIds ?? null;
   const cardOf = (agentId) => {
     const column = avatarColumn();
-    const index = cardAgentIds(column?.children[0])?.indexOf(agentId) ?? -1;
+    const index = cardAgentIds()?.indexOf(agentId) ?? -1;
     return index >= 0 ? (column?.children[index] ?? null) : null;
   };
-  const findPropsUp = (fiber, isMatch, depth = 0) =>
-    !fiber || depth > MAX_FIBER_DEPTH ? null : isMatch(fiber.memoizedProps) ? fiber.memoizedProps : findPropsUp(fiber.return, isMatch, depth + 1);
   const agentOfCard = (cardEl) => {
     const column = avatarColumn();
-    const agentIds = cardAgentIds(cardEl);
+    const agentIds = cardAgentIds();
     const index = column && cardEl ? [...column.children].indexOf(cardEl) : -1;
     return agentIds && index >= 0 && index < agentIds.length ? agentIds[index] : null;
   };
@@ -278,7 +207,6 @@
     }, store);
 
   window.__pixelAgentsApp = {
-    fiberOf,
     adoptTempKeys,
     dropStaleTempKeys,
     sessionOf: (agentId) => sessions.get(agentId) ?? null,

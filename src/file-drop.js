@@ -22,7 +22,6 @@
   const SAVE_WAIT_MS = 5000;
   // 終端機以外的地方只收「明確是檔案」的拖曳；純文字（例如把字拖進輸入框）不攔
   const FOLDER_DRAG_TYPES = ['Files', 'text/uri-list', 'application/vnd.code.uri-list', 'codeeditors'];
-  const MAX_FIBER_DEPTH = 8;
   // Windows 的 Ctrl+V 會同時走 keydown 備援與 paste 事件，同一次貼上只處理一次
   const PASTE_DEDUPE_MS = 1000;
   const SAVE_COMMAND = 'save_clipboard_image';
@@ -57,32 +56,8 @@
 
   // ---- 找終端機 ----
 
-  const fiberOf = (el) => {
-    const key = Object.keys(el).find((k) => k.startsWith('__reactFiber$'));
-    return key ? el[key] : null;
-  };
-
-  const refValuesOf = (fiber) => {
-    const values = [];
-    for (let hook = fiber.memoizedState; hook && typeof hook === 'object'; hook = hook.next) {
-      const state = hook.memoizedState;
-      if (state && typeof state === 'object' && 'current' in state && state.current) values.push(state.current);
-    }
-    return values;
-  };
-
-  const isTerminal = (v) => typeof v.loadAddon === 'function' && v.options && 'fontSize' in v.options;
-
-  // terminal.js 排在本檔前面載入，有接口時由它處理；它不在時才用下面自己的 fiber 寫法
-  const findTerminal = (xtermEl) => {
-    if (window.__pixelAgents && window.__pixelAgentsApp?.terminalOf) return window.__pixelAgentsApp.terminalOf(xtermEl);
-    let fiber = fiberOf(xtermEl.parentElement ?? xtermEl);
-    for (let depth = 0; fiber && depth < MAX_FIBER_DEPTH; depth++, fiber = fiber.return) {
-      const terminal = refValuesOf(fiber).find(isTerminal);
-      if (terminal) return terminal;
-    }
-    return null;
-  };
+  // terminal.js 排在本檔前面載入，由它找
+  const findTerminal = (xtermEl) => window.__pixelAgentsApp?.terminalOf?.(xtermEl) ?? null;
 
   // 沒顯示的終端機寬度是 0
   const shownXterms = () => [...document.querySelectorAll('.xterm')].filter((el) => el.getBoundingClientRect().width > 0);

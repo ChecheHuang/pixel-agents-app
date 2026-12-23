@@ -603,17 +603,6 @@
     return button;
   };
 
-  // 辦公室畫面時 agent 卡片那一排在右邊、從最上面開始，會被右上角的外觀按鈕蓋住：往下讓出一格按鈕的高度。
-  // 有終端機顯示時那一排在左邊，不用動
-  const OFFICE_COLUMN_TOP_PX = 44;
-  const nudgeAvatarColumn = (isOffice) => {
-    const column = app().avatarColumn?.();
-    if (!column) return;
-    const isOnRight = column.getBoundingClientRect().left > window.innerWidth / 2;
-    const wanted = isOffice && isOnRight ? `${OFFICE_COLUMN_TOP_PX}px` : '';
-    if (column.style.paddingTop !== wanted) column.style.paddingTop = wanted;
-  };
-
   const POPOVER_GAP_PX = 4;
   const togglePopover = (button) => {
     if (document.getElementById(POPOVER_ID)) return closePopover();
@@ -646,7 +635,6 @@
     let shownKey = null;
     const syncShown = () => {
       applyOffice();
-      nudgeAvatarColumn(isOfficeView());
       const key = shownAgentKey();
       if (key === shownKey) return;
       shownKey = key;

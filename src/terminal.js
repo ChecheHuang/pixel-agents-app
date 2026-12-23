@@ -12,7 +12,6 @@
   // 比一個字寬（16px 等寬字約 9～10px）多一點，保證欄數少一欄
   const ONE_COLUMN_NUDGE_PX = 12;
   const PREFERRED_FONT = '"Cascadia Mono"';
-  const MAX_FIBER_DEPTH = 8;
   const MIN_FIT_WIDTH_PX = 300;
 
   // Claude Code 的吉祥物：「Claude Code vX」那一行起算 3 行、左邊 10 欄
@@ -26,43 +25,14 @@
 
   const fontPatched = new WeakSet();
 
-  const fiberOf = (el) => {
-    const key = Object.keys(el).find((k) => k.startsWith('__reactFiber$'));
-    return key ? el[key] : null;
-  };
-
-  // 一個 function component 的所有 useRef 值
-  const refValuesOf = (fiber) => {
-    const values = [];
-    for (let hook = fiber.memoizedState; hook && typeof hook === 'object'; hook = hook.next) {
-      const state = hook.memoizedState;
-      if (state && typeof state === 'object' && 'current' in state && state.current) values.push(state.current);
-    }
-    return values;
-  };
-
-  const isTerminal = (v) => typeof v.loadAddon === 'function' && v.options && 'fontSize' in v.options;
-
-  // 有正式接口（自己的 fork）時，用 agent 的終端機實例比對它的 .xterm 元素，不必翻 React 內部結構
-  const findTerminalByApi = (api, xtermEl) => {
-    const agentIds = api.getState()?.terminalAgentIds ?? [];
-    for (const agentId of agentIds) {
-      const terminal = api.getTerminal(agentId);
-      const el = terminal?.element;
-      if (el && (el === xtermEl || el.contains(xtermEl) || xtermEl.contains(el))) return terminal;
-    }
-    return null;
-  };
-
+  // 這個 .xterm 元素是哪個 agent 的終端機：拿每個 agent 的終端機實例比對它的元素
   const findTerminal = (xtermEl) => {
     const api = window.__pixelAgents;
-    if (api) return findTerminalByApi(api, xtermEl);
-    let fiber = fiberOf(xtermEl.parentElement ?? xtermEl);
-    for (let depth = 0; fiber && depth < MAX_FIBER_DEPTH; depth++, fiber = fiber.return) {
-      const terminal = refValuesOf(fiber).find(isTerminal);
-      if (terminal) return terminal;
-    }
-    return null;
+    const isOwn = (terminal) => {
+      const el = terminal?.element;
+      return Boolean(el && (el === xtermEl || el.contains(xtermEl) || xtermEl.contains(el)));
+    };
+    return (api?.getState()?.terminalAgentIds ?? []).map((agentId) => api.getTerminal(agentId)).find(isOwn) ?? null;
   };
   window.__pixelAgentsApp.terminalOf = findTerminal;
 

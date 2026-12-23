@@ -118,27 +118,19 @@
     }
   `;
 
-  const fiberOf = (el) => window.__pixelAgentsApp.fiberOf(el);
-
   const officeContainer = () => {
     const canvas = document.querySelector(OFFICE_CANVAS);
     const host = (el) => (el && el.querySelector(OVERLAY_HOST) ? el : el?.parentElement && host(el.parentElement));
     return canvas ? host(canvas.parentElement) || null : null;
   };
 
-  // 疊加層元件（Bb）是外框 div 的子 fiber，props 有 officeState、agents、agentTools、zoom、panRef
-  // 有正式接口（自己 fork 的 pixel-agents）就用接口，組成同樣形狀讓下面的程式不用分兩套；官方版才退回 fiber
-  const overlayPropsOf = (container) => {
-    const api = window.__pixelAgents;
-    if (api) {
-      const office = api.getOffice();
-      const state = api.getState();
-      if (!office || !state) return null;
-      // pan 是「問的當下」才讀的值，所以每次都重新組，不能快取
-      return { officeState: office.officeState, agents: state.agentIds, agentTools: state.agentTools, zoom: office.zoom, panRef: { current: office.pan } };
-    }
-    const props = fiberOf(container.querySelector(OVERLAY_HOST))?.child?.memoizedProps;
-    return props?.officeState && props?.panRef ? props : null;
+  // 辦公室疊加層要的資料（officeState、agents、agentTools、zoom、panRef），從接口組出來
+  const overlayPropsOf = () => {
+    const office = window.__pixelAgents?.getOffice();
+    const state = window.__pixelAgents?.getState();
+    if (!office || !state) return null;
+    // pan 是「問的當下」才讀的值，所以每次都重新組，不能快取
+    return { officeState: office.officeState, agents: state.agentIds, agentTools: state.agentTools, zoom: office.zoom, panRef: { current: office.pan } };
   };
 
   const app = () => window.__pixelAgentsApp;

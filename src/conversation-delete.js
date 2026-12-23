@@ -9,20 +9,13 @@
 
   const ROW = '[data-testid="conversation-row"]';
   const MENU_ID = 'pa-conversation-menu';
-  const MAX_FIBER_HOPS = 6;
   // 「依資料夾」每個資料夾一個 section，標題按鈕的 title 是資料夾路徑
   const FOLDER_HEAD = 'section > button[title][aria-expanded]';
 
   const app = () => window.__pixelAgentsApp;
 
-  // 列元件（Nh）的 props 有 conversation：sessionId、title，跑著的 agent 會有 agentId
-  // 自己 fork 的 pixel-agents 有正式接口可問；官方版沒有，退回沿 React 內部結構往上找
-  const conversationOf = (row) => {
-    if (window.__pixelAgents) return window.__pixelAgents.getElementData(row)?.conversation ?? null;
-    const find = (fiber, hops) =>
-      !fiber || hops > MAX_FIBER_HOPS ? null : fiber.memoizedProps?.conversation ?? find(fiber.return, hops + 1);
-    return find(app().fiberOf(row), 0);
-  };
+  // 這一列是哪段對話：sessionId、title，跑著的 agent 會有 agentId
+  const conversationOf = (row) => window.__pixelAgents?.getElementData(row)?.conversation ?? null;
 
   // 刪掉的對話／資料夾：告訴前端馬上從清單拿掉並重讀（frontend 的 forgottenConversations.ts）；
   // 同一個對話可能同時出現在「最近」和資料夾底下，前端會一起拿掉

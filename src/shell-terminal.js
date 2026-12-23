@@ -15,32 +15,18 @@
   const CHAT_NAME = '對話';
   const POPOVER_ID = 'pa-shell-popover';
   // 「+」的 title 會被 zh-tw.js 翻成中文，兩種都要認
-  const LAUNCH_BUTTON = 'button[title="Launch agent"], button[title="啟動 agent"]';
   const SHELL_NAME = '終端機';
-  const MAX_FIBER_HOPS = 30;
   // 等新的 agent 出現再取名；跟 shim 的記號有效時間一樣長
   const NAME_WAIT_MS = 15000;
   const NAME_POLL_MS = 300;
 
   const app = () => window.__pixelAgentsApp;
 
-  // 「+」那一列工具列元件：props 有 directories（資料夾清單）與 onLaunch（官方啟動流程，會自動打開終端機）
-  const findUp = (fiber, hops = 0) =>
-    !fiber || hops > MAX_FIBER_HOPS
-      ? null
-      : fiber.memoizedProps?.onLaunch && Array.isArray(fiber.memoizedProps.directories)
-        ? fiber.memoizedProps
-        : findUp(fiber.return, hops + 1);
-  // 有接口時組出同樣形狀（只有這兩個欄位被用到）；接口在 app 還沒 render 完前拿不到，就回 null
+  // directories（資料夾清單）與 onLaunch（前端的啟動流程，會自動打開終端機）；app 還沒 render 完前拿不到，就回 null
   const toolbarProps = () => {
-    const api = window.__pixelAgents;
-    if (api) {
-      const directories = api.getState()?.directories;
-      const onLaunch = api.getActions()?.launch;
-      return directories && onLaunch ? { directories, onLaunch } : null;
-    }
-    const launchButton = document.querySelector(LAUNCH_BUTTON);
-    return launchButton ? findUp(app().fiberOf(launchButton)) : null;
+    const directories = window.__pixelAgents?.getState()?.directories;
+    const onLaunch = window.__pixelAgents?.getActions()?.launch;
+    return directories && onLaunch ? { directories, onLaunch } : null;
   };
 
   const css = `

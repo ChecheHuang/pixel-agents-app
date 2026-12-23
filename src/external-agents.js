@@ -7,7 +7,6 @@
   if (location.hostname !== '127.0.0.1') return;
 
   const MENU_ID = 'pa-external-menu';
-  const MAX_FIBER_NODES = 20000;
 
   const app = () => window.__pixelAgentsApp;
 
@@ -26,25 +25,7 @@
     #${MENU_ID} button:hover { background: var(--color-panel-hover, #3a3a52); }
   `;
 
-  // 從 React 根往下找第一個符合的 props（pixel-agents 沒有對外 API，關閉 agent 只能借它的 onCloseAgent）
-  const rootProps = (isMatch) => {
-    const root = document.getElementById('root');
-    const key = root && Object.keys(root).find((name) => name.startsWith('__reactContainer$'));
-    const stack = key ? [root[key]] : [];
-    for (let visited = 0; stack.length && visited < MAX_FIBER_NODES; visited++) {
-      const fiber = stack.pop();
-      if (fiber.memoizedProps && isMatch(fiber.memoizedProps)) return fiber.memoizedProps;
-      if (fiber.sibling) stack.push(fiber.sibling);
-      if (fiber.child) stack.push(fiber.child);
-    }
-    return null;
-  };
-  // 有正式接口（自己的 fork）時直接用；官方版沒有，退回上面從 React 內部結構找
-  const closeAgent = (agentId) => {
-    const actions = window.__pixelAgents?.getActions();
-    if (actions) return actions.closeAgent(agentId);
-    return rootProps((p) => typeof p.onCloseAgent === 'function')?.onCloseAgent(agentId);
-  };
+  const closeAgent = (agentId) => window.__pixelAgents?.getActions()?.closeAgent(agentId);
   const closeMenu = () => document.getElementById(MENU_ID)?.remove();
 
   const menuItem = ({ text, title = '', onClick }) => {
