@@ -594,6 +594,17 @@ function App() {
             <EditActionBar editor={editor} editorState={editorState} />
           )}
 
+          {/* Desktop shell, nothing running yet: say where to start (its "+" is
+              in the card column, left of the office). */}
+          {isWorkshop && cardAgents.length === 0 && !editor.isEditMode && (
+            <div
+              className="absolute left-1/2 -translate-x-1/2 top-64 z-11 pointer-events-none bg-bg text-text-muted text-sm py-3 px-8 border-2 border-border whitespace-nowrap"
+              data-testid="empty-office-hint"
+            >
+              還沒有 agent：按左上的「＋」開一個
+            </div>
+          )}
+
           {showRotateHint && (
             <div
               className="absolute left-1/2 -translate-x-1/2 z-11 bg-accent-bright text-white text-sm py-3 px-8 rounded-none border-2 border-accent shadow-pixel pointer-events-none whitespace-nowrap"

@@ -257,6 +257,8 @@ export const NAME_TAG_OFFSET_PX = 8;
 export const CARD_LABEL_NAME_HEIGHT_PX = 20;
 export const CARD_LABEL_FOLDER_HEIGHT_PX = 16;
 export const CARD_LABEL_GAP_PX = 6;
+/** Between the card and the tags hanging below it. */
+export const CARD_BADGES_GAP_PX = 3;
 /** The greeter stands this many tiles in from the office's bottom-left corner
  *  (target tile (margin, rows-1-margin); nearest walkable tile if blocked). */
 export const GREETER_TILE_MARGIN = 3;

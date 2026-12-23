@@ -1,5 +1,8 @@
+import { useLayoutEffect, useRef, useState } from 'react';
+
 import type { CardBadge } from '../cardBadges.js';
 import {
+  CARD_BADGES_GAP_PX,
   CARD_CONTEXT_BAR_HEIGHT_PX,
   CARD_LABEL_FOLDER_HEIGHT_PX,
   CARD_LABEL_GAP_PX,
@@ -90,6 +93,17 @@ export function AgentCard({
       CARD_LABEL_NAME_HEIGHT_PX +
       (label.folder ? CARD_LABEL_FOLDER_HEIGHT_PX : 0)
     : undefined;
+  // The tags hang below the card too, above the name, on as many rows as
+  // they need: how tall that is only the layout knows, so it is measured when
+  // the tags change and the name and the next card move down by that much.
+  const badgesRef = useRef<HTMLDivElement>(null);
+  const [badgesHeight, setBadgesHeight] = useState(0);
+  const badgesKey = badges.map((badge) => `${badge.tone}:${badge.text}`).join('|');
+  useLayoutEffect(() => {
+    setBadgesHeight(badgesRef.current?.offsetHeight ?? 0);
+  }, [badgesKey]);
+  const badgesRoom = badgesHeight > 0 ? badgesHeight + CARD_BADGES_GAP_PX : 0;
+  const roomBelow = (labelRoom ?? 0) + badgesRoom;
   return (
     <div
       className={`group relative pointer-events-auto flex items-stretch gap-1 p-1 cursor-pointer border-2 shrink-0 ${CARD_VARIANT[variant]}${label ? ' agent-card-labelled' : ''}${external ? ' agent-card-external' : ''}`}
@@ -97,7 +111,7 @@ export function AgentCard({
       title={`${label ? cardTooltip(label) : `Agent ${agentId}`}${external ? EXTERNAL_CARD_HINT : ''}`}
       // The host page finds an agent's card by it (badges, drag and drop).
       data-pa-agent-id={agentId}
-      style={labelRoom === undefined ? undefined : { marginBottom: labelRoom }}
+      style={roomBelow === 0 ? undefined : { marginBottom: roomBelow }}
     >
       <CharacterMugShot
         palette={appearance.palette}
@@ -143,7 +157,7 @@ export function AgentCard({
         />
       )}
       {badges.length > 0 && (
-        <div className="agent-card-badges" data-testid="agent-card-badges">
+        <div ref={badgesRef} className="agent-card-badges" data-testid="agent-card-badges">
           {badges.map((badge) => (
             <span
               key={`${badge.tone}:${badge.text}`}
@@ -156,7 +170,11 @@ export function AgentCard({
         </div>
       )}
       {label && (
-        <div className="agent-card-label" data-testid="agent-card-label">
+        <div
+          className="agent-card-label"
+          data-testid="agent-card-label"
+          style={badgesRoom === 0 ? undefined : { top: `calc(100% + ${badgesRoom}px)` }}
+        >
           <div className="agent-card-label-name">{label.name}</div>
           {label.folder && <div className="agent-card-label-folder">{label.folder}</div>}
         </div>

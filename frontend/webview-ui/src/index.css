@@ -729,17 +729,20 @@
   font-weight: 400;
   color: var(--color-text-muted);
 }
-/* Tags in an agent card's top-right corner (cardBadges.ts): pages, browser
-   in use, hand-overs, what an outside agent runs in. Clicks go through to the
-   card (select, drag). */
+/* Tags hanging below an agent card, above its name (cardBadges.ts): pages,
+   browser in use, hand-overs, what an outside agent runs in. Below, not on
+   the card: on it they hid the mug shot and the close button. The card keeps
+   the room for them (AgentCard measures it). Clicks go through. */
 .agent-card-badges {
   position: absolute;
-  top: 2px;
-  right: 2px;
-  max-width: calc(100% - 4px);
+  left: 50%;
+  top: 100%;
+  margin-top: 3px;
+  transform: translateX(-50%);
+  width: 68px;
   display: flex;
   flex-wrap: wrap;
-  justify-content: flex-end;
+  justify-content: center;
   gap: 2px;
   pointer-events: none;
   z-index: 5;

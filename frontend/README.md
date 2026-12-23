@@ -4,13 +4,13 @@
 
 ## 來源與授權
 
-這個資料夾原本是 [pixel-agents](https://github.com/pixel-agents-hq/pixel-agents)（MIT 授權）的 fork
-[ChecheHuang/pixel-agents](https://github.com/ChecheHuang/pixel-agents) 的 `workshop/extension-api` 分支，
-2026-12-23 從 commit `2c2b9b3`（版本 `1.6.0-workshop.3`）搬進這個 repo，之後不再追上游。
+這個資料夾來自上游的 [pixel-agents](https://github.com/pixel-agents-hq/pixel-agents)（MIT 授權）。
+原本另外有一個 fork（`workshop/extension-api` 分支），2026-12-23 從它的 commit `2c2b9b3`
+（版本 `1.6.0-workshop.3`）搬進這個 repo，之後不再追上游；fork 併進來後已經刪除。
 
 - 只搬了畫面（`webview-ui/`）、畫面與素材共用的程式（`core/src/`）、lint 規則與素材。
 - 沒搬：Node 後端（`server/`，已由 `crates/server` 取代）、VS Code 擴充套件（`adapters/`）、e2e 測試、上游的文件與發布腳本。
-- 原作者的授權與版權聲明在 `LICENSE`，要保留。搬進來之前的修改歷史在上面那個 fork。
+- 原作者的授權與版權聲明在 `LICENSE`，要保留。搬進來之前的修改歷史不在這個 repo 裡（fork 已刪除）。
 
 ## 指令（都在這個資料夾跑）
 
