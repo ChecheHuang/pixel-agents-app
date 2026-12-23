@@ -188,7 +188,8 @@
     const screen = xtermEl.querySelector('.xterm-screen');
     const canvases = screen ? gridCanvasesOf(screen) : [];
     if (canvases.length) {
-      const terminal = findTerminal(xtermEl);
+      // 檔案／Git 面板自己開的終端機（shell-panel.js）不在接口裡，實例掛在它的容器上
+      const terminal = findTerminal(xtermEl) ?? xtermEl.closest('.pa-shell-host')?.__paTerminal;
       if (!terminal) return;
       watchRenders(terminal);
       return placeAvatarOnCanvas({ xtermEl, screen, canvases, terminal });

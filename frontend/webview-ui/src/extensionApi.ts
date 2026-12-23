@@ -15,6 +15,7 @@ import type { DisplayNames, NamesSnapshot } from './displayNames.js';
 import { EMPTY_NAMES, sameEntries, titlesOf } from './displayNames.js';
 import type { OfficeState } from './office/engine/officeState.js';
 import type { ToolActivity } from './office/types.js';
+import type { GpuRenderer } from './terminal/gpuRenderer.js';
 
 /**
  * Host extension API (`window.__pixelAgents`)
@@ -105,6 +106,9 @@ export interface ExtensionApi {
   send(message: ClientMessage): void;
   /** The xterm.js terminal of an agent's open pane, or null. */
   getTerminal(agentId: number): Terminal | null;
+  /** A GPU renderer for a terminal the host page made itself (same xterm): attach it while the
+   *  terminal is on show, detach it while it is hidden. Does nothing where GPU drawing is off. */
+  createGpuRenderer(terminal: Terminal): GpuRenderer;
   /** The office as it is drawn, or null until the app has rendered once. */
   getOffice(): OfficeView | null;
   /** What the list row at (or around) an element stands for, or null. */
@@ -162,8 +166,12 @@ function notify(listeners: ReadonlySet<() => void>): void {
   }
 }
 
+/** Where GPU drawing is not wired in (tests: xterm's WebGL addon needs a browser). */
+const NO_GPU_RENDERER: GpuRenderer = { attach: () => {}, detach: () => {} };
+
 export function createExtensionStore(
   transport: Pick<MessageTransport, 'send' | 'onMessage'>,
+  createGpuRenderer: (terminal: Terminal) => GpuRenderer = () => NO_GPU_RENDERER,
 ): ExtensionStore {
   let state: ExtensionState | null = null;
   let actions: ExtensionActions | null = null;
@@ -207,6 +215,7 @@ export function createExtensionStore(
       onMessage: (handler) => transport.onMessage(handler),
       send: (message) => transport.send(message),
       getTerminal: (agentId) => terminals.get(agentId) ?? null,
+      createGpuRenderer,
       getOffice: () =>
         office && {
           officeState: office.officeState,

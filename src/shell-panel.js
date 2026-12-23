@@ -172,7 +172,9 @@
       term.attachCustomKeyEventHandler((event) => handleKey({ event, term }));
       term.onData((data) => invoke('shell_write', { id, data }).catch(() => {}));
       term.onResize(({ cols, rows }) => invoke('shell_resize', { id, cols, rows }).catch(() => {}));
-      const pane = { id, title: numberedTitle({ session, name: startWith?.title ?? name }), term, fit, host, isExited: false, size: '' };
+      // GPU 繪製（跟 Claude 的終端機一樣，前端的 gpuRenderer）：只有顯示中的才掛，見 syncGpu
+      const gpu = window.__pixelAgents?.createGpuRenderer?.(term) ?? null;
+      const pane = { id, title: numberedTitle({ session, name: startWith?.title ?? name }), term, fit, gpu, host, isExited: false, size: '' };
       if (startWith) invoke('shell_write', { id, data: `${startWith.command}\r` }).catch((error) => term.write(`\r\n${error}\r\n`));
       const target = group ?? { id: `group-${++counter.group}`, panes: [], ratios: [], focus: 0 };
       if (!group) session.groups.push(target);
@@ -205,6 +207,7 @@
 
   function closePane({ session, group, pane }) {
     invoke('shell_close', { id: pane.id }).catch(() => {});
+    pane.gpu?.detach();
     pane.term.dispose();
     pane.host.remove();
     group.panes = group.panes.filter((other) => other !== pane);
@@ -352,6 +355,9 @@
   };
 
   const hideAllHosts = () => sessions.forEach((session) => panesOf(session).forEach((pane) => (pane.host.style.display = 'none')));
+  // 一頁能開的 WebGL context 有上限，看不到的也不必畫：顯示中的那幾個才掛 GPU 繪製，其他卸掉（掛、卸重複呼叫都沒有作用）
+  const syncGpu = (visiblePanes) =>
+    sessions.forEach((session) => panesOf(session).forEach((pane) => (visiblePanes.includes(pane) ? pane.gpu?.attach() : pane.gpu?.detach())));
 
   function markFocus(group) {
     group.panes.forEach((pane, index) => {
@@ -405,6 +411,7 @@
     hideAllHosts();
     const rect = (xterm.parentElement ?? xterm).getBoundingClientRect();
     setClaudeHidden(Boolean(group));
+    syncGpu(group?.panes ?? []);
     if (!group) return hideDividers();
     const usable = rect.width - DIVIDER_SIZE * (group.panes.length - 1);
     markFocus(group);
@@ -430,6 +437,7 @@
       const strip = document.getElementById(STRIP_ID);
       if (strip) strip.style.display = 'none';
       hideAllHosts();
+      syncGpu([]);
       hideDividers();
       setClaudeHidden(false);
       Object.assign(shown, { agentId: null, xterm: null, dir: null, strip: null, stripKey: '' });

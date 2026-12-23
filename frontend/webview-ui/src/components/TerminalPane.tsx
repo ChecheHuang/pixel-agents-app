@@ -1,5 +1,4 @@
 import { FitAddon } from '@xterm/addon-fit';
-import { WebglAddon } from '@xterm/addon-webgl';
 import { Terminal } from '@xterm/xterm';
 import type { CSSProperties } from 'react';
 import { useEffect, useRef, useState } from 'react';
@@ -17,54 +16,14 @@ import { extensionStore } from '../extensionStore.js';
 import { useIsMobile } from '../hooks/useIsMobile.js';
 import { readClipboardText } from '../terminal/clipboard.js';
 import { attachClipboardInput } from '../terminal/clipboardInput.js';
+import type { GpuRenderer } from '../terminal/gpuRenderer.js';
+import { gpuRenderer, USES_GPU } from '../terminal/gpuRenderer.js';
 import { terminalLinkProvider } from '../terminal/linkProvider.js';
 import type { TerminalConnectionStatus } from '../terminal/terminalClient.js';
 import { TerminalConnection } from '../terminal/terminalClient.js';
 import { isTypingInTerminal } from '../terminal/terminalDom.js';
 import { terminalLinkOpener } from '../terminal/terminalLinks.js';
 import { attachTouchInput } from '../terminal/touchInput.js';
-import { isWorkshop } from '../workshopHost.js';
-
-/**
- * Whether terminals draw on the GPU (xterm's WebGL renderer) rather than as DOM rows. With an
- * agent printing steadily, the DOM rows were most of the page's work (layout and style per line):
- * measured at a line every 30 ms, about a third less main-thread time and a third of the layouts.
- * Workshop only (the phone and share links keep the DOM renderer); `pa-webgl` = `0` in
- * localStorage turns it off.
- */
-const USES_GPU = isWorkshop && localStorage.getItem('pa-webgl') !== '0';
-
-interface GpuRenderer {
-  attach: () => void;
-  detach: () => void;
-}
-
-/**
- * The GPU renderer of one terminal, held only while its pane is the one shown: a page gets a
- * limited number of WebGL contexts, and a hidden terminal draws nothing anyway. Without it (off,
- * detached, or the context lost) xterm falls back to its DOM rows.
- */
-function gpuRenderer(term: Terminal): GpuRenderer {
-  let addon: WebglAddon | null = null;
-  const detach = () => {
-    addon?.dispose();
-    addon = null;
-  };
-  return {
-    attach: () => {
-      if (!USES_GPU || addon || !term.element) return;
-      const created = new WebglAddon();
-      created.onContextLoss(detach);
-      try {
-        term.loadAddon(created);
-        addon = created;
-      } catch {
-        // No WebGL2 here: the DOM renderer stays.
-      }
-    },
-    detach,
-  };
-}
 
 interface TerminalPaneProps {
   agentId: number;

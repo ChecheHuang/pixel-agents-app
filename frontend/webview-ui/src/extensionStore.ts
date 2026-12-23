@@ -1,4 +1,5 @@
 import { createExtensionStore } from './extensionApi.js';
+import { gpuRenderer } from './terminal/gpuRenderer.js';
 import { transport } from './transport/index.js';
 
 /**
@@ -6,6 +7,6 @@ import { transport } from './transport/index.js';
  * module load so a host script that runs before the app's first render already
  * finds the API (its state is null until then).
  */
-export const extensionStore = createExtensionStore(transport);
+export const extensionStore = createExtensionStore(transport, gpuRenderer);
 
 if (typeof window !== 'undefined') window.__pixelAgents = extensionStore.api;
