@@ -40,6 +40,8 @@ interface AgentCardListProps {
   onClose: (agentId: number) => void;
   /** Drawn after the cards, in the same scroller (the desktop terminal's hide ribbon). */
   trailing?: ReactNode;
+  /** What a bar with no cards draws: nothing at all (the default), or just its trailing. */
+  emptyContent?: 'nothing' | 'trailing';
 }
 
 /**
@@ -66,6 +68,7 @@ export function AgentCardList({
   onSelect,
   onClose,
   trailing,
+  emptyContent = 'nothing',
 }: AgentCardListProps) {
   const reorder = useCardReorder({
     ids: agentIds,
@@ -84,7 +87,7 @@ export function AgentCardList({
     if (container && card) scrollIntoBar(container, card, axis);
   }, [focusedAgentId, axis, container, cardElement]);
 
-  if (agentIds.length === 0) return null;
+  if (agentIds.length === 0 && emptyContent === 'nothing') return null;
 
   return (
     <div ref={reorder.containerRef} className={className} style={style}>

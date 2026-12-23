@@ -66,9 +66,10 @@ export function AgentCardBar({
   const names = useDisplayNames();
   const hostBadges = useCardBadges();
   const isExternal = (agentId: number) => isExternalAgent({ agentId, terminalAgentIds });
-  // The bar is only drawn with at least one card; while its "+" is there the workshop's styles
-  // fold the bottom toolbar's launch buttons away, keyed on this attribute.
-  const hasWorkshopButtons = isWorkshop && agentIds.length > 0;
+  // In the workshop the bar is always there, cards or not: its "+" is where agents are launched
+  // from, and the workshop's styles fold the bottom toolbar's launch buttons away, keyed on this
+  // attribute.
+  const hasWorkshopButtons = isWorkshop;
   useEffect(() => {
     if (!hasWorkshopButtons) return;
     document.documentElement.setAttribute(WORKSHOP_CARD_BUTTONS_ATTRIBUTE, '');
@@ -77,6 +78,7 @@ export function AgentCardBar({
   return (
     <AgentCardList
       agentIds={agentIds}
+      emptyContent={hasWorkshopButtons ? 'trailing' : 'nothing'}
       axis="y"
       className="pa-col-cards relative z-30 h-full shrink-0 flex flex-col items-center gap-4 pt-4 overflow-y-auto pointer-events-none"
       style={{ width: TERMINAL_SIDEBAR_WIDTH_PX, marginLeft: -TERMINAL_SIDEBAR_WIDTH_PX }}

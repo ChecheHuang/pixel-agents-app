@@ -70,7 +70,7 @@
     }
     #${HISTORY_ID}:hover { background: var(--color-panel-hover, #3a3a52); }
     /* 頭像欄有「+」時，下方的「+」「💬」「▲」「>_」功能重複就收起來（元素還在，指令面板照樣點得到）；
-       還沒有 agent 時頭像欄不存在，下方的「+」要留著，不然第一個 agent 沒地方開 */
+       工坊裡頭像欄一直都在（沒有 agent 時也畫，見前端的 AgentCardBar），所以底部只剩「格局」 */
     html[${HAS_AVATAR_ADD_ATTRIBUTE}] [${LAUNCH_GROUP_ATTRIBUTE}], html[${HAS_AVATAR_ADD_ATTRIBUTE}] #${CHAT_ID}, html[${HAS_AVATAR_ADD_ATTRIBUTE}] #${HISTORY_ID}, html[${HAS_AVATAR_ADD_ATTRIBUTE}] #${BUTTON_ID} { display: none !important; }
     #${AVATAR_ADD_ID}, #${AVATAR_CHAT_ID} {
       flex: none; width: 44px; height: 36px; margin: 4px 0 8px; display: flex; align-items: center; justify-content: center;
