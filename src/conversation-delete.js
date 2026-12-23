@@ -1,5 +1,5 @@
 // 左側對話清單（最近、依資料夾）右鍵 →「刪除對話」：確認後把對話紀錄移到資源回收筒（見 conversations.rs）。
-// 正在跑的 agent 的對話不給刪。pixel-agents 下一次重讀清單才會拿掉那一列，先在畫面上藏起來。
+// 正在跑的 agent 的對話不給刪。刪完請前端馬上從清單拿掉那一列（不等 server 下一次重讀）。
 // 「依資料夾」裡 💬 開頭的是「💬 新對話」的資料夾（見 chat-tools.js）：右鍵整段刪掉（資料夾和紀錄一起，見 chats.rs 的 chat_delete）。
 // 一般專案資料夾右鍵：「重新命名」（只改清單裡顯示的名稱）、「從清單移除」（取消 pixel-agents 的登記，檔案和對話紀錄都不動，之後可以再用「+」加回來）。
 (() => {
@@ -10,7 +10,6 @@
   const ROW = '[data-testid="conversation-row"]';
   const MENU_ID = 'pa-conversation-menu';
   const MAX_FIBER_HOPS = 6;
-  const HIDDEN_ATTR = 'data-pa-deleted';
   // 「依資料夾」每個資料夾一個 section，標題按鈕的 title 是資料夾路徑
   const FOLDER_HEAD = 'section > button[title][aria-expanded]';
 
@@ -25,25 +24,13 @@
     return find(app().fiberOf(row), 0);
   };
 
-  // 已刪的對話在清單重讀前先藏起來；同一個對話可能同時出現在「最近」和資料夾底下
-  const deletedIds = new Set();
-  const deletedFolders = new Set();
+  // 刪掉的對話／資料夾：告訴前端馬上從清單拿掉並重讀（frontend 的 forgottenConversations.ts）；
+  // 同一個對話可能同時出現在「最近」和資料夾底下，前端會一起拿掉
+  const forget = (what) => window.__pixelAgents?.forgetConversations(what);
   const folderKey = (path) => (path ?? '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
-  const hideDeletedRows = () => {
-    document.querySelectorAll(ROW).forEach((row) => {
-      const isDeleted = deletedIds.has(conversationOf(row)?.sessionId);
-      if (isDeleted !== row.hasAttribute(HIDDEN_ATTR)) row.toggleAttribute(HIDDEN_ATTR, isDeleted);
-    });
-    document.querySelectorAll(FOLDER_HEAD).forEach((head) => {
-      const section = head.parentElement;
-      const isDeleted = deletedFolders.has(folderKey(head.title));
-      if (isDeleted !== section.hasAttribute(HIDDEN_ATTR)) section.toggleAttribute(HIDDEN_ATTR, isDeleted);
-    });
-  };
 
   const MORE_CLASS = 'pa-row-more';
   const css = `
-    ${ROW}[${HIDDEN_ATTR}], section[${HIDDEN_ATTR}] { display: none !important; }
     ${ROW}, ${FOLDER_HEAD} { position: relative; }
     .${MORE_CLASS} {
       position: absolute; right: 4px; top: 50%; transform: translateY(-50%); padding: 0 6px; line-height: 1.4;
@@ -93,8 +80,7 @@
     menu.replaceChildren(note('刪除中…'));
     try {
       await invoke('delete_conversation', { sessionId: conversation.sessionId });
-      deletedIds.add(conversation.sessionId);
-      hideDeletedRows();
+      forget({ sessionIds: [conversation.sessionId] });
       closeMenu();
     } catch (error) {
       menu.replaceChildren(note(`刪除失敗：${window.__paUi.friendlyError(error)}`), menuItem({ text: '關閉', onClick: closeMenu }));
@@ -137,8 +123,7 @@
       await invoke('chat_delete', { directory: path });
       // 從 pixel-agents 的資料夾登記拿掉，清單才不會再列出來
       app().sendToServer?.({ type: 'removeDirectory', path });
-      deletedFolders.add(folderKey(path));
-      hideDeletedRows();
+      forget({ folders: [path] });
       closeMenu();
     } catch (error) {
       menu.replaceChildren(note(`刪除失敗：${window.__paUi.friendlyError(error)}`), menuItem({ text: '關閉', onClick: closeMenu }));
@@ -180,8 +165,7 @@
 
   const unlistFolder = (path) => {
     app().sendToServer?.({ type: 'removeDirectory', path });
-    deletedFolders.add(folderKey(path));
-    hideDeletedRows();
+    forget({ folders: [path] });
     closeMenu();
   };
 
@@ -282,9 +266,6 @@
     document.addEventListener('pointerdown', onPointerDown, true);
     document.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') closeMenu();
-    });
-    window.__paOnDomChange(() => {
-      if (deletedIds.size + deletedFolders.size > 0) hideDeletedRows();
     });
   };
 

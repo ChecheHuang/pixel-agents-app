@@ -51,6 +51,9 @@ Tauri 2 桌面程式：Rust 在 `src/*.rs`，畫面是 pixel-agents 的網頁（
 
 - **拿資料、叫動作一律走接口**：狀態用 `getState()`、動作用 `getActions()`、清單列代表什麼用 `getElementData(el)`、辦公室用 `getOffice()`、終端機實例用 `getTerminal(id)`、跟 server 收發用 `onMessage`／`send`。不要讀 React 內部結構（fiber、`memoizedProps`）、不要再包 `WebSocket`。
 - **接口缺什麼就到 `frontend/` 加**，不要在工坊繞路。新功能能直接做在前端原始碼就做在那裡，不必再用注入腳本蓋一層。
+  - 要在辦公室畫面裡多一顆按鈕、多一段版面：畫在前端的元件裡（只在工坊才出現的用 `workshopHost.ts` 的 `isWorkshop` 判斷，例子是 `WorkshopButtons.tsx`），注入腳本只聽點擊，不要再「等畫面長出來再補、被重畫掉再補回去」。
+  - 前端要叫工坊的 Rust 指令：經過 `frontend/webview-ui/src/workshopHost.ts`（例子是「新增資料夾」的 `pickFolder`），手機與分享連結上沒有工坊，功能要自己不出現。
+  - 版面的欄位用前端標的 class 認（`pa-col-sidebar`／`-office`／`-cards`／`-terminal`，終端機全寬是 `pa-terminal-full`），不要用「第幾個子元素」：對話側欄收起來時會從畫面拿掉，順序會變。
 - **改了前端怎麼生效**：在 `frontend/` 跑 `npm run build`（產出 `frontend/dist`：`webview/` 與 `assets/`），開發版直接讀它；第一次先 `npm ci`。Claude 的 hook 程式要另外編一次：`cargo build -p pixel-agents-server --bin pixel-agents-hook`。
   - 發布版：`scripts/build-windows.sh` 會自己建前端（`npm ci && npm run build`）再打成 server-bundle 內嵌；已經有建好的 dist 可以設 `PA_FRONTEND_DIST` 跳過。`quick-swap.ps1` 不重建，用現成的 `frontend/dist`。
   - 改完跑 `npm test`、`npm run lint`、`npm run format:check`（都在 `frontend/`）；型別檢查包含在 `npm run build` 裡。

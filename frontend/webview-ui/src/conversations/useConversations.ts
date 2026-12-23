@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import type { DirectoryConversations } from '../../../core/src/messages.js';
 import {
@@ -6,6 +6,7 @@ import {
   CONVERSATIONS_REFRESH_INTERVAL_MS,
 } from '../constants.js';
 import { transport } from '../transport/index.js';
+import { getForgotten, subscribeForgotten, withoutForgotten } from './forgottenConversations.js';
 
 /** Messages after which the list may have changed: an agent arrived (its
  *  conversation leaves the list), left (it joins), a reconnect resynced, an
@@ -43,6 +44,7 @@ export function useConversations(
   const limitsRef = useRef(limits);
   limitsRef.current = limits;
   const limitsKey = JSON.stringify(limits);
+  const forgotten = useSyncExternalStore(subscribeForgotten, getForgotten);
 
   useEffect(() => {
     if (!open) return;
@@ -66,14 +68,24 @@ export function useConversations(
     });
     request();
     const every = setInterval(request, CONVERSATIONS_REFRESH_INTERVAL_MS);
+    // Something was just deleted: the listing on screen is stale.
+    const unsubscribeForgotten = subscribeForgotten(request);
     return () => {
       clearTimeout(timer);
       clearInterval(every);
       unsubscribe();
+      unsubscribeForgotten();
     };
   }, [open, limitsKey]);
 
-  return list;
+  return useMemo(
+    () =>
+      list && {
+        ...list,
+        directories: withoutForgotten({ directories: list.directories, forgotten }),
+      },
+    [list, forgotten],
+  );
 }
 
 /** Resume a past conversation: the server relaunches it as the character its

@@ -10,6 +10,7 @@ import type {
 import type { MessageTransport } from '../../core/src/transport.js';
 import type { CardBadgesByAgent } from './cardBadges.js';
 import { EMPTY_CARD_BADGES } from './cardBadges.js';
+import { forgetConversations } from './conversations/forgottenConversations.js';
 import type { DisplayNames, NamesSnapshot } from './displayNames.js';
 import { EMPTY_NAMES, sameEntries, titlesOf } from './displayNames.js';
 import type { OfficeState } from './office/engine/officeState.js';
@@ -118,6 +119,9 @@ export interface ExtensionApi {
    *  → what the host knows. Replaces the previous badges; call it only when
    *  they changed (every call re-renders the cards). */
   setCardBadges(badges: CardBadgesByAgent): void;
+  /** The host has deleted these conversations (by session id) or Directories (by path): the
+   *  sidebar drops them at once and asks the server for a fresh listing. */
+  forgetConversations(what: { sessionIds?: readonly string[]; folders?: readonly string[] }): void;
 }
 
 declare global {
@@ -210,6 +214,7 @@ export function createExtensionStore(
           pan: office.panRef.current,
         },
       getElementData: dataAround,
+      forgetConversations,
       setDisplayNames: (next) =>
         setNames({ ...names, agents: next.agents ?? {}, sessions: next.sessions ?? {} }),
       setRenameHandler: (handler) => {
