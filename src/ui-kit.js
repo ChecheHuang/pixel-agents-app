@@ -226,20 +226,12 @@
 
   window.__paUi = Object.freeze({ notice, confirm, ask, choose, chooseMany, button, checkRow, setRowTail, friendlyError });
 
-  // ---- 右上角那排小按鈕（🌐 browser.js、📱 lan.js、☰ inbox.js）----
-  // 放在同一個容器裡，彼此的間距由 CSS 排，整排只對齊「外觀」按鈕一次：各自對齊的話要一顆等一顆，剛開啟與縮放時會一直跳。
-  // 開啟、視窗大小或縮放變了馬上對齊；每秒再對一次是保底（外觀按鈕自己也會移動）
+  // ---- 右上角那排按鈕（電腦操作 desktop-panel.js、🌐 browser.js、📱 lan.js、☰ inbox.js、🎨 外觀 terminal-bg.js）----
+  // 放在同一個容器裡，彼此的間距由 CSS 排；整排固定在畫面右上角，辦公室與終端機畫面都在同一個位置。
+  // 右邊有瀏覽器右欄時（browser.js 把 #root 縮窄）以 #root 的右緣為準，不然會被右欄的網頁蓋住
   const TOPBAR_ID = 'pa-topbar';
   const TOPBAR_GAP_PX = 8;
   const TOPBAR_EDGE_PX = 12;
-  const TOPBAR_PLACE_MS = 1000;
-  const topbarAnchor = { node: null };
-  // 「外觀」按鈕：辦公室畫面在右上角、終端機畫面在工具列上；找到就記住，還在畫面上就不必每次掃一遍所有按鈕
-  const anchorRect = () => {
-    const isUsable = (node) => node?.isConnected && node.getBoundingClientRect().width > 0;
-    if (!isUsable(topbarAnchor.node)) topbarAnchor.node = [...document.querySelectorAll('button')].find((node) => node.textContent.includes('外觀') && isUsable(node)) ?? null;
-    return topbarAnchor.node?.getBoundingClientRect() ?? null;
-  };
   const topbarElement = () =>
     document.getElementById(TOPBAR_ID) ??
     (() => {
@@ -248,14 +240,12 @@
       document.body.append(bar);
       return bar;
     })();
-  // 位置沒變就不寫樣式（每秒都會跑到這裡）
+  // 位置沒變就不寫樣式
   const placeTopbar = () => {
     const bar = document.getElementById(TOPBAR_ID);
     if (!bar) return;
-    const rect = anchorRect();
-    const wanted = rect
-      ? { top: `${rect.top + (rect.height - bar.offsetHeight) / 2}px`, right: `${window.innerWidth - rect.left + TOPBAR_GAP_PX}px` }
-      : { top: `${TOPBAR_EDGE_PX}px`, right: `${TOPBAR_EDGE_PX}px` };
+    const rootRight = document.getElementById('root')?.getBoundingClientRect().right || window.innerWidth;
+    const wanted = { top: `${TOPBAR_EDGE_PX}px`, right: `${TOPBAR_EDGE_PX + Math.max(0, window.innerWidth - rootRight)}px` };
     Object.entries(wanted).filter(([key, value]) => bar.style[key] !== value).forEach(([key, value]) => (bar.style[key] = value));
   };
   const topbarTimer = { isStarted: false };
@@ -284,8 +274,11 @@
       placeTopbar();
       if (topbarTimer.isStarted) return;
       topbarTimer.isStarted = true;
-      window.addEventListener('resize', () => requestAnimationFrame(placeTopbar));
-      window.__paEvery?.(placeTopbar, TOPBAR_PLACE_MS);
+      // #root 的寬度變了（視窗大小、瀏覽器右欄開關與拖寬）才重對，不輪詢
+      const root = document.getElementById('root');
+      const replace = () => requestAnimationFrame(placeTopbar);
+      window.addEventListener('resize', replace);
+      if (root) new ResizeObserver(replace).observe(root);
     },
     place: placeTopbar,
   });

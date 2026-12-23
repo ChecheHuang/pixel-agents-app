@@ -1,6 +1,6 @@
 // 終端機背景圖：內建世界各地景點的風景照，或使用者自己上傳的圖片。
 // 圖上一律蓋一層終端機底色的半透明遮罩（濃度可調，最低 70%），確保字看得清楚。
-// 終端機上方有一條工具列，右邊的「🎨 外觀 ▾」面板上半是全域配色主題，下半是背景（切換、匯入、刪除自己的圖片）。
+// 右上角那排最右邊的「🎨 外觀 ▾」（辦公室與終端機畫面都在同一個位置）面板上半是全域配色主題，下半是背景（切換、匯入、刪除自己的圖片）。
 // 工具列最左邊有個小箭頭可以整條收起（只留箭頭與模式切換鈕），終端機往上多出一截高度；收起與否記在 localStorage。
 // 背景上可以加天氣動畫（terminal-weather.js）；選內建照片時自動換成搭配的天氣，之後可以自己改。
 // 天氣選「📍 即時天氣」：照目前位置的真實天氣畫（weather-live.js 查、weather.rs 換成特效與密度），晚上背景調暗一點。
@@ -166,9 +166,9 @@
     .${OFFICE_HOST_CLASS} { isolation: isolate; }
     .${OFFICE_HOST_CLASS} > .pa-term-weather { z-index: -1; }
     .${AREA_CLASS} > .absolute.inset-4 { top: ${TOOLBAR_HEIGHT_PX}px !important; }
-    /* 頂端列收起：名字、用量、外觀按鈕藏起來，終端機往上多出一截 */
+    /* 頂端列收起：名字、用量藏起來，終端機往上多出一截 */
     :root[data-pa-topbar="collapsed"] .${AREA_CLASS} > .absolute.inset-4 { top: ${COLLAPSED_TOOLBAR_HEIGHT_PX}px !important; }
-    :root[data-pa-topbar="collapsed"] .pa-agent-name, :root[data-pa-topbar="collapsed"] .pa-usage, :root[data-pa-topbar="collapsed"] .${BUTTON_CLASS}:not(.pa-office-appearance) { display: none !important; }
+    :root[data-pa-topbar="collapsed"] .pa-agent-name, :root[data-pa-topbar="collapsed"] .pa-usage { display: none !important; }
     .${TOPBAR_TOGGLE_CLASS} {
       position: absolute; top: 8px; left: 4px; z-index: 21; width: 26px; height: 26px; padding: 0; box-sizing: border-box; cursor: pointer;
       display: flex; align-items: center; justify-content: center; font-size: 15px; line-height: 1;
@@ -178,14 +178,13 @@
     :root[data-pa-topbar="collapsed"] .${TOPBAR_TOGGLE_CLASS} { top: 1px; }
     .${ACTIVE_CLASS} .xterm .xterm-viewport { background-color: transparent !important; }
     .${LAYER_CLASS} { position: absolute; inset: 0; pointer-events: none; background-position: center; background-size: cover; }
+    /* 「外觀」只有一顆，放在右上角那排的最右邊（ui-kit.js 的 __paTopbar）：辦公室與終端機畫面都在同一個位置 */
     .${BUTTON_CLASS} {
-      position: absolute; top: 8px; right: 16px; z-index: 20; height: 26px; padding: 0 8px;
+      height: 26px; padding: 0 8px;
       display: flex; align-items: center; gap: 6px; cursor: pointer; font: inherit; font-size: 14px;
       background: var(--color-bg, #1e1e2e); color: var(--color-text-muted, #ffffff80);
       border: 2px solid var(--color-border, #4a4a6a);
     }
-    /* 辦公室畫面（沒有終端機時）右上角也放一顆，才改得到主題 */
-    .${BUTTON_CLASS}.pa-office-appearance { position: fixed; z-index: 30; display: none; }
     .${BUTTON_CLASS}:hover, .${BUTTON_CLASS}[aria-expanded="true"] { color: var(--color-text, #ffffffe6); }
     #${POPOVER_ID} {
       position: fixed; z-index: 1000; padding: 6px 0; box-sizing: border-box;
@@ -256,10 +255,8 @@
   const terminalAreaOf = (xtermEl) => xtermEl.parentElement?.parentElement?.parentElement ?? null;
   const terminalAreas = () => [...new Set([...document.querySelectorAll('.xterm')].map(terminalAreaOf).filter(Boolean))];
 
-  const paintArea = ({ area, background, overlay: chosenOverlay, weather, label }) => {
+  const paintArea = ({ area, background, overlay: chosenOverlay, weather }) => {
     const layer = area.querySelector(`:scope > .${LAYER_CLASS}`);
-    const button = area.querySelector(`:scope > .${BUTTON_CLASS}`);
-    if (button) button.title = `外觀：主題與背景（目前背景：${label}）`;
     if (weather === LIVE_WEATHER) liveWeather()?.ensure();
     const { effectId, intensity, overlay } = resolveWeather({ weather, overlay: chosenOverlay, live: liveWeather()?.current() });
     app().weather?.attach({ host: layer, effectId, intensity });
@@ -304,7 +301,10 @@
     const settings = settingsOf(shownAgentKey());
     const background = backgroundOf(settings);
     const label = labelOf(settings);
-    terminalAreas().forEach((area) => paintArea({ area, background, overlay: settings.overlay, weather: settings.weather, label }));
+    terminalAreas().forEach((area) => paintArea({ area, background, overlay: settings.overlay, weather: settings.weather }));
+    const title = isOfficeView() ? APPEARANCE_TITLE : `${APPEARANCE_TITLE}（目前背景：${label}）`;
+    const button = document.querySelector(`.${BUTTON_CLASS}`);
+    if (button && button.title !== title) button.title = title;
   };
 
   // React 只管它自己建立的節點，外加的節點不會被它移除；背景層放最前面才會畫在終端機下面
@@ -314,17 +314,6 @@
     const layer = document.createElement('div');
     layer.className = LAYER_CLASS;
     area.prepend(layer);
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = BUTTON_CLASS;
-    button.setAttribute('aria-haspopup', 'menu');
-    button.setAttribute('aria-expanded', 'false');
-    button.innerHTML = `<span class="pa-bg-current">🎨 外觀</span>${CARET_ICON}`;
-    button.addEventListener('click', (event) => {
-      event.stopPropagation();
-      togglePopover(button);
-    });
-    area.appendChild(button);
     area.appendChild(topbarToggleOf());
     return true;
   };
@@ -596,11 +585,14 @@
     popover.append(themeHeader, themeGrid, divider(), scope, list, divider(), sliderRow, hint, error, fileInput);
   };
 
-  const createOfficeButton = () => {
+  const APPEARANCE_TITLE = '外觀：主題與背景';
+  // 右上角那排最右邊（辦公室與終端機畫面都是這一顆）；class 的 pa-office-appearance 是指令面板找它用的
+  const APPEARANCE_ORDER = 9;
+  const createAppearanceButton = () => {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = `${BUTTON_CLASS} pa-office-appearance`;
-    button.title = '外觀：主題與背景';
+    button.title = APPEARANCE_TITLE;
     button.setAttribute('aria-haspopup', 'menu');
     button.setAttribute('aria-expanded', 'false');
     button.innerHTML = `<span class="pa-bg-current">🎨 外觀</span>${CARET_ICON}`;
@@ -620,26 +612,6 @@
     const isOnRight = column.getBoundingClientRect().left > window.innerWidth / 2;
     const wanted = isOffice && isOnRight ? `${OFFICE_COLUMN_TOP_PX}px` : '';
     if (column.style.paddingTop !== wanted) column.style.paddingTop = wanted;
-  };
-
-  // 辦公室畫面右上角可能已經有東西（agent 卡片、控制鈕）：往左退到它們旁邊，不要疊在一起
-  const OFFICE_BUTTON_EDGE_PX = 16;
-  const OFFICE_BUTTON_BAND_PX = 40;
-  const placeOfficeButton = (button) => {
-    // 右邊有瀏覽器右欄時（browser.js 把 #root 縮窄），以 #root 的右緣為準，不然會被右欄的網頁蓋住
-    const rightEdge = document.getElementById('root')?.getBoundingClientRect().right || window.innerWidth;
-    // 只看辦公室畫面的右半部：辦公室變窄時（例如右欄開著），左上角的縮放鈕不能算進來，不然外觀按鈕會一路退到左邊
-    const office = document.querySelector('.pa-col-office')?.getBoundingClientRect();
-    const scanFrom = office?.width ? office.left + office.width / 2 : rightEdge / 2;
-    // agent 的頭像卡片不是按鈕（是 div），要另外算進來，不然外觀按鈕會蓋在第一張卡片上
-    const leftEdge = [...document.querySelectorAll('button, [role="button"], [data-pa-agent-id]')]
-      // 右上角那排（🌐 📱 ☰，ui-kit.js 的 #pa-topbar）是貼著外觀按鈕排的，算進來的話兩邊會互推、一路往左跑
-      .filter((other) => other !== button && other.offsetParent !== null && !other.closest('#pa-topbar'))
-      .map((other) => other.getBoundingClientRect())
-      .filter((rect) => rect.top < OFFICE_BUTTON_BAND_PX && rect.bottom > 0 && rect.left > scanFrom && rect.right <= rightEdge && rect.width < rightEdge / 3)
-      .reduce((left, rect) => Math.min(left, rect.left), rightEdge);
-    const right = Math.max(OFFICE_BUTTON_EDGE_PX + window.innerWidth - rightEdge, window.innerWidth - leftEdge + POPOVER_GAP_PX * 2);
-    button.style.right = `${right}px`;
   };
 
   const POPOVER_GAP_PX = 4;
@@ -668,27 +640,20 @@
     };
     migrateLegacyImage();
     applyTopbar(readTopbarCollapsed());
-    const officeButton = createOfficeButton();
-    document.body.appendChild(officeButton);
+    window.__paTopbar.add({ button: createAppearanceButton(), order: APPEARANCE_ORDER });
     window.__paOnDomChange(decorateAll);
     // 切換 agent、改視窗大小時才需要重對；沒有訊號時慢慢檢查就好
     let shownKey = null;
     const syncShown = () => {
-      // 有終端機顯示時，外觀按鈕在終端機工具列上；沒有（辦公室畫面）才顯示右上角這顆
       applyOffice();
-      placeOfficeButton(officeButton);
-      const isOffice = isOfficeView();
-      officeButton.style.display = isOffice ? 'flex' : 'none';
-      nudgeAvatarColumn(isOffice);
+      nudgeAvatarColumn(isOfficeView());
       const key = shownAgentKey();
       if (key === shownKey) return;
       shownKey = key;
       closePopover();
       applyAll();
     };
-    // 先對一次，不等第一次輪詢：不然剛開啟時外觀按鈕（與貼著它的 🌐 📱 ☰）晚一拍才出現
     syncShown();
-    window.__paTopbar?.place();
     window.__paOnUiChange({ task: syncShown, pollMs: SHOWN_AGENT_POLL_MS, idleMs: SHOWN_AGENT_IDLE_MS });
     // 拿到 sessionId 後，把先用暫時 key 存的設定搬過去
     // 即時天氣查到新的：重畫背景；外觀面板開著就更新上面顯示的天氣
