@@ -41,7 +41,7 @@
 
 ### 現況
 
-- fork 在 `pixel-agents/`（子模組，分支 `workshop/extension-api`，目前 `1.6.0-workshop.3`）。
+- 前端在 `frontend/`（2026-12-23 從 fork 的 `workshop/extension-api` 分支 `2c2b9b3` 併進這個 repo，只搬畫面、共用程式與素材；Node 後端、VS Code 擴充套件、e2e 沒搬）。
 - 工坊用 `initialization_script(include_str!(...))` 注入 64 支腳本，共約 2.3 萬行。
 - 腳本跟 pixel-agents 之間已經只走正式接口 `window.__pixelAgents`（讀 React 內部結構的寫法只剩官方版後備）。
 

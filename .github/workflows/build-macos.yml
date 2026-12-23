@@ -9,10 +9,7 @@ jobs:
   build:
     runs-on: macos-latest
     steps:
-      # 前端在子模組 pixel-agents/（自己的 fork），要一起抓下來
       - uses: actions/checkout@v4
-        with:
-          submodules: true
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -31,15 +28,15 @@ jobs:
       - name: Build MCP server
         run: cargo build --release --target aarch64-apple-darwin --bin pixel-agents-mcp
 
-      - name: Build frontend (pixel-agents submodule)
-        working-directory: pixel-agents
-        run: npm ci && npm run package
+      - name: Build frontend
+        working-directory: frontend
+        run: npm ci && npm run build
 
       # server 的前端與 hook 程式打成 server-bundle.zip，由主程式內嵌（build.rs 的 PA_SERVER_BUNDLE_ZIP）
       - name: Build server bundle (frontend + hook program)
         run: |
           cargo build --release --target aarch64-apple-darwin -p pixel-agents-server --bin pixel-agents-hook
-          python3 scripts/build-server-bundle.py --dist pixel-agents/dist \
+          python3 scripts/build-server-bundle.py --dist frontend/dist \
             --hook target/aarch64-apple-darwin/release/pixel-agents-hook --out target/embed/server-bundle.zip
 
       - name: Build app and dmg

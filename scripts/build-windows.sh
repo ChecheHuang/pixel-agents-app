@@ -6,7 +6,7 @@
 # 最後編主程式並用 PA_EMBED_DIR、PA_SERVER_BUNDLE_ZIP 把它們內嵌（見 build.rs）。
 # 安裝版與免安裝版用同一支主程式，所以 NSIS 只需要打包主程式。
 #
-# 前端：預設從子模組 pixel-agents/ 建（npm ci && npm run package，產出 pixel-agents/dist）。
+# 前端：預設從 frontend/ 建（npm ci && npm run build，產出 frontend/dist）。
 # 已經有建好的 dist 時可以設 PA_FRONTEND_DIST=<dist 資料夾> 跳過建置（要有 webview/index.html 與 assets/）。
 set -euo pipefail
 
@@ -30,9 +30,8 @@ if [ -n "${PA_FRONTEND_DIST:-}" ]; then
   frontend_dist="$PA_FRONTEND_DIST"
   echo "用現成的前端：$frontend_dist"
 else
-  [ -f "$root/pixel-agents/package.json" ] || { echo "子模組 pixel-agents/ 是空的：先 git submodule update --init，或設 PA_FRONTEND_DIST" >&2; exit 1; }
-  (cd "$root/pixel-agents" && npm ci && npm run package)
-  frontend_dist="$root/pixel-agents/dist"
+  (cd "$root/frontend" && npm ci && npm run build)
+  frontend_dist="$root/frontend/dist"
 fi
 [ -f "$frontend_dist/webview/index.html" ] && [ -d "$frontend_dist/assets" ] \
   || { echo "$frontend_dist 不是建好的前端（要有 webview/index.html 與 assets/）" >&2; exit 1; }

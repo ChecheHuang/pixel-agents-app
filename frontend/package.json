@@ -1,0 +1,40 @@
+{
+  "name": "pixel-agents-frontend",
+  "private": true,
+  "version": "1.6.0-workshop.3",
+  "description": "工坊的前端畫面（辦公室、終端機、側欄）。從 pixel-agents（MIT）的 fork 搬進來，見 README.md",
+  "license": "MIT",
+  "workspaces": [
+    "webview-ui"
+  ],
+  "scripts": {
+    "build": "npm run build -w webview-ui && node scripts/copy-assets.mjs",
+    "check-types": "npm exec -w webview-ui -- tsc -b",
+    "lint": "cd webview-ui && eslint .",
+    "format": "prettier --write \"core/src/**/*.ts\" \"webview-ui/src/**/*.{ts,tsx,css}\" \"webview-ui/*.{js,ts}\" \"scripts/*.mjs\"",
+    "format:check": "prettier --check \"core/src/**/*.ts\" \"webview-ui/src/**/*.{ts,tsx,css}\" \"webview-ui/*.{js,ts}\" \"scripts/*.mjs\"",
+    "test": "npm test -w webview-ui"
+  },
+  "devDependencies": {
+    "@types/node": "26.x",
+    "@types/pngjs": "^6.0.5",
+    "eslint": "^10.0.3",
+    "eslint-config-prettier": "^10.1.8",
+    "eslint-plugin-simple-import-sort": "^14.0.0",
+    "pngjs": "^7.0.0",
+    "prettier": "^3.8.1",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.54.0"
+  },
+  "overrides": {
+    "jsonpath-plus": "^10.4.0",
+    "brace-expansion": "^5.0.9",
+    "minimatch": "^10.1.1",
+    "json-schema-migrate": {
+      "ajv": "^6.15.0"
+    },
+    "webapi-parser": {
+      "ajv": "^6.15.0"
+    }
+  }
+}

@@ -6,7 +6,7 @@ const EMBED_DIR_ENV: &str = "PA_EMBED_DIR";
 const EMBEDDED_FILES: [&str; 2] = ["claude-shim.exe", "pixel-agents-mcp.exe"];
 
 /// scripts/build-server-bundle.py 打好的 server-bundle.zip（server 的前端與 hook 程式）；設了它主程式就內嵌（見 src/backend.rs）。
-/// 發布版一定要設（scripts/build-windows.sh、Mac 的 CI、quick-swap.ps1）；沒設的是開發版，改讀子模組的 pixel-agents/dist。
+/// 發布版一定要設（scripts/build-windows.sh、Mac 的 CI、quick-swap.ps1）；沒設的是開發版，改讀 frontend/dist。
 /// 用內嵌而不是 Tauri 的 resources：免安裝版是單一 exe，沒有放資源的資料夾
 const SERVER_BUNDLE_ZIP_ENV: &str = "PA_SERVER_BUNDLE_ZIP";
 
@@ -49,7 +49,7 @@ fn main() {
     configure_embedding();
     configure_server_bundle_embedding();
     // crates/server 編譯時讀的 PIXEL_AGENTS_VERSION 不在這裡設：cargo:rustc-env 只給根套件，碰不到依賴的 crate，
-    // 所以放在 .cargo/config.toml 的 [env]（main.rs 的測試檢查它跟子模組 pixel-agents/package.json 的版本一致）
+    // 所以放在 .cargo/config.toml 的 [env]（main.rs 的測試檢查它跟 frontend/package.json 的版本一致）
     // pixel-agents 頁面是遠端網址（本機 server），呼叫 app 指令要先宣告，capabilities/remote-zoom.json 才能授權
     tauri_build::try_build(
         tauri_build::Attributes::new()

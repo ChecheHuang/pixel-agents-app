@@ -1,8 +1,8 @@
 // 比對工具的共用部分：用跟 Node 伺服器「完全一樣」的 @xterm/headless + addon-serialize，
 // 餵錄好的串流、做出還原快照、在全新終端機上重播，再把終端機狀態逐格取出來比對。
 //
-// 套件直接從 fork 的 node_modules 載入（唯讀，不安裝任何東西）：預設是 repo 的 pixel-agents/ 子模組，
-// 子模組沒裝套件（例如 git worktree）時用環境變數 PIXEL_AGENTS_DIR 指到裝好的那份。
+// 套件直接從前端的 node_modules 載入（唯讀，不安裝任何東西）：預設是 repo 的 frontend/，
+// frontend/ 沒裝套件（例如 git worktree）時用環境變數 PIXEL_AGENTS_DIR 指到裝好的那份。
 
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 
 /** repo 根目錄（scripts/term-fidelity/harness 往上三層） */
 export const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
-export const FORK = process.env.PIXEL_AGENTS_DIR ?? path.join(REPO, 'pixel-agents');
+export const FORK = process.env.PIXEL_AGENTS_DIR ?? path.join(REPO, 'frontend');
 const require = createRequire(path.join(FORK, 'package.json'));
 
 /**

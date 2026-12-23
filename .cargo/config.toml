@@ -2,5 +2,5 @@
 [env]
 # crates/server 在編譯時讀它當 settingsLoaded.extensionVersion（畫面右下角的 pixel-agents 版本）。
 # 不放在根目錄的 build.rs：build.rs 的 cargo:rustc-env 只影響根套件自己，碰不到依賴的 crate。
-# 要跟子模組前端的版本（pixel-agents/package.json 的 version）一致，main.rs 有測試檢查；前端升版時一起改。
+# 要跟前端的版本（frontend/package.json 的 version）一致，main.rs 有測試檢查；前端升版時一起改。
 PIXEL_AGENTS_VERSION = "1.6.0-workshop.3"

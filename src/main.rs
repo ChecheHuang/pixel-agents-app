@@ -1336,11 +1336,11 @@ mod tests {
     use super::*;
 
     /// crates/server 在編譯時讀 .cargo/config.toml 的 PIXEL_AGENTS_VERSION 當畫面右下角的 pixel-agents 版本，
-    /// 要跟子模組前端自己的版本一致。子模組沒抓下來（例如 git worktree）就不比
+    /// 要跟前端自己的版本一致
     #[test]
     fn shown_pixel_agents_version_matches_the_frontend() {
-        let package = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("pixel-agents").join("package.json");
-        let Ok(text) = std::fs::read_to_string(&package) else { return };
+        let package = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("frontend").join("package.json");
+        let text = std::fs::read_to_string(&package).expect("frontend/package.json 要在");
         let manifest: serde_json::Value = serde_json::from_str(&text).expect("package.json 要是合法的 JSON");
         assert_eq!(option_env!("PIXEL_AGENTS_VERSION"), manifest["version"].as_str());
     }

@@ -4,7 +4,7 @@
 # （swap-desktop.ps1）。新版先開並當客戶端連上舊版開的 server，舊版才關視窗（留在背景顧 server），所以 agent 與終端機都留著。
 # 限制：server 仍是舊版的程式，改了 crates/server 要等全部工坊關掉重開才生效。
 #
-# 前端用子模組已經建好的 pixel-agents/dist（不在這裡重建；改了前端先在子模組跑 npm run package），
+# 前端用已經建好的 frontend/dist（不在這裡重建；改了前端先在 frontend/ 跑 npm run build），
 # 或設 PA_FRONTEND_DIST 指到別的 dist。
 #
 # 用法：pwsh.exe -NoProfile -File scripts/quick-swap.ps1
@@ -26,9 +26,9 @@ New-Item -ItemType Directory -Force $embedDir | Out-Null
 Copy-Item (Join-Path $releaseDir 'claude-shim.exe'), (Join-Path $releaseDir 'pixel-agents-mcp.exe') -Destination $embedDir -Force
 
 # server 的前端與 hook 程式（跟 build-windows.sh 的第 2 步一樣）：沒內嵌的話換上去的版本找不到前端
-$frontendDist = if ($env:PA_FRONTEND_DIST) { $env:PA_FRONTEND_DIST } else { Join-Path $root 'pixel-agents\dist' }
+$frontendDist = if ($env:PA_FRONTEND_DIST) { $env:PA_FRONTEND_DIST } else { Join-Path $root 'frontend\dist' }
 if (-not (Test-Path (Join-Path $frontendDist 'webview\index.html')) -or -not (Test-Path (Join-Path $frontendDist 'assets'))) {
-  throw "找不到建好的前端：$frontendDist（先在 pixel-agents/ 跑 npm ci; npm run package，或設 PA_FRONTEND_DIST）"
+  throw "找不到建好的前端：$frontendDist（先在 frontend/ 跑 npm ci; npm run build，或設 PA_FRONTEND_DIST）"
 }
 cargo build --release -p pixel-agents-server --bin pixel-agents-hook
 if ($LASTEXITCODE) { throw '編 hook 程式失敗' }

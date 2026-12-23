@@ -114,7 +114,7 @@ pub struct FileLayout<'a> {
     pub bundle_dir: Option<&'a Path>,
     /// 主程式所在的資料夾：開發版 `cargo build -p pixel-agents-server --bin pixel-agents-hook` 會把 hook 程式編到這裡
     pub exe_dir: Option<&'a Path>,
-    /// 開發版：`<CARGO_MANIFEST_DIR>/pixel-agents/dist`（子模組自己建出來的）
+    /// 開發版：`<CARGO_MANIFEST_DIR>/frontend/dist`（在 frontend/ 跑 npm run build 建出來的）
     pub dev_dist: Option<&'a Path>,
 }
 
@@ -182,7 +182,7 @@ fn extract_server_bundle(app_dir: Option<&Path>) -> Result<Option<PathBuf>, Stri
 }
 
 fn dev_dist() -> Option<PathBuf> {
-    cfg!(debug_assertions).then(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("pixel-agents").join("dist"))
+    cfg!(debug_assertions).then(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("frontend").join("dist"))
 }
 
 /// 解開內嵌套件（第一次）後的檔案位置。會碰檔案，呼叫端放在 spawn_blocking
@@ -413,7 +413,7 @@ mod tests {
         let exe_dir = root.join("target-debug");
         fs::create_dir_all(&exe_dir).unwrap();
         fs::write(exe_dir.join(HOOK_BINARY_NAME), b"hook").unwrap();
-        let dev = root.join("pixel-agents").join("dist");
+        let dev = root.join("frontend").join("dist");
         make_dist(&dev);
 
         let files = locate_files(&FileLayout { bundle_dir: None, exe_dir: Some(&exe_dir), dev_dist: Some(&dev) }).unwrap();

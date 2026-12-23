@@ -1,7 +1,7 @@
 # 工坊（pixel-agents-app）開發指引
 
 Tauri 2 桌面程式：Rust 在 `src/*.rs`，畫面是 pixel-agents 的網頁（127.0.0.1:3100）加上 `src/*.js` 注入的功能腳本（見 `main.rs` 的 `initialization_script` 清單）。
-後端是 `crates/server`（Rust），在工坊自己的程序裡跑（`src/backend.rs`），沒有 Node：前端從子模組 `pixel-agents/` 建好的 `dist` 拿，發布版內嵌在執行檔裡。
+後端是 `crates/server`（Rust），在工坊自己的程序裡跑（`src/backend.rs`），沒有 Node：前端在 `frontend/`（同一個 repo），建好的 `frontend/dist`，發布版內嵌在執行檔裡。
 多開時第一個工坊開 server，後開的（Ctrl+Shift+N、quick-swap 的新版）只當客戶端連過去。
 使用者會整天開著它、同時開好幾個 Claude session，所以**常駐成本（閒置時的 CPU、記憶體）比單次操作快慢更重要**。
 
@@ -45,17 +45,17 @@ Tauri 2 桌面程式：Rust 在 `src/*.rs`，畫面是 pixel-agents 的網頁（
 3. 參考數字（2026-12-13，20 核）：只有主視窗約 0.3～0.4 核、700～800 MB；每多開一個視窗約 +0.3 核、+230 MB。
 4. 發布前的紀錄：`scripts/perf-snapshot.ps1` 自己開開發版量「主視窗」，寫進 `scripts/perf-history.md` 跟上一次比（release skill 會跑）。
 
-## 跟 pixel-agents 互動：走 fork 的接口
+## 前端（`frontend/`）：跟辦公室畫面互動走接口
 
-pixel-agents 用的是自己的 fork（`pixel-agents/` 子模組，分支 `workshop/extension-api`，從官方版本開出來），它多了正式接口 `window.__pixelAgents`（定義在 `pixel-agents/webview-ui/src/extensionApi.ts`）。
+辦公室、終端機、側欄的畫面在 `frontend/`（React＋Vite，原本是 pixel-agents 的 fork，MIT 授權；2026-12-23 併進這個 repo，不再追上游，來源與授權見 `frontend/README.md`）。它提供正式接口 `window.__pixelAgents`（定義在 `frontend/webview-ui/src/extensionApi.ts`），`src/*.js` 的注入腳本透過它拿資料。
 
 - **拿資料、叫動作一律走接口**：狀態用 `getState()`、動作用 `getActions()`、清單列代表什麼用 `getElementData(el)`、辦公室用 `getOffice()`、終端機實例用 `getTerminal(id)`、跟 server 收發用 `onMessage`／`send`。不要讀 React 內部結構（fiber、`memoizedProps`）、不要再包 `WebSocket`。
-- **接口缺什麼就到 fork 加**，不要在工坊繞路。fork 要保持薄：只加接口與「不改外觀的效能修正」，功能留在工坊，之後合併上游才不痛。改完跑 fork 的 `npx vitest run`、`npx tsc -b`、eslint、prettier（commit 會過 gitleaks，不要 `--no-verify`）。
-- **改了 fork 怎麼生效**：前端直接從子模組建進工坊，不用再發 npm 套件或 GitHub Release。
-  - 開發版：在 `pixel-agents/` 跑 `npm run package`（或只建畫面 `npm run build:webview`，素材有改才要整個 `package`），開發版直接讀 `pixel-agents/dist`。Claude 的 hook 程式要另外編一次：`cargo build -p pixel-agents-server --bin pixel-agents-hook`（沒編的話 agent 狀態只能靠讀對話紀錄、plugin 的 hook 不會掛）。
-  - 發布版：`scripts/build-windows.sh` 會建子模組（`npm ci && npm run package`）再打成 server-bundle 內嵌；已經有建好的 dist 可以設 `PA_FRONTEND_DIST` 跳過。
-  - fork 升版號時，`.cargo/config.toml` 的 `PIXEL_AGENTS_VERSION`（畫面右下角顯示的版本）要跟 `pixel-agents/package.json` 一起改（`main.rs` 有測試比對）。工坊 commit 帶上子模組指標。
-- 舊的 fiber 寫法目前留著當「官方版沒有接口時」的後備；新程式不必再寫後備。
+- **接口缺什麼就到 `frontend/` 加**，不要在工坊繞路。新功能能直接做在前端原始碼就做在那裡，不必再用注入腳本蓋一層。
+- **改了前端怎麼生效**：在 `frontend/` 跑 `npm run build`（產出 `frontend/dist`：`webview/` 與 `assets/`），開發版直接讀它；第一次先 `npm ci`。Claude 的 hook 程式要另外編一次：`cargo build -p pixel-agents-server --bin pixel-agents-hook`。
+  - 發布版：`scripts/build-windows.sh` 會自己建前端（`npm ci && npm run build`）再打成 server-bundle 內嵌；已經有建好的 dist 可以設 `PA_FRONTEND_DIST` 跳過。`quick-swap.ps1` 不重建，用現成的 `frontend/dist`。
+  - 改完跑 `npm test`、`npm run lint`、`npm run format:check`（都在 `frontend/`）；型別檢查包含在 `npm run build` 裡。
+  - 前端升版號時，`.cargo/config.toml` 的 `PIXEL_AGENTS_VERSION`（畫面右下角顯示的版本）要跟 `frontend/package.json` 一起改（`main.rs` 有測試比對）。
+- 舊的 fiber 寫法目前留著當後備；新程式不必再寫後備。
 
 ### 替換或新增時，效能一起做
 
@@ -66,7 +66,7 @@ pixel-agents 用的是自己的 fork（`pixel-agents/` 子模組，分支 `works
   - 等畫面長出元素再補東西（補按鈕、藏列）用 `window.__paOnDomChange(task)`：整頁共用一個 MutationObserver、一格畫面最多做一次、**忽略終端機輸出**。不要再自己 `new MutationObserver` 看整個 `document.body`。
   - `__paEvery` 只留給真的要定時的事（跟時間有關、查外部狀態）。
 - **終端機輸出是最大的量**：agent 在跑的時候每秒幾十列，任何「每次輸出都會跑」的程式（整頁的 MutationObserver、終端機連線上的訊息處理、每格動畫）都要先排除 `.xterm` 或 `/terminal/` 連線，不然閒置時量不出來、agent 一忙就吃掉 CPU。
-- **看不到就不要算**：視窗在背景、面板收起來、辦公室被終端機蓋住時，對應的工作要停（fork 的辦公室迴圈在畫布寬度是 0 時不畫，就是這樣修的）。
+- **看不到就不要算**：視窗在背景、面板收起來、辦公室被終端機蓋住時，對應的工作要停（前端的辦公室迴圈在畫布寬度是 0 時不畫，就是這樣修的）。
 - **值沒變就不寫 DOM**，包含 `setAttribute`、`style`：寫了就會觸發別人的監看器與樣式重算。
 - **替換後要比對**：新舊兩種做法拿到的資料要一樣（同一個物件或同樣的值），再確認畫面反應沒有變慢（改名、切換 agent、開關面板）。
 

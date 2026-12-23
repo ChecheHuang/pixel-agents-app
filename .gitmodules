@@ -1,4 +1,0 @@
-[submodule "pixel-agents"]
-	path = pixel-agents
-	url = https://github.com/ChecheHuang/pixel-agents.git
-	branch = workshop/extension-api
