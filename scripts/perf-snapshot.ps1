@@ -1,51 +1,117 @@
+param([int]$Seconds = 10)
+if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'Run with pwsh (PowerShell 7), not powershell.exe' }
+# 上面兩行只用英文、而且要在最前面：Windows PowerShell 5.1 會把這個 UTF-8 檔讀錯、漏掉幾行，
+# 下面「換成隔離的家目錄」那幾行一旦被漏掉，開發版就會開在真正的家目錄上。
+#
 # 發布前量一次常駐成本，記進 scripts/perf-history.md，跟上一次比（release skill 會跑）。
 # 用法：pwsh -NoProfile -File scripts/perf-snapshot.ps1   （先 cargo build；開發版不能正在跑）
-# 做法：開開發版（帶除錯埠）→ 等畫面好、穩定 → 量「只有主視窗」→ 關掉開發版。（以前還量「主視窗＋工作區首頁」，首頁工作區 2026-12-16 拿掉了）
+# 量三個狀態：
+#   主視窗            開開發版（帶除錯埠）→ 等畫面好、穩定 → 量。沒有開任何 agent。
+#   背景              接著把視窗縮到最小、等它降記憶體（webview_memory.rs，離開前景 60 秒後）→ 量。
+#   終端機持續輸出    另外用隔離的家目錄再開一次，開一個普通終端機每 30 毫秒印一列 → 量。
+#                     最貴的情境是 agent 一直輸出，只量閒置看不到；隔離是因為要開終端機，不能動到使用者真正的 session 紀錄。
+# （以前還量「主視窗＋工作區首頁」，首頁工作區 2026-12-16 拿掉了。）
 # 比的是「只算工坊＋WebView2」的數字（見 measure-perf.ps1 -Json），CPU 或記憶體比上一次多超過 15% 就在結果裡提醒。
-# 最後一行印 RESULT {json}：rows（這次各狀態的數字）、warnings（變重的項目）、history（紀錄檔路徑）
-param([int]$Seconds = 10)
+# 最後一行印 RESULT {json}：rows（這次各狀態的數字）、warnings（變重的項目）、skipped（沒量到的狀態與原因）、history（紀錄檔路徑）
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $exe = Join-Path $root 'target\debug\pixel-agents-app.exe'
 $history = Join-Path $PSScriptRoot 'perf-history.md'
+$cdpEval = Join-Path $root '.claude\skills\verify-dev-build\scripts\cdp.js'
 $cdpPort = 9333
 $readyTimeoutSec = 90
 $settleSec = 20
 $warnRatio = 1.15
+# webview_memory.rs 的 BACKGROUND_DELAY 是 60 秒，之後記憶體還要一段時間才降完（實測 75 秒 379 MB、100 秒 165 MB）
+$backgroundWaitSec = 110
+$minimizeCommand = 6
+# 視窗被別的視窗蓋住時 WebView2 會當成看不到、不重畫：量「持續輸出」要畫面一直在畫，所以關掉這個判斷
+$alwaysVisibleArgs = '--disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling'
+$isolatedHome = Join-Path $env:TEMP 'pixel-agents-perf-home'
 
 if (-not (Test-Path $exe)) { throw '找不到開發版：先 cargo build' }
 if (Get-Process pixel-agents-app -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }) { throw '開發版正在跑，先關掉再量（量的時候要從乾淨狀態開）' }
 
-$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$cdpPort"
-$process = Start-Process $exe -PassThru
-try {
+Add-Type -Namespace PerfSnapshot -Name Native -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int command);'
+
+function Start-DevBuild([string]$browserArgs) {
+  $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$cdpPort $browserArgs".Trim()
+  $process = Start-Process $exe -PassThru
   $deadline = (Get-Date).AddSeconds($readyTimeoutSec)
   do {
     Start-Sleep -Seconds 2
     $pages = try { Invoke-RestMethod "http://127.0.0.1:$cdpPort/json" -TimeoutSec 2 } catch { @() }
   } until (($pages | Where-Object url -like '*127.0.0.1:3199*') -or (Get-Date) -gt $deadline)
-  if (-not ($pages | Where-Object url -like '*127.0.0.1:3199*')) { throw '開發版的畫面沒有出來' }
+  if (-not ($pages | Where-Object url -like '*127.0.0.1:3199*')) {
+    Stop-DevBuild $process
+    throw '開發版的畫面沒有出來'
+  }
   Start-Sleep -Seconds $settleSec
+  $process
+}
+function Stop-DevBuild($process) {
+  # /T：連它開的終端機、WebView2 一起關，下一次開才不會撞埠
+  taskkill /PID $process.Id /T /F 2>$null | Out-Null
+  Start-Sleep -Seconds 3
+}
+function Measure-DevBuild { pwsh -NoProfile -File (Join-Path $PSScriptRoot 'measure-perf.ps1') -Seconds $Seconds -Json | ConvertFrom-Json }
 
-  $measure = { pwsh -NoProfile -File (Join-Path $PSScriptRoot 'measure-perf.ps1') -Seconds $Seconds -Json | ConvertFrom-Json }
-  $mainOnly = & $measure
+$rows = @()
+$skipped = @()
+
+$process = Start-DevBuild ''
+try {
+  $rows += [pscustomobject]@{ state = '主視窗'; data = Measure-DevBuild }
+  $window = (Get-Process -Id $process.Id).MainWindowHandle
+  if ($window -eq [IntPtr]::Zero) { $skipped += '背景：找不到開發版的視窗' }
+  else {
+    [PerfSnapshot.Native]::ShowWindow($window, $minimizeCommand) | Out-Null
+    Start-Sleep -Seconds $backgroundWaitSec
+    $rows += [pscustomobject]@{ state = '背景'; data = Measure-DevBuild }
+  }
 } finally {
-  Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+  Stop-DevBuild $process
+}
+
+# 隔離的家目錄：開發版的設定、WebView2 資料、Claude 的 hook 設定都寫在這裡面，不碰使用者的
+$isolated = [ordered]@{
+  USERPROFILE  = $isolatedHome
+  HOME         = $isolatedHome
+  LOCALAPPDATA = Join-Path $isolatedHome 'AppData\Local'
+  APPDATA      = Join-Path $isolatedHome 'AppData\Roaming'
+}
+$streamFolder = Join-Path $isolatedHome 'perf'
+@($isolated.LOCALAPPDATA, $isolated.APPDATA, $streamFolder) | ForEach-Object { New-Item -ItemType Directory -Force $_ | Out-Null }
+$original = @{}
+$isolated.Keys | ForEach-Object { $original[$_] = [Environment]::GetEnvironmentVariable($_) }
+try {
+  $isolated.Keys | ForEach-Object { [Environment]::SetEnvironmentVariable($_, $isolated[$_]) }
+  $process = Start-DevBuild $alwaysVisibleArgs
+  try {
+    $script = (Get-Content (Join-Path $PSScriptRoot 'perf-stream.js') -Raw -Encoding utf8).Replace('__DIR__', $streamFolder.Replace('\', '/'))
+    $stream = try { node $cdpEval eval $script | ConvertFrom-Json } catch { [pscustomobject]@{ error = "$_" } }
+    if ($stream.error) { $skipped += "終端機持續輸出：$($stream.error)" }
+    elseif (-not $stream.isStreaming) { $skipped += '終端機持續輸出：終端機沒有在輸出（要有 node）' }
+    elseif ($stream.visibility -ne 'visible') { $skipped += '終端機持續輸出：頁面看不到，畫面沒有在重畫' }
+    else { $rows += [pscustomobject]@{ state = '終端機持續輸出'; data = Measure-DevBuild } }
+  } finally {
+    Stop-DevBuild $process
+  }
+} finally {
+  $original.Keys | ForEach-Object { [Environment]::SetEnvironmentVariable($_, $original[$_]) }
 }
 
 $commit = (git -C $root rev-parse --short HEAD).Trim()
 $version = (Get-Content (Join-Path $root 'tauri.conf.json') -Raw | ConvertFrom-Json).version
 $date = Get-Date -Format 'yyyy-MM-dd'
-$rows = @(
-  [pscustomobject]@{ state = '主視窗'; data = $mainOnly }
-)
 
 # 上一次同一個狀態的數字（表格最後一筆）
 $header = @(
   '# 常駐成本紀錄',
   '',
-  '每次發布前由 `scripts/perf-snapshot.ps1` 量開發版（debug build）10 秒，沒有開任何 agent。',
+  '每次發布前由 `scripts/perf-snapshot.ps1` 量開發版（debug build）10 秒。',
+  '「主視窗」沒有開任何 agent；「背景」是把視窗縮到最小、降記憶體之後；「終端機持續輸出」是在隔離的家目錄開一個終端機每 30 毫秒印一列（2026-12-23 起）。',
   '「app」只算工坊與 WebView2；「全部」含它開的終端機與 agent 等子程序（server 由別的實例開著時不含）。',
   '',
   '| 日期 | 量的版本 | commit | 狀態 | app 程序數 | app CPU（核） | app 記憶體（MB） | 全部記憶體（MB） |',
@@ -75,6 +141,7 @@ $utf8 = [System.Text.UTF8Encoding]::new($false)
 $result = [ordered]@{
   rows     = @($rows | ForEach-Object { [ordered]@{ state = $_.state; app = $_.data.app; total = $_.data.total } })
   warnings = $warnings
+  skipped  = $skipped
   history  = $history
 }
 "RESULT $($result | ConvertTo-Json -Compress -Depth 5)"

@@ -43,7 +43,7 @@ Tauri 2 桌面程式：Rust 在 `src/*.rs`，畫面是 pixel-agents 的網頁（
    pwsh -NoProfile -File scripts/measure-perf.ps1 -Seconds 10
    ```
 3. 參考數字（2026-12-13，20 核）：只有主視窗約 0.3～0.4 核、700～800 MB；每多開一個視窗約 +0.3 核、+230 MB。
-4. 發布前的紀錄：`scripts/perf-snapshot.ps1` 自己開開發版量「主視窗」，寫進 `scripts/perf-history.md` 跟上一次比（release skill 會跑）。
+4. 發布前的紀錄：`scripts/perf-snapshot.ps1` 自己開開發版量「主視窗」「背景」（縮到最小、降記憶體之後）「終端機持續輸出」（另開一個隔離的家目錄），寫進 `scripts/perf-history.md` 跟上一次比（release skill 會跑，約 4 分鐘）。
 
 ## 前端（`frontend/`）：跟辦公室畫面互動走接口
 
