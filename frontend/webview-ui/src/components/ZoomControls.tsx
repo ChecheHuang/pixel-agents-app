@@ -7,6 +7,7 @@ import {
   ZOOM_MAX,
   ZOOM_MIN,
 } from '../constants.js';
+import { aboveRadio, RIDE_ABOVE_RADIO } from '../music/radioLift.js';
 import { Button } from './ui/Button.js';
 import { PixelIcon } from './ui/PixelIcon.js';
 import { PixelText } from './ui/PixelText.js';
@@ -14,7 +15,7 @@ import { PixelText } from './ui/PixelText.js';
 interface ZoomControlsProps {
   zoom: number;
   onZoomChange: (zoom: number) => void;
-  /** The conversation sidebar's toggle, above the zoom buttons (only where there is a sidebar). */
+  /** The conversation sidebar's toggle, top-left (only where there is a sidebar). */
   sidebar?: { open: boolean; onToggle: () => void };
 }
 
@@ -87,6 +88,9 @@ export function MobileZoomLevel({ zoom }: { zoom: number }) {
   );
 }
 
+/** The zoom buttons' gap above the office's bottom edge (the radio lifts them further). */
+const ZOOM_BUTTONS_BOTTOM_PX = 10;
+
 export function ZoomControls({ zoom, onZoomChange, sidebar }: ZoomControlsProps) {
   const flash = useZoomFlash(zoom);
   const [hovered, setHovered] = useState(false);
@@ -99,9 +103,8 @@ export function ZoomControls({ zoom, onZoomChange, sidebar }: ZoomControlsProps)
 
   return (
     <>
-      {/* Vertically stacked round buttons — top-left */}
-      <div className="absolute top-8 left-8 z-10 flex flex-col gap-4">
-        {sidebar && (
+      {sidebar && (
+        <div className="absolute top-8 left-8 z-10">
           <Button
             size="icon_lg"
             variant={sidebar.open ? 'active' : 'default'}
@@ -110,16 +113,22 @@ export function ZoomControls({ zoom, onZoomChange, sidebar }: ZoomControlsProps)
               sidebar.onToggle();
             }}
             aria-pressed={sidebar.open}
-            className="border-border! shadow-pixel mb-4"
+            className="border-border! shadow-pixel"
             title={sidebar.open ? '隱藏對話' : '顯示對話'}
           >
             <span key={toggles} className={`flex ${toggles > 0 ? 'pixel-pop' : ''}`}>
               <PixelIcon name={sidebar.open ? 'sidebar' : 'sidebarShut'} />
             </span>
           </Button>
-        )}
-        {/* + and -, with the level right of them, centred between the two:
-            shown while either is hovered and for a moment after a change. */}
+        </div>
+      )}
+      {/* + and -, bottom-right above the office radio: away from the "+" that launches an
+          agent (top-left), which they were once mistaken for. The level sits left of them,
+          centred between the two: shown while either is hovered and for a moment after a change. */}
+      <div
+        className="absolute right-8 z-10"
+        style={{ bottom: aboveRadio(ZOOM_BUTTONS_BOTTOM_PX), transition: RIDE_ABOVE_RADIO }}
+      >
         <div
           className="relative flex flex-col gap-4"
           onMouseEnter={() => setHovered(true)}
@@ -146,7 +155,7 @@ export function ZoomControls({ zoom, onZoomChange, sidebar }: ZoomControlsProps)
           <ZoomLevelText
             zoom={zoom}
             shown={levelShown}
-            className="left-full top-1/2 -translate-y-1/2 ml-12"
+            className="right-full top-1/2 -translate-y-1/2 mr-12"
           />
         </div>
       </div>

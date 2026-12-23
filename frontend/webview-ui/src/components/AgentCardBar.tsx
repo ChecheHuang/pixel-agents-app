@@ -1,5 +1,4 @@
 import type { ReactNode } from 'react';
-import { useEffect } from 'react';
 
 import { cardBadges, isExternalAgent } from '../cardBadges.js';
 import { TERMINAL_SIDEBAR_WIDTH_PX } from '../constants.js';
@@ -33,9 +32,6 @@ interface AgentCardBarProps {
   trailing?: ReactNode;
 }
 
-/** On <html> while the card bar shows the workshop's "+" (read by shell-terminal.js's styles). */
-const WORKSHOP_CARD_BUTTONS_ATTRIBUTE = 'data-pa-avatar-add';
-
 /**
  * The column of agent cards along the office's right edge — the desktop
  * wrapping of AgentCardList, shared by both desktop hosts. The phone shows
@@ -66,15 +62,9 @@ export function AgentCardBar({
   const names = useDisplayNames();
   const hostBadges = useCardBadges();
   const isExternal = (agentId: number) => isExternalAgent({ agentId, terminalAgentIds });
-  // In the workshop the bar is always there, cards or not: its "+" is where agents are launched
-  // from, and the workshop's styles fold the bottom toolbar's launch buttons away, keyed on this
-  // attribute.
+  // In the workshop the bar is always there, cards or not: its "+" is the one place agents are
+  // launched from (the bottom toolbar's launch buttons are not drawn there).
   const hasWorkshopButtons = isWorkshop;
-  useEffect(() => {
-    if (!hasWorkshopButtons) return;
-    document.documentElement.setAttribute(WORKSHOP_CARD_BUTTONS_ATTRIBUTE, '');
-    return () => document.documentElement.removeAttribute(WORKSHOP_CARD_BUTTONS_ATTRIBUTE);
-  }, [hasWorkshopButtons]);
   return (
     <AgentCardList
       agentIds={agentIds}

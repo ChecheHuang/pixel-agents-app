@@ -1,5 +1,5 @@
 // 「💬 新對話」的後續（Rust 端見 chats.rs）：
-// - 在「💬」上按右鍵、或按旁邊的「▲」：列出以前的對話，點一下接著聊；每一段旁邊可以「搬到專案」
+// - 在頭像欄的「💬」上按右鍵、或從「+」選單的「💬 以前的對話…」：列出以前的對話，點一下接著聊；每一段旁邊可以「搬到專案」
 // - 「+」的資料夾選單不列對話（對話改從 ▲ 找），免得一長串對話把真正的專案擠到下面
 // - 正在看的是一段對話時，上方多一顆「📁 搬到專案」：把這段對話搬到某個專案資料夾，在那裡接著聊
 // 接著聊、搬過去之後重新打開，都用 pixel-agents 自己的「繼續對話」（resumeConversation），它會在新的資料夾找到紀錄。
@@ -8,7 +8,7 @@
   const invoke = window.__TAURI_INTERNALS__?.invoke;
   if (!invoke) return;
 
-  const CHAT_BUTTON_ID = 'pa-chat-button';
+  const CHAT_BUTTON_ID = 'pa-avatar-chat';
   const MENU_ID = 'pa-chat-menu';
   const MOVE_PILL_ID = 'pa-chat-move';
   const PILLS_ID = 'pa-dock-pills';
@@ -218,7 +218,7 @@
     });
     openMenu({
       anchor,
-      children: [make({ className: 'pa-cm-title', text: '以前的對話（點一下接著聊）' }), ...(rows.length ? rows : [make({ className: 'pa-cm-empty', text: '還沒有聊過的對話。' })])],
+      children: [make({ className: 'pa-cm-title', text: '💬 以前的對話（點一下接著聊）' }), ...(rows.length ? rows : [make({ className: 'pa-cm-empty', text: '還沒有聊過的對話。' })])],
     });
   };
 
@@ -357,7 +357,7 @@
   };
 
   const start = () => {
-    // 給 shell-terminal.js 的「▲」按鈕：打開以前的對話清單
+    // 給 shell-terminal.js「+」選單裡的「💬 以前的對話…」：打開以前的對話清單
     window.__paChatHistory = showRecent;
     // 給 shell-terminal.js 頭像欄的「+」：資料夾選單不列對話資料夾
     window.__paIsChatFolder = chatsRootOf;

@@ -8,7 +8,6 @@ import { CharacterRow } from './CharacterPicker.js';
 import { LaunchDrawer } from './LaunchDrawer.js';
 import { Button } from './ui/Button.js';
 import { PixelIcon } from './ui/PixelIcon.js';
-import { WorkshopToolbarButtons } from './WorkshopButtons.js';
 
 interface BottomToolbarProps {
   isEditMode: boolean;
@@ -137,84 +136,87 @@ export function BottomToolbar({
       <div className="pointer-events-auto flex items-center gap-4 pixel-panel p-4">
         {/* The + and, right of it, the roster's arrow: one card, two buttons,
             as on the phone's bar. The arrow points up while the roster is
-            shut and turns down while it is open; a press toggles it. */}
-        <div className="flex shrink-0" data-pa-launch-group={isWorkshop ? '' : undefined}>
-          {showUnavailable && (
-            <button
-              type="button"
-              disabled
-              title={terminalUnavailableReason ?? '這個 server 無法使用終端機。'}
-              aria-label="新 agent"
-              className={`${LAUNCH_SQUARE} bg-btn-bg border-border text-text-muted cursor-default opacity-(--btn-disabled-opacity)`}
-            >
-              <PixelIcon name="plus" />
-            </button>
-          )}
-          {canLaunch && (
-            <div
-              ref={menus.launchRef}
-              className="relative"
-              // Hover is the desktop secondary gesture (long-press is the mobile
-              // one): it opens the drawer without committing to a launch.
-              onMouseEnter={drawerHover.enter}
-              onMouseLeave={drawerHover.leave}
-            >
+            shut and turns down while it is open; a press toggles it.
+            Not in the workshop: agents are launched from the card bar's "+"
+            there (AgentCardBar), one place whether or not any agent is open. */}
+        {!isWorkshop && (
+          <div className="flex shrink-0">
+            {showUnavailable && (
               <button
                 type="button"
-                onClick={drawerHover.press}
+                disabled
+                title={terminalUnavailableReason ?? '這個 server 無法使用終端機。'}
                 aria-label="新 agent"
-                title="啟動 agent"
-                className={`${LAUNCH_SQUARE} press-juice border-accent text-white cursor-pointer ${isDrawerOpen ? 'bg-accent-bright' : 'bg-accent hover:bg-accent-bright'}`}
+                className={`${LAUNCH_SQUARE} bg-btn-bg border-border text-text-muted cursor-default opacity-(--btn-disabled-opacity)`}
               >
-                {/* A quarter turn while its drawer is open (a + looks the
-                    same either way, so it rests crisp). */}
-                <span
-                  className={`flex transition-transform duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] ${isDrawerOpen ? 'rotate-90' : ''}`}
-                >
-                  <PixelIcon name="plus" />
-                </span>
+                <PixelIcon name="plus" />
               </button>
-              <LaunchDrawer
-                isOpen={isDrawerOpen}
-                directories={directories}
-                pick={menus.pendingPick}
-                onSelect={handleDirectorySelect}
-                onAddDirectory={() => {
-                  closeDrawer();
-                  onAddDirectory();
-                }}
-                onEditDirectory={(directory) => {
-                  closeDrawer();
-                  onEditDirectory(directory);
-                }}
-              />
-            </div>
-          )}
-          <button
-            ref={menus.buttonRef}
-            type="button"
-            onClick={rosterHover.press}
-            onMouseEnter={rosterHover.enter}
-            onMouseLeave={rosterHover.leave}
-            aria-label="角色名單"
-            aria-expanded={menus.isRosterOpen}
-            title={menus.isRosterOpen ? '收起角色名單' : '選一個角色啟動 agent，或編輯角色'}
-            // Enabled even when nothing can launch: a pick then edits.
-            style={{ width: ROSTER_ARROW_WIDTH_PX }}
-            className={`h-52 press-juice flex items-center justify-center border-2 border-l-bg/40 rounded-none select-none cursor-pointer ${
-              canLaunch
-                ? `border-accent text-white ${menus.isRosterOpen || isCharactersOpen ? 'bg-accent-bright' : 'bg-accent hover:bg-accent-bright'}`
-                : 'bg-btn-bg border-border text-text-muted'
-            }`}
-          >
-            <span
-              className={`flex transition-transform duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] ${menus.isRosterOpen ? '' : 'rotate-180'}`}
+            )}
+            {canLaunch && (
+              <div
+                ref={menus.launchRef}
+                className="relative"
+                // Hover is the desktop secondary gesture (long-press is the mobile
+                // one): it opens the drawer without committing to a launch.
+                onMouseEnter={drawerHover.enter}
+                onMouseLeave={drawerHover.leave}
+              >
+                <button
+                  type="button"
+                  onClick={drawerHover.press}
+                  aria-label="新 agent"
+                  title="啟動 agent"
+                  className={`${LAUNCH_SQUARE} press-juice border-accent text-white cursor-pointer ${isDrawerOpen ? 'bg-accent-bright' : 'bg-accent hover:bg-accent-bright'}`}
+                >
+                  {/* A quarter turn while its drawer is open (a + looks the
+                    same either way, so it rests crisp). */}
+                  <span
+                    className={`flex transition-transform duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] ${isDrawerOpen ? 'rotate-90' : ''}`}
+                  >
+                    <PixelIcon name="plus" />
+                  </span>
+                </button>
+                <LaunchDrawer
+                  isOpen={isDrawerOpen}
+                  directories={directories}
+                  pick={menus.pendingPick}
+                  onSelect={handleDirectorySelect}
+                  onAddDirectory={() => {
+                    closeDrawer();
+                    onAddDirectory();
+                  }}
+                  onEditDirectory={(directory) => {
+                    closeDrawer();
+                    onEditDirectory(directory);
+                  }}
+                />
+              </div>
+            )}
+            <button
+              ref={menus.buttonRef}
+              type="button"
+              onClick={rosterHover.press}
+              onMouseEnter={rosterHover.enter}
+              onMouseLeave={rosterHover.leave}
+              aria-label="角色名單"
+              aria-expanded={menus.isRosterOpen}
+              title={menus.isRosterOpen ? '收起角色名單' : '選一個角色啟動 agent，或編輯角色'}
+              // Enabled even when nothing can launch: a pick then edits.
+              style={{ width: ROSTER_ARROW_WIDTH_PX }}
+              className={`h-52 press-juice flex items-center justify-center border-2 border-l-bg/40 rounded-none select-none cursor-pointer ${
+                canLaunch
+                  ? `border-accent text-white ${menus.isRosterOpen || isCharactersOpen ? 'bg-accent-bright' : 'bg-accent hover:bg-accent-bright'}`
+                  : 'bg-btn-bg border-border text-text-muted'
+              }`}
             >
-              <PixelIcon name="down" scale={1} />
-            </span>
-          </button>
-        </div>
-        {isWorkshop && canLaunch && <WorkshopToolbarButtons />}
+              <span
+                className={`flex transition-transform duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] ${menus.isRosterOpen ? '' : 'rotate-180'}`}
+              >
+                <PixelIcon name="down" scale={1} />
+              </span>
+            </button>
+          </div>
+        )}
         <Button
           variant={isEditMode ? 'active' : 'default'}
           onClick={onToggleEditMode}

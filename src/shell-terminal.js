@@ -8,18 +8,10 @@
   const invoke = window.__TAURI_INTERNALS__?.invoke;
   if (!invoke) return;
 
-  const BUTTON_ID = 'pa-shell-button';
-  // 「💬 新對話」：不用選資料夾就開一個 Claude（跟 Claude Desktop 一樣直接聊）
-  const CHAT_ID = 'pa-chat-button';
-  // 💬 旁邊的「▲」：展開以前的對話（清單在 chat-tools.js）
-  const HISTORY_ID = 'pa-chat-history';
-  // 頭像欄最後一張卡片下面的「+」：再開一個 agent（資料夾選單跟下方的「+」一樣）
+  // 頭像欄最後一張卡片下面的「+」：開 agent（選資料夾）、終端機、以前的對話都從這裡
   const AVATAR_ADD_ID = 'pa-avatar-add';
   // 「+」下面的「💬」：一按就開新對話（不用打開選單再選）
   const AVATAR_CHAT_ID = 'pa-avatar-chat';
-  // 頭像欄有「+」時 <html> 上的記號；「+」那一組（launchGroup）上的記號（都由前端標上，CSS 靠它們收起下方重複的按鈕）
-  const HAS_AVATAR_ADD_ATTRIBUTE = 'data-pa-avatar-add';
-  const LAUNCH_GROUP_ATTRIBUTE = 'data-pa-launch-group';
   const CHAT_NAME = '對話';
   const POPOVER_ID = 'pa-shell-popover';
   // 「+」的 title 會被 zh-tw.js 翻成中文，兩種都要認
@@ -52,26 +44,6 @@
   };
 
   const css = `
-    #${BUTTON_ID} {
-      width: 52px; height: 52px; display: flex; align-items: center; justify-content: center;
-      border: 2px solid var(--color-border, #4a4a6a); background: var(--color-btn-bg, #2a2a3e);
-      color: var(--color-text, #ffffffe6); font: inherit; font-size: 20px; cursor: pointer; user-select: none;
-    }
-    #${BUTTON_ID}:hover, #${BUTTON_ID}[aria-expanded="true"] { background: var(--color-panel-hover, #3a3a52); }
-    #${CHAT_ID} {
-      width: 52px; height: 52px; display: flex; align-items: center; justify-content: center; cursor: pointer; user-select: none;
-      border: 2px solid var(--color-border, #4a4a6a); background: var(--color-btn-bg, #2a2a3e); color: var(--color-text, #ffffffe6); font: inherit; font-size: 20px;
-    }
-    #${CHAT_ID}:hover { background: var(--color-panel-hover, #3a3a52); }
-    #${CHAT_ID}[aria-busy="true"] { opacity: .5; cursor: wait; }
-    #${HISTORY_ID} {
-      width: 28px; height: 52px; display: flex; align-items: center; justify-content: center; cursor: pointer; user-select: none;
-      border: 2px solid var(--color-border, #4a4a6a); border-left: 0; background: var(--color-btn-bg, #2a2a3e); color: var(--color-text, #ffffffe6); font: inherit; font-size: 12px;
-    }
-    #${HISTORY_ID}:hover { background: var(--color-panel-hover, #3a3a52); }
-    /* 頭像欄有「+」時，下方的「+」「💬」「▲」「>_」功能重複就收起來（元素還在，指令面板照樣點得到）；
-       工坊裡頭像欄一直都在（沒有 agent 時也畫，見前端的 AgentCardBar），所以底部只剩「格局」 */
-    html[${HAS_AVATAR_ADD_ATTRIBUTE}] [${LAUNCH_GROUP_ATTRIBUTE}], html[${HAS_AVATAR_ADD_ATTRIBUTE}] #${CHAT_ID}, html[${HAS_AVATAR_ADD_ATTRIBUTE}] #${HISTORY_ID}, html[${HAS_AVATAR_ADD_ATTRIBUTE}] #${BUTTON_ID} { display: none !important; }
     #${AVATAR_ADD_ID}, #${AVATAR_CHAT_ID} {
       flex: none; width: 44px; height: 36px; margin: 4px 0 8px; display: flex; align-items: center; justify-content: center;
       cursor: pointer; user-select: none; pointer-events: auto; font: inherit; font-size: 22px; line-height: 1;
@@ -104,7 +76,7 @@
 
   const closePopover = () => {
     document.getElementById(POPOVER_ID)?.remove();
-    [BUTTON_ID, AVATAR_ADD_ID].forEach((id) => document.getElementById(id)?.setAttribute('aria-expanded', 'false'));
+    document.getElementById(AVATAR_ADD_ID)?.setAttribute('aria-expanded', 'false');
   };
 
   // 新開的 agent 出現後取名；等不到（啟動失敗）就算了
@@ -446,23 +418,19 @@
       button.removeAttribute('aria-busy');
     }
   };
-  // 五顆按鈕由前端畫（frontend 的 WorkshopButtons.tsx），這裡只管按了要做什麼；用 id 認，指令面板的 .click() 也走這裡
-  const openShellMenu = (button) => togglePopover({ anchor: button, heading: '在哪個資料夾開終端機？', placement: 'above', launch: launchShell, isListed: () => true });
+  // 兩顆按鈕由前端畫（frontend 的 WorkshopButtons.tsx），這裡只管按了要做什麼；用 id 認
+  const shellMenu = (button) => ({ anchor: button, heading: '在哪個資料夾開終端機？', placement: 'beside', launch: launchShell, isListed: () => true });
   const openAgentMenu = (button) => {
-    // 對話資料夾不列（對話從 💬 開、從 ▲ 找，chat-tools.js）
-    // 下方的 💬 ▲ >_ 收起來之後，終端機與以前的對話都從這裡找；終端機要再選資料夾，所以接著開第二層選單
+    // 對話資料夾不列（對話從 💬 開，chat-tools.js）；終端機要再選資料夾，所以接著開第二層選單
     const shellItem = {
       text: '⌨ 終端機（不跑 Claude）',
       title: '開一個普通的終端機，可以打 git、npm',
-      onClick: () => openPopover({ anchor: button, heading: '在哪個資料夾開終端機？', placement: 'beside', launch: launchShell, isListed: () => true }),
+      onClick: () => openPopover(shellMenu(button)),
     };
-    const historyItem = { text: '🕘 以前的對話…', title: '接著聊以前的對話、搬到專案', onClick: () => window.__paChatHistory?.(button) };
+    const historyItem = { text: '💬 以前的對話…', title: '接著聊以前用「💬」開的對話、搬到專案', onClick: () => window.__paChatHistory?.(button) };
     togglePopover({ anchor: button, heading: '在哪個資料夾開 agent？', placement: 'beside', launch: launchAgent, isListed: (directory) => !window.__paIsChatFolder?.(directory.path), leading: [shellItem, historyItem] });
   };
   const BUTTON_ACTIONS = {
-    [BUTTON_ID]: openShellMenu,
-    [CHAT_ID]: (button) => startChat(button),
-    [HISTORY_ID]: (button) => window.__paChatHistory?.(button),
     [AVATAR_ADD_ID]: openAgentMenu,
     [AVATAR_CHAT_ID]: (button) => startChat(button),
   };
@@ -474,7 +442,7 @@
 
   const onPointerDown = (event) => {
     if (!(event.target instanceof Element)) return;
-    if (event.target.closest(`#${POPOVER_ID}, #${BUTTON_ID}, #${AVATAR_ADD_ID}`)) return;
+    if (event.target.closest(`#${POPOVER_ID}, #${AVATAR_ADD_ID}`)) return;
     closePopover();
   };
   const onKeyDown = (event) => {
@@ -486,6 +454,11 @@
     style.textContent = css;
     document.head.append(style);
     document.addEventListener('click', onButtonClick);
+    // 指令面板的「開終端機」：選單貼著頭像欄的「+」開
+    window.__paOpenShellMenu = () => {
+      const button = document.getElementById(AVATAR_ADD_ID);
+      if (button) openPopover(shellMenu(button));
+    };
     document.addEventListener('pointerdown', onPointerDown, true);
     document.addEventListener('keydown', onKeyDown);
     migrateLegacyAliases();

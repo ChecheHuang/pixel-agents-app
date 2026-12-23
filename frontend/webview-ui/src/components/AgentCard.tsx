@@ -42,6 +42,9 @@ const CLOSE_MODE: Record<CloseMode, string> = {
   hidden: 'invisible',
 };
 
+/** Added to an external agent's tooltip: a press does not open a terminal here. */
+const EXTERNAL_CARD_HINT = '\n在工坊外面開的 Claude：點一下會切到它所在的視窗';
+
 interface AgentCardProps {
   agentId: number;
   variant: CardVariant;
@@ -91,7 +94,7 @@ export function AgentCard({
     <div
       className={`group relative pointer-events-auto flex items-stretch gap-1 p-1 cursor-pointer border-2 shrink-0 ${CARD_VARIANT[variant]}${label ? ' agent-card-labelled' : ''}${external ? ' agent-card-external' : ''}`}
       onClick={() => onSelect(agentId)}
-      title={label ? cardTooltip(label) : `Agent ${agentId}`}
+      title={`${label ? cardTooltip(label) : `Agent ${agentId}`}${external ? EXTERNAL_CARD_HINT : ''}`}
       // The host page finds an agent's card by it (badges, drag and drop).
       data-pa-agent-id={agentId}
       style={labelRoom === undefined ? undefined : { marginBottom: labelRoom }}
