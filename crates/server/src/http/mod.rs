@@ -192,7 +192,7 @@ fn prepare_world(world: &mut World, external_character_count: u32) {
     let paths = Arc::clone(&world.paths);
     let provider = Arc::clone(&world.provider);
     let hooks_enabled = crate::persistence::config::hooks_enabled(ProviderKey { paths: &paths, provider_id: provider.id() });
-    let watch_all_sessions = world.store.adapter().is_some_and(|adapter| adapter.setting_bool(AdapterSetting::WatchAllSessions, false));
+    let watch_all_sessions = world.store.adapter().is_some_and(|adapter| adapter.setting_bool(AdapterSetting::WatchAllSessions, AdapterSetting::WatchAllSessions.is_on_by_default()));
     world.transcript.settings = RuntimeSettings { hooks_enabled, watch_all_sessions };
     crate::persistence::palette::set_external_character_count(world, external_character_count);
     crate::transcript::restore_external_agents(world);

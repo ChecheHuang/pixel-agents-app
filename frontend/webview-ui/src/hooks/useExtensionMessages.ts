@@ -199,8 +199,8 @@ export function useExtensionMessages(
   const [externalAssetDirectories, setExternalAssetDirectories] = useState<string[]>([]);
   const [lastSeenVersion, setLastSeenVersion] = useState('');
   const [extensionVersion, setExtensionVersion] = useState('');
-  const [watchAllSessions, setWatchAllSessions] = useState(false);
-  const [alwaysShowLabels, setAlwaysShowLabels] = useState(false);
+  const [watchAllSessions, setWatchAllSessions] = useState(true);
+  const [alwaysShowLabels, setAlwaysShowLabels] = useState(true);
   const [ghostHeadlessAgents, setGhostHeadlessAgentsState] = useState(false);
   const [hooksEnabled, setHooksEnabled] = useState(true);
   const [hooksInstalled, setHooksInstalled] = useState<Record<string, boolean>>({});
@@ -212,9 +212,9 @@ export function useExtensionMessages(
   const [consentQueue, setConsentQueue] = useState<HooksConsentRequest[]>([]);
   const consentRequest = consentQueue[0] ?? null;
   const [areaMappings, setAreaMappings] = useState<Record<string, string[]>>({});
-  const [showAreas, setShowAreas] = useState(false);
+  const [showAreas, setShowAreas] = useState(true);
   const [bypassPermissions, setBypassPermissions] = useState(false);
-  const [showHostDirectories, setShowHostDirectories] = useState(false);
+  const [showHostDirectories, setShowHostDirectories] = useState(true);
   // Never sent under VS Code, so it stays false there.
   const [officeReadOnly, setOfficeReadOnly] = useState(false);
   // Terminal control plane (standalone only; the server never sends these in

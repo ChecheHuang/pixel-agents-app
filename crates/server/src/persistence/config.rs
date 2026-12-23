@@ -356,9 +356,9 @@ pub(crate) fn normalized_setting(setting: AdapterSetting, raw: Option<&Value>) -
     }
 }
 
-/// 布林設定的預設值（`DEFAULT_ADAPTER_SETTINGS`）：只有音效預設開。
+/// 布林設定的預設值：見 `AdapterSetting::is_on_by_default`。
 fn default_flag(setting: AdapterSetting) -> bool {
-    setting == AdapterSetting::SoundEnabled
+    setting.is_on_by_default()
 }
 
 // ── hook 同意與偏好（每個提供者一份，全機共用）──────────────
@@ -585,14 +585,14 @@ mod tests {
         let text = std::fs::read_to_string(paths.config_file()).expect("讀得到");
         let expected = json!({
             "vscode": {
-                "soundEnabled": true, "lastSeenVersion": "", "alwaysShowLabels": false, "ghostHeadlessAgents": false,
-                "watchAllSessions": false, "hooksInfoShown": false, "showAreas": false, "areaMappings": {},
-                "bypassPermissions": false, "showHostDirectories": false
+                "soundEnabled": true, "lastSeenVersion": "", "alwaysShowLabels": true, "ghostHeadlessAgents": false,
+                "watchAllSessions": true, "hooksInfoShown": false, "showAreas": true, "areaMappings": {},
+                "bypassPermissions": false, "showHostDirectories": true
             },
             "standalone": {
-                "soundEnabled": true, "lastSeenVersion": "", "alwaysShowLabels": false, "ghostHeadlessAgents": false,
-                "watchAllSessions": false, "hooksInfoShown": false, "showAreas": false, "areaMappings": {},
-                "bypassPermissions": false, "showHostDirectories": false
+                "soundEnabled": true, "lastSeenVersion": "", "alwaysShowLabels": true, "ghostHeadlessAgents": false,
+                "watchAllSessions": true, "hooksInfoShown": false, "showAreas": true, "areaMappings": {},
+                "bypassPermissions": false, "showHostDirectories": true
             },
             "externalAssetDirectories": [],
             "hooksConsent": { "claude": "granted" },
@@ -633,7 +633,7 @@ mod tests {
         }));
         assert!(parsed.area_mappings.is_empty());
         let written = config_to_value(&parsed);
-        assert_eq!(written["vscode"]["showAreas"], false);
+        assert_eq!(written["vscode"]["showAreas"], true);
         assert_eq!(written["vscode"]["bypassPermissions"], false);
         assert_eq!(written["vscode"]["areaMappings"], json!({}));
         assert_eq!(written["standalone"]["showAreas"], true);

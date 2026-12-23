@@ -192,9 +192,9 @@
     menu.append(
       heading,
       menuItem({ text: '✏️ 重新命名…', onClick: () => renameFolder({ path, title, anchor }) }),
-      ...(hasRunningAgent(path)
-        ? [note('這個資料夾還有 agent 開著，先關掉 agent 才能移除。')]
-        : [menuItem({ text: '從清單移除', onClick: () => unlistFolder(path) }), note('只是不列在這裡，資料夾裡的檔案和對話紀錄都不會動；之後可以用「+」加回來。')]),
+      // 有 agent 開著也能移除：只是不列出來，開著的 agent 照常工作（以前會擋，「＋」剛開完就移不掉）
+      menuItem({ text: '從清單移除', onClick: () => unlistFolder(path) }),
+      note('只是不列在這裡，資料夾裡的檔案、對話紀錄和開著的 agent 都不會動；之後可以用「+」加回來。'),
     );
     document.body.append(menu);
     menu.style.left = `${Math.min(x, window.innerWidth - menu.offsetWidth - 8)}px`;

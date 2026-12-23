@@ -168,7 +168,8 @@ mod tests {
     fn settings_default_when_the_config_is_missing() {
         let (_home, paths, adapter) = adapter();
         assert!(adapter.setting_bool(AdapterSetting::SoundEnabled, false));
-        assert!(!adapter.setting_bool(AdapterSetting::WatchAllSessions, true));
+        assert!(adapter.setting_bool(AdapterSetting::WatchAllSessions, false));
+        assert!(!adapter.setting_bool(AdapterSetting::BypassPermissions, true));
         assert_eq!(adapter.setting_string(AdapterSetting::LastSeenVersion, "x"), "");
         assert_eq!(adapter.get_setting(AdapterSetting::AreaMappings), Some(json!({})));
         assert!(!paths.config_file().exists());
@@ -266,7 +267,8 @@ mod tests {
     fn config_written_from_scratch_matches_the_node_golden() {
         let golden_file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/server-conformance/golden/ws-messages.json");
         let golden: Value = serde_json::from_str(&std::fs::read_to_string(golden_file).expect("讀得到 golden")).expect("golden 是 JSON");
-        let expected_text = serde_json::to_string(&golden["result"]["filesAfterSteps"]["config.json"]).expect("轉得成文字");
+        let expected_text = serde_json::to_string(&with_current_defaults(&golden["result"]["filesAfterSteps"]["config.json"], &["vscode"]))
+            .expect("轉得成文字");
 
         let (home, paths) = temp_paths();
         let paths = Arc::new(paths);
@@ -279,6 +281,9 @@ mod tests {
         adapter.set_setting(AdapterSetting::ShowAreas, json!(true));
         adapter.set_setting(AdapterSetting::AreaMappings, json!({ "Project X": ["area-1"] }));
         adapter.set_setting(AdapterSetting::BypassPermissions, json!(true));
+        // golden 是 Node 時代的：這兩個當時預設關，現在預設開，明確關掉才對得上
+        adapter.set_setting(AdapterSetting::WatchAllSessions, json!(false));
+        adapter.set_setting(AdapterSetting::ShowHostDirectories, json!(false));
         let project = home.path().join("work").join("proj");
         std::fs::create_dir_all(&project).expect("建得了資料夾");
         let message = json!({ "name": "Project X", "path": project.to_string_lossy(), "characters": [2, 0] });
@@ -295,12 +300,25 @@ mod tests {
         assert_eq!(actual_text, expected_text);
     }
 
+    /// golden 是 Node 時代錄的，當時顯示類的設定預設關；沒設定過的命名空間換成現在的預設值再比。
+    fn with_current_defaults(golden: &Value, namespaces: &[&str]) -> Value {
+        const NOW_ON: [AdapterSetting; 4] =
+            [AdapterSetting::AlwaysShowLabels, AdapterSetting::WatchAllSessions, AdapterSetting::ShowAreas, AdapterSetting::ShowHostDirectories];
+        namespaces.iter().fold(golden.clone(), |mut value, namespace| {
+            NOW_ON.iter().for_each(|setting| value[*namespace][setting.key()] = json!(true));
+            value
+        })
+    }
+
     /// `hooks-installer.json` 的第一步：空設定、同意並開啟 hook 之後的 config.json。
     #[test]
     fn consent_on_an_empty_config_matches_the_node_golden() {
         let golden_file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/server-conformance/golden/hooks-installer.json");
         let golden: Value = serde_json::from_str(&std::fs::read_to_string(golden_file).expect("讀得到 golden")).expect("golden 是 JSON");
-        let expected = &golden["result"]["withUserSettings"]["flow"][0]["files"]["pixelAgents"]["config.json"];
+        let expected = &with_current_defaults(
+            &golden["result"]["withUserSettings"]["flow"][0]["files"]["pixelAgents"]["config.json"],
+            &["vscode", "standalone"],
+        );
         let (_home, paths) = temp_paths();
         let key = super::super::config::ProviderKey { paths: &paths, provider_id: "claude" };
         super::super::config::grant_hooks_consent(key).expect("寫得進去");

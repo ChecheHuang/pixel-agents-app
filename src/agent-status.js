@@ -396,9 +396,15 @@
     return agentId != null && Boolean(props?.agents?.includes(agentId)) && !terminalAgentIds().includes(agentId);
   };
 
-  // 角色和右上角卡片被點到時 pixel-agents 都會選取它；點完看選到的是不是沒有終端機的外部 agent
-  const isOfficeOrCard = (target) =>
-    target instanceof Element && (target.matches(OFFICE_CANVAS) || Boolean(target.closest('.z-30')));
+  // 頭像欄裡被點到的是哪張卡片。欄裡還有「＋」「💬」兩顆按鈕，它們不是卡片
+  const cardElementOf = (target) => {
+    const column = app().avatarColumn();
+    return column && target instanceof Element ? [...column.children].find((card) => card.contains(target)) ?? null : null;
+  };
+  const isCard = (target) => app().agentOfCard(cardElementOf(target)) != null;
+  // 角色和頭像欄的卡片被點到時 pixel-agents 都會選取它；點完看選到的是不是沒有終端機的外部 agent。
+  // 只認真正的卡片：以前整個頭像欄都算，按「＋」會把目前選取的外部 agent 的視窗叫出來
+  const isOfficeOrCard = (target) => target instanceof Element && (target.matches(OFFICE_CANVAS) || isCard(target));
   const onOfficeClick = (event) => {
     if (!isOfficeOrCard(event.target)) return;
     // 等 pixel-agents 處理完這次點擊（選取、開終端機）再判斷
@@ -414,10 +420,6 @@
   };
 
   // 終端機畫面點頭像：小程式開的會切過去；外面開的叫出它所在的視窗（card-callout.js 的 openExternalAgent）
-  const cardElementOf = (target) => {
-    const column = app().avatarColumn();
-    return column && target instanceof Element ? [...column.children].find((card) => card.contains(target)) ?? null : null;
-  };
   const onCardClick = (event) => {
     if (!document.querySelector('.pa-terminal-full')) return;
     const agentId = app().agentOfCard(cardElementOf(event.target));

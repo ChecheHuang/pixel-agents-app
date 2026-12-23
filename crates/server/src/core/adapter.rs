@@ -43,6 +43,15 @@ impl AdapterSetting {
             Self::ShowHostDirectories => "showHostDirectories",
         }
     }
+
+    /// 沒設定過時的值（只對開關型的設定有意義）。讓人方便的顯示類預設開：新電腦第一次開就看得到名稱、區域、
+    /// 家目錄與在工坊外面開的 Claude；會放寬權限的（略過權限確認）與幽靈 agent 預設關。
+    pub fn is_on_by_default(self) -> bool {
+        matches!(
+            self,
+            Self::SoundEnabled | Self::AlwaysShowLabels | Self::WatchAllSessions | Self::ShowAreas | Self::ShowHostDirectories
+        )
+    }
 }
 
 pub trait StateAdapter: Send + Sync {

@@ -26,21 +26,21 @@ const EXTENSION_VERSION: &str = match option_env!("PIXEL_AGENTS_VERSION") {
 /// `settingsLoaded`（`settingsSnapshot`）。讀檔：config.json（hook 偏好、外部素材資料夾）與 adapter。
 pub(crate) fn settings_snapshot(world: &World, config: &PixelAgentsConfig) -> SettingsSnapshot {
     let adapter = world.store.adapter();
-    let flag = |key: AdapterSetting, default: bool| adapter.map_or(default, |a| a.setting_bool(key, default));
+    let flag = |key: AdapterSetting| adapter.map_or(key.is_on_by_default(), |a| a.setting_bool(key, key.is_on_by_default()));
     SettingsSnapshot {
-        sound_enabled: flag(AdapterSetting::SoundEnabled, true),
+        sound_enabled: flag(AdapterSetting::SoundEnabled),
         last_seen_version: adapter.map_or_else(String::new, |a| a.setting_string(AdapterSetting::LastSeenVersion, "")),
         extension_version: EXTENSION_VERSION.to_owned(),
-        watch_all_sessions: flag(AdapterSetting::WatchAllSessions, false),
-        always_show_labels: flag(AdapterSetting::AlwaysShowLabels, false),
-        ghost_headless_agents: flag(AdapterSetting::GhostHeadlessAgents, false),
+        watch_all_sessions: flag(AdapterSetting::WatchAllSessions),
+        always_show_labels: flag(AdapterSetting::AlwaysShowLabels),
+        ghost_headless_agents: flag(AdapterSetting::GhostHeadlessAgents),
         // 前端只有一個布林（Claude 的偏好），等設定頁有每個提供者的清單再改。
         hooks_enabled: config::hooks_enabled(ProviderKey { paths: &world.paths, provider_id: world.provider.id() }),
-        hooks_info_shown: flag(AdapterSetting::HooksInfoShown, false),
+        hooks_info_shown: flag(AdapterSetting::HooksInfoShown),
         external_asset_directories: config.external_asset_directories.clone(),
-        show_areas: flag(AdapterSetting::ShowAreas, false),
-        bypass_permissions: flag(AdapterSetting::BypassPermissions, false),
-        show_host_directories: flag(AdapterSetting::ShowHostDirectories, false),
+        show_areas: flag(AdapterSetting::ShowAreas),
+        bypass_permissions: flag(AdapterSetting::BypassPermissions),
+        show_host_directories: flag(AdapterSetting::ShowHostDirectories),
     }
 }
 
@@ -53,7 +53,7 @@ pub(crate) fn settings_loaded(world: &World) -> ServerMessage {
 /// 抽屜列出的主機資料夾：設定「顯示主機資料夾」開著才列（預設關）。只有「清單」受它控制——
 /// 在主機資料夾開的 agent 照樣用它取名（launcher 自己找 directory_at）。
 pub(crate) fn shown_host_directories(world: &World, host_directory: &Path) -> Vec<HostDirectoryEntry> {
-    let shown = world.store.adapter().is_some_and(|a| a.setting_bool(AdapterSetting::ShowHostDirectories, false));
+    let shown = world.store.adapter().is_some_and(|a| a.setting_bool(AdapterSetting::ShowHostDirectories, AdapterSetting::ShowHostDirectories.is_on_by_default()));
     if shown {
         vec![directories::host_directory(host_directory)]
     } else {

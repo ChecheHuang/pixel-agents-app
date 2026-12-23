@@ -53,6 +53,7 @@ fn external(fx: &Fixture, name: &str) -> ExternalSession {
 #[test]
 fn drops_a_foreign_session_when_its_project_is_untracked_and_watch_all_is_off() {
     let mut fx = Fixture::new(TestProvider::new(None));
+    fx.world.transcript.settings.watch_all_sessions = false;
     let session = external(&fx, "a.jsonl");
     on_external_session_detected(&mut fx.world, session);
     assert!(fx.world.store.is_empty());

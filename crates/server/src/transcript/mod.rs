@@ -80,6 +80,7 @@ use std::path::Path;
 
 use indexmap::IndexSet;
 
+use crate::core::adapter::AdapterSetting;
 use crate::core::messages::AgentId;
 use crate::core::path_key::PathSet;
 use crate::core::world::{TimerId, World};
@@ -103,7 +104,7 @@ pub struct RuntimeSettings {
 impl Default for RuntimeSettings {
     /// 跟 TS 的初始值相同；啟動時再從設定檔覆寫。
     fn default() -> Self {
-        Self { hooks_enabled: true, watch_all_sessions: false }
+        Self { hooks_enabled: true, watch_all_sessions: AdapterSetting::WatchAllSessions.is_on_by_default() }
     }
 }
 

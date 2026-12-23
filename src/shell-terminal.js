@@ -55,8 +55,17 @@
       overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     }
     #${POPOVER_ID} .pa-shell-item:hover { background: var(--color-panel-hover, #ffffff14); }
-    #${POPOVER_ID} .pa-shell-lead { margin-bottom: 4px; padding-bottom: 6px; border-bottom: 1px solid var(--color-border, #4a4a6a); }
-    #${POPOVER_ID} .pa-shell-browse { border-top: 1px solid var(--color-border, #4a4a6a); margin-top: 4px; padding-top: 6px; }
+    /* 資料夾那一列：滑鼠移上去（或鍵盤走到）右邊才出現「✎ 改名」「✕ 從清單移除」 */
+    #${POPOVER_ID} .pa-shell-row { display: flex; align-items: stretch; }
+    #${POPOVER_ID} .pa-shell-row > .pa-shell-item, #${POPOVER_ID} .pa-shell-row > input { flex: 1; min-width: 0; }
+    #${POPOVER_ID} .pa-shell-act {
+      flex: none; width: 26px; padding: 0; border: 0; background: transparent; cursor: pointer; font: inherit;
+      color: var(--color-text-muted, #ffffff80); visibility: hidden;
+    }
+    #${POPOVER_ID} .pa-shell-row:hover .pa-shell-act, #${POPOVER_ID} .pa-shell-row:focus-within .pa-shell-act { visibility: visible; }
+    #${POPOVER_ID} .pa-shell-act:hover { color: var(--color-text, #ffffffe6); background: var(--color-panel-hover, #ffffff14); }
+    /* 每一組的第一項上面畫分隔線：資料夾／開啟與建立／其他動作 */
+    #${POPOVER_ID} .pa-shell-group-start { border-top: 1px solid var(--color-border, #4a4a6a); margin-top: 4px; padding-top: 6px; }
     #${POPOVER_ID} .pa-shell-error { color: var(--color-status-error, #ff6b6b); font-size: 12px; padding: 4px 10px; }
   `;
 
@@ -207,8 +216,9 @@
   const EDGE_PX = 8;
   const POPOVER_GAP_PX = 6;
   // 資料夾選單。anchor：按鈕；placement：'above' 開在按鈕上方（工具列在畫面底部）、'beside' 開在按鈕右邊（頭像欄在畫面左邊）；
-  // launch：選好資料夾後做什麼；isListed：哪些資料夾要列出來；leading：排在資料夾前面的其他項目（{ text, title, onClick }）
-  const openPopover = ({ anchor, heading, placement, launch, isListed, leading = [] }) => {
+  // launch：選好資料夾後做什麼；isListed：哪些資料夾要列出來；extras：排在最下面的其他動作（{ text, title, onClick }）。
+  // 最常用的「選資料夾」排最上面，清單是空的時候第一項就是「開啟其他資料夾」
+  const openPopover = ({ anchor, heading, placement, launch, isListed, extras = [] }) => {
     const props = toolbarProps();
     if (!props) return;
     const popover = document.createElement('div');
@@ -218,10 +228,10 @@
     const title = document.createElement('div');
     title.className = 'pa-shell-title';
     title.textContent = heading;
-    const leadingItems = leading.map(({ text, title: tip, onClick }) => {
+    const extraItems = extras.map(({ text, title: tip, onClick }, index) => {
       const item = document.createElement('button');
       item.type = 'button';
-      item.className = 'pa-shell-item pa-shell-lead';
+      item.className = index === 0 ? 'pa-shell-item pa-shell-group-start' : 'pa-shell-item';
       item.setAttribute('role', 'menuitem');
       item.textContent = text;
       item.title = tip;
@@ -244,21 +254,47 @@
         event.preventDefault();
         startRename({ item, directory });
       });
-      return item;
+      const act = ({ text, tip, onClick }) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'pa-shell-act';
+        button.textContent = text;
+        button.title = tip;
+        button.setAttribute('aria-label', tip);
+        button.addEventListener('click', onClick);
+        return button;
+      };
+      const row = document.createElement('div');
+      row.className = 'pa-shell-row';
+      const rename = act({ text: '✎', tip: `改「${nameOf(directory)}」顯示的名稱`, onClick: () => row.contains(item) && startRename({ item, directory }) });
+      // 家目錄那一項是設定「顯示啟動目錄」帶出來的（source 是 host），不在使用者的清單裡，沒有東西可移除
+      const remove = act({
+        text: '✕',
+        tip: `把「${nameOf(directory)}」從清單移除（資料夾、對話紀錄、開著的 agent 都不會動）`,
+        onClick: () => {
+          app().sendToServer?.({ type: 'removeDirectory', path: directory.path });
+          row.remove();
+        },
+      });
+      row.append(item, rename, ...(directory.source === 'host' ? [] : [remove]));
+      return row;
     });
-    // 不在清單裡的資料夾：叫出系統的選資料夾視窗，選完直接開（不加進「+」的清單）
+    // 選到、建好的資料夾會記進清單（file-drop.js 的 directoryFor）：下次在這個選單和左邊「依資料夾」都找得到。
+    // 以前只開不記，新電腦上選了資料夾卻哪裡都看不到；不要的在左邊清單右鍵「從清單移除」
+    const listed = ({ name, path }) => window.__paEnsureDirectoryListed?.({ name, path }) ?? { name, path };
     const browse = document.createElement('button');
     browse.type = 'button';
-    browse.className = 'pa-shell-item pa-shell-browse';
+    browse.className = items.length > 0 ? 'pa-shell-item pa-shell-group-start' : 'pa-shell-item';
     browse.setAttribute('role', 'menuitem');
-    browse.textContent = '📂 瀏覽其他資料夾…';
+    browse.textContent = '📂 開啟其他資料夾…';
+    browse.title = '選一個資料夾來開，之後會留在這個清單裡';
     browse.addEventListener('click', async () => {
       const path = await app().pickFolder?.();
-      if (path) launch({ directory: { name: app().folderNameOf(path), path }, popover });
+      if (path) launch({ directory: await listed({ name: app().folderNameOf(path), path }), popover });
     });
     const create = document.createElement('button');
     create.type = 'button';
-    create.className = 'pa-shell-item pa-shell-browse';
+    create.className = 'pa-shell-item';
     create.setAttribute('role', 'menuitem');
     create.textContent = '➕ 建立新專案資料夾…';
     create.addEventListener('click', async () => {
@@ -266,9 +302,9 @@
         window.__paUi.notice({ title: '建立資料夾失敗', lines: [String(error?.message ?? error)] });
         return null;
       });
-      if (directory) launch({ directory, popover });
+      if (directory) launch({ directory: await listed(directory), popover });
     });
-    popover.append(title, ...leadingItems, ...items, create, browse);
+    popover.append(title, ...items, browse, create, ...extraItems);
     document.body.append(popover);
     const rect = anchor.getBoundingClientRect();
     if (placement === 'above') {
@@ -414,7 +450,7 @@
       onClick: () => openPopover(shellMenu(button)),
     };
     const historyItem = { text: '💬 以前的對話…', title: '接著聊以前用「💬」開的對話、搬到專案', onClick: () => window.__paChatHistory?.(button) };
-    togglePopover({ anchor: button, heading: '在哪個資料夾開 agent？', placement: 'beside', launch: launchAgent, isListed: (directory) => !window.__paIsChatFolder?.(directory.path), leading: [shellItem, historyItem] });
+    togglePopover({ anchor: button, heading: '在哪個資料夾開 agent？', placement: 'beside', launch: launchAgent, isListed: (directory) => !window.__paIsChatFolder?.(directory.path), extras: [shellItem, historyItem] });
   };
   const BUTTON_ACTIONS = {
     [AVATAR_ADD_ID]: openAgentMenu,
