@@ -419,6 +419,8 @@ export const TERMINAL_URL_PATTERN =
 export const TERMINAL_OSC52_MAX_BASE64_CHARS = 4_000_000;
 
 /** xterm theme, matched to the office palette (index.css :root). */
+/** The terminal's own background when the page paints one behind it (GPU-rendered terminals). */
+export const TERMINAL_TRANSPARENT_BACKGROUND = '#00000000';
 export const TERMINAL_THEME = {
   background: '#181828',
   foreground: 'rgba(255, 255, 255, 0.9)',

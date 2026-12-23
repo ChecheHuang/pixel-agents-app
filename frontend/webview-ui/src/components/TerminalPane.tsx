@@ -1,4 +1,5 @@
 import { FitAddon } from '@xterm/addon-fit';
+import { WebglAddon } from '@xterm/addon-webgl';
 import { Terminal } from '@xterm/xterm';
 import type { CSSProperties } from 'react';
 import { useEffect, useRef, useState } from 'react';
@@ -10,6 +11,7 @@ import {
   TERMINAL_RESIZE_DEBOUNCE_MS,
   TERMINAL_SCROLLBACK_LINES,
   TERMINAL_THEME,
+  TERMINAL_TRANSPARENT_BACKGROUND,
 } from '../constants.js';
 import { extensionStore } from '../extensionStore.js';
 import { useIsMobile } from '../hooks/useIsMobile.js';
@@ -21,6 +23,48 @@ import { TerminalConnection } from '../terminal/terminalClient.js';
 import { isTypingInTerminal } from '../terminal/terminalDom.js';
 import { terminalLinkOpener } from '../terminal/terminalLinks.js';
 import { attachTouchInput } from '../terminal/touchInput.js';
+import { isWorkshop } from '../workshopHost.js';
+
+/**
+ * Whether terminals draw on the GPU (xterm's WebGL renderer) rather than as DOM rows. With an
+ * agent printing steadily, the DOM rows were most of the page's work (layout and style per line):
+ * measured at a line every 30 ms, about a third less main-thread time and a third of the layouts.
+ * Workshop only (the phone and share links keep the DOM renderer); `pa-webgl` = `0` in
+ * localStorage turns it off.
+ */
+const USES_GPU = isWorkshop && localStorage.getItem('pa-webgl') !== '0';
+
+interface GpuRenderer {
+  attach: () => void;
+  detach: () => void;
+}
+
+/**
+ * The GPU renderer of one terminal, held only while its pane is the one shown: a page gets a
+ * limited number of WebGL contexts, and a hidden terminal draws nothing anyway. Without it (off,
+ * detached, or the context lost) xterm falls back to its DOM rows.
+ */
+function gpuRenderer(term: Terminal): GpuRenderer {
+  let addon: WebglAddon | null = null;
+  const detach = () => {
+    addon?.dispose();
+    addon = null;
+  };
+  return {
+    attach: () => {
+      if (!USES_GPU || addon || !term.element) return;
+      const created = new WebglAddon();
+      created.onContextLoss(detach);
+      try {
+        term.loadAddon(created);
+        addon = created;
+      } catch {
+        // No WebGL2 here: the DOM renderer stays.
+      }
+    },
+    detach,
+  };
+}
 
 interface TerminalPaneProps {
   agentId: number;
@@ -64,6 +108,7 @@ export function TerminalPane({
   const hostRef = useRef<HTMLDivElement>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const termRef = useRef<Terminal | null>(null);
+  const gpuRef = useRef<GpuRenderer | null>(null);
   // Scrolled up into the scrollback: the desktop pane then offers a button back to the bottom.
   const [isScrolledUp, setIsScrolledUp] = useState(false);
   const isMobile = useIsMobile();
@@ -90,7 +135,12 @@ export function TerminalPane({
     const term = new Terminal({
       fontFamily: TERMINAL_FONT_FAMILY,
       fontSize: fontSizePx,
-      theme: { ...TERMINAL_THEME },
+      // Drawn on the GPU, the grid is one opaque canvas unless it is told to be see-through:
+      // the workshop paints the terminal's background (colour, picture, weather) behind it.
+      theme: USES_GPU
+        ? { ...TERMINAL_THEME, background: TERMINAL_TRANSPARENT_BACKGROUND }
+        : { ...TERMINAL_THEME },
+      allowTransparency: USES_GPU,
       scrollback: TERMINAL_SCROLLBACK_LINES,
       cursorBlink: true,
       // OSC 8 hyperlinks. Without this xterm's built-in activator opens any
@@ -105,6 +155,8 @@ export function TerminalPane({
     term.registerLinkProvider(terminalLinkProvider(term, openLink));
     termRef.current = term;
     fitRef.current = fit;
+    const gpu = gpuRenderer(term);
+    gpuRef.current = gpu;
     extensionStore.setTerminal(agentId, term);
 
     const connection = new TerminalConnection(agentId, {
@@ -182,6 +234,7 @@ export function TerminalPane({
       // here.
       if (!term.element) {
         term.open(host);
+        if (isActiveRef.current) gpu.attach();
         if (autoFocusRef.current) term.focus();
       }
       try {
@@ -228,6 +281,7 @@ export function TerminalPane({
       term.dispose();
       termRef.current = null;
       fitRef.current = null;
+      gpuRef.current = null;
     };
   }, [agentId, fontSizePx]);
 
@@ -235,6 +289,8 @@ export function TerminalPane({
   // focus now that it does.
   useEffect(() => {
     if (!isActive) return;
+    // No-op until the terminal has opened (its first visible fit attaches then).
+    gpuRef.current?.attach();
     const id = requestAnimationFrame(() => {
       try {
         fitRef.current?.fit();
@@ -255,7 +311,10 @@ export function TerminalPane({
         termRef.current.focus();
       }
     });
-    return () => cancelAnimationFrame(id);
+    return () => {
+      cancelAnimationFrame(id);
+      gpuRef.current?.detach();
+    };
   }, [isActive, autoFocus]);
 
   return (

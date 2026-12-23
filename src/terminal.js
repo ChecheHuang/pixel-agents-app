@@ -151,8 +151,78 @@
     return (shownAgentId != null && window.__pixelAgentsApp.cardCanvasOf(shownAgentId)) || document.querySelector(SELECTED_CARD);
   };
 
+  // ---- GPU 繪製的終端機（前端的 TerminalPane 用 xterm 的 WebGL renderer）----
+  // 這時整個終端機是一張畫布，沒有一列一列的元素：吉祥物的字藏不掉，改成在畫布上挖一個洞（clip-path），
+  // 頭像放在洞的位置，洞後面照樣看得到終端機的背景。列的位置從終端機的緩衝區算，不讀 DOM。
+  const gridCanvasesOf = (screen) => [...screen.querySelectorAll('canvas')].filter((canvas) => !canvas.classList.contains(AVATAR_CLASS));
+  const lineHasLogo = ({ terminal, line }) => terminal.buffer.active.getLine(line)?.translateToString(true).includes(LOGO_MARKER) ?? false;
+  // 找到吉祥物那一列後用 xterm 的 marker 記住：之後它跟著捲動，每格畫面只要確認那一列，不必重掃整個畫面
+  const logoMarkers = new WeakMap();
+  const lastLogoScans = new WeakMap();
+  const LOGO_SCAN_MS = 100;
+  const scanLogoLine = (terminal) => {
+    const buffer = terminal.buffer.active;
+    const index = Array.from({ length: terminal.rows }, (_, y) => buffer.viewportY + y).find((line) => lineHasLogo({ terminal, line }));
+    if (index === undefined) return -1;
+    logoMarkers.get(terminal)?.dispose();
+    const marker = terminal.registerMarker(index - (buffer.baseY + buffer.cursorY));
+    if (marker) logoMarkers.set(terminal, marker);
+    return index;
+  };
+  // 吉祥物在緩衝區的第幾列；不在畫面上是 -1。沒記住位置時才掃畫面，而且隔一小段時間才掃一次（輸出中每格畫面都會問）
+  const logoLineOf = (terminal) => {
+    const marker = logoMarkers.get(terminal);
+    if (marker && !marker.isDisposed && lineHasLogo({ terminal, line: marker.line })) return marker.line;
+    const now = performance.now();
+    if (now - (lastLogoScans.get(terminal) ?? -LOGO_SCAN_MS) < LOGO_SCAN_MS) return -1;
+    lastLogoScans.set(terminal, now);
+    return scanLogoLine(terminal);
+  };
+  const setClip = ({ canvases, clip }) => canvases.filter((canvas) => canvas.style.clipPath !== clip).forEach((canvas) => (canvas.style.clipPath = clip));
+  const placeAvatarOnCanvas = ({ xtermEl, screen, canvases, terminal }) => {
+    const source = avatarSource();
+    const buffer = terminal.buffer.active;
+    const index = source && isShownWide(xtermEl) ? logoLineOf(terminal) - buffer.viewportY : -1;
+    if (index < 0 || index >= terminal.rows) {
+      screen.querySelector(`.${AVATAR_CLASS}`)?.remove();
+      return setClip({ canvases, clip: '' });
+    }
+    const cellHeight = screen.clientHeight / terminal.rows;
+    const cellWidth = screen.clientWidth / terminal.cols;
+    const canvas = avatarCanvasOf(screen);
+    const width = Math.round(cellWidth * LOGO_COLS);
+    const height = Math.round(cellHeight * LOGO_ROWS);
+    const isResized = canvas.width !== width || canvas.height !== height;
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
+    const top = Math.round(index * cellHeight);
+    if (canvas.style.top !== `${top}px`) canvas.style.top = `${top}px`;
+    refreshAvatar({ canvas, source, isResized });
+    // 整張畫布扣掉吉祥物那一塊（evenodd：外框與內框之間才畫）
+    setClip({ canvases, clip: `path(evenodd, "M0 0H${screen.clientWidth}V${screen.clientHeight}H0Z M0 ${top}H${width}V${top + height}H0Z")` });
+  };
+  // 畫布不會觸發 DOM 變動，捲動時靠 xterm 每畫完一格的通知讓洞與頭像跟上；每個終端機只掛一次
+  const renderWatched = new WeakSet();
+  const watchRenders = (terminal) => {
+    if (renderWatched.has(terminal)) return;
+    renderWatched.add(terminal);
+    terminal.onRender(() => {
+      const xtermEl = terminal.element;
+      const screen = xtermEl?.querySelector('.xterm-screen');
+      const canvases = screen ? gridCanvasesOf(screen) : [];
+      if (canvases.length) placeAvatarOnCanvas({ xtermEl, screen, canvases, terminal });
+    });
+  };
+
   const placeAvatar = (xtermEl) => {
     const screen = xtermEl.querySelector('.xterm-screen');
+    const canvases = screen ? gridCanvasesOf(screen) : [];
+    if (canvases.length) {
+      const terminal = findTerminal(xtermEl);
+      if (!terminal) return;
+      watchRenders(terminal);
+      return placeAvatarOnCanvas({ xtermEl, screen, canvases, terminal });
+    }
     const rowsEl = xtermEl.querySelector('.xterm-rows');
     const source = avatarSource();
     if (!screen || !rowsEl) return;

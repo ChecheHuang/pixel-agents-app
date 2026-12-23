@@ -68,6 +68,7 @@ Tauri 2 桌面程式：Rust 在 `src/*.rs`，畫面是 pixel-agents 的網頁（
   - 跟著畫面走的工作（對位置、補名字、畫徽章、排版）用 `window.__paOnUiChange({ task, pollMs, idleMs })`（`ticker.js`）：接口通知狀態變了、或使用者動了滑鼠鍵盤／改視窗大小時才做，沒訊號時每 `idleMs` 保底一次。自己的資料回來要重畫時呼叫 `window.__paUiChanged()`（例如 `git.js` 的 `touch`）。
   - 等畫面長出元素再補東西（補按鈕、藏列）用 `window.__paOnDomChange(task)`：整頁共用一個 MutationObserver、一格畫面最多做一次、**忽略終端機輸出**。不要再自己 `new MutationObserver` 看整個 `document.body`。
   - `__paEvery` 只留給真的要定時的事（跟時間有關、查外部狀態）。
+- **終端機是畫在畫布上的（GPU 繪製）**：工坊裡顯示中的終端機用 xterm 的 WebGL renderer（`TerminalPane.tsx` 的 `USES_GPU`），沒有 `.xterm-rows` 那些一列一列的元素。要知道畫面上有什麼字、在第幾列，從 `getTerminal(id).buffer.active` 讀；要跟著捲動用 `terminal.onRender`／marker（例子是 `terminal.js` 的頭像）。`localStorage` 的 `pa-webgl` 設成 `0` 可以關掉（除錯用）。
 - **終端機輸出是最大的量**：agent 在跑的時候每秒幾十列，任何「每次輸出都會跑」的程式（整頁的 MutationObserver、終端機連線上的訊息處理、每格動畫）都要先排除 `.xterm` 或 `/terminal/` 連線，不然閒置時量不出來、agent 一忙就吃掉 CPU。
 - **看不到就不要算**：視窗在背景、面板收起來、辦公室被終端機蓋住時，對應的工作要停（前端的辦公室迴圈在畫布寬度是 0 時不畫，就是這樣修的）。
 - **值沒變就不寫 DOM**，包含 `setAttribute`、`style`：寫了就會觸發別人的監看器與樣式重算。
