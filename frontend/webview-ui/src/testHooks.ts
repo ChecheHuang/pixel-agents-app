@@ -14,7 +14,6 @@ declare global {
         bubbleType: 'permission' | 'waiting' | null;
         waitingAwaitingInput?: boolean;
         isHeadless?: boolean;
-        isGreeter?: boolean;
         /** The character profile it wears, and which copy of it (0 = the first). */
         palette: number;
         repeat: number;
@@ -145,8 +144,6 @@ export function installTestHooks(officeStateRef: { current: OfficeState | null }
   hooks.getCharacters = () => {
     const os = officeStateRef.current;
     if (!os) return [];
-    // getCharacters(), not `characters`: e2e asserts on the consent greeter,
-    // which lives outside the agent map and joins only at the render seam.
     return os.getCharacters().map((ch) => ({
       id: ch.id,
       matrixEffect: ch.matrixEffect,
@@ -154,7 +151,6 @@ export function installTestHooks(officeStateRef: { current: OfficeState | null }
       bubbleType: ch.bubbleType,
       waitingAwaitingInput: ch.waitingAwaitingInput,
       isHeadless: ch.isHeadless,
-      isGreeter: ch.isGreeter,
       palette: ch.palette,
       repeat: ch.repeat,
     }));

@@ -235,14 +235,7 @@ export const TOOL_OVERLAY_VERTICAL_OFFSET = 32;
  *  over it). Negative: most hair stops a little below that edge. */
 export const TOOL_OVERLAY_GAP_PX = -2;
 
-// ── Greeter + Intro bubble ──────────────────────────────────
-/** Reserved character id for the Intro's greeter. Far outside both real agent
- *  ids (positive) and sub-agent ids (small negatives from -1 down). */
-export const GREETER_ID = -1_000_000_000;
-/** The character the greeter wears, by its permanent profile id: the default
- *  cast's Suit (the first in the cast if no character has that id). An id, not
- *  a name, so renaming the character doesn't change who greets. */
-export const GREETER_CHARACTER_ID = 'char-0';
+// ── Office overlay ──────────────────────────────────────────
 /** ToolOverlay stacking: status label panels (selected one on top), then the
  *  characters' speech bubbles above every label. Local to the office layer
  *  (App wraps ToolOverlay in a z-0 box), so they never rise above the UI. */
@@ -259,9 +252,6 @@ export const CARD_LABEL_FOLDER_HEIGHT_PX = 16;
 export const CARD_LABEL_GAP_PX = 6;
 /** Between the card and the tags hanging below it. */
 export const CARD_BADGES_GAP_PX = 3;
-/** The greeter stands this many tiles in from the office's bottom-left corner
- *  (target tile (margin, rows-1-margin); nearest walkable tile if blocked). */
-export const GREETER_TILE_MARGIN = 3;
 
 // ── Context Fuel Gauge ──────────────────────────────────────
 /** Window assumed before the runtime reports one (it always does for agents

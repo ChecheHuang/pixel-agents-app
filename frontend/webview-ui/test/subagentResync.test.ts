@@ -7,7 +7,7 @@
  * every sub-agent is detached, the replay re-creates the live ones, and the
  * rest stay gone. Live sub-agents must not visibly respawn or jump.
  *
- * Domain-model test like greeter/existingAgents: e2e can't drop a socket
+ * Domain-model test like existingAgents: e2e can't drop a socket
  * mid-session and observe what is absent afterwards.
  *
  * Run with: npm test
@@ -72,7 +72,7 @@ test('a spot is used once: a later spawn under the same key gets a normal entran
   assert.equal(again.matrixEffect, 'spawn');
 });
 
-test('staleAgentIds: agents the snapshot no longer lists, never sub-agents or the greeter', () => {
+test('staleAgentIds: agents the snapshot no longer lists, never sub-agents', () => {
   assert.deepEqual(staleAgentIds([1, 2, 3, -1, -1_000_000_000], [1, 3]), [2]);
   assert.deepEqual(staleAgentIds([1, 2], [1, 2]), []);
 });

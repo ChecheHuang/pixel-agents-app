@@ -598,11 +598,8 @@ function App() {
               in the card column, left of the office). */}
           {isWorkshop && cardAgents.length === 0 && !editor.isEditMode && (
             <div
-              className="absolute left-1/2 -translate-x-1/2 top-64 z-11 pointer-events-none bg-bg text-text-muted text-sm py-3 px-8 border-2 border-border whitespace-nowrap"
+              className="empty-office-hint absolute left-1/2 -translate-x-1/2 top-64 z-11 pointer-events-none bg-bg text-text-muted text-sm py-3 px-8 border-2 border-border whitespace-nowrap"
               data-testid="empty-office-hint"
-              // Text to read, not decoration: the host page's legible font,
-              // like the card labels (the pixel font draws Latin letters tiny).
-              style={{ fontFamily: 'var(--pa-font)' }}
             >
               還沒有 agent：按左上的「＋」開一個
             </div>

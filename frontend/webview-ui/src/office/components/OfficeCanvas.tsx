@@ -147,15 +147,11 @@ export function OfficeCanvas({
           ? buildEditorRenderState(editorState, officeState.getLayout())
           : undefined;
 
-        // Camera: smoothly center on the followed agent, or — while the greeter
-        // is speaking the Intro — on the character+bubble center the IntroBubble
-        // overlay feeds via greeterCameraTarget. An explicit follow (clicking an
-        // agent) outranks the greeter target; a manual pan cancels both.
-        const followCh =
+        // Camera: smoothly center on the followed agent; a manual pan cancels it.
+        const cameraFocus =
           officeState.cameraFollowId !== null
             ? officeState.characters.get(officeState.cameraFollowId)
             : undefined;
-        const cameraFocus = followCh ?? officeState.greeterCameraTarget;
         if (cameraFocus) {
           const layout = officeState.getLayout();
           const mapW = layout.cols * TILE_SIZE * zoom;
@@ -450,7 +446,7 @@ export function OfficeCanvas({
       // Middle mouse button (button 1) starts panning
       if (e.button === 1) {
         e.preventDefault();
-        // Break camera follow + greeter centering on manual pan
+        // Break camera follow on manual pan
         officeState.breakCameraFollow();
         isPanningRef.current = true;
         panStartRef.current = {

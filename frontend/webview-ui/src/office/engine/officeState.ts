@@ -5,8 +5,6 @@ import {
   CHARACTER_SITTING_OFFSET_PX,
   DISMISS_BUBBLE_FAST_FADE_SEC,
   FURNITURE_ANIM_INTERVAL_SEC,
-  GREETER_ID,
-  GREETER_TILE_MARGIN,
   INACTIVE_SEAT_TIMER_MIN_SEC,
   INACTIVE_SEAT_TIMER_RANGE_SEC,
   MAX_PET_ID_LENGTH,
@@ -126,28 +124,6 @@ export class OfficeState {
    * `findFreeSeat()` to bias new agents toward seats inside their Directory's Area.
    */
   areaMappings: Record<string, string[]> = {};
-
-  /**
-   * The first-run consent greeter, deliberately NOT in `characters`.
-   *
-   * `characters` means "agents": everything that iterates it — seat
-   * assignment, palette diversity, the wander FSM, hit-testing, the seat
-   * payload the webview persists — is asking an agent question the greeter has
-   * no answer to. Holding it here instead of tagging it with a flag makes
-   * every one of those loops correct by default, rather than correct as long
-   * as each remembers an `isGreeter` guard. It is drawn because
-   * `getCharacters()` appends it, and that is the only place it joins the
-   * others.
-   */
-  greeter: Character | null = null;
-
-  /** World-space point the camera drifts to while the greeter is up
-   *  (the bubble overlay recomputes it every frame: the combined center of the
-   *  character and its speech bubble). An explicit cameraFollowId outranks it. */
-  greeterCameraTarget: { x: number; y: number } | null = null;
-  /** Latched by a manual pan during the ask: the user took the camera, so the
-   *  overlay's per-frame updates stop re-centering. Reset on spawn/despawn. */
-  private greeterCameraCancelled = false;
 
   setAreaMappings(mappings: Record<string, string[]>): void {
     this.areaMappings = mappings;
@@ -523,72 +499,9 @@ export class OfficeState {
     this.characters.set(id, ch);
   }
 
-  // ── Greeter ───────────────────────────────────────────────────
-  // The Intro is diegetic: a character (Suit, by id: see greeterPalette) stands near the office's
-  // bottom-left corner and "speaks" the tour through a DOM bubble
-  // (IntroBubble). It is not an agent — see the `greeter` field.
-
-  /** Spawn the greeter near the office's bottom-left corner: target tile
-   *  GREETER_TILE_MARGIN in from the left and bottom edges, falling
-   *  back to the closest walkable tile when the target is a seat, furniture,
-   *  a wall, or VOID (seat tiles are in blockedTiles, so closestFreeWalkableTile
-   *  covers every one of those). Idempotent; a remount mid-despawn (StrictMode)
-   *  revives it. */
-  spawnGreeter(): void {
-    this.greeterCameraCancelled = false;
-    if (this.greeter) {
-      if (this.greeter.matrixEffect === 'despawn') startMatrixEffect(this.greeter, 'spawn');
-      return;
-    }
-    const spawn = this.closestFreeWalkableTile(
-      GREETER_TILE_MARGIN,
-      this.layout.rows - 1 - GREETER_TILE_MARGIN,
-    );
-    if (!spawn) return; // no walkable tile — IntroBubble falls back to a fixed panel
-    const ch = createCharacter(GREETER_ID, 0, null, null, 0);
-    ch.isGreeter = true;
-    ch.state = CharacterState.IDLE;
-    ch.isActive = false;
-    ch.dir = Direction.DOWN;
-    ch.x = spawn.col * TILE_SIZE + TILE_SIZE / 2;
-    ch.y = spawn.row * TILE_SIZE + TILE_SIZE / 2;
-    ch.tileCol = spawn.col;
-    ch.tileRow = spawn.row;
-    startMatrixEffect(ch, 'spawn');
-    this.greeter = ch;
-  }
-
-  /** Dress the greeter as a cast character (IntroBubble picks which). */
-  setGreeterPalette(palette: number): void {
-    if (this.greeter) this.greeter.palette = palette;
-  }
-
-  /** Start the greeter's despawn effect and release the greeter camera. The
-   *  character is dropped once the effect finishes (see update()).
-   *  Idempotent — every close path (answer, Escape, hooksStatus) funnels here. */
-  despawnGreeter(): void {
-    this.greeterCameraTarget = null;
-    this.greeterCameraCancelled = false;
-    if (!this.greeter || this.greeter.matrixEffect === 'despawn') return;
-    startMatrixEffect(this.greeter, 'despawn');
-  }
-
-  /** Per-frame update from the bubble overlay; ignored once the user panned. */
-  setGreeterCameraTarget(p: { x: number; y: number }): void {
-    if (!this.greeterCameraCancelled) this.greeterCameraTarget = p;
-  }
-
-  /** Manual pan during the ask: stop re-centering until the next spawn. */
-  cancelGreeterCamera(): void {
-    this.greeterCameraTarget = null;
-    this.greeterCameraCancelled = true;
-  }
-
-  /** Every manual pan (mouse, wheel, touch) takes the camera back from both
-   *  automatic drivers: character follow and the greeter's ask. */
+  /** Every manual pan (mouse, wheel, touch) takes the camera back from character follow. */
   breakCameraFollow(): void {
     this.cameraFollowId = null;
-    this.cancelGreeterCamera();
   }
 
   /** Select an agent's character and have the camera follow it — what a card
@@ -1202,13 +1115,6 @@ export class OfficeState {
       this.rebuildFurnitureInstances();
     }
 
-    // The greeter materializes and dematerializes like anyone else, but runs
-    // no FSM — it stands where it spawned for as long as the ask is up.
-    if (this.greeter) tickBlink(this.greeter, dt, false);
-    if (this.greeter && advanceMatrixEffect(this.greeter, dt) === 'despawned') {
-      this.greeter = null;
-    }
-
     const toDelete: number[] = [];
     for (const ch of this.characters.values()) {
       tickBlink(ch, dt, ch.state === CharacterState.TYPE);
@@ -1274,8 +1180,7 @@ export class OfficeState {
 
   /** The `saveAgentSeats` payload: palette, hue and seat for every agent worth
    *  restoring. Sub-agents are excluded because they are derived state the
-   *  runtime re-materializes, and the greeter never reaches here at all —
-   *  it is not in `characters`. */
+   *  runtime re-materializes. */
   getPersistableSeats(): Record<
     number,
     { palette: number; repeat: number; seatId: string | null }
@@ -1288,18 +1193,12 @@ export class OfficeState {
     return seats;
   }
 
-  /** Everything the renderer draws: the agents plus, while the first-run ask
-   *  is up, the consent greeter. This is the ONE place the greeter joins the
-   *  agents — every other consumer reads `characters` and gets agents only. */
+  /** Everything the renderer draws. */
   getCharacters(): Character[] {
-    const chars = Array.from(this.characters.values());
-    if (this.greeter) chars.push(this.greeter);
-    return chars;
+    return Array.from(this.characters.values());
   }
 
-  /** Get character at pixel position (for hit testing). Returns id or null.
-   *  Agents only: clicks pass straight through the consent greeter, which is
-   *  a prop, not something to select or follow. */
+  /** Get character at pixel position (for hit testing). Returns id or null. */
   getCharacterAt(worldX: number, worldY: number): number | null {
     const chars = Array.from(this.characters.values()).sort((a, b) => b.y - a.y);
     for (const ch of chars) {

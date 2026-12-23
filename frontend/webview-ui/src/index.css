@@ -713,6 +713,10 @@
   pointer-events: none;
   color: var(--color-text);
 }
+/* The empty office's one line of guidance: text to read too, so the same font. */
+.empty-office-hint {
+  font-family: var(--pa-font);
+}
 .agent-card-label > div {
   overflow: hidden;
   text-overflow: ellipsis;
