@@ -2,8 +2,12 @@
 
 **English** | [繁體中文](README.zh-TW.md)
 
-A desktop app (Tauri 2) that wraps [`npx pixel-agents`](https://www.npmjs.com/package/pixel-agents) in its own window.
-Claude Code's work shows up as little characters in a pixel-art office. On top of that, this project adds its own layer: Git and file viewers, a built-in browser, a plain terminal, themes, and more.
+A desktop app (Tauri 2 + Rust) that turns your Claude Code agents into characters in a pixel-art office.
+Click a character to jump into its terminal. Around that it adds Git and file viewers, a built-in browser agents can drive through MCP, plain terminals, themes, and more.
+
+![Two agents working at their desks in the pixel office](docs/media/office-overview.gif)
+
+Built on the open-source [pixel-agents](https://github.com/pixel-agents-hq/pixel-agents) (MIT): its web UI lives in `frontend/`, and its server was rewritten in Rust (`crates/server`), so the app runs without Node.js.
 
 Supports macOS (Apple Silicon, M1 or later) and Windows 10/11 (64-bit).
 
@@ -28,8 +32,6 @@ You can also download an installer from [Releases](https://github.com/ChecheHuan
 ### A pixel office for all your agents
 
 Every character in the office is one Claude agent. Click a character or its avatar card to jump into that agent's terminal. Cards show the agent's name and status, and a speech bubble tells you when an agent is done, asking a question, or waiting for a permission.
-
-![Two agents working at their desks in the pixel office](docs/media/office-overview.gif)
 
 ### Files and Git, like VS Code
 
@@ -140,5 +142,5 @@ This project's code is MIT licensed (see [LICENSE](LICENSE)). Third-party compon
 - deslop: Apache-2.0 (https://github.com/getsentry/skills, `plugin/skills/deslop/LICENSE`), unmodified.
 - html-to-image: MIT (https://github.com/bubkoo/html-to-image), in `src/vendor/`, license in `src/vendor/html-to-image.LICENSE`.
 - BMAD role skills: MIT (`plugin/bmad/LICENSE-BMAD.txt`).
-- pixel-agents (https://www.npmjs.com/package/pixel-agents) is downloaded with npx at run time and is not part of this repo.
+- The office UI in `frontend/` is derived from pixel-agents (https://github.com/pixel-agents-hq/pixel-agents, MIT; see `frontend/LICENSE` and `frontend/README.md`).
 - Landscape background photos are from Unsplash ([license](https://unsplash.com/license)).

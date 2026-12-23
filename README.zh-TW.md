@@ -2,8 +2,12 @@
 
 [English](README.md) | **繁體中文**
 
-把 [`npx pixel-agents`](https://www.npmjs.com/package/pixel-agents) 包成獨立視窗的桌面 App（Tauri 2）。
-Claude Code 的工作狀態會變成像素辦公室裡的小人；在這之上，這個專案疊了一層自己的功能：Git 與檔案檢視、內建瀏覽器、普通終端機、外觀主題等。
+把 Claude Code agent 變成像素辦公室裡的小人的桌面 App（Tauri 2 + Rust）。
+點一下小人就進入它的終端機；另外有 Git 與檔案檢視、agent 能透過 MCP 操作的內建瀏覽器、普通終端機、外觀主題等。
+
+![兩個 agent 在像素辦公室的座位上工作](docs/media/office-overview.gif)
+
+以開源的 [pixel-agents](https://github.com/pixel-agents-hq/pixel-agents)（MIT）為基礎：畫面在 `frontend/`，server 改用 Rust 重寫（`crates/server`），執行時不需要 Node.js。
 
 支援 macOS（Apple Silicon，M1 以後）與 Windows 10／11（64 位元）。
 
@@ -17,7 +21,31 @@ Claude Code 的工作狀態會變成像素辦公室裡的小人；在這之上�
 
 也可以自己到 [Releases](https://github.com/ChecheHuang/pixel-agents-app/releases) 下載；詳細步驟見 [`INSTALL.html`](INSTALL.html)。
 
-## 功能
+## 重點功能
+
+### 所有 agent 都在一間像素辦公室
+
+辦公室裡每個小人是一個 Claude agent，點小人或頭像卡片就進入它的終端機。卡片顯示名字與狀態，agent 做完了、在問問題或等權限時，旁邊會跳出對話框提醒你。
+
+### 檔案與 Git，像 VS Code
+
+在「純 Claude」「檔案」「Git」之間切換：唯讀檔案樹、語法上色、Markdown／HTML／圖片／Word／Excel 預覽；變更清單、並排 diff、提交、分支圖。
+
+![瀏覽檔案、看 diff 並提交](docs/media/files-and-git.gif)
+
+### agent 能操作的內建瀏覽器
+
+可以同時開好幾個，各有分頁與你的登入狀態。agent 透過 MCP 在背景操作，不打斷你；你也能框一塊畫面或點一個元素，連同說明送給 agent。
+
+![有分頁的內建瀏覽器視窗](docs/media/browser.gif)
+
+### 用 HTML 回答
+
+Claude 產生的互動頁面開在終端機旁邊。在頁面上選一塊區域、一列表格或一段文字，加上打字或語音的備註，直接送回給 agent。
+
+![請 Claude 做一頁 HTML，並從頁面上回覆](docs/media/answer-with-html.gif)
+
+## 完整功能
 
 **終端機與 agent**
 - 辦公室裡每個小人對應一個 agent，單擊小人或頭像卡片就進入它的終端機；卡片下方直接顯示名字。
@@ -37,7 +65,9 @@ Claude Code 的工作狀態會變成像素辦公室裡的小人；在這之上�
 - 檔案樹、變更清單、圖譜的檔案都能用滑鼠拉到終端機上放開，貼上路徑（Claude agent 貼 `@相對路徑`，普通終端機貼相對路徑，按住 Alt 放開改貼絕對路徑）。
 - 檔案／Git 模式下按 <kbd>Ctrl</kbd>+<kbd>`</kbd> 隱藏或顯示終端機。
 
-**其他**
+<details>
+<summary><b>其他（33 項，點開看）</b></summary>
+
 - 內建瀏覽器角色（可同時開多個），agent 能透過 MCP 操作它；網址列的「✂ 框選」「▢ 元素」可以框出一塊畫面（Windows 原生截圖）或點一個 DOM 元素（選擇器、文字、屬性、HTML 片段），連同你的話從網頁下方的對話列送給選定的 Claude agent。
 - 內建瀏覽器像 Chrome 有分頁（「＋」開新分頁、各自「✕」關閉；網頁的新視窗也開成分頁）。agent 預設在背景操作、不打斷你；省 token：元素編號穩定、操作完只回「變化」，另有 `browser_find`／`browser_extract`／`browser_wait`／`browser_do`（批次）。
 - 頭像卡片右上角徽章（📄 有頁面沒在看、🌐 瀏覽器使用中）；左下「🎭」BMAD 角色啟動器（偵測專案裡的 `bmad-agent-*`，一鍵開角色，沒裝可確認後安裝）。
@@ -79,6 +109,8 @@ Claude Code 的工作狀態會變成像素辦公室裡的小人；在這之上�
 - **電腦操作（右上角 🖥 總開關）**：agent 可以用 `desktop_*` 工具列出視窗、截圖、讀螢幕上的文字、點擊與打字。除了截圖，每個動作都會先在右上角跳出倒數提醒，倒數內可以按「拒絕」；總開關關掉就全部被擋下。
 
   <img src="docs/media/computer-use.png" alt="電腦操作面板：總開關、倒數說明與交辦輸入框" width="320">
+
+</details>
 
 ## 運作方式
 
@@ -138,6 +170,6 @@ $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9223'
 - deslop 為 Apache-2.0 授權（https://github.com/getsentry/skills，plugin/skills/deslop/LICENSE），原檔未修改。
 - 頁面框選截圖使用 html-to-image（MIT，https://github.com/bubkoo/html-to-image），放在 src/vendor/（授權全文見 src/vendor/html-to-image.LICENSE）。
 - BMAD 角色技能為 MIT 授權（plugin/bmad/LICENSE-BMAD.txt）。
-- pixel-agents（https://www.npmjs.com/package/pixel-agents）在執行時用 npx 下載，沒有包含在這個 repo 裡。
+- `frontend/` 的辦公室畫面源自 pixel-agents（https://github.com/pixel-agents-hq/pixel-agents，MIT；見 `frontend/LICENSE` 與 `frontend/README.md`）。
 - 風景背景照片來自 Unsplash（[授權](https://unsplash.com/license)，免費使用、不需標示作者）。
 - 本專案程式碼為 MIT 授權（見 [LICENSE](LICENSE)）；上面列的第三方元件依各自的授權。
