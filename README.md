@@ -35,7 +35,7 @@ Every character in the office is one Claude agent. Click a character or its avat
 
 ### Files and Git, like VS Code
 
-Switch between **Claude only**, **Files**, and **Git**. Browse a read-only file tree with syntax highlighting, Markdown/HTML/image/Word/Excel previews, and see changes, side-by-side diffs, commits, and a branch graph. Drag files into the terminal to paste their paths.
+Switch between **Claude only**, **Files**, and **Git**. Browse a read-only file tree with syntax highlighting, Markdown/HTML/image/Word/Excel previews, and see changes, side-by-side diffs, commits, and a branch graph. Click a line number in a diff to leave a comment, then paste all comments into Claude at once. Drag files into the terminal to paste their paths.
 
 ![Browsing files, reviewing a diff and committing](docs/media/files-and-git.gif)
 

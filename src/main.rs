@@ -1235,6 +1235,8 @@ fn main() {
                     .initialization_script(include_str!("git-style.js"))
                     .initialization_script(include_str!("git-menu.js"))
                     .initialization_script(include_str!("git-files.js"))
+                    .initialization_script(include_str!("diff-review.js"))
+                    .initialization_script(include_str!("diff-comments.js"))
                     .initialization_script(include_str!("page-bridge.js"))
                     .initialization_script(include_str!("page-view.js"))
                     .initialization_script(include_str!("card-badges.js"))

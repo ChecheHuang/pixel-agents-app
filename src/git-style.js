@@ -156,6 +156,25 @@
     #${PANEL_ID} .pa-git-cell[data-kind="del"] .pa-git-no::after { content: '−'; color: var(--pa-git-del); }
     #${PANEL_ID} .pa-git-cell[data-kind="context"] .pa-git-no::after { content: ' '; }
     #${PANEL_ID} .pa-git-no { width: 5ch; white-space: pre; }
+    /* 逐行留言（diff-comments.js）：滑鼠移到行號，行號換成 💬 */
+    #${PANEL_ID} .pa-git-cell[data-no] .pa-git-no { cursor: pointer; position: relative; }
+    #${PANEL_ID} .pa-git-cell[data-no] .pa-git-no:hover { color: transparent; }
+    #${PANEL_ID} .pa-git-cell[data-no] .pa-git-no:hover::before { content: '💬'; position: absolute; right: 0; color: var(--color-text, #ffffffe6); }
+    #${PANEL_ID} .pa-git-cell[data-no] .pa-git-no:hover::after { color: transparent; }
+    #${PANEL_ID} .pa-diff-comment {
+      grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 12px; user-select: none;
+      border-left: 3px solid var(--color-accent, #8b7bff); background: color-mix(in srgb, var(--color-accent, #8b7bff) 14%, var(--color-bg-dark, #181828));
+    }
+    #${PANEL_ID} .pa-diff-comment-where, #${PANEL_ID} .pa-diff-comment-moved { flex: none; font-size: 12px; color: var(--color-text-muted, #ffffff80); }
+    #${PANEL_ID} .pa-diff-comment-moved { color: var(--pa-git-mod); }
+    #${PANEL_ID} .pa-diff-comment-text { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+    #${PANEL_ID} .pa-diff-comment-input {
+      flex: 1 1 240px; min-width: 0; padding: 4px 8px; font: inherit; resize: vertical; user-select: text;
+      color: var(--color-text, #ffffffe6); background: var(--color-bg-dark, #181828); border: 1px solid var(--color-border, #4a4a6a);
+    }
+    #${PANEL_ID} .pa-diff-comment-button { flex: none; padding: 2px 8px; font-size: 12px; cursor: pointer; color: inherit; background: transparent; border: 1px solid var(--color-border, #4a4a6a); }
+    #${PANEL_ID} .pa-diff-comment-button:hover { background: #8b7bff2e; }
+    #${PANEL_ID} .pa-diff-comment-send { width: auto; padding: 0 8px; white-space: nowrap; }
     /* 摺起來的未變更行：整條橫跨兩欄的暗色帶 */
     #${PANEL_ID} .pa-git-fold {
       grid-column: 1 / -1; padding: 3px 10px; cursor: pointer; text-align: left; border: 0;

@@ -13,7 +13,7 @@
   const invoke = window.__TAURI_INTERNALS__?.invoke;
   const calc = window.__paGitCalc;
   const menu = window.__paGitMenu;
-  if (!invoke || !calc || !menu || !window.__paGitStyle || !window.__paGitFiles || !window.__paGitDock || !window.__paDockDrag) return;
+  if (!invoke || !calc || !menu || !window.__paGitStyle || !window.__paGitFiles || !window.__paGitDock || !window.__paDockDrag || !window.__paDiffComments) return;
   const { LETTER_LABELS, groupChanges, letterOf, splitPath, followSelection } = calc;
   const { parseRefs, relativeTime, fileTree, formatDateTime, GRAPH_TAB, makeTab } = calc;
 
@@ -498,10 +498,32 @@
     staged: { left: 'HEAD', right: ':' },
   };
 
+  // 逐行留言與選取回報（diff-comments.js）
+  const comments = window.__paDiffComments.create({
+    app,
+    element,
+    iconButton,
+    showToast,
+    requestRender: () => {
+      touch();
+      render();
+    },
+  });
+  // 這個 diff 是哪個檔案的哪個版本。Claude 在 agent 的資料夾工作：repo 根目錄不是那個資料夾時，相對路徑它找不到，改給完整路徑
+  const reviewContext = ({ scope, path, version, isWorktree }) => {
+    const plain = (folder) => (folder ?? '').replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase();
+    const joined = absolutePathOf(path);
+    // Claude 要跟它自己一樣的路徑格式（跟 git-files.js 的選取回報相同）
+    const absolutePath = /^[A-Za-z]:/.test(joined) ? joined.replaceAll('/', '\\') : joined;
+    const isAtRoot = plain(view.status?.root ?? gitDir()) === plain(view.dir);
+    return { agentId: view.agentId, dir: view.dir, scope: `${gitDir()}|${scope}`, path: isAtRoot ? path : absolutePath, absolutePath, version, isWorktree };
+  };
+  const CHANGE_VERSIONS = { staged: '已暫存的變更', unstaged: '未暫存的變更', untracked: '未追蹤的新檔案' };
+
   // 並排的 diff。diffView 是 Rust 整理好的內容（見 git/diffview.rs）：{ kind: 'empty' | 'raw' | 'rows', … }，null＝載入中。
   // scope 讓「隱藏行」的展開狀態在換檔案、重新整理後仍對得上；fetchFold({ id }) 向 Rust 要某一段隱藏行的內容。
-  // blame 見 showDiffBlame。回傳 { fragment, stats }：stats 是 { added, removed }，不是文字差異時是 null
-  const renderDiffView = ({ diffView, scope, fetchFold, blame }) => {
+  // blame 見 showDiffBlame；context 見 reviewContext。回傳 { fragment, stats }：stats 是 { added, removed }，不是文字差異時是 null
+  const renderDiffView = ({ diffView, scope, fetchFold, blame, context }) => {
     const fragment = document.createDocumentFragment();
     if (diffView == null) {
       fragment.append(loadingBlock('載入中…'));
@@ -525,7 +547,7 @@
             // 有上色結果就照片段畫（沒有的是舊格式或認不得的語法）
             const code = element({ tag: 'span', className: 'pa-git-code', text: side.tokens ? '' : side.text });
             if (side.tokens) code.append(...tokenSpans(side.tokens));
-            cell.append(element({ tag: 'span', className: 'pa-git-no', text: String(side.no) }), code);
+            cell.append(element({ tag: 'span', className: 'pa-git-no', text: String(side.no), attributes: { title: '點行號：在這行留言給 Claude' } }), code);
           }
           return cell;
         }),
@@ -552,6 +574,7 @@
       });
       grid.append(button);
     });
+    comments.attach({ grid, context });
     grid.addEventListener('click', (event) => {
       const cell = event.target.closest('.pa-git-cell[data-no]');
       // 拖曳選取文字不算點一行
@@ -595,6 +618,8 @@
     if (path == null) return headEl.replaceChildren();
     const hasChanges = stats != null && stats.added + stats.removed > 0;
     const nav = element({ tag: 'span', className: 'pa-git-diffnav' });
+    const sendButton = comments.sendButton(view.agentId);
+    if (sendButton) nav.append(sendButton);
     if (!isMissing) nav.append(openFileButton(path));
     nav.append(
       iconButton({ text: '↑', title: '上一處變更', onClick: () => jumpChange({ scroller, direction: 'prev' }), isDisabled: !hasChanges }),
@@ -875,9 +900,13 @@
       return renderDiffHead({ headEl, path: null, stats: null, scroller: diffEl });
     }
     const { kind, path } = view.selected;
+    const scope = `${kind}:${path}`;
+    const context = reviewContext({ scope, path, version: CHANGE_VERSIONS[kind] ?? '未提交的變更', isWorktree: kind !== 'staged' });
+    if (comments.holdsRender({ diffEl, ...context })) return;
     const { fragment, stats } = renderDiffView({
       diffView: view.diffView,
-      scope: `${kind}:${path}`,
+      scope,
+      context,
       fetchFold: ({ id }) => invoke('git_diff_fold', { dir: gitDir(), path, kind, palette: codePalette(), id }),
       blame: { path, signature: view.diffSignature, revs: CHANGE_BLAME_REVS[kind] ?? { left: null, right: null } },
     });
@@ -1183,9 +1212,13 @@
     const diffEl = panel.querySelector('.pa-git-detail-diff');
     const diffHead = panel.querySelector('.pa-git-detail-diffhead');
     const { hash, path, diffView } = view.commitDiff;
+    const scope = `${hash}:${path}`;
+    const context = reviewContext({ scope, path, version: `commit ${hash.slice(0, 8)}`, isWorktree: false });
+    if (comments.holdsRender({ diffEl, ...context })) return;
     const { fragment, stats } = renderDiffView({
       diffView,
-      scope: `${hash}:${path}`,
+      scope,
+      context,
       fetchFold: ({ id }) => invoke('git_commit_diff_fold', { dir: gitDir(), hash, path, palette: codePalette(), id }),
       // commit 內容不會變，不需要簽章
       blame: { path, signature: null, revs: { left: `${hash}^`, right: hash } },
