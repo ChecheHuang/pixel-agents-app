@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 
-import { DISCORD_INVITE_URL } from '../changelogData.js';
 import { useCast } from '../characters/castStore.js';
 import { greeterPalette } from '../characters/profiles.js';
 import {
@@ -13,7 +12,6 @@ import {
 import type { ConsentChoice } from '../hooks/introTourState.js';
 import type { OfficeState } from '../office/engine/officeState.js';
 import { useUsageBridge } from '../usage/useUsageBridge.js';
-import { DiscordIcon } from './ChangelogModal.js';
 import { computeIntroBubbleGeometry } from './introBubbleGeometry.js';
 import { Button } from './ui/Button.js';
 
@@ -384,20 +382,7 @@ export function IntroBubble({
                 retry activating them any time from Settings.
               </p>
             ) : null}
-            <p className="text-sm m-0 mb-8">
-              好好享受新辦公室！有問題、點子或想炫耀像素畫？歡迎來我們的 Discord。
-            </p>
-            <p className="text-base text-center m-0 mt-12 mb-12">
-              <a
-                href={DISCORD_INVITE_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-8 text-accent-bright hover:text-accent no-underline"
-              >
-                <DiscordIcon />
-                Join our Discord!
-              </a>
-            </p>
+            <p className="text-sm m-0 mb-8">好好享受新辦公室！</p>
           </>
         )}
 

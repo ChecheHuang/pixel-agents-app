@@ -1,10 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
-import { toMajorMinor } from './changelogData.js';
 import { CharactersView } from './characters/ui/CharactersView.js';
 import { AgentCardBar } from './components/AgentCardBar.js';
 import { BottomToolbar } from './components/BottomToolbar.js';
-import { ChangelogModal } from './components/ChangelogModal.js';
 import { ConnectionIndicator } from './components/ConnectionIndicator.js';
 import { DebugView } from './components/DebugView.js';
 import { DirectoryModal } from './components/DirectoryModal.js';
@@ -17,7 +15,6 @@ import { TerminalDrawer } from './components/TerminalDrawer.js';
 import { TerminalHideRibbon } from './components/TerminalHideRibbon.js';
 import { Tooltip } from './components/Tooltip.js';
 import { Modal } from './components/ui/Modal.js';
-import { VersionIndicator } from './components/VersionIndicator.js';
 import { MobileZoomLevel, ZoomControls } from './components/ZoomControls.js';
 import { CONVERSATION_SIDEBAR_WIDTH_PX, OFFICE_CANVAS_TEST_ID } from './constants.js';
 import type { ConversationSearchScope } from './conversations/ConversationList.js';
@@ -109,7 +106,6 @@ function App() {
     directorySuggestions,
     agentDirectoryNames,
     externalAssetDirectories,
-    lastSeenVersion,
     extensionVersion,
     watchAllSessions,
     setWatchAllSessions,
@@ -143,7 +139,6 @@ function App() {
   const [migrationNoticeDismissed, setMigrationNoticeDismissed] = useState(false);
   const showMigrationNotice = layoutWasReset && !migrationNoticeDismissed;
 
-  const [isChangelogOpen, setIsChangelogOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   // The Layout editor's panel, kept on screen while it rolls shut.
   const editorPanel = usePresence(editor.isEditMode);
@@ -218,17 +213,6 @@ function App() {
     // Keyed on the launch alone: a later breakpoint change must not slide.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lastLaunched]);
-
-  const currentMajorMinor = toMajorMinor(extensionVersion);
-
-  const handleWhatsNewDismiss = useCallback(() => {
-    transport.send({ type: 'setLastSeenVersion', version: currentMajorMinor });
-  }, [currentMajorMinor]);
-
-  const handleOpenChangelog = useCallback(() => {
-    setIsChangelogOpen(true);
-    transport.send({ type: 'setLastSeenVersion', version: currentMajorMinor });
-  }, [currentMajorMinor]);
 
   // Sync alwaysShowOverlay from persisted settings
   useEffect(() => {
@@ -798,16 +782,8 @@ function App() {
         <MobileMenuButton active={menu.open} onClick={menu.show} />
       )}
 
-      {/* The office radio: bottom-right, centred on a phone (the version label sits above it). */}
+      {/* The office radio: bottom-right, centred on a phone */}
       {!isDebugMode && <MusicPlayer mobile={isMobile} />}
-
-      <VersionIndicator
-        currentVersion={extensionVersion}
-        lastSeenVersion={lastSeenVersion}
-        hideUpdateNotice={officeReadOnly}
-        onDismiss={handleWhatsNewDismiss}
-        onOpenChangelog={handleOpenChangelog}
-      />
 
       {intro && (
         <IntroBubble
@@ -824,7 +800,6 @@ function App() {
           escapeSuppressed={
             isSettingsOpen ||
             isCharactersOpen ||
-            isChangelogOpen ||
             isHooksInfoOpen ||
             showMigrationNotice ||
             editor.isEditMode
@@ -977,12 +952,6 @@ function App() {
         onSubmit={directoryEditor.submit}
         onDelete={directoryEditor.remove}
         onClose={directoryEditor.close}
-      />
-
-      <ChangelogModal
-        isOpen={isChangelogOpen}
-        onClose={() => setIsChangelogOpen(false)}
-        currentVersion={extensionVersion}
       />
 
       {isMobile && !officeReadOnly && (

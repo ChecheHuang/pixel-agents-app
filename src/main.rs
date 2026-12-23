@@ -1333,7 +1333,7 @@ fn main() {
 mod tests {
     use super::*;
 
-    /// crates/server 在編譯時讀 .cargo/config.toml 的 PIXEL_AGENTS_VERSION 當畫面右下角的 pixel-agents 版本，
+    /// crates/server 在編譯時讀 .cargo/config.toml 的 PIXEL_AGENTS_VERSION 當前端版本（接口的 getState().version），
     /// 要跟前端自己的版本一致
     #[test]
     fn shown_pixel_agents_version_matches_the_frontend() {

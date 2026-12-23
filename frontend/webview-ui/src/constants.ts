@@ -219,10 +219,6 @@ export const PERMISSION_VOLUME = 0.12;
 // ── Furniture Animation ─────────────────────────────────────
 export const FURNITURE_ANIM_INTERVAL_SEC = 0.2;
 
-// ── Version Notice ──────────────────────────────────────────
-export const WHATS_NEW_AUTO_CLOSE_MS = 20000;
-export const WHATS_NEW_FADE_MS = 1000;
-
 // ── Game Logic ───────────────────────────────────────────────
 export const MAX_DELTA_TIME_SEC = 0.1;
 export const WAITING_BUBBLE_DURATION_SEC = 2.0;
@@ -248,7 +244,7 @@ export const GREETER_ID = -1_000_000_000;
  *  a name, so renaming the character doesn't change who greets. */
 export const GREETER_CHARACTER_ID = 'char-0';
 /** Stacking order for the Intro's bubble. Deliberately BELOW the modal stack
- *  (ui/Modal defaults to 50, ChangelogModal 51, the migration notice z-100): the
+ *  (ui/Modal defaults to 50, the migration notice z-100): the
  *  Intro is diegetic furniture over the office, not a modal, so a modal opened
  *  on top of it must cover it rather than slide underneath. */
 export const INTRO_BUBBLE_Z_INDEX = 45;
@@ -680,7 +676,7 @@ export const KEYBOARD_MIN_HEIGHT_PX = 150;
 
 // ── Characters view ─────────────────────────────────────────
 /** Stacking order for the Characters view: over the whole office UI and every
- *  modal (ui/Modal 50, ChangelogModal 51, the hooks notice 52), since it is
+ *  modal (ui/Modal 50, the hooks notice 52), since it is
  *  opened from them and takes the screen while it is up. */
 export const CHARACTERS_VIEW_Z_INDEX = 60;
 /** How long a status line stays up (it also clears on the next press). */
@@ -881,7 +877,3 @@ export const MUSIC_SHEET_SETTLE_MS = 220;
 export const MUSIC_SHEET_EASE = 'cubic-bezier(0.2, 0.8, 0.2, 1)';
 /** Gap between the player's bar and the version label riding above it. */
 export const MUSIC_VERSION_GAP_PX = 6;
-/** The version label's spot in the office's bottom-right corner, with no player under it. */
-export const VERSION_LABEL_BOTTOM_PX = 10;
-/** The update notice / changelog tooltip, this far above the label's spot. */
-export const VERSION_NOTICE_ABOVE_PX = 34;

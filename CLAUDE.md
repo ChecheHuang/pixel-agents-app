@@ -57,7 +57,7 @@ Tauri 2 桌面程式：Rust 在 `src/*.rs`，畫面是 pixel-agents 的網頁（
 - **改了前端怎麼生效**：在 `frontend/` 跑 `npm run build`（產出 `frontend/dist`：`webview/` 與 `assets/`），開發版直接讀它；第一次先 `npm ci`。Claude 的 hook 程式要另外編一次：`cargo build -p pixel-agents-server --bin pixel-agents-hook`。
   - 發布版：`scripts/build-windows.sh` 會自己建前端（`npm ci && npm run build`）再打成 server-bundle 內嵌；已經有建好的 dist 可以設 `PA_FRONTEND_DIST` 跳過。`quick-swap.ps1` 不重建，用現成的 `frontend/dist`。
   - 改完跑 `npm test`、`npm run lint`、`npm run format:check`（都在 `frontend/`）；型別檢查包含在 `npm run build` 裡。
-  - 前端升版號時，`.cargo/config.toml` 的 `PIXEL_AGENTS_VERSION`（畫面右下角顯示的版本）要跟 `frontend/package.json` 一起改（`main.rs` 有測試比對）。
+  - 前端升版號時，`.cargo/config.toml` 的 `PIXEL_AGENTS_VERSION`（接口 `getState().version` 回的前端版本）要跟 `frontend/package.json` 一起改（`main.rs` 有測試比對）。
 - 舊的 fiber 寫法目前留著當後備；新程式不必再寫後備。
 
 ### 替換或新增時，效能一起做
