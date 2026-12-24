@@ -25,6 +25,8 @@ mod conversations;
 mod embedded_helpers;
 mod file_drop;
 mod files;
+#[cfg(windows)]
+mod first_show;
 mod git;
 // 信封（Sender、envelope）只有 pixel-agents-mcp 用
 #[allow(dead_code)]
@@ -84,6 +86,8 @@ fn port() -> u16 {
     app_port::port()
 }
 const MAIN_WINDOW: &str = "main";
+/// 主視窗「還原」時的大小（預設是最大化）
+const MAIN_WINDOW_SIZE: (f64, f64) = (1100.0, 760.0);
 // 開發版（cargo build 的 target\debug）常和正式版同時開著驗收，標題要一眼分得出來
 const MAIN_WINDOW_TITLE: &str = if cfg!(debug_assertions) { "工坊（開發版）" } else { "工坊" };
 
@@ -1261,7 +1265,7 @@ fn main() {
             let builder =
                 WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::App("index.html".into()))
                     .title(MAIN_WINDOW_TITLE)
-                    .inner_size(1100.0, 760.0)
+                    .inner_size(MAIN_WINDOW_SIZE.0, MAIN_WINDOW_SIZE.1)
                     // 預設佔滿桌面（還原時回到上面的大小）
                     .maximized(true)
                     // 主視窗帶著幾乎所有的高權限指令：只能停在 app 自己的頁面，不能被導到別的網址（見 is_app_navigation）
@@ -1349,6 +1353,14 @@ fn main() {
             // 檔案總管拖進來的檔案物件再由 file_drop 換回真實路徑。Mac 維持 Tauri 攔截（Finder 拿得到路徑）
             #[cfg(windows)]
             let builder = builder.disable_drag_drop_handler();
+            // 一開始就用整個工作區的大小建立，出現時才不會先小後大閃一下
+            #[cfg(windows)]
+            let monitor = app.primary_monitor().ok().flatten();
+            #[cfg(windows)]
+            let builder = match monitor.as_ref().map(first_show::full_bounds) {
+                Some(bounds) => builder.position(bounds.x, bounds.y).inner_size(bounds.width, bounds.height),
+                None => builder,
+            };
             let window = match builder.build() {
                 Ok(window) => window,
                 Err(e) => {
@@ -1360,6 +1372,10 @@ fn main() {
             // Windows 沒有選單列（功能都在頁面裡）：把 build_menu 建的空選單從視窗拿掉
             #[cfg(not(target_os = "macos"))]
             let _ = window.remove_menu();
+            #[cfg(windows)]
+            if let Some(monitor) = &monitor {
+                first_show::set_restored_size(&window, monitor, MAIN_WINDOW_SIZE);
+            }
             #[cfg(windows)]
             file_drop::listen_dropped_file_paths(&window);
             let for_close = window.app_handle().clone();
