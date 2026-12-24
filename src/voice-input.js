@@ -344,7 +344,7 @@
     });
     const go = Object.assign(document.createElement('button'), { type: 'button', textContent: '用內建瀏覽器' });
     go.addEventListener('click', () => askForBrowser(input.value));
-    const chrome = Object.assign(document.createElement('button'), { type: 'button', className: 'pa-secondary', textContent: '用我的 Chrome', title: '接上你自己開著的 Chrome：已登入的網站、擴充功能都能用。Chrome 要 144 以上，第一次要在 chrome://inspect/#remote-debugging 開啟遠端除錯' });
+    const chrome = Object.assign(document.createElement('button'), { type: 'button', className: 'pa-secondary', textContent: '用我的 Chrome', title: '接上你自己開著的 Chrome：已登入的網站、擴充功能都能用。Chrome 要 144 以上，第一次要在 chrome://inspect/#remote-debugging 開啟遠端除錯；Chrome 跳出允許連線的提示時要按「允許」' });
     chrome.addEventListener('click', () => askForChrome(input.value));
     popover.append(window.__paVoiceField?.withMic(input) ?? input, go, chrome);
     document.body.append(popover);

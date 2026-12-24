@@ -252,6 +252,13 @@
             "type": "agentStatus",
             "id": 1,
             "status": "active"
+          },
+          {
+            "type": "agentSessionChanged",
+            "agentId": 1,
+            "previousSessionId": "55555555-5555-4555-8555-555555555555",
+            "sessionId": "66666666-6666-4666-8666-666666666666",
+            "cleared": true
           }
         ]
       },

@@ -42,6 +42,7 @@ chrome-devtools MCP 由 Pixel Agents 小程式的 plugin 提供（`--autoConnect
 用 ToolSearch 載入要用的 chrome-devtools 工具後呼叫 `list_pages`。
 
 - 列出使用者的分頁＝接上了。
+- 等很久才逾時：多半是 Chrome 跳出「允許偵錯連線」在等使用者按。先請使用者切到 Chrome 按「允許」，再試一次。
 - 連線失敗（Chrome 沒開、或沒開遠端除錯）：請使用者
   1. 確認 Chrome 開著（版本 144 以上）。
   2. 在 Chrome 網址列開 `chrome://inspect/#remote-debugging`，開啟遠端除錯。
