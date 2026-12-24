@@ -272,6 +272,15 @@ pub enum ServerMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         exit_code: Option<i32>,
     },
+    /// Node 版沒有（工坊專用）：agent 開不起來，或一啟動就結束。角色會消失，不說原因使用者只看到畫面閃一下。
+    AgentLaunchFailed {
+        /// 有開起來過才有。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent_id: Option<AgentId>,
+        reason: String,
+        /// 終端機最後幾行（程式自己印的錯誤）。
+        output: Vec<String>,
+    },
     /// Node 版沒有（工坊專用）：agent 睡著或醒了，見 `terminal::nap`。
     AgentAsleep {
         agent_id: AgentId,
@@ -347,6 +356,7 @@ impl ServerMessage {
             Self::TerminalAvailability { .. } => "terminalAvailability",
             Self::TerminalSessionOpened { .. } => "terminalSessionOpened",
             Self::TerminalSessionClosed { .. } => "terminalSessionClosed",
+            Self::AgentLaunchFailed { .. } => "agentLaunchFailed",
             Self::AgentAsleep { .. } => "agentAsleep",
             Self::AgentDiagnostics { .. } => "agentDiagnostics",
             Self::AgentSessionChanged { .. } => "agentSessionChanged",
@@ -354,9 +364,10 @@ impl ServerMessage {
         }
     }
 
-    /// 只給有權限（帶對 token）的連線的廣播：操作者帳號的用量不給唯讀的旁觀者看（usageLimits.ts 的 PRIVILEGED_BROADCAST_TYPES）。
+    /// 只給有權限（帶對 token）的連線的廣播：操作者帳號的用量不給唯讀的旁觀者看（usageLimits.ts 的 PRIVILEGED_BROADCAST_TYPES），
+    /// 啟動失敗的說明帶著終端機內容與這台電腦的路徑，也不給。
     pub fn is_privileged_only(&self) -> bool {
-        matches!(self, Self::UsageLimits { .. } | Self::UsageBridgeStatus { .. } | Self::ProjectRootsLoaded { .. })
+        matches!(self, Self::UsageLimits { .. } | Self::UsageBridgeStatus { .. } | Self::ProjectRootsLoaded { .. } | Self::AgentLaunchFailed { .. })
     }
 
     /// 唯讀連線（沒帶 token，例如分享出去的連結）看到的版本；跟原本一樣就回 None。

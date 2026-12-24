@@ -90,6 +90,20 @@
   };
   app().launchSpecial = launchSpecial;
 
+  // agent 開不起來，或一啟動就結束（server 的 agentLaunchFailed）：角色會直接消失，要說出原因。
+  // 正在等新 agent 的 launchClaude 先認領，由它的呼叫端顯示；沒人認領的（接續對話、已經出現過才結束）在這裡顯示
+  const LAUNCH_FAILED_MESSAGE = 'agentLaunchFailed';
+  const pendingLaunches = new Set();
+  const onLaunchFailed = ({ agentId = null, reason, output = [] }) => {
+    const text = [reason, ...output].join('\n');
+    const pending = [...pendingLaunches].find(({ before }) => agentId == null || !before.has(agentId));
+    if (pending) return pending.fail(text);
+    window.__paUi.notice({ title: '開不了 agent', lines: [text] });
+  };
+  app().onServerMessage((message) => {
+    if (message.type === LAUNCH_FAILED_MESSAGE) onLaunchFailed(message);
+  });
+
   // 開一個普通的 Claude agent（走官方啟動流程），等它出現後取名，回傳它的 agentId。給 BMAD 角色啟動器用
   // 這支程式開出來的 Claude 在哪個資料夾（不在「+」清單裡的資料夾，pixel-agents 那邊查不到）
   const launchedDirectories = new Map();
@@ -103,19 +117,30 @@
       const stopListening = app().onServerMessage((message) => {
         if (message.type === 'directoryRejected' && message.path === directory.path) refusal.reason = message.reason;
       });
+      const pending = { before, fail: (reason) => (refusal.reason = reason) };
+      const stopWaiting = () => {
+        stopListening();
+        pendingLaunches.delete(pending);
+      };
+      pendingLaunches.add(pending);
       props.onLaunch(directory);
       const deadline = Date.now() + NAME_WAIT_MS;
       const poll = () => {
+        // 先看失敗：一啟動就結束的 agent 可能還在清單上
+        if (refusal.reason) {
+          stopWaiting();
+          return reject(new Error(refusal.reason));
+        }
         const agentId = app().terminalState().agentIds.find((id) => !before.has(id));
         if (agentId != null) {
           app().setAgentName?.({ agentId, name: app().reserveAgentName?.(name) ?? name });
           launchedDirectories.set(agentId, directory.path);
-          stopListening();
+          stopWaiting();
           return resolve(agentId);
         }
-        if (refusal.reason || Date.now() > deadline) {
-          stopListening();
-          return reject(new Error(refusal.reason ?? '等不到新的 agent 出現'));
+        if (Date.now() > deadline) {
+          stopWaiting();
+          return reject(new Error('等不到新的 agent 出現'));
         }
         setTimeout(poll, NAME_POLL_MS);
       };

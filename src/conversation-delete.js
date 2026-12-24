@@ -220,7 +220,7 @@
       launch();
     };
     return [
-      menuItem({ text: '＋ 開新 agent', onClick: run(() => app().launchClaude({ directory, name: directory.name }).catch((error) => window.__paUi.notice({ title: '開不了 agent', lines: [window.__paUi.friendlyError(error)] }))) }),
+      menuItem({ text: '＋ 開新 agent', onClick: run(() => app().launchClaude({ directory, name: directory.name }).catch((error) => window.__paUi.notice({ title: '開不了 agent', lines: [String(error?.message ?? error)] }))) }),
       ...(window.__paLaunchShell ? [menuItem({ text: '⌨ 在這裡開終端機', onClick: run(() => window.__paLaunchShell({ directory })) })] : []),
       ...(window.__paWorktree ? [menuItem({ text: '⎇ 在獨立分支開 Claude…', onClick: run(() => window.__paWorktree.launch({ directory })) })] : []),
     ];

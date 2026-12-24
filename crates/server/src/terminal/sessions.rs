@@ -342,6 +342,7 @@ pub struct TerminalSession {
     exit: Arc<watch::Sender<Option<TerminalExit>>>,
     tree: Arc<ProcessTree>,
     is_terminating: AtomicBool,
+    started_at: std::time::Instant,
     cwd: PathBuf,
     /// 最後一次有人用它的時間（epoch ms）：送字進來、或正在被看（見 [`super::nap`]）
     used_at: AtomicU64,
@@ -406,6 +407,16 @@ impl TerminalSession {
     /// 開始看選單；已經有人在看就回 None。回傳的東西丟掉就是看完了。
     pub fn begin_menu_watch(&self) -> Option<MenuWatch<'_>> {
         (!self.is_watching_menu.swap(true, Ordering::SeqCst)).then_some(MenuWatch(&self.is_watching_menu))
+    }
+
+    /// 是我們要它結束的（關掉 agent、睡著、工坊關閉），不是程式自己結束。
+    pub fn is_terminating(&self) -> bool {
+        self.is_terminating.load(Ordering::SeqCst)
+    }
+
+    /// 從開起來到現在多久。
+    pub fn age(&self) -> Duration {
+        self.started_at.elapsed()
     }
 
     pub fn is_napping(&self) -> bool {
@@ -729,6 +740,7 @@ fn spawn_session(spawn: SpawnSession<'_>) -> Result<Arc<TerminalSession>, Termin
         exit: Arc::new(watch::channel(None).0),
         tree,
         is_terminating: AtomicBool::new(false),
+        started_at: std::time::Instant::now(),
         cwd: request.cwd.clone(),
         used_at: AtomicU64::new(epoch_ms()),
         has_draft: AtomicBool::new(false),
@@ -1067,6 +1079,21 @@ mod pty_tests {
         assert!(one.exit_status().is_some() && two.exit_status().is_some());
         // 剛開就關也要讓程序自己結束，不是等到強制結束
         assert!(started.elapsed() < Duration::from_millis(TERMINAL_KILL_GRACE_MS), "花了 {:?}", started.elapsed());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn what_a_short_lived_program_printed_is_still_readable_after_it_exits() {
+        let sessions = TerminalSessions::new();
+        let args = if cfg!(windows) {
+            vec!["/d".to_owned(), "/c".to_owned(), "echo WHY-IT-DIED& exit 7".to_owned()]
+        } else {
+            vec!["-c".to_owned(), "echo WHY-IT-DIED; exit 7".to_owned()]
+        };
+        let session = sessions.create(CreateTerminal { args, ..shell_request(6) }).expect("開得起來");
+        let exit = tokio::time::timeout(Duration::from_secs(20), session.wait_exit()).await.expect("要結束");
+        assert_eq!(exit.exit_code, 7);
+        assert!(session.screen_text().contains("WHY-IT-DIED"), "{:?}", session.screen_text());
+        assert!(!session.is_terminating());
     }
 
     #[test]

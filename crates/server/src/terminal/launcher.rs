@@ -15,6 +15,7 @@
 //!    hooks 區塊的 `register_session`、廣播 `terminalSessionOpened`。
 //! 7. 程序結束時（`session.wait_exit()`，用 `world.scheduler.tokio_handle()` 開非同步工作等待，結束後 `exec` 回 World）：
 //!    廣播 `terminalSessionClosed { agentId, exitCode }`；agent 還在的話 hooks `unregister_session`、transcript `close_agent`。
+//!    不是我們關的、又一開就結束（`FAILED_START_LIMIT`），先廣播 `agentLaunchFailed` 說明原因。
 //! 8. transcript 區塊的 `watch_transcript_when_present`（取代 TS 每秒檢查檔案是否出現的 `startJsonlPoll`）。
 //! 9. 不是接續的話 transcript 區塊的 `clear_context_usage`（新 session 的 context 從 0 開始）；設定目前 agent、`store.persist()`。
 //!
@@ -26,6 +27,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::core::agent::{AgentInit, AgentState};
 use crate::core::messages::{AgentId, ServerMessage};
@@ -89,6 +91,24 @@ pub fn transcript_place(request: PlaceTranscript<'_>) -> Option<TranscriptPlace>
     Some(TranscriptPlace { jsonl_file, project_dir })
 }
 
+/// 開起來後這麼快就自己結束，當作啟動失敗。正常的 Claude 結束後 claude-shim 會接著開 shell，角色留著；
+/// 這麼快就整個結束的多半是找不到 claude 或執行不了。不看結束碼：0 也一樣是畫面閃一下就不見。
+const FAILED_START_LIMIT: Duration = Duration::from_secs(5);
+/// 說明裡最多帶終端機最後幾行。
+const FAILED_START_OUTPUT_LINES: usize = 12;
+
+/// 畫面文字的最後幾行，去掉空白行（純計算）。
+fn last_lines(screen: &str) -> Vec<String> {
+    let lines: Vec<&str> = screen.lines().map(str::trim_end).filter(|line| !line.is_empty()).collect();
+    lines[lines.len().saturating_sub(FAILED_START_OUTPUT_LINES)..].iter().map(|line| (*line).to_owned()).collect()
+}
+
+/// 沒有開起來：記 log，並告訴畫面原因。
+pub fn report_not_launched(world: &World, reason: String) {
+    eprintln!("[Pixel Agents] Terminal: cannot launch -- {reason}");
+    world.store.broadcast(ServerMessage::AgentLaunchFailed { agent_id: None, reason, output: Vec::new() });
+}
+
 /// 這個程序自己的環境。不能轉成 UTF-8 的變數（Windows 上極少見）用 lossy 轉換，不要讓 `env::vars()` panic。
 fn parent_env() -> BTreeMap<String, String> {
     std::env::vars_os()
@@ -96,11 +116,11 @@ fn parent_env() -> BTreeMap<String, String> {
         .collect()
 }
 
-/// 開一個 agent，回傳它的 id；終端機不能用或開不起來時回 None（原因記在 log）。
+/// 開一個 agent，回傳它的 id；終端機不能用或開不起來時回 None（原因記在 log，並廣播 agentLaunchFailed）。
 pub fn launch_standalone_agent(world: &mut World, request: LaunchAgent<'_>) -> Option<AgentId> {
     let terminals = request.terminals;
     if let Some(reason) = terminals.unavailable_reason() {
-        eprintln!("[Pixel Agents] Terminal: cannot launch -- {reason}");
+        report_not_launched(world, reason);
         return None;
     }
     let options = request.options;
@@ -122,7 +142,7 @@ pub fn launch_standalone_agent(world: &mut World, request: LaunchAgent<'_>) -> O
         session_dirs: &session_dirs,
         session_id: &session_id,
     }) else {
-        eprintln!("[Pixel Agents] Terminal: provider returned no session dirs");
+        report_not_launched(world, "找不到放對話紀錄的資料夾".to_owned());
         return None;
     };
 
@@ -181,7 +201,7 @@ pub fn launch_standalone_agent(world: &mut World, request: LaunchAgent<'_>) -> O
         Err(error) => {
             // 開不起來就把 id 退回去，不要白白用掉一個
             world.store.next_agent_id -= 1;
-            eprintln!("[Pixel Agents] Terminal: spawn failed: {error}");
+            report_not_launched(world, error.to_string());
             return None;
         }
     };
@@ -286,10 +306,18 @@ fn watch_exit(world: &mut World, watch: WatchExit) {
         if session.is_napping() {
             return;
         }
+        let failed_output =
+            (!session.is_terminating() && session.age() < FAILED_START_LIMIT).then(|| last_lines(&session.screen_text()));
         let job = move |world: &mut World| {
             eprintln!("[Pixel Agents] Terminal: Agent {agent_id} - exited (code {})", exit.exit_code);
             // 結束碼一定在 i32 範圍（sessions 由 u32 轉成有號）；萬一不在就不帶
             let exit_code = i32::try_from(exit.exit_code).ok();
+            // 排在關閉之前：等新 agent 出現的畫面先知道原因，不會一直等一個已經不在的 agent
+            if let Some(output) = failed_output {
+                let reason = format!("程式一啟動就結束了（結束代碼 {}）", exit.exit_code);
+                eprintln!("[Pixel Agents] Terminal: Agent {agent_id} - {reason}：{}", output.join(" / "));
+                world.store.broadcast(ServerMessage::AgentLaunchFailed { agent_id: Some(agent_id), reason, output });
+            }
             world.store.broadcast(ServerMessage::TerminalSessionClosed { agent_id, exit_code });
             if world.store.has(agent_id) {
                 hooks::unregister_session(world, &session_id);
@@ -304,6 +332,14 @@ fn watch_exit(world: &mut World, watch: WatchExit) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failure_output_is_the_last_non_blank_lines() {
+        assert_eq!(last_lines("  a  \n\n   \nb\n\n"), ["  a", "b"]);
+        assert!(last_lines("\n\n").is_empty());
+        let many: Vec<String> = (0..FAILED_START_OUTPUT_LINES + 3).map(|line| line.to_string()).collect();
+        assert_eq!(last_lines(&many.join("\n")), many[3..]);
+    }
 
     #[test]
     fn new_session_transcript_goes_under_the_first_session_dir() {

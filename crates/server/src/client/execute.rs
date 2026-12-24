@@ -316,7 +316,7 @@ impl ResumeInputs {
 }
 
 /// `resumeConversation`：同一個 session id、同一份對話紀錄（從結尾讀），穿回當時的角色。
-/// 已經在辦公室裡的 session 不再開一次；請求不合法（不是 UUID、找不到對話紀錄）就不做（TS 也不回覆）。
+/// 已經在辦公室裡的 session 不再開一次；請求不合法（不是 UUID、找不到對話紀錄）就不做，並告訴畫面原因。
 pub(crate) fn resume_on_world(world: &mut World, inputs: &ResumeInputs) -> Option<AgentId> {
     let session_id = inputs.message.get("sessionId").and_then(Value::as_str)?;
     if conversations::live_sessions(world.store.agents()).contains_key(session_id) {
@@ -326,7 +326,7 @@ pub(crate) fn resume_on_world(world: &mut World, inputs: &ResumeInputs) -> Optio
     let request = match conversations::resume_request(ResumeInput { paths: &world.paths, provider: &*provider, agents: world.store.agents(), message: &inputs.message }) {
         Ok(request) => request,
         Err(reason) => {
-            eprintln!("[Pixel Agents] 不接續對話 {session_id}：{reason}");
+            launcher::report_not_launched(world, format!("接續不了對話：{reason}"));
             return None;
         }
     };
