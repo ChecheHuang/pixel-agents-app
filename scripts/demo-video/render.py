@@ -22,8 +22,8 @@ class Track:
     def at(self, t):
         while self.index + 1 < len(self.frames) and self.frames[self.index + 1]['t'] <= t:
             self.index += 1
-        # 主畫面沒動時不會有新的一格：第一格之前就用第一格；疊上去的頁面（內建瀏覽器）則是還沒出現
-        if not self.frames or (self.rect and not self.phone and self.frames[self.index]['t'] > t):
+        # 主畫面沒動時不會有新的一格：第一格之前就用第一格；疊上去的頁面（內建瀏覽器）則是還沒出現（剛接上到吐出第一格會慢一兩秒，這段先用第一格）
+        if not self.frames or (self.rect and not self.phone and self.frames[self.index]['t'] > t + 3):
             return None
         if self.loaded != self.index:
             self.image = Image.open(f'{self.folder}/{self.frames[self.index]["file"]}').convert('RGB')
@@ -42,11 +42,11 @@ def draw_phone(base, screen, rect):
     base.paste(screen.resize((w, h), Image.LANCZOS), (x, y), mask)
 
 
-def compose(tracks, t):
+def compose(tracks, t, has_overlays=True):
     base = tracks[0].at(t)
     if base.size != (SRC_W, SRC_H):
         base = base.resize((SRC_W, SRC_H), Image.LANCZOS)
-    for track in tracks[1:]:
+    for track in tracks[1:] if has_overlays else []:
         image = track.at(t)
         if image is None:
             continue
@@ -123,19 +123,40 @@ def caption_image(text, lang):
     return image
 
 
+def small_label(text, lang):
+    font = ImageFont.truetype(FONTS[lang][0], 20)
+    width = int(ImageDraw.Draw(Image.new('RGB', (1, 1))).textlength(text, font=font)) + 24
+    image = Image.new('RGBA', (width, 34), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    draw.rounded_rectangle((0, 0, width - 1, 33), 8, fill=(0, 0, 0, 170))
+    draw.text((width / 2, 16), text, font=font, fill=(255, 255, 255, 230), anchor='mm')
+    return image
+
+
 def render(name, langs):
     recorded = json.load(open(f'{ROOT}/raw/{name}.json', encoding='utf-8'))
-    events, tracks = recorded['events'], [Track(name, data) for data in recorded['tracks']]
+    # 別的程式的視窗（ffmpeg 錄的）：固定張數，換算成每格的時間
+    windows = [
+        {**data, 'frames': [{'file': file, 't': data['from'] + i / data['fps']} for i, file in enumerate(sorted(os.listdir(f'{ROOT}/raw/{name}/{data["label"]}')))]}
+        for data in recorded.get('windowTracks', [])
+    ]
+    events, tracks = recorded['events'], [Track(name, data) for data in recorded['tracks'] + windows]
     pieces, total = build_timeline(events)
     cams = [(out_time(pieces, e['t']), e['x'], e['y'], e['zoom'], e['ms'] / 1000) for e in events if e['kind'] == 'cam']
     says = [(out_time(pieces, e['t']), e) for e in events if e['kind'] == 'say']
     images = {(i, lang): caption_image(e[lang], lang) for i, (_, e) in enumerate(says) for lang in langs if e[lang]}
     writers = {lang: subprocess.Popen(['ffmpeg', '-loglevel', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{OUT_W}x{OUT_H}', '-r', str(OUT_FPS), '-i', '-', '-c:v', 'libx264', '-crf', '20', '-preset', 'slow', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', f'{ROOT}/out/{name}.{lang}.mp4'], stdin=subprocess.PIPE) for lang in langs}
 
+    # 示意畫面的註明：從那一刻起一直顯示在左上角
+    noted = next((e for e in events if e['kind'] == 'mark'), None)
+    marks = {lang: small_label(noted[lang], lang) for lang in langs} if noted else {}
+    mark_from = out_time(pieces, noted['t']) if noted else 0
     count = int(total * OUT_FPS)
     for n in range(count):
         t = n / OUT_FPS
-        view = compose(tracks, raw_time(pieces, t)).resize((OUT_W, OUT_H), Image.LANCZOS, box=crop_box(*camera_at(cams, t)))
+        now = raw_time(pieces, t)
+        has_overlays = next((e['isShown'] for e in reversed(events) if e['kind'] == 'overlays' and e['t'] <= now), True)
+        view = compose(tracks, now, has_overlays).resize((OUT_W, OUT_H), Image.LANCZOS, box=crop_box(*camera_at(cams, t)))
         active = max((i for i, (at, _) in enumerate(says) if at <= t), default=None)
         for lang, writer in writers.items():
             shown = view
@@ -146,6 +167,10 @@ def render(name, langs):
                 faded = caption.copy()
                 faded.putalpha(faded.getchannel('A').point(lambda a: int(a * rise)))
                 shown.paste(faded, ((OUT_W - caption.width) // 2, 28 if says[active][1].get('pos') == 'top' else OUT_H - 104 + int((1 - rise) * 16)), faded)
+            mark = marks.get(lang)
+            if mark is not None and mark_from <= t:
+                shown = shown.copy() if shown is view else shown
+                shown.paste(mark, (16, 16), mark)
             writer.stdin.write(np.asarray(shown).tobytes())
     for writer in writers.values():
         writer.stdin.close()

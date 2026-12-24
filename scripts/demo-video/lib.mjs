@@ -41,6 +41,8 @@ export const makeStage = async (name) => {
   const page = await office();
   await page.send('Emulation.setFocusEmulationEnabled', { enabled: true });
   await page.run(CURSOR);
+  // 「要接回上次開著的對話嗎」不入鏡：這次的關掉，也清掉紀錄讓下次不問
+  await page.run(`(() => { localStorage.removeItem('pixel-agents-app:open-sessions'); [...document.querySelectorAll('[role=dialog] button')].find((b) => b.textContent.trim() === '都不用')?.click(); })()`);
   const at = { x: 800, y: 620 };
   const events = [];
   const clock = { zero: 0 };
@@ -99,6 +101,8 @@ export const makeStage = async (name) => {
 
   // 畫面直接從頁面取（Page.startScreencast），每格帶時間；內建瀏覽器是另一個頁面，要錄時用 alsoRecord 加進來，後製再疊回原位
   const tracks = [];
+  const windowTracks = [];
+  const addWindowTrack = ({ label, fps, rect }) => windowTracks.push({ label, fps, rect, from: Date.now() / 1000 - clock.epoch });
   const record = async ({ label, connection, rect }) => {
     const folder = `C:/demo/raw/${name}/${label}`;
     mkdirSync(folder, { recursive: true });
@@ -130,16 +134,20 @@ export const makeStage = async (name) => {
     note('end');
     await sleep(200);
     for (const { connection } of tracks) await connection.send('Page.stopScreencast');
-    writeFileSync(`C:/demo/raw/${name}.json`, JSON.stringify({ events, tracks: tracks.map(({ label, frames, rect }) => ({ label, rect, frames: frames.map(({ file, at }) => ({ file, t: at - clock.epoch })) })) }));
+    writeFileSync(`C:/demo/raw/${name}.json`, JSON.stringify({ events, tracks: tracks.map(({ label, frames, rect }) => ({ label, rect, frames: frames.map(({ file, at }) => ({ file, t: at - clock.epoch })) })), windowTracks }));
     await page.run(`document.getElementById('demo-cursor')?.remove()`);
     tracks.forEach(({ connection }) => connection.close());
     console.log(tracks.map(({ label, frames }) => `${label} ${frames.length} 格`).join('、'));
   };
   return {
-    page, sleep, moveTo, press, click, centerOf, type, key, until, start, stop, at, alsoRecord: record,
+    page, sleep, addWindowTrack, moveTo, press, click, centerOf, type, key, until, start, stop, at, alsoRecord: record,
     // 鏡頭：中心點與倍率（1＝全畫面）；字幕：中英文；快轉：之後都用這個倍速；cut：之後不要，直到下一個 speed
     cam: ({ x = 800, y = 500, zoom = 1, ms = 700 } = {}) => note('cam', { x, y, zoom, ms }),
     say: (zh, en, pos = 'bottom') => note('say', { zh, en, pos }),
+    // 疊上去的頁面（內建瀏覽器）暫時讓開：工坊開對話框時會把它藏起來，錄到的畫面不會自己反映
+    hideOverlays: () => note('overlays', { isShown: false }),
+    showOverlays: () => note('overlays', { isShown: true }),
+    mark: (zh, en) => note('mark', { zh, en }),
     speed: (rate) => note('speed', { rate }),
     cut: () => note('speed', { rate: 0 }),
   };

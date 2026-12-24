@@ -58,6 +58,8 @@ function show({ text, isError }) {
 }
 `;
 
+// 其他影片留下的設定（手機那支把 shop 設成每次都要同意）
+rmSync(`${ROOT}/shop/.claude`, { recursive: true, force: true });
 const shop = repo('shop/web');
 write(`${shop}/index.html`, LOGIN_HTML); write(`${shop}/style.css`, STYLE);
 write(`${shop}/app.js`, APP.replace("  if (!email || !password) return show({ text: 'Please fill in both fields.', isError: true });\n", ''));

@@ -33,7 +33,9 @@ public static IntPtr MainWindowOf(uint pid) {
 public struct RECT { public int L, T, R, B; } public struct POINT { public int X, Y; }
 '@
 [void][Demo.Win]::SetProcessDPIAware()
-$p = Get-Process pixel-agents-app -ErrorAction SilentlyContinue | Where-Object Path -like "*\target\debug\*" | Select-Object -First 1
+# 只認這份專案自己的開發版：別的複本（git worktree）也可能同時開著
+$exe = (Resolve-Path (Join-Path $PSScriptRoot '../../target/debug/pixel-agents-app.exe')).Path
+$p = Get-Process pixel-agents-app -ErrorAction SilentlyContinue | Where-Object Path -eq $exe | Select-Object -First 1
 if (-not $p) { throw '示範工坊沒有開' }
 $h = [Demo.Win]::MainWindowOf([uint32]$p.Id)
 if ($h -eq [IntPtr]::Zero) { throw '找不到示範工坊的視窗' }
