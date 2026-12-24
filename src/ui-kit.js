@@ -17,6 +17,11 @@
       --pa-font-size-small: 13px;
       --pa-font-size-title: 16px;
     }
+    /* 前端的樣式把像素字型直接套在「每一個」元素上（index.css 的 * 規則）：外框設了字型，裡面的字也繼承不到；像素字型又沒有中文，
+       同一行就變成中文正常、英數字很小。#root 以外都是注入腳本自己的彈窗與提示：外框預設用好讀的字型，裡面的跟著外框。
+       :where 讓這兩條的優先順序最低，各腳本自己設的字型（例如等寬字）照舊 */
+    :where(body > :not(#root)) { font-family: var(--pa-font); }
+    :where(body > :not(#root) *) { font-family: inherit; }
     .pa-ui-button {
       min-height: ${MIN_HIT_PX}px; min-width: ${MIN_HIT_PX}px; padding: 4px 14px; box-sizing: border-box; cursor: pointer;
       font-family: var(--pa-font) !important; font-size: var(--pa-font-size) !important; color: var(--color-text, #ffffffe6);

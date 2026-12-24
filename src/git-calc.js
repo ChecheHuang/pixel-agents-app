@@ -182,7 +182,22 @@
           title: `${entry.summary}\n${entry.author} · ${new Date(entry.time * 1000).toLocaleString('zh-TW')}\n${entry.hash.slice(0, 8)}`,
         };
 
+  // ---- 檔案監看 ----
+
+  // 監看可能悄悄失效（repo 資料夾被搬走、換成另一個），所以監看中的也隔一陣子向 Rust 確認一次；沒監看成功的早點再試（資料夾可能剛重建好）
+  const WATCH_RECHECK_MS = 30000;
+  const WATCH_RETRY_MS = 10000;
+  // entry＝{ isWatched, isChecking, checkedAt }，沒登記過是 undefined
+  const isWatchCheckDue = ({ entry, now }) => {
+    if (!entry) return true;
+    return !entry.isChecking && now - entry.checkedAt >= (entry.isWatched ? WATCH_RECHECK_MS : WATCH_RETRY_MS);
+  };
+  // 讀完之後「上次讀的時間」：讀的途中又有變動的話，讀到的可能是舊的，回 0 讓下一輪馬上再讀
+  const lastFetchAfter = ({ startedAt, changedAt, now }) => (changedAt != null && changedAt >= startedAt ? 0 : now);
+
   window.__paGitCalc = {
+    isWatchCheckDue,
+    lastFetchAfter,
     LETTER_LABELS,
     groupChanges,
     letterOf,

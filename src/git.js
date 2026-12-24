@@ -455,10 +455,13 @@
   // 不必每 3 秒問一次。監看正常時只留一個很慢的輪詢當保底；監看失敗（系統不給、事件登記不到）就維持原本的輪詢。
 
   const GIT_CHANGED_EVENT = 'git-changed';
-  // listening：事件監聽登記的結果（Promise<boolean>）；dirs：資料夾 → true（監看中）、false（失敗，改用輪詢）、'pending'（登記中）
-  const watch = { listening: null, dirs: new Map() };
+  // listening：事件監聽登記的結果（Promise<boolean>）；dirs：資料夾 → { isWatched, hasFailed, isChecking, checkedAt }（見 git-calc.js 的
+  // isWatchCheckDue）；changedAt：資料夾 → 最近一次變動通知的時間
+  const watch = { listening: null, dirs: new Map(), changedAt: new Map() };
+  const lastFetchOf = ({ dir, startedAt }) => calc.lastFetchAfter({ startedAt, changedAt: watch.changedAt.get(dir), now: Date.now() });
 
   const onGitChanged = (dir) => {
+    watch.changedAt.set(dir, Date.now());
     [...view.sections.values()]
       .filter((section) => dirOf(section) === dir)
       .forEach((section) => {
@@ -476,7 +479,7 @@
     watch.listening ??= (async () => {
       const handler = window.__TAURI_INTERNALS__.transformCallback((event) => onGitChanged(event.payload));
       await invoke('plugin:event|listen', { event: GIT_CHANGED_EVENT, target: { kind: 'Any' }, handler });
-      // 監看數有上限，被擠掉的資料夾先改回定時輪詢；之後又要看它時會重新登記（ensureWatching）
+      // 監看數有上限而被擠掉、或 repo 被刪掉重建而失效的資料夾先改回定時輪詢；之後又要看它時會重新登記（ensureWatching）
       const lostHandler = window.__TAURI_INTERNALS__.transformCallback((event) => watch.dirs.delete(event.payload));
       await invoke('plugin:event|listen', { event: 'git-watch-lost', target: { kind: 'Any' }, handler: lostHandler });
       return true;
@@ -490,20 +493,29 @@
       await invoke('git_watch', { dir });
       return true;
     } catch (error) {
-      console.warn('Git 檔案監看無法使用，改用定時輪詢：', error);
+      // 失敗會一直重試，同一個資料夾只在剛開始失敗時記一次
+      if (!watch.dirs.get(dir)?.hasFailed) console.warn('Git 檔案監看無法使用，改用定時輪詢：', error);
       return false;
     }
   };
 
-  // 要看某個資料夾時呼叫；重複呼叫沒有副作用
+  // 要看某個資料夾時呼叫；重複呼叫沒有副作用。監看失敗的會再試，監看中的隔一陣子確認還有沒有效
   const ensureWatching = (dir) => {
-    if (!dir || watch.dirs.has(dir)) return;
-    watch.dirs.set(dir, 'pending');
-    (async () => watch.dirs.set(dir, await startWatching(dir)))();
+    if (!dir) return;
+    const entry = watch.dirs.get(dir);
+    if (!calc.isWatchCheckDue({ entry, now: Date.now() })) return;
+    const hasFailed = entry?.hasFailed ?? false;
+    watch.dirs.set(dir, { isWatched: entry?.isWatched ?? false, hasFailed, isChecking: true, checkedAt: Date.now() });
+    (async () => {
+      const isWatched = await startWatching(dir);
+      watch.dirs.set(dir, { isWatched, hasFailed: !isWatched, isChecking: false, checkedAt: Date.now() });
+      // 失敗過、現在才監看成功：上次輪詢之後到現在的變動沒有人通知，補讀一次
+      if (hasFailed && isWatched) onGitChanged(dir);
+    })();
   };
 
   // 這個資料夾有在監看就用 watched 的間隔（保底），否則用 polling
-  const pollInterval = ({ dir, polling, watched }) => (watch.dirs.get(dir) === true ? watched : polling);
+  const pollInterval = ({ dir, polling, watched }) => (watch.dirs.get(dir)?.isWatched ? watched : polling);
 
   // ---- 樣式 ----
 
@@ -2071,6 +2083,7 @@
   // 側欄展開著、但檢視區沒在看的 repo：只讀狀態（正在看的那個由 refreshNow 連 diff 一起讀）
   const refreshSection = async (section) => {
     const dir = dirOf(section);
+    const startedAt = Date.now();
     section.isLoading = true;
     try {
       const answer = await invoke('git_status', { dir, known: section.status ? section.statusSignature : null });
@@ -2084,7 +2097,7 @@
       touch();
     } finally {
       section.isLoading = false;
-      section.lastFetch = Date.now();
+      section.lastFetch = lastFetchOf({ dir, startedAt });
       render();
     }
   };
@@ -2141,6 +2154,7 @@
     const startedWith = selectionKey(view.selected);
     const isStale = () => view.agentId !== agentId || gitDir() !== dir || selectionKey(view.selected) !== startedWith;
     ensureWatching(dir);
+    const startedAt = Date.now();
     view.isLoading = true;
     try {
       // 帶上次的簽章：status、diff 都沒變時 Rust 只回 { unchanged: true }，這一輪不必傳資料、也不必重畫
@@ -2186,7 +2200,7 @@
     } finally {
       view.isLoading = false;
       // 中途換了 repo：這一輪作廢，馬上再讀新的
-      view.lastFetch = isStale() || (!view.status && !view.error) ? 0 : Date.now();
+      view.lastFetch = isStale() || (!view.status && !view.error) ? 0 : lastFetchOf({ dir, startedAt });
       if (view.agentId === agentId) render();
     }
   };
@@ -2254,12 +2268,13 @@
     const isMore = mode === 'more';
     if (graph.isLoading || !dir || view.repos == null || (isMore && !graph.hasMore)) return;
     ensureWatching(dir);
+    const startedAt = Date.now();
     Object.assign(graph, { isLoading: true, isLoadingMore: isMore });
     const isChanged = await readGraph({ graph, dir, isMore }).catch((error) => {
       graph.error = String(error);
       return true;
     });
-    Object.assign(graph, { isLoading: false, isLoadingMore: false, lastFetch: Date.now() });
+    Object.assign(graph, { isLoading: false, isLoadingMore: false, lastFetch: lastFetchOf({ dir, startedAt }) });
     // 重讀大多數時候都沒變，不必重畫（重畫還會讓整個面板馬上再同步一輪）；載入更多的話按鈕要換回來
     if (view.agentId !== agentId || !(isChanged || isMore)) return;
     touch();

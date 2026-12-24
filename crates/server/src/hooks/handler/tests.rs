@@ -296,6 +296,7 @@ fn session_start_after_clear_reassigns_the_pending_agent() {
             agent_id: 1,
             new_session_id: "new-sess".into(),
             new_transcript_path: Some("/projects/test/new-sess.jsonl".into()),
+            carries_name: true,
         })]
     );
 }
@@ -359,6 +360,7 @@ fn resume_within_the_grace_period_reassigns_instead_of_ending() {
             agent_id: 1,
             new_session_id: "new-resume-sess".into(),
             new_transcript_path: Some("/projects/test/new-resume-sess.jsonl".into()),
+            carries_name: false,
         })]
     );
 }
@@ -392,7 +394,7 @@ fn resume_matches_by_cwd_when_there_is_no_transcript_path() {
     h.send(json!({ "hook_event_name": "SessionStart", "session_id": "resumed-sess", "source": "resume", "cwd": "/projects/test" }));
     assert_eq!(
         h.lifecycle(),
-        vec![LifecycleEvent::SessionClear(SessionClear { agent_id: 1, new_session_id: "resumed-sess".into(), new_transcript_path: None })]
+        vec![LifecycleEvent::SessionClear(SessionClear { agent_id: 1, new_session_id: "resumed-sess".into(), new_transcript_path: None, carries_name: false })]
     );
 }
 

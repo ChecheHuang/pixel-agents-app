@@ -233,7 +233,7 @@
   const css = `
     #${HINT_ID} {
       position: fixed; z-index: 45; left: 50%; bottom: 76px; transform: translateX(-50%); display: none; pointer-events: none;
-      padding: 4px 12px; font-size: 13px; white-space: nowrap; color: var(--color-text, #ffffffe6);
+      padding: 4px 12px; font-family: var(--pa-font); font-size: var(--pa-font-size-small); white-space: nowrap; color: var(--color-text, #ffffffe6);
       background: var(--color-bg, #1e1e2e); border: 2px solid var(--color-border, #4a4a6a); box-shadow: 4px 4px 0 var(--color-shadow, #0008); opacity: .9;
     }
   `;

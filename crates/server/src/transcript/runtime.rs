@@ -19,6 +19,7 @@ use crate::core::provider::{DiscoverTeammatesRequest, TeamProvider};
 use crate::core::schemas::PersistedAgent;
 use crate::core::timers::{cancel_permission_timer, cancel_waiting_timer, main_store, TimerTarget};
 use crate::core::world::World;
+use crate::persistence::display_names::{move_session_name, SessionMove};
 
 use super::dismissal::At;
 use super::links;
@@ -99,11 +100,15 @@ pub struct SessionClear {
     pub agent_id: AgentId,
     pub new_session_id: String,
     pub new_transcript_path: Option<PathBuf>,
+    /// 名字要不要跟著搬到新的 session：`/clear` 是同一個 agent 重新開始，要；`/resume` 是換成另一段對話，不要。
+    pub carries_name: bool,
 }
 
 /// `/clear`：agent 換到新的對話紀錄與 session id（重新登記 hook 路由）。
 /// 跟 TS 一樣：有新對話紀錄時，換檔已經把 sessionId 改成新檔名，所以取消登記的是新檔名那個 id（通常就是新的 session id）。
 pub fn on_session_clear(world: &mut World, clear: SessionClear) {
+    // 換檔會先把 session id 改掉，原本的要在這裡就記下來
+    let named_session = world.store.get(clear.agent_id).filter(|_| clear.carries_name).map(|agent| agent.session_id.clone());
     if let Some(path) = &clear.new_transcript_path {
         let file = path.to_string_lossy().into_owned();
         world.transcript.known_jsonl_files.insert(&file);
@@ -115,6 +120,12 @@ pub fn on_session_clear(world: &mut World, clear: SessionClear) {
         agent.session_id = clear.new_session_id.clone();
     }
     links::register_session(world, &clear.new_session_id, clear.agent_id);
+    // 要等 agent 換到新 session 之後才搬：搬完會廣播每個 agent 目前的名字
+    if let Some(from) = named_session {
+        if let Err(error) = move_session_name(world, SessionMove { from: &from, to: &clear.new_session_id }) {
+            eprintln!("[Pixel Agents] Agent {} 的名字沒有跟著換 session：{error}", clear.agent_id);
+        }
+    }
 }
 
 /// `--resume`：這份對話紀錄可以再被認領（清掉 dismiss 與啟動時記下的修改時間）。
