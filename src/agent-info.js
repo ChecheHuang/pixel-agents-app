@@ -9,10 +9,31 @@
 // 資料來源有兩條：
 // - 自己 fork 的 pixel-agents 有正式接口 window.__pixelAgents（狀態、server 訊息、送訊息）：有就用它
 // - 官方版沒有接口：退回包 WebSocket 讀訊息、從 React 內部結構讀狀態（升級 pixel-agents 時容易壞的就是這條）
+// 測試：node --test src/agent-info.test.js（純計算在最前面，Node 裡只匯出它們）
 (() => {
+  // ---- 純計算 ----
+  const SESSION_KEY_PREFIX = 'session:';
+  // 同一個 agent /clear 換了 session：以 session 為 key 記的值搬到新的。用搬的，跟名字一樣（crates/server 的 display_names.rs）：
+  // 舊對話之後被接回來時是另一個 agent。新 session 已經有值就不動
+  const withSessionMoved = ({ store, from, to }) => {
+    const fromKey = `${SESSION_KEY_PREFIX}${from}`;
+    const toKey = `${SESSION_KEY_PREFIX}${to}`;
+    if (!(fromKey in store) || toKey in store) return store;
+    const { [fromKey]: value, ...rest } = store;
+    return { ...rest, [toKey]: value };
+  };
+  if (typeof module === 'object' && module.exports) {
+    module.exports = { withSessionMoved };
+    return;
+  }
+
   const CONVERSATIONS_MESSAGE = 'conversationsLoaded';
+  // agent /clear 或 /resume 換了 session（crates/server 的 on_session_clear）：對話清單要過一下才會更新，這則馬上就到
+  const SESSION_CHANGED_MESSAGE = 'agentSessionChanged';
 
   const sessions = new Map();
+  // agentId → 剛換掉的 session：換的當下可能還有一份「換之前」查的對話清單在路上，不能被它改回舊的
+  const retiredSessions = new Map();
   const titles = new Map();
   // 對話清單裡 agent 那一筆所在的資料夾（清單上顯示的名稱）：外部 agent 的資料夾只能從這裡知道
   const conversationFolders = new Map();
@@ -47,6 +68,8 @@
         directoryEntries.set(pathKey(directory.path), { ...known, ...directory });
       });
   const onDirectoryMessage = (message) => {
+    // 重新連上 server（可能重開過、agentId 重編）：上一輪記的不算數
+    if (message.type === 'existingAgents') retiredSessions.clear();
     if (message.type === 'agentCreated' && message.directoryName) directoryNames.set(message.id, message.directoryName);
     if (message.type === 'agentCreated' && message.directoryPath) launchPaths.set(message.id, message.directoryPath);
     if (message.type === 'existingAgents')
@@ -58,7 +81,7 @@
   // pixel-agents 的正式接口；官方版沒有，維持 null。
   // 這支比頁面的程式早跑，接口那時還不存在，所以攔「它被設定的那一刻」：比 server 的第一則訊息早，不會漏接
   const extension = { api: null };
-  const UI_MESSAGES = [CONVERSATIONS_MESSAGE, ...DIRECTORY_MESSAGES];
+  const UI_MESSAGES = [CONVERSATIONS_MESSAGE, SESSION_CHANGED_MESSAGE, ...DIRECTORY_MESSAGES];
   Object.defineProperty(window, '__pixelAgents', {
     configurable: true,
     get: () => extension.api,
@@ -81,7 +104,7 @@
     // 訊息很多，先用字串篩掉不相干的再 parse
     if (typeof event.data !== 'string') return;
     const isDirectoryMessage = DIRECTORY_MESSAGES.some((type) => event.data.includes(`"${type}"`));
-    if (!isDirectoryMessage && !event.data.includes(CONVERSATIONS_MESSAGE)) return;
+    if (!isDirectoryMessage && !event.data.includes(CONVERSATIONS_MESSAGE) && !event.data.includes(SESSION_CHANGED_MESSAGE)) return;
     const message = (() => {
       try {
         return JSON.parse(event.data);
@@ -92,9 +115,16 @@
     if (message) onInfoMessage(message);
   };
 
+  const onSessionChanged = ({ agentId, previousSessionId, sessionId, cleared }) => {
+    retiredSessions.set(agentId, previousSessionId);
+    sessions.set(agentId, sessionId);
+    listeners.forEach((listener) => listener({ moved: cleared ? { from: previousSessionId, to: sessionId } : null }));
+  };
+
   // 從 server 的訊息記下 agent 的資料夾與 sessionId
   const onInfoMessage = (message) => {
     if (DIRECTORY_MESSAGES.includes(message.type)) onDirectoryMessage(message);
+    if (message.type === SESSION_CHANGED_MESSAGE) return onSessionChanged(message);
     if (message.type !== CONVERSATIONS_MESSAGE) return;
     rememberDirectories({ directories: message.directories, isComplete: false });
     missingFolders.clear();
@@ -107,9 +137,9 @@
     );
     const conversations = readConversations(message);
     conversations.forEach(({ agentId, title }) => title && titles.set(agentId, title));
-    const found = conversations.filter(({ agentId, sessionId }) => sessions.get(agentId) !== sessionId);
+    const found = conversations.filter(({ agentId, sessionId }) => sessions.get(agentId) !== sessionId && retiredSessions.get(agentId) !== sessionId);
     found.forEach(({ agentId, sessionId }) => sessions.set(agentId, sessionId));
-    if (found.length > 0) listeners.forEach((listener) => listener());
+    if (found.length > 0) listeners.forEach((listener) => listener({ moved: null }));
   };
 
   // 主連線（終端機各自另開 /terminal/<id> 的連線，不算）；斷線重連會換新的，記最新那條
@@ -218,18 +248,22 @@
       const temp = `${TEMP_PREFIX}${agentId}`;
       if (!(temp in next)) return next;
       const { [temp]: value, ...rest } = next;
-      const sessionKey = `session:${sessionId}`;
+      const sessionKey = `${SESSION_KEY_PREFIX}${sessionId}`;
       return sessionKey in rest ? rest : { ...rest, [sessionKey]: value };
     }, store);
 
+  // onSessionsChange 的監聽者用它更新自己以 keyOf 為 key 的資料：/clear 的搬到新 session，暫時 key 的換成 session key
+  const rekeyStore = ({ store, moved }) => adoptTempKeys(moved ? withSessionMoved({ store, ...moved }) : store);
+
   window.__pixelAgentsApp = {
-    adoptTempKeys,
+    rekeyStore,
     dropStaleTempKeys,
     sessionOf: (agentId) => sessions.get(agentId) ?? null,
     titleOf: (agentId) => titles.get(agentId) ?? null,
     conversationFolderOf: (agentId) => conversationFolders.get(agentId) ?? null,
     // 還沒拿到 sessionId 時先用「這一輪＋agentId」當暫時的 key，拿到後由使用端搬過去
-    keyOf: (agentId) => (sessions.has(agentId) ? `session:${sessions.get(agentId)}` : `${TEMP_PREFIX}${agentId}`),
+    keyOf: (agentId) => (sessions.has(agentId) ? `${SESSION_KEY_PREFIX}${sessions.get(agentId)}` : `${TEMP_PREFIX}${agentId}`),
+    // agent 的 session 知道了或換了；listener 收到 { moved }：/clear 時是 { from, to }，其他是 null（見 rekeyStore）
     onSessionsChange: (listener) => listeners.add(listener),
     // 這個 agent 的工作資料夾路徑；對不到（還沒收到資料夾清單、或資料夾不在清單裡）回 null
     directoryOf: (agentId) => launchPaths.get(agentId) ?? directoryPaths.get(directoryNames.get(agentId)) ?? null,

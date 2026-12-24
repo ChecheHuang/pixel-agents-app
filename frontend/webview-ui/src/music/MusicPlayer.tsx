@@ -188,7 +188,7 @@ export function MusicPlayer({ mobile }: { mobile: boolean }) {
 
       <div
         ref={barRef}
-        className="pixel-panel relative flex items-center gap-6 px-6 py-4 pointer-events-auto"
+        className="readable-text pixel-panel relative flex items-center gap-6 px-6 py-4 pointer-events-auto"
         style={mobile ? undefined : { width: fit.width }}
       >
         <Button
@@ -211,11 +211,11 @@ export function MusicPlayer({ mobile }: { mobile: boolean }) {
           <PixelIcon name="skip" />
         </Button>
         {fit.title && (
-          <div className="flex-1 min-w-0 flex flex-col gap-2 leading-none ml-2">
-            <span className="text-xs text-text truncate" title={song.name}>
+          <div className="flex-1 min-w-0 flex flex-col leading-tight ml-2">
+            <span className="text-text truncate" style={{ fontSize: '14px' }} title={song.name}>
               {song.name}
             </span>
-            <span className="text-2xs text-text-muted truncate">
+            <span className="text-text-muted truncate" style={{ fontSize: '13px' }}>
               {MOODS[song.moodKey].label} · {keyLabel(song)}
             </span>
           </div>

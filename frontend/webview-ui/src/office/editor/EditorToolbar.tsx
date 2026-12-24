@@ -441,7 +441,7 @@ export function EditorToolbar({
 
       {/* Sub-panel: Areas — Add row + card list */}
       {isAreasActive && (
-        <div className="fade-stagger flex flex-col-reverse gap-4 pb-2">
+        <div className="readable-text fade-stagger flex flex-col-reverse gap-4 pb-2">
           <AreaAddRow areas={areas} onAddArea={onAddArea} />
           <div className="text-xs text-text-muted px-4 leading-none">
             在地圖上畫出區域，再指定工作區資料夾。agent 會坐在所屬資料夾的區域。

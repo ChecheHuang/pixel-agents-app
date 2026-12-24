@@ -4,7 +4,7 @@
 // 工具列最左邊有個小箭頭可以整條收起（只留箭頭與模式切換鈕），終端機往上多出一截高度；收起與否記在 localStorage。
 // 背景上可以加天氣動畫（terminal-weather.js）；選內建照片時自動換成搭配的天氣，之後可以自己改。
 // 天氣選「📍 即時天氣」：照目前位置的真實天氣畫（weather-live.js 查、weather.rs 換成特效與密度），晚上背景調暗一點。
-// 每個 agent 各自記一份（用 sessionId 存，接續同一個對話還在）；還沒設定過的 agent 沿用最近一次選的背景。
+// 每個 agent 各自記一份（用 sessionId 存，接續同一個對話還在；/clear 換了 session 也跟著走）；還沒設定過的 agent 沿用最近一次選的背景。
 // 辦公室畫面（沒有終端機顯示時）房間外面的空白處也鋪同一張背景（用最近一次選的），在辦公室畫面選背景只改這份「最近選的」。
 (() => {
   const SETTINGS_KEY = 'pixel-agents-app:terminal-bg';
@@ -643,16 +643,16 @@
     };
     syncShown();
     window.__paOnUiChange({ task: syncShown, pollMs: SHOWN_AGENT_POLL_MS, idleMs: SHOWN_AGENT_IDLE_MS });
-    // 拿到 sessionId 後，把先用暫時 key 存的設定搬過去
     // 即時天氣查到新的：重畫背景；外觀面板開著就更新上面顯示的天氣
     window.__paLiveWeather?.onChange(() => {
       applyAll();
       const popover = document.getElementById(POPOVER_ID);
       if (popover) renderPopover(popover);
     });
-    app().onSessionsChange(() => {
+    // 拿到 sessionId 後，把先用暫時 key 存的設定搬過去；/clear 換了 session 時背景跟著 agent
+    app().onSessionsChange(({ moved }) => {
       const store = readStore();
-      writeStore({ ...store, agents: app().adoptTempKeys(store.agents) });
+      writeStore({ ...store, agents: app().rekeyStore({ store: store.agents, moved }) });
       applyAll();
     });
     document.addEventListener('click', closePopover);
