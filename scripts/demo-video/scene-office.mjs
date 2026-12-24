@@ -1,10 +1,9 @@
 // 開場：四個 agent 同時做事 → 一個需要你 → 點一下就進去回答 → 回到辦公室，做完的也會叫你
 import { makeStage, sleep } from './lib.mjs';
-import { closeAll, launch, tell, screenOf, pan } from './crew.mjs';
+import { closeAll, launch, tell, screenOf, showOffice } from './crew.mjs';
 const s = await makeStage('office'); const { page } = s;
 await closeAll(page);
 await sleep(2500);
-const TARGET = { x: 0, y: -130 };
 const ids = {};
 for (const name of ['shop', 'blog', 'notes', 'weather']) {
   ids[name] = await launch(page, name);
@@ -14,17 +13,7 @@ const byTitle = (title) => `[...document.querySelectorAll('button')].find((b) =>
 await tell(page, ids.shop, 'Write a detailed 1500-word guide for the sign-in page into web/GUIDE.md, in English. Then review every section one by one and rewrite the file three times. Do not ask me anything.');
 await tell(page, ids.notes, 'Write a complete single-file notes app into index.html (about 250 lines: add, edit, delete, search, tags, localStorage, dark mode). Then review it and improve it three times. Do not ask me anything.');
 await tell(page, ids.blog, 'Write a 1200-word English post about coffee into post.md, then proofread and improve it once. Do not ask me anything.');
-await page.run(`window.__pixelAgents.getActions().selectAgent(${ids.shop})`);
-await sleep(900);
-await page.run(`${byTitle('隱藏終端機')}?.click()`);
-await sleep(500);
-await page.run(`${byTitle('隱藏對話')}?.click()`);
-await sleep(700);
-await sleep(1500);
-const view = await page.run(`(() => { const o = window.__pixelAgents.getOffice(); return { zoom: o.zoom, x: o.pan.x, y: o.pan.y }; })()`);
-console.log('鏡頭', view);
-await pan(page, { dx: TARGET.x - view.x, dy: TARGET.y - view.y });
-await sleep(600);
+await showOffice(page, { selected: ids.shop });
 await s.start();
 await tell(page, ids.weather, 'Before you do anything, use the AskUserQuestion tool to ask me one short question: show temperatures in Celsius or Fahrenheit? After I answer, write a complete weather page (about 200 lines) in index.html using that unit.');
 s.cam({ zoom: 1 });
