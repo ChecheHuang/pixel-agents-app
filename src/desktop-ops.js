@@ -25,12 +25,12 @@
       width: min(820px, 94vw); max-height: 88vh; display: flex; flex-direction: column; gap: 10px; padding: 16px 18px; box-sizing: border-box;
       background: var(--color-bg, #1e1e2e); color: var(--color-text, #ffffffe6);
       border: 2px solid var(--color-border, #4a4a6a); box-shadow: 4px 4px 0 var(--color-shadow, #0008);
-      font: 16px system-ui, "Microsoft JhengHei", "PingFang TC", sans-serif;
+      font-family: var(--pa-font); font-size: var(--pa-font-size);
     }
-    #${MODAL_ID} .pa-dc-title { font-weight: 700; font-size: 18px; }
+    #${MODAL_ID} .pa-dc-title { font-weight: 700; font-size: var(--pa-font-size-title); }
     /* 長腳本在這個區塊裡捲動；等寬字、自動換行，才不用左右拖 */
     #${MODAL_ID} .pa-dc-detail { white-space: pre-wrap; overflow: auto; overflow-wrap: anywhere; flex: 1 1 auto; min-height: 80px; padding: 10px; background: var(--color-bg-dark, #181828); border: 1px solid var(--color-border, #4a4a6a); font: 15px/1.5 Consolas, "Microsoft JhengHei", monospace; user-select: text; }
-    #${MODAL_ID} .pa-dc-hint { font-size: 14px; color: var(--color-text-muted, #ffffff80); }
+    #${MODAL_ID} .pa-dc-hint { font-size: var(--pa-font-size-small); color: var(--color-text-muted, #ffffff80); }
     #${MODAL_ID} .pa-dc-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
     #${MODAL_ID} button { cursor: pointer; padding: 8px 18px; border: 0; color: #fff; font: inherit; font-weight: 600; background: var(--color-btn-bg, #3a3a52); }
     #${MODAL_ID} button.pa-dc-allow { background: var(--color-accent, #5b4bd5); }
@@ -45,13 +45,13 @@
       display: flex; flex-direction: column; gap: 6px; padding: 12px 14px;
       background: var(--color-bg, #1e1e2e); color: var(--color-text, #ffffffe6);
       border: 2px solid var(--color-accent, #5b4bd5); box-shadow: 4px 4px 0 var(--color-shadow, #0008);
-      font: 14px system-ui, "Microsoft JhengHei", "PingFang TC", sans-serif;
+      font-family: var(--pa-font); font-size: var(--pa-font-size);
     }
-    #${TOAST_ID} .pa-dt-title { font-weight: 700; font-size: 15px; }
+    #${TOAST_ID} .pa-dt-title { font-weight: 700; font-size: var(--pa-font-size-title); }
     /* 步驟很多時只露前幾行；完整內容事後在收件匣「Desktop 做了什麼」看 */
     #${TOAST_ID} .pa-dt-detail { white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; color: var(--color-text-muted, #ffffffb0); }
     #${TOAST_ID} .pa-dt-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-    #${TOAST_ID} .pa-dt-hint { font-size: 13px; color: var(--color-text-muted, #ffffff80); }
+    #${TOAST_ID} .pa-dt-hint { font-size: var(--pa-font-size-small); color: var(--color-text-muted, #ffffff80); }
     #${TOAST_ID} button { cursor: pointer; padding: 6px 16px; border: 0; color: #fff; font: inherit; font-weight: 600; background: #c0392b; }
     #${TOAST_ID} .pa-dt-stepper { display: flex; align-items: center; gap: 4px; }
     #${TOAST_ID} .pa-dt-stepper button { padding: 2px 9px; background: var(--color-btn-bg, #3a3a52); }
@@ -67,7 +67,7 @@
       display: flex; flex-direction: column; gap: 6px; padding: 10px 12px;
       background: var(--color-bg, #1e1e2e); color: var(--color-text, #ffffffe6);
       border: 2px solid var(--color-border, #4a4a6a); box-shadow: 4px 4px 0 var(--color-shadow, #0008);
-      font: 14px system-ui, "Microsoft JhengHei", "PingFang TC", sans-serif;
+      font-family: var(--pa-font); font-size: var(--pa-font-size);
     }
     #${PREVIEW_ID} .pa-dp-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-weight: 700; }
     #${PREVIEW_ID} .pa-dp-close { cursor: pointer; border: 0; background: none; color: inherit; font: inherit; padding: 0 4px; }

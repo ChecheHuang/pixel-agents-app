@@ -12,6 +12,7 @@ use crate::core::constants::{PAUSED_SPAWN_END_MS, TOOL_DONE_DELAY_MS};
 use crate::core::provider::{LiveSession, TeammateTranscript};
 use crate::core::schemas::PersistedSpawn;
 use crate::core::store::test_support::MemoryAdapter;
+use crate::persistence::display_names::{read_display_names, rename_agent, AgentRename};
 use crate::transcript::links::LinkCall;
 use crate::transcript::parser::{process_transcript_line, TranscriptLine};
 use crate::transcript::test_support::{
@@ -277,7 +278,7 @@ fn session_clear_moves_to_the_new_transcript_and_reroutes_the_session() {
     fx.world.store.insert(AgentState { jsonl_file: old, session_id: "old".into(), ..agent(1) });
     on_session_clear(
         &mut fx.world,
-        SessionClear { agent_id: 1, new_session_id: "new".into(), new_transcript_path: Some(PathBuf::from(&new)) },
+        SessionClear { agent_id: 1, new_session_id: "new".into(), new_transcript_path: Some(PathBuf::from(&new)), carries_name: true },
     );
     let a = fx.world.store.get(1).unwrap();
     assert_eq!((a.session_id.as_str(), a.jsonl_file.as_str()), ("new", new.as_str()));
@@ -285,6 +286,47 @@ fn session_clear_moves_to_the_new_transcript_and_reroutes_the_session() {
         fx.world.transcript.link_calls,
         vec![LinkCall::Unregister { session_id: "new".into() }, LinkCall::Register { session_id: "new".into(), agent_id: 1 }]
     );
+}
+
+const OLD_SESSION: &str = "11111111-1111-4111-8111-111111111111";
+const NEW_SESSION: &str = "22222222-2222-4222-8222-222222222222";
+
+struct NamesAfterSwitch {
+    old: Option<String>,
+    new: Option<String>,
+    /// 換 session 時廣播出去的 agent 1 的名字
+    broadcast: Vec<Value>,
+}
+
+/// agent 1 取名「web」之後換到新的 session。
+fn names_after_switch(carries_name: bool) -> NamesAfterSwitch {
+    let mut fx = Fixture::new(TestProvider::new(None));
+    let old = fx.file(&format!("{OLD_SESSION}.jsonl"), "");
+    let new = fx.file(&format!("{NEW_SESSION}.jsonl"), "");
+    fx.world.store.insert(AgentState { jsonl_file: old, session_id: OLD_SESSION.into(), ..agent(1) });
+    rename_agent(&mut fx.world, AgentRename { agent_id: 1, name: "web", is_chosen: Some(true) }).expect("取得了名字");
+    let mut sent = Sent::on(&fx.world.store);
+    on_session_clear(
+        &mut fx.world,
+        SessionClear { agent_id: 1, new_session_id: NEW_SESSION.into(), new_transcript_path: Some(PathBuf::from(&new)), carries_name },
+    );
+    let names = read_display_names(&fx.world.paths);
+    let name_of = |session: &str| names.session(session).map(|entry| entry.name.clone());
+    let broadcast = sent.take().into_iter().filter(|m| m["type"] == "agentNames").map(|m| m["agents"]["1"].clone()).collect();
+    NamesAfterSwitch { old: name_of(OLD_SESSION), new: name_of(NEW_SESSION), broadcast }
+}
+
+#[test]
+fn clear_carries_the_name_to_the_new_session() {
+    let names = names_after_switch(true);
+    assert_eq!((names.old, names.new.as_deref()), (None, Some("web")));
+    assert_eq!(names.broadcast, vec![json!({ "sessionId": NEW_SESSION, "name": "web", "chosen": true })]);
+}
+
+#[test]
+fn resuming_another_conversation_does_not_take_the_name_along() {
+    let names = names_after_switch(false);
+    assert_eq!((names.old.as_deref(), names.new), (Some("web"), None));
 }
 
 #[test]

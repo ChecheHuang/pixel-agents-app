@@ -33,6 +33,8 @@ trash = "5"
 notify = "8"
 # 監看時照 .gitignore 略過被忽略的檔案（ripgrep 用的同一套解析）
 ignore = "0.4"
+# 監看的 repo 有沒有被刪掉重建：比對資料夾的檔案編號（ignore 本來就帶著它）
+same-file = "1"
 # 「檔案」分頁：語法上色（two-face 是 bat 用的擴充語法包，含 TypeScript、TOML 等；fancy-regex 版本不需要 C 編譯器）、Markdown 轉 HTML、圖片轉 base64
 syntect = { version = "5", default-features = false, features = ["parsing", "regex-fancy"] }
 two-face = { version = "0.5", default-features = false, features = ["syntect-fancy"] }

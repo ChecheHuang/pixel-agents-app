@@ -810,6 +810,7 @@
   transform: translateX(-50%);
   padding: 0 4px;
   white-space: nowrap;
+  font-family: var(--pa-font);
   font-size: 12px;
   line-height: 16px;
   pointer-events: none;
@@ -835,6 +836,7 @@
   align-items: center;
   gap: 6px;
   cursor: pointer;
+  font-family: var(--pa-font);
   font-size: 14px;
   background: var(--color-bg);
   color: var(--color-text);

@@ -12,6 +12,7 @@
 //!   （跟工坊 `agent-status.js`、`conversation-delete.js` 的上限一樣）。
 //! - 自動取的名字（`chosen: false`，例如每開一個 agent 就用資料夾名取一次）只留最新的 [`AUTO_NAMES_MAX`] 筆：
 //!   檔案每次改名都整份重寫，不能無限長大。使用者自己取的不刪。
+//! - agent 打 `/clear` 換了 session 時名字跟著搬過去（[`move_session_name`]）；`/resume` 是換成另一段對話，不搬。
 //! - 資料夾以 [`directory_key`] 正規化（`~`、結尾分隔符號、Windows 不分大小寫），同一個資料夾不同寫法是同一筆。
 //! - 不認得的欄位寫回時保留（之後的版本加的東西不會被舊版刪掉）。
 //!
@@ -153,6 +154,12 @@ pub struct SessionRename<'a> {
 }
 
 #[derive(Debug, Clone, Copy)]
+pub struct SessionMove<'a> {
+    pub from: &'a str,
+    pub to: &'a str,
+}
+
+#[derive(Debug, Clone, Copy)]
 pub struct DirectoryRename<'a> {
     pub path: &'a str,
     /// 空的或只有空白＝刪掉自訂名稱（回到資料夾本來的名字）。
@@ -179,6 +186,20 @@ impl DisplayNames {
             None => {
                 sessions.shift_remove(rename.session_id);
             }
+        }
+        DisplayNames { sessions, ..self.clone() }
+    }
+
+    /// 同一個 agent 換了 session：名字（含「自己取的」標記）搬到新的 session。純函式。
+    /// 用搬的不是複製：舊對話之後被接回來時是另一個 agent，兩個同名的話「對某某說話」會認錯人。新 session 已經有名字就不動。
+    pub fn with_session_moved(&self, change: SessionMove<'_>) -> DisplayNames {
+        let SessionMove { from, to } = change;
+        if from == to || self.sessions.contains_key(to) {
+            return self.clone();
+        }
+        let mut sessions = self.sessions.clone();
+        if let Some(entry) = sessions.shift_remove(from) {
+            sessions.insert(to.to_owned(), entry);
         }
         DisplayNames { sessions, ..self.clone() }
     }
@@ -308,6 +329,12 @@ pub fn rename_agent(world: &mut World, rename: AgentRename<'_>) -> Result<bool, 
     commit(world, (next, true))
 }
 
+/// agent 換了 session（`/clear`）：它的名字搬到新的 session；回傳有沒有變。
+pub fn move_session_name(world: &mut World, change: SessionMove<'_>) -> Result<bool, DisplayNameError> {
+    let next = cached(world).with_session_moved(change);
+    commit(world, (next, true))
+}
+
 /// 搬舊資料：`{ <sessionId>: { name, chosen } }` 裡 server 還沒有的補進來；回傳有沒有變。
 pub fn import_session_names(world: &mut World, sessions: &Value) -> Result<bool, DisplayNameError> {
     let imported = session_names_from(Some(sessions));
@@ -407,6 +434,18 @@ mod tests {
         assert_eq!(names.directory(DirectoryKey { raw: &trailing, home: home.path() }), Some("前端"));
         let cleared = names.with_directory_name((DirectoryRename { path: &project, name: "" }, home.path()));
         assert!(cleared.directories.is_empty());
+    }
+
+    #[test]
+    fn a_moved_name_leaves_the_old_session_and_never_overwrites() {
+        let names = DisplayNames::default()
+            .with_session_name(SessionRename { session_id: S1, name: "web", is_chosen: true })
+            .with_session_name(SessionRename { session_id: S2, name: "api", is_chosen: false });
+        let moved = names.with_session_moved(SessionMove { from: S1, to: S3 });
+        assert_eq!((moved.session(S1), moved.session(S3)), (None, Some(&entry("web", true))));
+        assert_eq!(names.with_session_moved(SessionMove { from: S1, to: S2 }), names, "新 session 已經有名字就不動");
+        assert_eq!(names.with_session_moved(SessionMove { from: S3, to: S1 }), names, "沒有名字就沒有東西可搬");
+        assert_eq!(names.with_session_moved(SessionMove { from: S1, to: S1 }), names);
     }
 
     #[test]

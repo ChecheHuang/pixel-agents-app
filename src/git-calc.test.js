@@ -5,7 +5,7 @@ const assert = require('node:assert');
 // git-calc.js 掛在 window 上（頁面裡用的），這裡給它一個假的 window
 global.window = {};
 require('./git-calc.js');
-const { remoteErrorSummary, isSameLogHead } = global.window.__paGitCalc;
+const { remoteErrorSummary, isSameLogHead, isWatchCheckDue, lastFetchAfter } = global.window.__paGitCalc;
 
 test('remoteErrorSummary：推不上去時留下被拒絕的原因，不要 hint', () => {
   const output = [
@@ -65,4 +65,20 @@ test('isSameLogHead：多了新 commit、分支移動、或手上的比較短，
   assert.strictEqual(isSameLogHead({ loaded, head: [commit({ hash: 'd', refs: ['HEAD -> refs/heads/main'] }), commit({ hash: 'c' })] }), false);
   assert.strictEqual(isSameLogHead({ loaded, head: [commit({ hash: 'c' }), commit({ hash: 'b', refs: ['HEAD -> refs/heads/main'] })] }), false);
   assert.strictEqual(isSameLogHead({ loaded, head: [...loaded, commit({ hash: 'a' })] }), false);
+});
+
+test('isWatchCheckDue：沒登記過就要；登記中不重複；監看中的 30 秒確認一次，失敗的 10 秒就再試', () => {
+  const entry = ({ isWatched, isChecking = false }) => ({ isWatched, isChecking, checkedAt: 1000 });
+  assert.strictEqual(isWatchCheckDue({ entry: undefined, now: 1000 }), true);
+  assert.strictEqual(isWatchCheckDue({ entry: entry({ isWatched: false, isChecking: true }), now: 99000 }), false);
+  assert.strictEqual(isWatchCheckDue({ entry: entry({ isWatched: true }), now: 30999 }), false);
+  assert.strictEqual(isWatchCheckDue({ entry: entry({ isWatched: true }), now: 31000 }), true);
+  assert.strictEqual(isWatchCheckDue({ entry: entry({ isWatched: false }), now: 10999 }), false);
+  assert.strictEqual(isWatchCheckDue({ entry: entry({ isWatched: false }), now: 11000 }), true);
+});
+
+test('lastFetchAfter：讀的途中又有變動就回 0（馬上再讀），否則是讀完的時間', () => {
+  assert.strictEqual(lastFetchAfter({ startedAt: 100, changedAt: undefined, now: 200 }), 200);
+  assert.strictEqual(lastFetchAfter({ startedAt: 100, changedAt: 99, now: 200 }), 200);
+  assert.strictEqual(lastFetchAfter({ startedAt: 100, changedAt: 150, now: 200 }), 0);
 });

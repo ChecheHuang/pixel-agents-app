@@ -338,6 +338,7 @@ fn reassign_pending_clear(world: &mut World, request: Reassign<'_>) -> bool {
             agent_id,
             new_session_id: request.session_id.to_owned(),
             new_transcript_path: request.transcript_path.map(PathBuf::from),
+            carries_name: request.source == "clear",
         }),
     );
     true

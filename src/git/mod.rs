@@ -781,7 +781,7 @@ pub async fn git_commit_diff_fold(dir: String, hash: String, path: String, palet
 // ---- 檔案監看：有變動才通知前端，取代每隔幾秒輪詢 ----
 
 /// 開始監看這個資料夾所在的 repo；變動安靜下來後向前端發出 `git-changed` 事件（內容是呼叫時給的 dir）。
-/// 重複呼叫沒有副作用；失敗（系統不給監看、資料夾太多…）時前端維持原本的輪詢
+/// 重複呼叫沒有副作用（前端隔一陣子會再叫一次，確認監看沒有失效）；失敗（系統不給監看、資料夾太多…）時前端維持原本的輪詢
 #[tauri::command]
 pub async fn git_watch(app: tauri::AppHandle, dir: String) -> Result<(), String> {
     use tauri::Emitter;
@@ -794,20 +794,31 @@ pub async fn git_watch(app: tauri::AppHandle, dir: String) -> Result<(), String>
             dirs.push(dir);
         }
     }
-    let watched_root = root.clone();
-    let for_lost = app.clone();
-    let evicted = watch::start(&root, move || {
-        let dirs = WATCH_DIRS.lock().ok().and_then(|all| all.get(&watched_root).cloned()).unwrap_or_default();
+    let emit_all = |app: &tauri::AppHandle, event: &str, dirs: &[String]| {
         dirs.iter().for_each(|dir| {
-            let _ = app.emit("git-changed", dir);
+            let _ = app.emit(event, dir);
         });
+    };
+    let dirs_of = |root: &Path| WATCH_DIRS.lock().ok().and_then(|all| all.get(root).cloned()).unwrap_or_default();
+    let forget_dirs = |root: &Path| WATCH_DIRS.lock().ok().and_then(|mut all| all.remove(root)).unwrap_or_default();
+    let (change_app, change_root) = (app.clone(), root.clone());
+    let (lost_app, lost_root) = (app.clone(), root.clone());
+    let started = watch::start(watch::Watch {
+        root: &root,
+        on_change: move || emit_all(&change_app, "git-changed", &dirs_of(&change_root)),
+        // repo 被刪掉或重建：內容也變了，請前端馬上重讀（重讀時會重新要求監看）
+        on_lost: move || {
+            let lost = forget_dirs(&lost_root);
+            emit_all(&lost_app, "git-watch-lost", &lost);
+            emit_all(&lost_app, "git-changed", &lost);
+        },
     })?;
     // 監看數有上限：被擠掉的 repo 不再有事件，要告訴前端改回輪詢，不然它會一直以為有在監看
-    if let Some(lost_root) = evicted {
-        let lost = WATCH_DIRS.lock().ok().and_then(|mut all| all.remove(&lost_root)).unwrap_or_default();
-        lost.iter().for_each(|dir| {
-            let _ = for_lost.emit("git-watch-lost", dir);
-        });
+    if let Some(evicted) = started.evicted {
+        emit_all(&app, "git-watch-lost", &forget_dirs(&evicted));
+    }
+    if started.is_renewed {
+        emit_all(&app, "git-changed", &dirs_of(&root));
     }
     Ok(())
 }
