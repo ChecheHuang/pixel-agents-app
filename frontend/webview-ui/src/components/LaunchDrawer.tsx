@@ -139,7 +139,7 @@ export function LaunchDrawer({
     <Dropdown
       isOpen={isOpen}
       fitViewport
-      className={`relative min-w-128 w-max max-w-[min(420px,calc(100vw-32px))] ${className}`}
+      className={`readable-text relative min-w-128 w-max max-w-[min(420px,calc(100vw-32px))] ${className}`}
     >
       <div ref={drawerRef} data-testid="launch-drawer" className="flex flex-col min-h-0">
         {pick && (

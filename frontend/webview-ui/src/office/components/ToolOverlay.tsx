@@ -331,7 +331,7 @@ export function ToolOverlay({
               data-testid="agent-overlay"
               data-agent-id={id}
             >
-              <div className="flex items-center border-border px-8 pt-2 pb-4 gap-5 pixel-panel whitespace-nowrap max-w-2xs">
+              <div className="readable-text flex items-center border-border px-8 py-3 gap-6 pixel-panel whitespace-nowrap max-w-2xs">
                 {dotColor && (
                   <span
                     className={`w-6 h-6 rounded-full shrink-0 ${isActive && !hasPermission && !hasWaiting ? 'pixel-pulse' : ''}`}
@@ -341,9 +341,9 @@ export function ToolOverlay({
                 <div className="flex flex-col gap-0 overflow-hidden">
                   {teamRoleLabel && (
                     <span
-                      className="overflow-hidden text-ellipsis block leading-none"
+                      className="overflow-hidden text-ellipsis block leading-tight"
                       style={{
-                        fontSize: '18px',
+                        fontSize: '13px',
                         color: ch.isTeamLead ? TEAM_LEAD_COLOR : TEAM_ROLE_COLOR,
                         fontWeight: ch.isTeamLead ? 'bold' : undefined,
                       }}
@@ -352,16 +352,19 @@ export function ToolOverlay({
                     </span>
                   )}
                   <span
-                    className="overflow-hidden text-ellipsis block leading-none"
+                    className="overflow-hidden text-ellipsis block leading-tight"
                     style={{
-                      fontSize: isSub ? '20px' : '22px',
+                      fontSize: isSub ? '14px' : '16px',
                       fontStyle: isSub ? 'italic' : undefined,
                     }}
                   >
                     {activityText}
                   </span>
                   {ch.directoryName && (
-                    <span className="text-2xs leading-none overflow-hidden text-ellipsis block">
+                    <span
+                      className="leading-tight overflow-hidden text-ellipsis block"
+                      style={{ fontSize: '13px' }}
+                    >
                       {ch.directoryName}
                     </span>
                   )}

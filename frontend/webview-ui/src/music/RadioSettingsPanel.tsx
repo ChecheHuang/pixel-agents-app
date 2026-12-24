@@ -24,7 +24,7 @@ export function RadioSettingsPanel({ mood, code }: { mood: MoodSetting; code: st
   };
 
   return (
-    <div className="pixel-panel p-8 flex flex-col gap-8">
+    <div className="readable-text pixel-panel p-8 flex flex-col gap-8">
       <span className="text-xs text-text-muted leading-none">氣氛</span>
       <div className="flex flex-wrap gap-4">
         {MOOD_OPTIONS.map((m) => (

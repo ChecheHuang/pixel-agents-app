@@ -1,7 +1,7 @@
 // 辦公室裡的小怪獸夥伴：每個 agent 身邊跟一隻（原創造型，不是任何遊戲的角色），依 agent 狀態做動作。
 //   工作中：在旁邊小跳步　等你回覆：用力跳　閒置：坐著打瞌睡、冒 z
 // 畫在辦公室上面一張不吃滑鼠的畫布；座標換算、狀態判斷借 agent-status.js 的 officeView／waitingKindOf。
-// 哪隻跟哪個 agent 用 agent key 決定並記住（接續同一個對話還是同一隻）。
+// 哪隻跟哪個 agent 用 agent key 決定並記住（接續同一個對話、/clear 之後都還是同一隻）。
 (() => {
   if (location.hostname !== '127.0.0.1') return;
 
@@ -71,6 +71,12 @@
       container.prepend(canvas);
       return canvas;
     })();
+
+  // agent 的 session 知道了或換了：/clear 是同一個 agent，小怪獸跟著走；/resume 換成另一段對話，換成那段的
+  const onSessionsChange = ({ moved }) => {
+    localStorage.setItem(ASSIGN_KEY, JSON.stringify(app().rekeyStore({ store: readAssignments(), moved })));
+    [...followers].forEach(([agentId, follower]) => followers.set(agentId, { ...follower, pet: petOf(agentId) }));
+  };
 
   // 一隻小怪獸的一格動畫（某個放大倍率、某個方向）先畫成一張小圖，之後每格畫面貼一次就好；
   // 以前每格畫面每隻都一個像素一個像素填（最多 120 次），agent 一多就是每秒幾萬次
@@ -189,6 +195,7 @@
     // 疊在辦公室畫布上、不吃滑鼠；跟對話泡泡層同一層但放最前面，泡泡會蓋在小怪獸上面
     style.textContent = `.${CANVAS_CLASS} { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }`;
     document.head.append(style);
+    app().onSessionsChange(onSessionsChange);
     const wake = () => {
       if (loop.isRunning || window.__paPowerSave?.isOn() || !visibleOffice()) return;
       loop.isRunning = true;

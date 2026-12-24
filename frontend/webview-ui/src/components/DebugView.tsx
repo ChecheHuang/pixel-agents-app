@@ -183,7 +183,7 @@ export function DebugView({
   };
 
   return (
-    <div className="absolute inset-0 overflow-auto bg-bg z-15">
+    <div className="readable-text absolute inset-0 overflow-auto bg-bg z-15">
       <div className="px-12 py-6 text-2xl">
         <h2 className="text-3xl font-bold mb-8">除錯檢視</h2>
         <div className="flex flex-col gap-6">{agents.map(renderAgentCard)}</div>

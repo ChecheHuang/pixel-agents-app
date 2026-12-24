@@ -280,6 +280,15 @@ pub enum ServerMessage {
     AgentDiagnostics {
         agents: Vec<AgentDiagnosticsEntry>,
     },
+    /// Node 版沒有（工坊專用）：同一個 agent 換了 session（`/clear` 或 `/resume`）。網頁自己以 session 為 key 記的東西
+    /// （終端機背景、小怪獸）靠它知道換到哪裡；`cleared` 才是同一個 agent 重新開始，記的東西要跟著搬。
+    AgentSessionChanged {
+        agent_id: AgentId,
+        previous_session_id: String,
+        session_id: String,
+        #[serde(rename = "cleared")]
+        is_clear: bool,
+    },
     /// Node 版沒有（工坊專用）：每個 agent 的 session 與名字、使用者自己取的 session 名字。見 `persistence::display_names`。
     AgentNames {
         agents: BTreeMap<AgentId, AgentNameEntry>,
@@ -340,6 +349,7 @@ impl ServerMessage {
             Self::TerminalSessionClosed { .. } => "terminalSessionClosed",
             Self::AgentAsleep { .. } => "agentAsleep",
             Self::AgentDiagnostics { .. } => "agentDiagnostics",
+            Self::AgentSessionChanged { .. } => "agentSessionChanged",
             Self::AgentNames { .. } => "agentNames",
         }
     }

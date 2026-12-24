@@ -64,6 +64,9 @@
   --shadow-ledge-down: 0 4px 0 var(--color-shadow);
   --shadow-ledge-up: 0 -4px 0 var(--color-shadow);
 
+  /* 要讀的字用這套（.readable-text）：工坊給的字型，手機與分享頁上沒有工坊就用系統字型。 */
+  --font-readable: var(--pa-font, system-ui, 'Microsoft JhengHei', 'PingFang TC', sans-serif);
+
   /* Non-utility values */
   --vignette: radial-gradient(ellipse at center, transparent 50%, rgba(0, 0, 0, 0.6) 100%);
   --btn-disabled-opacity: 0.35;
@@ -712,6 +715,12 @@
   white-space: nowrap;
   pointer-events: none;
   color: var(--color-text);
+}
+/* 像素字型沒有中文，中文退回系統字型：同一行就變成中文大、英數很小。有內容要讀的面板（狀態框、播放器、
+   彈窗、開 agent 的抽屜）整塊換成同一套字型；要蓋過 base 的 `* { font-pixel }`，所以連裡面的元素一起指定。 */
+.readable-text,
+.readable-text * {
+  font-family: var(--font-readable);
 }
 /* The empty office's one line of guidance: text to read too, so the same font. */
 .empty-office-hint {

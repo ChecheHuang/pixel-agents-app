@@ -104,6 +104,25 @@ pub fn conversation_look(paths: &AppPaths, session_id: &str) -> Option<Conversat
     read_looks(paths).shift_remove(session_id)
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct CarryLook<'a> {
+    pub paths: &'a AppPaths,
+    pub from: &'a str,
+    pub to: &'a str,
+}
+
+/// `/clear`：同一個 agent 換到新的 session，外觀與座位也記一份在新的底下。平常要等辦公室下次存座位才會記，
+/// 在那之前關掉工坊，接回時就會換成另一個角色。用複製的：舊對話被接回來時本來就該穿回它最後那一套。
+pub fn carry_conversation_look(carry: CarryLook<'_>) {
+    let mut looks = read_looks(carry.paths);
+    if looks.contains_key(carry.to) {
+        return;
+    }
+    let Some(look) = looks.get(carry.from).cloned() else { return };
+    looks.insert(carry.to.to_owned(), look);
+    write_looks(carry.paths, &looks);
+}
+
 /// 刪除對話後忘掉它的外觀。
 fn forget_conversation_look(paths: &AppPaths, session_id: &str) {
     let mut looks = read_looks(paths);
@@ -761,6 +780,20 @@ mod tests {
         record_conversation_looks_for_seats(RecordSeatLooks { paths: &paths, agents: store.agents(), seats: &no_seat, now: 2000 });
         assert_eq!(std::fs::metadata(&file).and_then(|m| m.modified()).expect("讀得到時間"), written);
         assert_eq!(conversation_look(&paths, S1).and_then(|l| l.seat_id), Some("chair-3".into()));
+    }
+
+    #[test]
+    fn a_carried_look_is_copied_and_never_overwrites() {
+        let (_home, paths) = temp_paths();
+        let store = store_with(vec![running(1, S1), AgentState { palette: Some(2), ..running(2, S2) }]);
+        record_conversation_looks(RecordLooks { paths: &paths, agents: store.agents() });
+        carry_conversation_look(CarryLook { paths: &paths, from: S1, to: "cleared" });
+        assert_eq!(conversation_look(&paths, "cleared").map(|l| l.palette), Some(4));
+        assert_eq!(conversation_look(&paths, "cleared"), conversation_look(&paths, S1), "舊對話的外觀還在");
+        carry_conversation_look(CarryLook { paths: &paths, from: S1, to: S2 });
+        assert_eq!(conversation_look(&paths, S2).map(|l| l.palette), Some(2), "新 session 已經有外觀就不動");
+        carry_conversation_look(CarryLook { paths: &paths, from: "unknown", to: "other" });
+        assert_eq!(conversation_look(&paths, "other"), None);
     }
 
     #[test]
