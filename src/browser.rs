@@ -1045,16 +1045,26 @@ struct PagePiece {
     png: Vec<u8>,
 }
 
+/// 整頁的大小與一次看得到多高（網頁座標）；寬度不含捲軸
+#[cfg(any(target_os = "macos", test))]
+struct PageSize {
+    width: f64,
+    height: f64,
+    view: f64,
+}
+
 /// 把一段一段的截圖接成整頁（純計算）。每段先縮成網頁座標的大小（Retina 截到的是兩倍，整頁會大到幾百 MB）；
+/// 比例用高度算：截圖含捲軸、頁面寬度不含，用寬度算每段都會矮一點、接縫露空。
 /// 最後一段會跟前一段重疊，照位置蓋上去就對
 #[cfg(any(target_os = "macos", test))]
-fn stitch_page(pieces: &[PagePiece], width: f64, height: f64) -> Result<Vec<u8>, String> {
-    let (width, height) = (width.round().max(1.0) as u32, height.round().max(1.0) as u32);
+fn stitch_page(pieces: &[PagePiece], size: PageSize) -> Result<Vec<u8>, String> {
+    let pixels = |value: f64| value.round().max(1.0) as u32;
+    let (width, height, view) = (pixels(size.width), pixels(size.height), pixels(size.view));
     let mut page = image::RgbaImage::new(width, height);
     for PagePiece { top, png } in pieces {
         let piece = image::load_from_memory_with_format(png, image::ImageFormat::Png).map_err(|e| format!("截圖解不開：{e}"))?;
-        let piece_height = (f64::from(piece.height()) * f64::from(width) / f64::from(piece.width().max(1))).round().max(1.0) as u32;
-        let piece = image::imageops::resize(&piece.to_rgba8(), width, piece_height, image::imageops::FilterType::Triangle);
+        let piece_width = pixels(f64::from(piece.width()) * size.view / f64::from(piece.height().max(1)));
+        let piece = image::imageops::resize(&piece.to_rgba8(), piece_width, view, image::imageops::FilterType::Triangle);
         image::imageops::replace(&mut page, &piece, 0, top.round() as i64);
     }
     let mut out = Vec::new();
@@ -1087,7 +1097,7 @@ fn capture_full_page_png(webview: &Webview<Wry>, width: f64, height: f64) -> Res
     let pieces: Result<Vec<PagePiece>, String> = (0..count).map(|index| capture_from(f64::from(index) * view)).collect();
     // 截失敗也要捲回去
     let restored = scroll_to(first["before"].as_f64().unwrap_or(0.0));
-    let page = stitch_page(&pieces?, width, height)?;
+    let page = stitch_page(&pieces?, PageSize { width, height, view })?;
     restored?;
     Ok(page)
 }
@@ -3101,14 +3111,14 @@ mod tests {
 
     #[test]
     fn page_pieces_are_scaled_down_and_later_ones_cover_the_overlap() {
-        // 頁面 4×6、一次看得到 4 高；Retina 截到兩倍大（8×8）。第二段捲到底是從 2 開始
+        // 頁面 4×6、一次看得到 4 高、捲軸佔 1 寬；Retina 截到兩倍大（10×8）。第二段捲到底是從 2 開始
         let solid = |color: [u8; 4]| {
             let mut png = Vec::new();
-            image::RgbaImage::from_pixel(8, 8, image::Rgba(color)).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+            image::RgbaImage::from_pixel(10, 8, image::Rgba(color)).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
             png
         };
         let (red, blue) = ([255, 0, 0, 255], [0, 0, 255, 255]);
-        let page = stitch_page(&[PagePiece { top: 0.0, png: solid(red) }, PagePiece { top: 2.0, png: solid(blue) }], 4.0, 6.0).unwrap();
+        let page = stitch_page(&[PagePiece { top: 0.0, png: solid(red) }, PagePiece { top: 2.0, png: solid(blue) }], PageSize { width: 4.0, height: 6.0, view: 4.0 }).unwrap();
         let page = image::load_from_memory(&page).unwrap().to_rgba8();
         assert_eq!(page.dimensions(), (4, 6));
         assert_eq!([page.get_pixel(0, 1).0, page.get_pixel(0, 2).0, page.get_pixel(3, 5).0], [red, blue, blue]);
