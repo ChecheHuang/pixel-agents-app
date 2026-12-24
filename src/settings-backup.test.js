@@ -5,7 +5,7 @@ const { isBackedUpKey, storageOf, parseBackup, fileNameOf, base64Of, APP_ID, FOR
 
 test('只備份工坊自己的設定，快取與一次性的狀態不備份', () => {
   for (const key of ['pixel-agents-app:power-save', 'pa-chats-collapsed', 'pixel-agents.conversationExpandedDirectories']) assert.strictEqual(isBackedUpKey(key), true, key);
-  for (const key of ['pixel-agents-app:live-weather-cache', 'pixel-agents-app:update-notified', 'pixel-agents-app:workspace', 'other-site-token', 'debug']) assert.strictEqual(isBackedUpKey(key), false, key);
+  for (const key of ['pixel-agents-app:worktree-setup', 'pixel-agents-app:live-weather-cache', 'pixel-agents-app:update-notified', 'pixel-agents-app:workspace', 'other-site-token', 'debug']) assert.strictEqual(isBackedUpKey(key), false, key);
 });
 
 test('storageOf 只留要備份的項目', () => {

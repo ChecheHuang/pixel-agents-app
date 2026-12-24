@@ -16,7 +16,8 @@ export function WorkshopCardBarButtons() {
         aria-haspopup="menu"
         aria-expanded="false"
       >
-        +
+        <span aria-hidden="true">+</span>
+        <small>開 agent</small>
       </button>
       <button
         id="pa-avatar-chat"
@@ -26,7 +27,8 @@ export function WorkshopCardBarButtons() {
         }
         aria-label="新對話"
       >
-        💬
+        <span aria-hidden="true">💬</span>
+        <small>新對話</small>
       </button>
     </>
   );

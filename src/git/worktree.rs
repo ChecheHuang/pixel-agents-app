@@ -4,7 +4,8 @@
 //! - 從哪個分支開的記在 git config 的 branch.<分支>.paBase，合併時合回那裡；分支刪掉時 git 會一起清掉這段設定
 //! - 合併在主資料夾做 `git merge`；有衝突就 `git merge --abort` 還原並列出衝突的檔案，不自動解
 //! - 專案根目錄有 .worktreeinclude（寫法跟 .gitignore 一樣）時，把清單裡、又被 git 忽略的檔案（例如 .env）複製到新的 worktree。
-//!   只複製檔案，不執行任何指令：專案可能是別人的，開個分支不該跑起它的腳本
+//!   專案裡的檔案不會讓工坊執行任何指令：專案可能是別人的，開個分支不該跑起它的腳本
+//! - 準備指令（例如 npm ci）只跑使用者自己在視窗裡填的那一行，由前端記在這台電腦（worktree.js），見 setup.rs
 //! - 只認 .claude/worktrees/ 底下、分支是 agent/ 開頭的資料夾，免得刪到使用者自己的 worktree
 
 use super::{is_safe_relative_path, run_git, run_git_ok};
@@ -213,6 +214,16 @@ fn discard(dir: &str) -> Result<(), String> {
     drop_worktree(&open(dir)?, &["--force"], "-D")
 }
 
+/// 能不能從這個資料夾開獨立分支：在 git repo 裡，而且自己不是獨立分支。只看檔案、不開 git，選單每次打開都會問
+fn can_branch(dir: &str) -> bool {
+    parse_worktree_path(dir).is_none() && Path::new(dir).ancestors().any(|folder| folder.join(".git").exists())
+}
+
+/// 準備指令只能在工坊開的獨立分支裡跑
+pub(super) fn own_worktree(dir: &str) -> Result<PathBuf, String> {
+    open(dir).map(|worktree| worktree.path)
+}
+
 async fn blocking<T: Send + 'static>(task: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(task).await.map_err(|e| e.to_string())?
 }
@@ -220,6 +231,12 @@ async fn blocking<T: Send + 'static>(task: impl FnOnce() -> Result<T, String> + 
 #[tauri::command]
 pub async fn worktree_create(dir: String, name: String) -> Result<Value, String> {
     blocking(move || create(&dir, &name)).await
+}
+
+/// 「+」選單：哪些資料夾要有「獨立分支」按鈕（順序跟傳進來的一樣）
+#[tauri::command]
+pub async fn worktree_available(dirs: Vec<String>) -> Result<Vec<bool>, String> {
+    blocking(move || Ok(dirs.iter().map(|dir| can_branch(dir)).collect())).await
 }
 
 #[tauri::command]
@@ -362,8 +379,21 @@ mod tests {
     }
 
     #[test]
+    fn only_repos_that_are_not_worktrees_can_branch() {
+        let (base, repo) = new_repo("available");
+        std::fs::create_dir_all(repo.join("apps/web")).unwrap();
+        let worktree = create(&repo.to_string_lossy(), "one").unwrap()["path"].as_str().unwrap().to_string();
+        assert!(can_branch(&repo.to_string_lossy()));
+        assert!(can_branch(&repo.join("apps/web").to_string_lossy()), "repo 裡的子資料夾也可以");
+        assert!(!can_branch(&worktree));
+        assert!(!can_branch(&base.join("nope").to_string_lossy()));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn refuses_folders_that_are_not_ours() {
         let (base, repo) = new_repo("refuse");
+        assert!(own_worktree(&repo.to_string_lossy()).is_err());
         assert!(merge(&repo.to_string_lossy()).is_err());
         assert!(discard(&repo.to_string_lossy()).is_err());
         let _ = std::fs::remove_dir_all(&base);

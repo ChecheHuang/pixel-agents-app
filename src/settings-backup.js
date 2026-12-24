@@ -8,7 +8,8 @@
   const FORMAT = 1;
   const STORAGE_PREFIXES = ['pixel-agents-app:', 'pa-', 'pixel-agents.'];
   // 快取、一次性的狀態：換一台電腦就不對了，不匯出
-  const STORAGE_SKIPPED = ['pixel-agents-app:live-weather-cache', 'pixel-agents-app:update-notified', 'pixel-agents-app:workspace', 'pixel-agents-app:settings-collapsed'];
+  // worktree-setup 是會執行的指令：拿到別人的設定檔匯入，不該連指令一起帶進來
+  const STORAGE_SKIPPED = ['pixel-agents-app:worktree-setup', 'pixel-agents-app:live-weather-cache', 'pixel-agents-app:update-notified', 'pixel-agents-app:workspace', 'pixel-agents-app:settings-collapsed'];
   // ---- 純計算 ----
   const isBackedUpKey = (key) => STORAGE_PREFIXES.some((prefix) => key.startsWith(prefix)) && !STORAGE_SKIPPED.includes(key);
   const storageOf = (entries) => Object.fromEntries(entries.filter(([key]) => isBackedUpKey(key)));

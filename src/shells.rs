@@ -17,7 +17,7 @@ use std::{
 use tauri::{AppHandle, Emitter};
 
 #[path = "shell_choice.rs"]
-mod shell_choice;
+pub mod shell_choice;
 
 const DATA_EVENT: &str = "shell-data";
 const EXIT_EVENT: &str = "shell-exit";

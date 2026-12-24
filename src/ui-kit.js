@@ -1,6 +1,6 @@
 // 共用的介面元件：彈窗（取代瀏覽器的 alert／confirm／prompt）、按鈕、勾選列、字型與字級。
 // 49 支注入腳本以前各自長出自己的彈窗與按鈕，外觀不一致；新功能一律用這裡的，才不會再多一種樣式。
-// 用法：window.__paUi.notice / confirm / ask / button / checkRow（都是具名參數）。
+// 用法：window.__paUi.notice / confirm / ask / askFields / button / checkRow（都是具名參數）。
 // 要在 theme.js 之後、其他功能腳本之前注入（main.rs），其他腳本執行時 __paUi 就已經在了。
 (() => {
   if (location.hostname !== '127.0.0.1') return;
@@ -58,6 +58,7 @@
       font-size: 11px; color: #fff; border: 2px solid #ffffff80;
     }
     .pa-ui-check[aria-checked="true"] .pa-ui-check-box { background: var(--color-accent, #5b4bd5); }
+    .pa-ui-field { display: flex; flex-direction: column; gap: 4px; }
     .pa-ui-row-tail { margin-left: auto; padding-left: 12px; white-space: nowrap; opacity: .6; font-size: var(--pa-font-size-small); }
     .pa-ui-check:focus-visible { outline: 2px solid var(--color-accent-bright, #8b7bff); outline-offset: 1px; }
   `;
@@ -81,10 +82,11 @@
 
   // 回傳按下的按鈕的 value；按 Esc 或點外面＝null。input 給了就多一個輸入框，Enter＝按主要按鈕，
   // 這時回傳 { value, text }（彈窗關掉後輸入框就不在了，要在關之前把文字帶出來）。
+  // fields 給了就多好幾個輸入框（[{ label, value, placeholder }]），回傳 { value, texts }（順序一樣）
   // checks 給了就多一串勾選框（[{ text, isChecked }]），回傳 { value, checked: 勾著的索引 }
   // 同時只有一個彈窗：新的取代舊的時，舊的要當成取消（Promise 結束、鍵盤監聽解除），不能讓等它的呼叫端永遠卡著
   const openDialog = { finish: null };
-  const showDialog = ({ title, lines = [], warning = '', input = null, checks = null, buttons, isList = false }) =>
+  const showDialog = ({ title, lines = [], warning = '', input = null, fields = null, checks = null, buttons, isList = false }) =>
     new Promise((resolve) => {
       installStyle();
       openDialog.finish?.(null);
@@ -95,7 +97,14 @@
       box.setAttribute('role', 'dialog');
       box.setAttribute('aria-modal', 'true');
       box.setAttribute('aria-label', title);
-      const field = input ? Object.assign(make({ tag: 'input', className: 'pa-ui-input' }), { type: 'text', value: input.value ?? '', placeholder: input.placeholder ?? '' }) : null;
+      const textBoxes = (input ? [input] : (fields ?? [])).map(({ value = '', placeholder = '' }) => Object.assign(make({ tag: 'input', className: 'pa-ui-input' }), { type: 'text', value, placeholder }));
+      const textNodes = fields
+        ? textBoxes.map((textBox, index) => {
+            const label = make({ tag: 'label', className: 'pa-ui-field' });
+            label.append(make({ tag: 'span', text: fields[index].label }), textBox);
+            return label;
+          })
+        : textBoxes;
       const checkInputs = (checks ?? []).map(({ isChecked = false }) => Object.assign(document.createElement('input'), { type: 'checkbox', checked: isChecked }));
       const checkList = checks
         ? (() => {
@@ -115,7 +124,8 @@
         if (openDialog.finish === finish) openDialog.finish = null;
         document.removeEventListener('keydown', onKey, true);
         backdrop.remove();
-        if (field) return resolve({ value, text: field.value });
+        if (input) return resolve({ value, text: textBoxes[0].value });
+        if (fields) return resolve({ value, texts: textBoxes.map((textBox) => textBox.value) });
         if (checks) return resolve({ value, checked: checkInputs.flatMap((box, index) => (box.checked ? [index] : [])) });
         resolve(value);
       };
@@ -125,7 +135,7 @@
           event.stopPropagation();
           return finish(null);
         }
-        if (event.key === 'Enter' && field && event.target === field && primary && !event.isComposing) {
+        if (event.key === 'Enter' && textBoxes.includes(event.target) && primary && !event.isComposing) {
           event.preventDefault();
           event.stopPropagation();
           finish(primary.value);
@@ -137,7 +147,7 @@
       box.append(
         make({ tag: 'h3', text: title }),
         ...lines.map((line) => make({ className: 'pa-ui-text', text: line })),
-        ...(field ? [field] : []),
+        ...textNodes,
         ...(checkList ? [checkList] : []),
         ...(warning ? [make({ className: 'pa-ui-warning', text: warning })] : []),
         buttonRow,
@@ -147,8 +157,8 @@
       document.addEventListener('keydown', onKey, true);
       openDialog.finish = finish;
       document.body.append(backdrop);
-      (field ?? buttonRow.querySelector('.pa-ui-primary'))?.focus();
-      field?.select();
+      (textBoxes[0] ?? buttonRow.querySelector('.pa-ui-primary'))?.focus();
+      textBoxes[0]?.select();
     });
 
   const OK = '知道了';
@@ -163,6 +173,12 @@
   const ask = ({ title, lines = [], value = '', placeholder = '', okText = '確定', isEmptyAllowed = false }) =>
     showDialog({ title, lines, input: { value, placeholder }, buttons: [{ text: '取消', value: null }, { text: okText, value: 'ok', isPrimary: true }] }).then((result) =>
       result.value === 'ok' ? result.text.trim() || (isEmptyAllowed ? '' : null) : null,
+    );
+
+  // 一次問好幾格（fields：[{ label, value, placeholder }]）：回傳每格的文字（前後空白去掉）；取消、Esc、點外面＝null
+  const askFields = ({ title, lines = [], fields, okText = '確定' }) =>
+    showDialog({ title, lines, fields, buttons: [{ text: '取消', value: null }, { text: okText, value: 'ok', isPrimary: true }] }).then((result) =>
+      result.value === 'ok' ? result.texts.map((text) => text.trim()) : null,
     );
 
   // 勾選列：文字＋右邊方塊，勾起來是 accent 底加勾勾（跟設定面板原生的勾選列同一個樣子；設定面板裡請沿用 settings-integration.js 複製原生列的做法）。
@@ -229,7 +245,7 @@
       result?.value === true ? result.checked : null,
     );
 
-  window.__paUi = Object.freeze({ notice, confirm, ask, choose, chooseMany, button, checkRow, setRowTail, friendlyError });
+  window.__paUi = Object.freeze({ notice, confirm, ask, askFields, choose, chooseMany, button, checkRow, setRowTail, friendlyError });
 
   // ---- 右上角那排按鈕（電腦操作 desktop-panel.js、🌐 browser.js、📱 lan.js、☰ inbox.js、🎨 外觀 terminal-bg.js）----
   // 放在同一個容器裡，彼此的間距由 CSS 排；整排固定在畫面右上角，辦公室與終端機畫面都在同一個位置。

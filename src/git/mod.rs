@@ -10,6 +10,7 @@ mod repos;
 mod status;
 mod watch;
 // 開在獨立分支（worktree）的 agent：建立、合併回原分支、丟棄
+pub mod setup;
 pub mod worktree;
 
 use crate::files::highlight::Palette;

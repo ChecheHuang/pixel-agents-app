@@ -31,17 +31,18 @@
 
   const css = `
     #${AVATAR_ADD_ID}, #${AVATAR_CHAT_ID} {
-      flex: none; width: 44px; height: 36px; margin: 4px 0 8px; display: flex; align-items: center; justify-content: center;
+      flex: none; width: 68px; height: 48px; margin: 4px 0 8px; padding: 0; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
       cursor: pointer; user-select: none; pointer-events: auto; font: inherit; font-size: 22px; line-height: 1;
       border: 2px dashed var(--color-border, #4a4a6a); background: transparent; color: var(--color-text-muted, #ffffffb3);
     }
     #${AVATAR_ADD_ID}:hover, #${AVATAR_ADD_ID}[aria-expanded="true"], #${AVATAR_CHAT_ID}:hover { background: var(--color-panel-hover, #3a3a52); color: var(--color-text, #ffffffe6); }
+    #${AVATAR_ADD_ID} small, #${AVATAR_CHAT_ID} small { font-family: var(--pa-font); font-size: 12px; line-height: 1; }
     /* 「+」跟「💬」上下緊貼成一組 */
     #${AVATAR_ADD_ID} { margin-bottom: 4px; }
     #${AVATAR_CHAT_ID} { margin-top: 0; font-size: 18px; }
     #${AVATAR_CHAT_ID}[aria-busy="true"] { opacity: .5; cursor: progress; }
     #${POPOVER_ID} {
-      position: fixed; z-index: 1000; min-width: 220px; max-width: 360px; max-height: calc(100vh - 16px); overflow-y: auto; padding: 6px 0; box-sizing: border-box;
+      position: fixed; z-index: 1000; min-width: 220px; max-width: 400px; max-height: calc(100vh - 16px); overflow-y: auto; padding: 6px 0; box-sizing: border-box;
       background: var(--color-bg, #1e1e2e); color: var(--color-text, #ffffffe6);
       border: 2px solid var(--color-border, #4a4a6a); box-shadow: 4px 4px 0 var(--color-shadow, #0008);
       font-size: var(--pa-font-size, 16px); display: flex; flex-direction: column;
@@ -58,6 +59,15 @@
     /* 資料夾那一列：左邊名稱，右邊上次開 agent 是多久以前 */
     #${POPOVER_ID} .pa-shell-folder { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
     #${POPOVER_ID} .pa-shell-folder small { flex: none; color: var(--color-text-muted, #ffffff80); }
+    /* 可以開獨立分支的資料夾：右邊多一顆按鈕，跟資料夾本身是兩個動作 */
+    #${POPOVER_ID} .pa-shell-row { display: flex; align-items: center; }
+    #${POPOVER_ID} .pa-shell-row > .pa-shell-item { flex: 1; min-width: 0; }
+    #${POPOVER_ID} .pa-shell-folder > span { overflow: hidden; text-overflow: ellipsis; }
+    #${POPOVER_ID} .pa-shell-branch {
+      flex: none; margin: 0 8px 0 0; padding: 2px 8px; cursor: pointer; font: inherit; font-size: var(--pa-font-size-small, 13px);
+      background: transparent; color: var(--color-text-muted, #ffffffb3); border: 1px solid var(--color-border, #4a4a6a);
+    }
+    #${POPOVER_ID} .pa-shell-branch:hover, #${POPOVER_ID} .pa-shell-branch:focus-visible { background: var(--color-accent, #5b4bd5); color: #fff; }
     /* 每一組的第一項上面畫分隔線：最近的資料夾／所有資料夾／其他動作 */
     #${POPOVER_ID} .pa-shell-group-start { border-top: 1px solid var(--color-border, #4a4a6a); margin-top: 4px; padding-top: 6px; }
     #${POPOVER_ID} .pa-shell-error { color: var(--color-status-error, #ff6b6b); font-size: 12px; padding: 4px 10px; }
@@ -224,10 +234,30 @@
     return ago < DAY_MS ? `${Math.floor(ago / HOUR_MS)} 小時前` : `${Math.floor(ago / DAY_MS)} 天前`;
   };
   const quickFolders = (directories) => [...directories].sort((a, b) => app().folderUsedAt(b) - app().folderUsedAt(a)).slice(0, QUICK_FOLDER_COUNT);
+  // 哪些資料夾是 git 專案要問 Rust（只看檔案，幾毫秒），選單先出來再補上按鈕
+  const addBranchButtons = async ({ rows, directories, branch }) => {
+    const available = await invoke('worktree_available', { dirs: directories.map(({ path }) => path) }).catch(() => []);
+    rows.forEach((row, index) => {
+      if (!available[index]) return;
+      const button = Object.assign(document.createElement('button'), {
+        type: 'button',
+        className: 'pa-shell-branch',
+        textContent: '獨立分支',
+        title: '在自己的分支與資料夾開 Claude（git worktree），不會跟其他 agent 互相蓋掉；做完再合併回來',
+      });
+      button.setAttribute('role', 'menuitem');
+      button.setAttribute('aria-label', `在「${nameOf(directories[index])}」開獨立分支`);
+      button.addEventListener('click', () => {
+        closePopover();
+        branch({ directory: { ...directories[index], name: nameOf(directories[index]) } });
+      });
+      row.append(button);
+    });
+  };
   // 資料夾選單。anchor：按鈕；placement：'above' 開在按鈕上方（工具列在畫面底部）、'beside' 開在按鈕右邊（頭像欄在畫面左邊）；
-  // launch：選好資料夾後做什麼；isListed：哪些資料夾要列出來；extras：排在最下面的其他動作（{ text, title, onClick }）。
+  // launch：選好資料夾後做什麼；branch：給了的話，能開獨立分支的資料夾右邊多一顆「獨立分支」，按了做什麼；isListed：哪些資料夾要列出來；extras：排在最下面的其他動作（{ text, title, onClick }）。
   // 其他資料夾從「所有資料夾」去左邊的面板找
-  const openPopover = ({ anchor, heading, placement, launch, isListed, extras = [] }) => {
+  const openPopover = ({ anchor, heading, placement, launch, branch = null, isListed, extras = [] }) => {
     const props = toolbarProps();
     if (!props) return;
     const popover = document.createElement('div');
@@ -250,7 +280,8 @@
       });
       return item;
     });
-    const items = quickFolders(props.directories.filter((directory) => isListed(directory) && !app().isFolderMissing?.(directory.path))).map((directory) => {
+    const listed = quickFolders(props.directories.filter((directory) => isListed(directory) && !app().isFolderMissing?.(directory.path)));
+    const items = listed.map((directory) => {
       const item = document.createElement('button');
       item.type = 'button';
       item.className = 'pa-shell-item pa-shell-folder';
@@ -261,8 +292,11 @@
         Object.assign(document.createElement('small'), { textContent: agoText({ at: app().folderUsedAt(directory), now: Date.now() }) }),
       );
       item.addEventListener('click', () => launch({ directory, popover }));
-      return item;
+      const row = Object.assign(document.createElement('div'), { className: 'pa-shell-row' });
+      row.append(item);
+      return row;
     });
+    if (branch) addBranchButtons({ rows: items, directories: listed, branch });
     const showAll = document.createElement('button');
     showAll.type = 'button';
     showAll.className = items.length > 0 ? 'pa-shell-item pa-shell-group-start' : 'pa-shell-item';
@@ -419,7 +453,7 @@
       title: '開一個普通的終端機，可以打 git、npm',
       onClick: () => openPopover(shellMenu(button)),
     };
-    togglePopover({ anchor: button, heading: '在哪個資料夾開 agent？', placement: 'beside', launch: launchAgent, isListed: (directory) => !window.__paIsChatFolder?.(directory.path), extras: [shellItem] });
+    togglePopover({ anchor: button, heading: '在哪個資料夾開 agent？', placement: 'beside', launch: launchAgent, branch: window.__paWorktree?.launch, isListed: (directory) => !window.__paIsChatFolder?.(directory.path), extras: [shellItem] });
   };
   const BUTTON_ACTIONS = {
     [AVATAR_ADD_ID]: openAgentMenu,

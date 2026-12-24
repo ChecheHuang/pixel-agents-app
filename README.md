@@ -163,8 +163,9 @@ Claude 產生的互動頁面開在終端機旁邊。在頁面上選一塊區域�
   <img src="docs/media/command-palette.png" alt="指令面板：所有功能集中在一個可搜尋的清單" width="480">
 
 - 設定面板最上面可以搜尋設定。
+- agent 被方案的用量上限擋下來時，小人和卡片會標「等額度重置 15:45」，不會跟做完了搞混；重置後 Claude Code 會自己接續。
 - 收件匣（右上角「☰」）多了「全部 agent」分頁：每個 agent 的狀態、維持多久、context 用量、最後一則回覆，點一下切過去。
-- **開在獨立分支（git worktree）**：左邊資料夾面板右鍵或指令面板「在 X 開 Claude（獨立分支）」，新 agent 在 `<repo>/.claude/worktrees/<名字>`、分支 `agent/<名字>` 上改，不會跟其他 agent 互相蓋掉。做完在頭像卡片右鍵「合併回原分支」（有衝突就還原並列出衝突檔案，不自動解）或「丟棄這個分支」。專案根目錄放一個 `.worktreeinclude`（寫法跟 `.gitignore` 一樣），列在裡面、被 git 忽略的檔案（例如 `.env`）會一起複製到新分支的資料夾。
+- **開在獨立分支（git worktree）**：按左邊的「＋」，資料夾右邊有「獨立分支」（資料夾面板右鍵、指令面板也有），新 agent 在 `<repo>/.claude/worktrees/<名字>`、分支 `agent/<名字>` 上改，不會跟其他 agent 互相蓋掉。做完在頭像卡片右鍵「合併回原分支」（有衝突就還原並列出衝突檔案，不自動解）或「丟棄這個分支」。專案根目錄放一個 `.worktreeinclude`（寫法跟 `.gitignore` 一樣），列在裡面、被 git 忽略的檔案（例如 `.env`）會一起複製到新分支的資料夾；也可以填一行準備指令（例如 `npm ci`），開 Claude 之前先跑完，只記在這台電腦。
 
   <img src="docs/media/worktree.png" alt="指令面板中「在資料夾開 Claude（獨立分支 worktree）」" width="480">
 

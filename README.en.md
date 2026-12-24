@@ -122,10 +122,11 @@ Screenshots and generated images open right in the app. Compare before and after
 
   <img src="docs/media/command-palette.png" alt="The command palette listing every action in one searchable list" width="480">
 
-- **Git worktree launcher**: start an agent on its own branch so agents never overwrite each other, then merge back or discard from the avatar card. List ignored files such as `.env` in a `.worktreeinclude` file (same syntax as `.gitignore`) and they are copied into each new branch folder.
+- **Git worktree launcher**: start an agent on its own branch so agents never overwrite each other, then merge back or discard from the avatar card. List ignored files such as `.env` in a `.worktreeinclude` file (same syntax as `.gitignore`) and they are copied into each new branch folder. You can also enter one setup command (e.g. `npm ci`) that runs before Claude opens; it is remembered on your computer only.
 
   <img src="docs/media/worktree.png" alt="Command palette entries that start Claude on its own worktree branch" width="480">
 
+- **Usage limit at a glance**: an agent stopped by your plan's usage limit shows when the limit resets, so it does not look finished. Claude Code resumes it after the reset.
 - **Phone remote** (same Wi-Fi): scan a QR code to watch agents, read the conversation, answer questions, approve permissions, and send messages. Off by default, LAN only, and the first phone to scan is bound to the session.
 
   <img src="docs/media/phone.png" alt="The phone remote page: one card per agent with a terminal button and a message box" width="260">

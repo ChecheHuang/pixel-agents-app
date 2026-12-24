@@ -1,5 +1,7 @@
 // 開在獨立分支（git worktree）的 agent：同一個 repo 開好幾個 agent 時各改各的，不會互相蓋掉檔案（後端見 src/git/worktree.rs）。
-// - 開：「+」資料夾清單右鍵、或指令面板「在 X 開 Claude（獨立分支）」→ 取名字 → 建 worktree → 加進「+」清單（pixel-agents 才給 sessionId）→ 開 Claude
+// - 開：「+」選單每列右邊的「獨立分支」、資料夾清單右鍵、或指令面板「在 X 開 Claude（獨立分支）」→ 取名字 → 建 worktree
+//   → 有填準備指令就先跑完（src/git/setup.rs）→ 加進「+」清單（pixel-agents 才給 sessionId）→ 開 Claude
+// - 準備指令只有使用者自己在視窗裡填的那一行，每個專案各記一份在這台電腦；不從專案的檔案讀（專案可能是別人的）
 // - 收：頭像卡片右鍵「合併回 <原分支>」「丟棄這個分支」。合併有衝突就停下來說明，不自動解；
 //   合併完或丟棄後，關掉這個 agent、刪掉工作樹與分支，並從「+」清單拿掉
 (() => {
@@ -23,21 +25,89 @@
   const pathOf = (agentId) => app().launchedDirectoryOf?.(agentId) ?? app().directoryOf?.(agentId) ?? null;
   const isWorktreeAgent = (agentId) => WORKTREE_PATH.test(pathOf(agentId) ?? '');
 
+  // ---- 準備指令 ----
+  // 匯出／匯入設定時會跳過這個 key（settings-backup.js）：別人給的設定檔不該帶指令進來
+  const SETUP_KEY = 'pixel-agents-app:worktree-setup';
+  const setupKeyOf = (path) => path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  const readSetups = () => {
+    try {
+      return JSON.parse(localStorage.getItem(SETUP_KEY) ?? '{}');
+    } catch {
+      return {};
+    }
+  };
+  const setupOf = (path) => readSetups()[setupKeyOf(path)] ?? '';
+  const rememberSetup = ({ path, command }) => {
+    const { [setupKeyOf(path)]: _previous, ...others } = readSetups();
+    localStorage.setItem(SETUP_KEY, JSON.stringify(command ? { ...others, [setupKeyOf(path)]: command } : others));
+  };
+
+  // 跑的時候在畫面下方留一條，不擋操作；可以同時有好幾條
+  const PROGRESS_ID = 'pa-worktree-progress';
+  const showProgress = ({ slug, command, onSkip }) => {
+    const host =
+      document.getElementById(PROGRESS_ID) ??
+      (() => {
+        const created = Object.assign(document.createElement('div'), { id: PROGRESS_ID });
+        Object.assign(created.style, { position: 'fixed', left: '50%', bottom: '24px', transform: 'translateX(-50%)', zIndex: '1500', display: 'flex', flexDirection: 'column', gap: '8px', maxWidth: 'calc(100vw - 32px)' });
+        document.body.append(created);
+        return created;
+      })();
+    const row = document.createElement('div');
+    row.setAttribute('role', 'status');
+    Object.assign(row.style, {
+      display: 'flex', alignItems: 'center', gap: '12px', padding: '8px 12px', boxSizing: 'border-box', fontFamily: 'var(--pa-font)', fontSize: 'var(--pa-font-size, 16px)',
+      color: 'var(--color-text, #ffffffe6)', background: 'var(--color-bg, #1e1e2e)', border: '2px solid var(--color-border, #4a4a6a)', boxShadow: '4px 4px 0 var(--color-shadow, #0008)',
+    });
+    const text = Object.assign(document.createElement('span'), { textContent: `正在準備「${slug}」：${command}`, title: command });
+    Object.assign(text.style, { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: '0' });
+    const skip = ui().button({ text: '不等了，直接開', title: '停止這個指令，馬上開 Claude', onClick: () => { skip.disabled = true; onSkip(); } });
+    skip.style.flex = 'none';
+    row.append(text, skip);
+    host.append(row);
+    return () => row.remove();
+  };
+
+  const SETUP_PROBLEM = {
+    failed: ({ code }) => `指令失敗了${code == null ? '' : `（代碼 ${code}）`}，Claude 照樣開好了。最後幾行：`,
+    timeout: () => '指令跑太久，已經停掉，Claude 照樣開好了。最後幾行：',
+  };
+  // 失敗不擋著開 Claude（它可以自己看情況補裝），只說明
+  const runSetup = async ({ created, command }) => {
+    const hide = showProgress({ slug: created.slug, command, onSkip: () => invoke('worktree_setup_cancel', { dir: created.path }) });
+    try {
+      const done = await invoke('worktree_setup', { dir: created.path, command });
+      const problem = SETUP_PROBLEM[done.result]?.(done);
+      return problem ? [`${command}`, problem, ...done.output] : null;
+    } catch (error) {
+      return [errorText(error)];
+    } finally {
+      hide();
+    }
+  };
+
   const launch = async ({ directory }) => {
-    const name = await ui().ask({
+    const answers = await ui().askFields({
       title: `在「${directory.name}」開獨立分支`,
-      lines: ['新的 agent 會在自己的資料夾、自己的分支上改，不會跟其他 agent 互相蓋掉。', '分支從目前的分支最新的 commit 開始；還沒 commit 的改動不會帶過去。', '.env 這類被 git 忽略的檔案，要在專案根目錄的 .worktreeinclude 列出來才會一起複製（寫法跟 .gitignore 一樣）。', '名字會拿來當分支名稱（英文、數字、-）：'],
-      placeholder: '例如：fix-login',
+      lines: ['新的 agent 會在自己的資料夾、自己的分支上改，不會跟其他 agent 互相蓋掉。', '分支從目前的分支最新的 commit 開始；還沒 commit 的改動不會帶過去。', '.env 這類被 git 忽略的檔案，要在專案根目錄的 .worktreeinclude 列出來才會一起複製（寫法跟 .gitignore 一樣）。'],
+      fields: [
+        { label: '名字（會拿來當分支名稱：英文、數字、-）', placeholder: '例如：fix-login' },
+        { label: '準備指令（可不填；開 Claude 之前先在新資料夾跑，這個專案下次會自動帶入）', placeholder: '例如：npm ci', value: setupOf(directory.path) },
+      ],
       okText: '開始',
     });
-    if (!name) return;
+    if (!answers) return;
+    const [name, command] = answers;
     try {
       const created = await invoke('worktree_create', { dir: directory.path, name });
+      rememberSetup({ path: directory.path, command });
       if (created.copyFailed.length) ui().notice({ title: '有些檔案沒帶到獨立分支', lines: ['分支已經開好了，但 .worktreeinclude 列的這些檔案沒複製成功：', ...created.copyFailed] });
+      const setupProblem = command ? await runSetup({ created, command }) : null;
       // ⎇ 這類符號一般字型沒有，名稱用中文標示
       const label = `${directory.name}（分支 ${created.slug}）`;
       const listed = (await window.__paEnsureDirectoryListed?.({ path: created.path, name: label })) ?? { name: label, path: created.path };
       await app().launchClaude({ directory: listed, name: created.slug });
+      if (setupProblem) ui().notice({ title: '準備指令沒有完成', lines: setupProblem });
     } catch (error) {
       ui().notice({ title: '開不了獨立分支', lines: [errorText(error)] });
     }
