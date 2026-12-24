@@ -12,12 +12,37 @@ Add-Type -Namespace Demo -Name Win -MemberDefinition @'
 [DllImport("user32.dll")] public static extern int SetWindowLongW(IntPtr w, int i, int v);
 [DllImport("user32.dll")] public static extern bool SetLayeredWindowAttributes(IntPtr w, uint key, byte alpha, uint flags);
 [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr w, int a, out RECT r, int s);
+[DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
+delegate bool EnumProc(IntPtr w, IntPtr l);
+[DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr w, out uint pid);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr w, System.Text.StringBuilder s, int n);
+// 主視窗：用視窗類別與標題認（藏出工作列後 MainWindowHandle 會指到別的小視窗；縮到最小時大小是 0，不能用大小認）
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr w, System.Text.StringBuilder s, int n);
+public static IntPtr MainWindowOf(uint pid) {
+  IntPtr found = IntPtr.Zero;
+  EnumWindows((w, l) => {
+    uint owner; GetWindowThreadProcessId(w, out owner);
+    if (owner != pid) return true;
+    var title = new System.Text.StringBuilder(200); GetWindowTextW(w, title, 200);
+    var kind = new System.Text.StringBuilder(200); GetClassNameW(w, kind, 200);
+    if (kind.ToString() == "Tauri Window" && title.ToString().Contains("（開發版）")) found = w;
+    return found == IntPtr.Zero;
+  }, IntPtr.Zero);
+  return found;
+}
 public struct RECT { public int L, T, R, B; } public struct POINT { public int X, Y; }
 '@
 [void][Demo.Win]::SetProcessDPIAware()
-$p = Get-Process pixel-agents-app | Where-Object { $_.MainWindowHandle -ne 0 -and $_.Path -like "*\target\debug\*" } | Select-Object -First 1
-$h = $p.MainWindowHandle
-[void][Demo.Win]::ShowWindow($h, 4)   # 還原，不搶焦點
+$p = Get-Process pixel-agents-app -ErrorAction SilentlyContinue | Where-Object Path -like "*\target\debug\*" | Select-Object -First 1
+if (-not $p) { throw '示範工坊沒有開' }
+$h = [Demo.Win]::MainWindowOf([uint32]$p.Id)
+if ($h -eq [IntPtr]::Zero) { throw '找不到示範工坊的視窗' }
+# 不出現在工作列與 Alt+Tab（TOOLWINDOW）：免得使用者順手關掉。樣式要在隱藏時改才會生效
+if (([Demo.Win]::GetWindowLongW($h, -20) -band 0x80) -eq 0) {
+[void][Demo.Win]::ShowWindow($h, 0)
+[void][Demo.Win]::SetWindowLongW($h, -20, (([Demo.Win]::GetWindowLongW($h, -20) -band (-bnot 0x40000)) -bor 0x80))
+}
+[void][Demo.Win]::ShowWindow($h, 9)   # 還原，不搶焦點
 # 最上層＋全透明＋滑鼠穿透：使用者看不到、點不到，但不會被別的視窗蓋住（蓋住的話 WebView2 會停止繪製）
 [void][Demo.Win]::SetWindowLongW($h, -20, ([Demo.Win]::GetWindowLongW($h, -20) -bor 0x80000 -bor 0x20 -bor 0x8000000))
 [void][Demo.Win]::SetLayeredWindowAttributes($h, 0, $Alpha, 2)

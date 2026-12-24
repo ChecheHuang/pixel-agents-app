@@ -44,19 +44,21 @@ s.cam({ x: 560, y: 330, zoom: 1.35, ms: 600 });
 await sleep(3000);
 s.cut();
 await waitTurn(page, ids.web);
+await tell(page, ids.web, '/clear');
+await sleep(3500);
 await tell(page, ids.web, 'Use the pixel-agents MCP tools to ask the agent named "api" which port its server listens on. Wait for its answer, then tell me the port in one short English sentence.');
 await sleep(1200);
 s.speed(1);
 s.cam({ zoom: 1, ms: 10 });
 s.say('它們也會自己互相問', 'They can also ask each other');
 await sleep(700);
-s.cam({ x: 620, y: 480, zoom: 1.3, ms: 700 });
+s.cam({ x: 640, y: 380, zoom: 1.35, ms: 700 });
 s.speed(3);
 // 送訊息給別的 agent 若跳出確認視窗，照實拍下按「允許」
 const allow = `document.querySelector('.pa-dc-allow')`;
-const turnsOf = async () => ((await screenOf(page, ids.web)).match(/ for (\d+m )?\d+s/g) ?? []).length;
+const turnsOf = async () => ((await screenOf(page, ids.web)).match(/ for (\d+m )?\d+s · done/g) ?? []).length;
 let isAsked = false;
-for (let i = 0; i < 600 && (await turnsOf()) < 2; i++) {
+for (let i = 0; i < 600 && (await turnsOf()) < 1; i++) {
   if (!isAsked && (await page.run(`Boolean(${allow}?.getBoundingClientRect().width)`))) {
     isAsked = true;
     s.speed(1);

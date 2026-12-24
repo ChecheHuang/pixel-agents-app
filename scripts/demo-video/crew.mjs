@@ -41,10 +41,10 @@ export const card = (id) => `[...document.querySelectorAll('[data-pa-agent-id="$
 export const callout = (id, kind) => `[...document.querySelectorAll('.pa-callout')].find((b) => b.dataset.agentId === '${id}' && b.dataset.kind === '${kind}' && b.getBoundingClientRect().width)`;
 export const listFolder = (page, { path, name }) => page.run(`window.__paEnsureDirectoryListed({ path: ${JSON.stringify(path)}, name: '${name}' }).then(() => 1)`);
 export const rename = (page, { id, name }) => page.run(`window.__paDesktop.nameAgent({ agentId: ${id}, name: '${name}' })`);
-// 這個 agent 做完幾輪了：Claude 每輪結束會印「… for 12s」
+// 這個 agent 做完幾輪了：Claude 每輪結束會印「… for 12s · done」（執行中的「thought for 1s」不算）
 export const waitTurn = async (page, id, { turns = 1, ms = 180000 } = {}) => {
   const end = Date.now() + ms;
-  while (((await screenOf(page, id)).match(/ for (\d+m )?\d+s/g) ?? []).length < turns) {
+  while (((await screenOf(page, id)).match(/ for (\d+m )?\d+s · done/g) ?? []).length < turns) {
     if (Date.now() > end) throw new Error('等不到它做完');
     await sleep(300);
   }

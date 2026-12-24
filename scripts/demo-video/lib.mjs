@@ -113,6 +113,13 @@ export const makeStage = async (name) => {
     tracks.push({ label, connection, frames, rect });
   };
   const start = async () => {
+    // 準備期間視窗可能被還原成最大化：開錄前再擺正，尺寸不對就不錄（會被壓扁）
+    const sizeOf = () => page.run('innerWidth + "x" + innerHeight');
+    for (let i = 0; i < 4 && (await sizeOf()) !== '1600x1000'; i++) {
+      execFileSync('pwsh', ['-NoProfile', '-File', join(import.meta.dirname, 'window.ps1'), '-Width', '1600', '-Height', '1000']);
+      await sleep(1500);
+    }
+    if ((await sizeOf()) !== '1600x1000') throw new Error(`視窗大小不對：${await sizeOf()}`);
     rmSync(`C:/demo/raw/${name}`, { recursive: true, force: true });
     await record({ label: 'main', connection: page, rect: null });
     await sleep(500);

@@ -15,13 +15,14 @@ await closeAll(prep.page);
 await sleep(2500);
 execSync(`node "${import.meta.dirname}/setup.mjs"`, { stdio: 'inherit' });
 execSync('git -C C:/demo/shop/web commit -qam "Check empty fields"');
-await listFolder(prep.page, { path: WEB, name: 'web' });
-await prep.page.send('Page.reload');
-await sleep(6000);
 prep.page.close();
 
 const s = await makeStage('worktree');
 const { page } = s;
+// 上次錄影留下的獨立分支資料夾先從清單拿掉（setup.mjs 已經把資料夾重建）
+await page.run(`window.__pixelAgents.getState().directories.filter((d) => d.path.includes('worktrees')).forEach((d) => window.__pixelAgents.send({ type: 'removeDirectory', path: d.path }))`);
+await listFolder(page, { path: WEB, name: 'web' });
+await s.until(`window.__pixelAgents.getState().directories.some((d) => d.name === 'web') && 1`, 10000);
 const main = await launch(page, 'web');
 await rename(page, { id: main, name: 'web' });
 const showSidebar = async () => {
@@ -32,7 +33,7 @@ const showSidebar = async () => {
 };
 await showSidebar();
 // 側欄裡代表 web 這個資料夾的那一列
-const folder = `[...document.querySelectorAll('.pa-col-sidebar button, .pa-col-sidebar [role=button], .pa-col-sidebar [title]')].find((el) => el.getBoundingClientRect().width && window.__pixelAgents.getElementData(el)?.directory?.path.toLowerCase() === ${JSON.stringify(WEB.toLowerCase())})`;
+const folder = `[...document.querySelectorAll('.pa-col-sidebar section > button span')].find((el) => el.textContent.trim() === 'web' && el.getBoundingClientRect().width && !el.closest('button').parentElement.closest('button') && el.parentElement.closest('button').textContent.trim().startsWith('web'))`;
 const openBranch = async ({ name }) => {
   await s.click(folder, { ms: 600, button: 'right' });
   await sleep(500);
@@ -105,7 +106,10 @@ await merge(TASKS[0]);
 s.cut();
 await sleep(500);
 await merge(TASKS[1]);
-await sleep(4000);
+const merged = Date.now();
+await s.until(`${commits}.includes('Merge branch') && ${commits}.split('Merge branch').length > 1 && ${commits}.includes("agent/forgot-link'")`, 90000);
+console.log('合併後 Graph 更新花了', Date.now() - merged, 'ms');
+await sleep(800);
 s.speed(1);
 s.cam({ x: 860, y: 300, zoom: 1.45, ms: 10 });
 s.say('兩份成果，都在主分支上', 'Both changes are now on main');

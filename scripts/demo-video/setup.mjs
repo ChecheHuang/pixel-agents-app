@@ -106,7 +106,7 @@ const folders = ['shop', 'shop/web', 'shop/api', 'blog', 'notes', 'weather', 'ho
 const trusted = { hasTrustDialogAccepted: true, hasCompletedProjectOnboarding: true, projectOnboardingSeenCount: 9 };
 write(`${HOME}/.claude.json`, JSON.stringify({ hasCompletedOnboarding: true, lastOnboardingVersion: '2.1.333', theme: 'dark', numStartups: 20, projects: Object.fromEntries(folders.map((path) => [path, trusted])) }, null, 2));
 if (!existsSync(`${HOME}/.claude/settings.json`)) write(`${HOME}/.claude/settings.json`, JSON.stringify({ theme: 'dark', spinnerTipsEnabled: false }, null, 2));
-const directories = [['shop', 'shop', '工作'], ['blog', 'blog', '個人'], ['notes', 'notes', '個人'], ['weather', 'weather', '個人']];
+const directories = [['shop', 'shop', '工作'], ['web', 'shop/web', '工作'], ['api', 'shop/api', '工作'], ['blog', 'blog', '個人'], ['notes', 'notes', '個人'], ['weather', 'weather', '個人']];
 const path = (name) => join('C:\\demo', ...name.split('/'));
 write(`${HOME}/.pixel-agents/config.json`, JSON.stringify({ standalone: { showHostDirectories: false, watchAllSessions: false }, directories: directories.map(([name, dir]) => ({ name, path: path(dir) })), directoryTags: Object.fromEntries(directories.map(([, dir, tag]) => [path(dir), [tag]])) }, null, 2));
 console.log('示範環境好了');
