@@ -481,6 +481,11 @@
     const xterm = [...document.querySelectorAll('.xterm')].find((el) => el.offsetParent !== null && !el.closest('.pa-shell-host'));
     const terminal = xterm ? app().terminalOf?.(xterm) : null;
     if (!terminal) return toast('先切到一個 Claude session 再貼');
+    try {
+      await app().ensureClaude(app().terminalState().shownAgentId);
+    } catch (error) {
+      return toast(error.message);
+    }
     const visitor = item.name || '訪客';
     const said = item.text ? `「${item.text}」${item.name ? `——${item.name}` : ''}` : item.attachments?.length ? `（${visitor}在頁面上標註的地方）` : `（${visitor}沒有打字，只在頁面上作答）`;
     // 頁面上的選擇與評論是 skill 的回覆格式（「# Re: 標題」開頭），Claude 看得懂

@@ -561,7 +561,9 @@ fn send_text(app: &AppHandle, agent_id: u64, body: &[u8]) -> Result<Value, Strin
     if is_waiting(agent["status"].as_str().unwrap_or_default()) || terminal::shows_menu(agent_id) {
         return Err("它正在等你從選單選一個，請用上面的按鈕回答".into());
     }
-    terminal::send_text(agent_id, &text).map(|_| json!({ "ok": true }))
+    // 普通終端機沒有對話，傳過去的就是指令；有對話的是 Claude，它結束了就不能送（會被當成指令執行）
+    let send = if agent["sessionId"].is_string() { terminal::send_to_claude } else { terminal::send_text };
+    send(agent_id, &text).map(|_| json!({ "ok": true }))
 }
 
 fn terminal_agent(app: &AppHandle, agent_id: u64) -> Result<Value, String> {

@@ -358,6 +358,7 @@
   app().launchChatWith = async ({ path, name, message }) => {
     const agentId = await launchClaude({ directory: { name: CHAT_NAME, path }, name });
     const terminal = await waitUntilReady(agentId);
+    await app().ensureClaude(agentId);
     terminal.paste(message);
     // 貼上與 Enter 之間留一點時間，Claude 的輸入框收完整段貼上才送出
     setTimeout(() => terminal.input('\r'), SUBMIT_DELAY_MS);

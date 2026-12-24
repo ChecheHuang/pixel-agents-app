@@ -260,7 +260,7 @@ fn tell_page_inbox_changed(items: &[inbox::Item]) {
 }
 
 fn send_text(agent_id: u64, text: &str, status: Status) -> Result<String, String> {
-    terminal::send_text(agent_id, &terminal::sanitize_input(text)?)?;
+    terminal::send_to_claude(agent_id, &terminal::sanitize_input(text)?)?;
     Ok(if status == Status::Working { "📨 已交給 Claude（它正在忙，做完這輪就會處理）".to_string() } else { "📨 已交給 Claude".to_string() })
 }
 

@@ -85,24 +85,44 @@ fn is_shell(name: &str) -> bool {
     SHELLS.contains(&name.strip_suffix(".exe").unwrap_or(&name))
 }
 
+/// pid 是不是在 root 底下（不含自己）
+fn descends(pid: u32, root: u32, processes: &Processes) -> bool {
+    let mut seen = HashSet::from([pid]);
+    let mut current = pid;
+    while let Some((parent, _)) = processes.get(&current) {
+        if *parent == root {
+            return true;
+        }
+        // pid 會重複使用，父子關係可能繞成圈
+        if !seen.insert(*parent) {
+            return false;
+        }
+        current = *parent;
+    }
+    false
+}
+
 /// root 底下（不含自己）有沒有 shell
 pub fn has_shell_under(root: u32, processes: &Processes) -> bool {
-    let descends = |pid: u32| {
-        let mut seen = HashSet::from([pid]);
-        let mut current = pid;
-        while let Some((parent, _)) = processes.get(&current) {
-            if *parent == root {
-                return true;
-            }
-            // pid 會重複使用，父子關係可能繞成圈
-            if !seen.insert(*parent) {
-                return false;
-            }
-            current = *parent;
-        }
-        false
-    };
-    processes.iter().any(|(pid, (_, name))| *pid != root && is_shell(name) && descends(*pid))
+    processes.iter().any(|(pid, (_, name))| *pid != root && is_shell(name) && descends(*pid, root, processes))
+}
+
+/// Claude 的程序名稱。Mac 用 npm 裝的 Claude 看到的是 node
+const CLAUDE_PROCESSES: &[&str] = if cfg!(windows) { &["claude"] } else { &["claude", "node"] };
+
+fn is_claude(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    CLAUDE_PROCESSES.contains(&name.strip_suffix(".exe").unwrap_or(&name))
+}
+
+/// 終端機（root 是它的第一個程序）現在收字的是不是一般的 shell。工坊用轉接程式開 Claude，Claude 結束後同一個終端機會留下
+/// 一個 shell（Windows 是轉接程式的子程序，Mac 是轉接程式直接換成它）；在裡面又打 `claude` 就又是 Claude 在收字。
+/// Claude 自己跑指令用的 shell 在 Claude 底下，不是 root 的直接子程序，不會誤認。
+pub fn is_shell_in_front(root: u32, processes: &Processes) -> bool {
+    processes
+        .iter()
+        .filter(|(pid, (parent, name))| (**pid == root || *parent == root) && is_shell(name))
+        .any(|(shell, _)| !processes.iter().any(|(pid, (_, name))| is_claude(name) && descends(*pid, *shell, processes)))
 }
 
 /// 對話紀錄裡有沒有用過定時喚醒。讀不到就當作有（不睡）。檔案可能幾十 MB，只在其他條件都過了才呼叫。
@@ -225,6 +245,24 @@ mod tests {
         assert!(has_shell_under(10, &deep));
         // 父子關係繞成圈也要停得下來
         assert!(!has_shell_under(10, &[entry(20, 21, "sh"), entry(21, 20, "sh")].into()));
+    }
+
+    #[test]
+    fn a_shell_is_in_front_only_after_claude_ended() {
+        let entry = |pid: u32, parent: u32, name: &str| (pid, (parent, name.to_owned()));
+        // 轉接程式（10）→ Claude（11）→ 它跑指令用的 bash（12）
+        let running: Processes = [entry(10, 1, "claude.exe"), entry(11, 10, "claude.exe"), entry(12, 11, "bash.exe")].into();
+        assert!(!is_shell_in_front(10, &running));
+        // Claude 結束，轉接程式開了 bash（Git Bash 會再生一個自己）
+        let ended: Processes = [entry(10, 1, "claude.exe"), entry(20, 10, "bash.exe"), entry(21, 20, "bash.exe")].into();
+        assert!(is_shell_in_front(10, &ended));
+        // 在那個 bash 裡又打 claude
+        let restarted: Processes = ended.into_iter().chain([entry(30, 21, "claude.exe"), entry(31, 30, "claude.exe")]).collect();
+        assert!(!is_shell_in_front(10, &restarted));
+        // Mac：轉接程式直接換成 shell，root 自己就是
+        assert!(is_shell_in_front(10, &[entry(10, 1, "zsh")].into()));
+        // 別的終端機的 shell 不算
+        assert!(!is_shell_in_front(10, &[entry(10, 1, "claude.exe"), entry(90, 1, "bash.exe")].into()));
     }
 
     #[test]

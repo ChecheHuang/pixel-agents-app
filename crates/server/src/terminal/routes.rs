@@ -34,6 +34,7 @@ use crate::core::frames::{encode_server_frame, parse_client_frame, TerminalClien
 use crate::core::messages::AgentId;
 
 use super::menu::clear_answered_permission;
+use super::nap::{is_shell_in_front, running_processes};
 use super::sessions::{RequestedSize, TerminalAttachment, TerminalSession, TerminalSize};
 
 /// 拒絕連線時送的關閉碼與原因。
@@ -184,6 +185,12 @@ async fn serve(mut socket: WebSocket, serve: Serve) {
             // 先收對方送來的：對方送完輸入就關連線時，先去送輸出可能因為連線已關而直接結束，那筆輸入就丟了
             biased;
             incoming = socket.recv() => match incoming {
+                Some(Ok(Message::Text(text))) if parse_client_frame(text.as_str()) == Some(TerminalClientFrame::Foreground) => {
+                    let frame = TerminalServerFrame::Foreground { is_shell: is_shell_in_front_of(&session).await };
+                    if socket.send(Message::Text(encode_server_frame(&frame).into())).await.is_err() {
+                        return;
+                    }
+                }
                 Some(Ok(Message::Text(text))) => handle_client_frame(ClientInput { context: &context, session: &session, raw: text.as_str() }),
                 Some(Ok(Message::Binary(bytes))) => handle_client_frame(ClientInput { context: &context, session: &session, raw: &String::from_utf8_lossy(&bytes) }),
                 Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return,
@@ -214,6 +221,15 @@ async fn serve(mut socket: WebSocket, serve: Serve) {
     }
 }
 
+/// 看程序，不看畫面文字：使用者打 `clear`、Claude 當掉都不會看錯。查不到就當作是 Claude（照原樣送）。
+async fn is_shell_in_front_of(session: &Arc<TerminalSession>) -> bool {
+    let Some(pid) = session.pid() else { return false };
+    // 列出全部程序要幾毫秒，不要卡住轉送
+    tokio::task::spawn_blocking(move || running_processes().is_some_and(|processes| is_shell_in_front(pid, &processes)))
+        .await
+        .unwrap_or(false)
+}
+
 struct ClientInput<'a> {
     context: &'a Arc<ServerContext>,
     session: &'a Arc<TerminalSession>,
@@ -240,6 +256,8 @@ fn handle_client_frame(input: ClientInput<'_>) {
                 session.resize(size);
             }
         }
+        // 要回話，在轉送迴圈裡處理
+        Some(TerminalClientFrame::Foreground) => {}
         None => {}
     }
 }

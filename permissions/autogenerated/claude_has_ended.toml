@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-claude-has-ended"
+description = "Enables the claude_has_ended command without any pre-configured scope."
+commands.allow = ["claude_has_ended"]
+
+[[permission]]
+identifier = "deny-claude-has-ended"
+description = "Denies the claude_has_ended command without any pre-configured scope."
+commands.deny = ["claude_has_ended"]

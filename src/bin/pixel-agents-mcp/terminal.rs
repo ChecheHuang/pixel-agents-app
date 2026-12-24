@@ -173,6 +173,45 @@ pub fn follow(agent_id: u64, idle: Duration, mut on_frame: impl FnMut(Option<&st
     result
 }
 
+/// Claude 結束後同一個終端機會變回一般的 shell：寫給 Claude 的話再送進去，會被當成指令執行。
+const CLAUDE_ENDED: &str = "這個 Claude 已經結束，現在是一般終端機，送進去會被當成指令執行，所以沒有送出。在它的終端機打 claude 重新開始後再送";
+const FOREGROUND_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// 問 server 現在收字的是不是一般 shell。沒回答（連到舊版的 server）就當作不是，跟以前一樣照送
+fn is_shell_in_front(socket: &mut Socket) -> bool {
+    let is_asked = office::send_json(socket, &json!({ "type": "foreground" })).is_ok();
+    let _ = socket.get_mut().set_read_timeout(Some(FOREGROUND_TIMEOUT));
+    let deadline = std::time::Instant::now() + FOREGROUND_TIMEOUT;
+    // 終端機一直有輸出時，回答會夾在輸出中間
+    let answer = std::iter::from_fn(|| (is_asked && std::time::Instant::now() < deadline).then(|| office::next_text(socket).ok()).flatten())
+        .filter_map(|text| serde_json::from_str::<Value>(&text).ok())
+        .find(|frame| frame["type"] == "foreground");
+    let _ = socket.get_mut().set_read_timeout(Some(READ_TIMEOUT));
+    answer.is_some_and(|frame| frame["isShell"] == true)
+}
+
+/// Claude 已經結束、終端機變回一般 shell 了嗎（頁面送字前先問）
+// 只有主程式用到，pixel-agents-mcp 這支沒用
+#[allow(dead_code)]
+pub fn has_claude_ended(agent_id: u64) -> Result<bool, String> {
+    let (mut socket, _) = open(agent_id)?;
+    let is_ended = is_shell_in_front(&mut socket);
+    office::close(socket);
+    Ok(is_ended)
+}
+
+/// 送一段話給 Claude 並按 Enter；Claude 已經結束就不送。
+pub fn send_to_claude(agent_id: u64, text: &str) -> Result<(), String> {
+    let (mut socket, _) = open(agent_id)?;
+    let is_ended = is_shell_in_front(&mut socket);
+    office::close(socket);
+    if is_ended {
+        return Err(CLAUDE_ENDED.into());
+    }
+    send_text(agent_id, text)
+}
+
+/// 送字並按 Enter，不管收的是誰：只給「本來就是普通終端機」用，給 Claude 的用 [`send_to_claude`]。
 pub fn send_text(agent_id: u64, text: &str) -> Result<(), String> {
     let (mut socket, replay) = open(agent_id)?;
     let is_bracketed_paste = parse(&replay).screen().bracketed_paste();

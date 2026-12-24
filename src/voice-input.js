@@ -295,10 +295,15 @@
   };
 
   // 貼進目前顯示的 Claude 並送出
-  const submitToShownClaude = (text) => {
+  const submitToShownClaude = async (text) => {
     const xterm = visibleXterm();
     const terminal = xterm ? app().terminalOf(xterm) : null;
     if (!terminal) return;
+    try {
+      await app().ensureClaude(shownAgentId());
+    } catch (error) {
+      return say({ text: error.message });
+    }
     terminal.paste(text);
     // 貼上與 Enter 之間留一點時間，Claude 的輸入框收完整段貼上才送出
     setTimeout(() => terminal.input('\r'), SUBMIT_DELAY_MS);

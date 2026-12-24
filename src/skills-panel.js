@@ -60,13 +60,18 @@
     return GROUPS.map((group) => ({ ...group, skills: group.id === 'recent' ? recentSkills : shown.filter((skill) => skill.group === group.id) })).filter((section) => section.skills.length > 0);
   };
 
-  const sendToShownSession = (text) => {
+  const sendToShownSession = async (text) => {
     const shownId = app().terminalState().shownAgentId;
     const xterm = visibleXterm();
     const terminal = xterm ? app().terminalOf(xterm) : null;
     if (!terminal) return window.__paUi.notice({ title: '找不到目前的終端機' });
     // 權限確認、選項問答的畫面送字會變成選了某個選項
     if (app().waitingAgents?.().some((waiting) => waiting.agentId === shownId)) return window.__paUi.notice({ title: '這個 session 正在等你回答', lines: ['先處理完再試一次。'] });
+    try {
+      await app().ensureClaude(shownId);
+    } catch (error) {
+      return window.__paUi.notice({ title: '沒有送出', lines: [error.message] });
+    }
     terminal.paste(text);
     setTimeout(() => terminal.input('\r'), SUBMIT_DELAY_MS);
     terminal.focus();

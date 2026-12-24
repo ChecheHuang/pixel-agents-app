@@ -72,6 +72,7 @@
   const pasteToClaude = async ({ agentId, message }) => {
     if (app().terminalState().shownAgentId !== agentId) app().activateAgent?.(agentId);
     const terminal = await waitForAgent(agentId);
+    await app().ensureClaude(agentId);
     terminal.paste(message);
     setTimeout(() => terminal.input('\r'), REPLY_SUBMIT_DELAY_MS);
   };

@@ -19,6 +19,8 @@ pub enum TerminalServerFrame {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         signal: Option<i64>,
     },
+    /// 回答 [`TerminalClientFrame::Foreground`]：只送給問的那條連線。
+    Foreground { is_shell: bool },
 }
 
 /// client → server。
@@ -26,6 +28,9 @@ pub enum TerminalServerFrame {
 pub enum TerminalClientFrame {
     Input { data: String },
     Resize { cols: u32, rows: u32 },
+    /// 現在收字的是 Claude 還是一般終端機（Claude 結束後留下的）？要代替使用者送字＋Enter 之前先問，
+    /// 不然寫給 Claude 的話會被 shell 當成指令執行。
+    Foreground,
 }
 
 pub fn encode_server_frame(frame: &TerminalServerFrame) -> String {
@@ -42,6 +47,7 @@ pub fn parse_client_frame(raw: &str) -> Option<TerminalClientFrame> {
             cols: positive_int(frame.get("cols")?)?,
             rows: positive_int(frame.get("rows")?)?,
         }),
+        "foreground" => Some(TerminalClientFrame::Foreground),
         _ => None,
     }
 }
@@ -60,6 +66,7 @@ pub fn parse_server_frame(raw: &str) -> Option<TerminalServerFrame> {
             exit_code: whole_number(frame.get("exitCode")?)?,
             signal: frame.get("signal").and_then(whole_number),
         }),
+        "foreground" => Some(TerminalServerFrame::Foreground { is_shell: frame.get("isShell")?.as_bool()? }),
         _ => None,
     }
 }
@@ -86,6 +93,14 @@ fn whole_number(value: &Value) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn asks_and_answers_who_is_in_front() {
+        assert_eq!(parse_client_frame(r#"{"type":"foreground"}"#), Some(TerminalClientFrame::Foreground));
+        let answer = TerminalServerFrame::Foreground { is_shell: true };
+        assert_eq!(encode_server_frame(&answer), r#"{"type":"foreground","isShell":true}"#);
+        assert_eq!(parse_server_frame(r#"{"type":"foreground","isShell":true}"#), Some(answer));
+    }
 
     #[test]
     fn encodes_output_and_exit_frames() {

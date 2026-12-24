@@ -1248,7 +1248,7 @@ fn main() {
             desktop_ops::set_desktop_confirm_settings,
             desktop_ops::agent_handoff_preview,
             desktop_ops::agent_message_preview,
-            desktop_ops::agent_handoff_send,
+            desktop_ops::agent_handoff_send, desktop_ops::claude_has_ended,
             desktop_ops::agent_relay,
             line::line_status,
             line::line_save_secrets,

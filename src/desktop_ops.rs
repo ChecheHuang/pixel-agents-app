@@ -317,7 +317,13 @@ fn send_to_free_agent(to: u64, text: &str) -> Result<(), String> {
     if terminal::shows_menu(to) {
         return Err("接手的 agent 畫面上是一個選單（例如「要不要信任這個資料夾」），先處理完再交接".to_string());
     }
-    terminal::send_text(to, &text)
+    terminal::send_to_claude(to, &text)
+}
+
+/// 頁面代替使用者送字給 Claude 之前問：Claude 是不是已經結束、只剩一般終端機了
+#[tauri::command]
+pub async fn claude_has_ended(agent_id: u64) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || terminal::has_claude_ended(agent_id)).await.map_err(|e| e.to_string())?
 }
 
 /// 連結對話：from 做完一輪，把它最後的回覆轉給 to。回傳有沒有送（回覆是空的、或只說「結束」就不送）。送不出去（對方在選單等）回錯誤

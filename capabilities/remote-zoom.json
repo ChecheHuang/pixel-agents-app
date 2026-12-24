@@ -44,6 +44,7 @@
     "allow-agent-handoff-preview",
     "allow-agent-message-preview",
     "allow-agent-handoff-send",
+    "allow-claude-has-ended",
     "allow-agent-relay",
     "allow-line-status",
     "allow-line-save-secrets",

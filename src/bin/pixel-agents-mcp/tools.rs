@@ -397,7 +397,7 @@ fn record_link(from: Option<u64>, to: u64) {
 fn send_if_free(agent_id: u64, text: &str) -> Result<(), String> {
     require_free_prompt(find_agent(&snapshot()?, agent_id)?)?;
     require_no_menu_on_screen(agent_id)?;
-    terminal::send_text(agent_id, text)
+    terminal::send_to_claude(agent_id, text)
 }
 
 /// 狀態是閒置但畫面上其實是選單時，打字＋Enter 會選到選項（例如「信任資料夾」選到「No, exit」直接把 agent 關掉）
@@ -717,13 +717,13 @@ fn launch_agent(arguments: &Value) -> Result<String, String> {
         let _ = browser::request("name_agent", json!({ "agentId": agent_id, "name": bmad_label(role) }));
     }
     if let Some(command) = &role_command {
-        terminal::send_text(agent_id, command)?;
+        terminal::send_to_claude(agent_id, command)?;
         if message.is_some() {
             wait_until_screen_settles(agent_id)?;
         }
     }
     if let Some(text) = &message {
-        terminal::send_text(agent_id, text)?;
+        terminal::send_to_claude(agent_id, text)?;
     }
     Ok(format!("已在 {} 開了新的 agent，id 是 {agent_id}。", directory.display()))
 }

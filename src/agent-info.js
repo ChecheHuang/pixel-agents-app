@@ -255,7 +255,15 @@
   // onSessionsChange 的監聽者用它更新自己以 keyOf 為 key 的資料：/clear 的搬到新 session，暫時 key 的換成 session key
   const rekeyStore = ({ store, moved }) => adoptTempKeys(moved ? withSessionMoved({ store, ...moved }) : store);
 
+  // 代替使用者把話送給 Claude（貼上＋Enter）之前先呼叫：Claude 結束後同一個終端機會變回一般的 shell，
+  // 送進去會被當成指令執行。已經結束就丟錯誤，訊息直接給使用者看；問不到就照原樣送
+  const ensureClaude = async (agentId) => {
+    const hasEnded = await window.__TAURI_INTERNALS__?.invoke('claude_has_ended', { agentId }).catch(() => false);
+    if (hasEnded) throw new Error('這個 Claude 已經結束，現在是一般終端機，沒有送出。在終端機打 claude 重新開始後再送');
+  };
+
   window.__pixelAgentsApp = {
+    ensureClaude,
     rekeyStore,
     dropStaleTempKeys,
     sessionOf: (agentId) => sessions.get(agentId) ?? null,

@@ -600,6 +600,11 @@
     const xterm = visibleXterm();
     const terminal = xterm ? app().terminalOf(xterm) : null;
     if (!terminal) return showToast('找不到終端機，沒有送出');
+    try {
+      await app().ensureClaude(shownAgentId());
+    } catch (error) {
+      return showToast(error.message);
+    }
     terminal.paste(text);
     // 貼上與 Enter 之間留一點時間，Claude 的輸入框收完整段貼上才送出
     setTimeout(() => terminal.input('\r'), REPLY_SUBMIT_DELAY_MS);
@@ -798,6 +803,7 @@
     if (picked.length + remarks.length === 0) return;
     isSending = true;
     try {
+      if (isClaudeAgent(agentId)) await app().ensureClaude(agentId);
       const imagePaths = await Promise.all(picked.map((attachment) => (attachment.image ? invoke('save_clipboard_image', bytesOf(attachment.image)) : '')));
       pasteAndSubmit({ terminal, message: composeMessage({ pageTitle: titleOf(state.active), replyText: '', attachments: picked, imagePaths, remarks, text: '', isClaude: isClaudeAgent(agentId) }) });
       state.attachments = state.attachments.filter((attachment) => !picked.includes(attachment));
@@ -823,6 +829,7 @@
     if (!text && !state.replyCount) return showToast('先打字說點什麼（頁面上的標註在上面的「📌 標註」送）');
     isSending = true;
     try {
+      if (isClaudeAgent(agentId)) await app().ensureClaude(agentId);
       const replyText = state.replyCount ? await requestReply(agentId) : '';
       pasteAndSubmit({ terminal, message: composeMessage({ pageTitle: titleOf(state.active), replyText, attachments: [], imagePaths: [], text, isClaude: isClaudeAgent(agentId) }) });
       Object.assign(state, { draft: '' });
