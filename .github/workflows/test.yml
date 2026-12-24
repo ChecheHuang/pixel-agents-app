@@ -15,6 +15,9 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
+      # 專案一律 LF；Windows 的 git 預設會轉成 CRLF，格式檢查與比對檔案內容的測試都會不過
+      - run: git config --global core.autocrlf false
+
       - uses: actions/checkout@v4
 
       - uses: dtolnay/rust-toolchain@stable
