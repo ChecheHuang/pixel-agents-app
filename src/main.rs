@@ -57,6 +57,7 @@ mod line;
 // 手機連線：同一個 Wi‑Fi 的手機掃 QR Code 看 agent 狀態、回答問題（設定 → 手機連線）
 mod lan;
 mod lan_camera;
+mod self_update;
 mod update_check;
 mod phone_push;
 mod lan_tls;
@@ -67,6 +68,7 @@ mod login_path;
 mod node_runtime;
 mod plugin_hook;
 mod weather;
+mod webview_busy;
 mod webview_memory;
 mod skills;
 
@@ -584,7 +586,15 @@ mod platform {
 
     /// Job 設了 kill-on-close：drop 或程式當掉時作業系統關閉 handle，整棵程序樹（終端機與裡面的 claude）一起結束
     pub struct ProcessTreeGuard {
-        _job: Job,
+        job: Job,
+    }
+
+    impl ProcessTreeGuard {
+        /// 更新後重開：新的工坊是這個程序開的、也在 Job 裡，先拿掉 kill-on-close，它才不會跟著這個程序一起被結束。
+        /// 終端機各自有自己的 Job（crates/server 的 terminal::process），照樣會收掉
+        pub fn let_children_outlive(&self) -> Result<(), String> {
+            self.job.set_extended_limit_info(&ExtendedLimitInfo::new()).map_err(|e| format!("解除 Job 設定失敗：{e}"))
+        }
     }
 
     pub fn prepare() -> Result<ProcessTreeGuard, String> {
@@ -598,7 +608,7 @@ mod platform {
         // 把自己放進 Job，之後開的終端機與裡面的 claude 都會繼承，不會有指派前就生出孫程序的空窗
         job.assign_current_process()
             .map_err(|e| format!("加入 Job 失敗：{e}"))?;
-        Ok(ProcessTreeGuard { _job: job })
+        Ok(ProcessTreeGuard { job })
     }
 
     const SHIM_SOURCE: &str = "claude-shim.exe";
@@ -654,6 +664,12 @@ mod platform {
 mod platform {
     /// unix 沒有 Job 可用：終端機子程序由 server 關閉時收（backend::shutdown），工坊被強制結束時可能殘留
     pub struct ProcessTreeGuard;
+
+    impl ProcessTreeGuard {
+        pub fn let_children_outlive(&self) -> Result<(), String> {
+            Ok(())
+        }
+    }
 
     pub fn prepare() -> Result<ProcessTreeGuard, String> {
         Ok(ProcessTreeGuard)
@@ -850,18 +866,21 @@ async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) 
     tauri::async_runtime::spawn_blocking(work).await.map_err(|e| format!("背景工作異常結束：{e}"))
 }
 
-/// 啟動主流程：埠上已經是工坊的 server 就當客戶端連過去，沒人在聽就自己開，被別的程式佔走就顯示原因
-async fn open_office(window: WebviewWindow) {
-    match connect_or_start(&window).await.and_then(|token| office_url_for(&token)) {
-        Ok(url) => {
-            let _ = window.navigate(url);
-        }
-        Err(e) => show_error(&window, &e),
-    }
+/// 啟動頁（dist/index.html）最多等多久載入完：錯誤訊息是寫在它上面的
+const BOOT_PAGE_WAIT: Duration = Duration::from_secs(10);
+
+/// 開 server 之前、不需要視窗的準備：探埠（埠沒人聽時要等滿逾時）、解開內嵌套件、放 plugin 的 hook 程式
+struct Prepared {
+    state: backend::PortState,
+    located: Result<backend::Located, String>,
+    app_dir: Option<PathBuf>,
 }
 
-/// 回傳主畫面網址要帶的 token
-async fn connect_or_start(window: &WebviewWindow) -> Result<String, String> {
+/// 跟建主視窗同時做（WebView2 建起來要幾百毫秒，主執行緒那段時間是空等）：視窗好了這些多半也好了。
+/// 只到「看清楚埠上是誰、檔案放好」為止，不在這裡開 server：開了 server 就要馬上把工坊放進 Job（backend::start），
+/// 而 Job 要在主視窗的 WebView2 程序開出來之後才建，否則瀏覽器程序會被關進 Job，
+/// 開 server 的工坊一結束，跟它共用瀏覽器程序的其他工坊視窗（多開、quick-swap 的新版）會一起被收掉
+async fn prepare_start() -> Result<Prepared, String> {
     let port = port();
     let app_dir = platform::app_dir();
     let for_probe = app_dir.clone();
@@ -872,6 +891,39 @@ async fn connect_or_start(window: &WebviewWindow) -> Result<String, String> {
     if let Some(plugin_dir) = app_dir.as_ref().map(|dir| dir.join(PLUGIN_DIR)) {
         blocking(move || plugin_hook::sync(&plugin_dir, hook_source.as_deref())).await?;
     }
+    Ok(Prepared { state, located, app_dir })
+}
+
+struct OpenOffice {
+    window: WebviewWindow,
+    /// 建視窗前就開始跑的 prepare_start
+    preparing: tauri::async_runtime::JoinHandle<Result<Prepared, String>>,
+    /// 主視窗每載入完一頁就收到一次（第一次是啟動頁）
+    page_loaded: std::sync::mpsc::Receiver<()>,
+}
+
+/// 啟動主流程：埠上已經是工坊的 server 就當客戶端連過去，沒人在聽就自己開，被別的程式佔走就顯示原因
+async fn open_office(OpenOffice { window, preparing, page_loaded }: OpenOffice) {
+    let token = match preparing.await {
+        Ok(Ok(prepared)) => connect_or_start(&window, prepared).await,
+        Ok(Err(e)) => Err(e),
+        Err(e) => Err(format!("啟動準備異常結束：{e}")),
+    };
+    match token.and_then(|token| office_url_for(&token)) {
+        Ok(url) => {
+            let _ = window.navigate(url);
+        }
+        Err(e) => {
+            // 準備提早做之後，錯誤可能比啟動頁先好：等頁面載入完再寫，不然訊息會寫進還沒換上來的空白頁
+            let _ = blocking(move || page_loaded.recv_timeout(BOOT_PAGE_WAIT)).await;
+            show_error(&window, &e);
+        }
+    }
+}
+
+/// 回傳主畫面網址要帶的 token
+async fn connect_or_start(window: &WebviewWindow, Prepared { state, located, app_dir }: Prepared) -> Result<String, String> {
+    let port = port();
     match backend::plan_port(port, state) {
         backend::PortPlan::UseExisting => blocking(read_token).await?,
         backend::PortPlan::Refuse(reason) => Err(reason),
@@ -999,6 +1051,10 @@ fn set_page_zoom(webview: tauri::Webview, factor: f64) -> Result<(), String> {
 }
 
 fn main() {
+    // 在載入任何 DLL、開任何終端機之前
+    pixel_agents_server::terminal::process::use_system_conpty();
+    // 更新後重開：等舊的結束再開始（同樣會改環境變數，要在任何執行緒開起來之前）
+    self_update::wait_for_previous();
     // 要在任何執行緒開起來之前改環境變數（見 prepare_env_for_server）
     prepare_env_for_server();
     tauri::Builder::default()
@@ -1147,6 +1203,8 @@ fn main() {
             update_check::check_update,
             update_check::update_watch,
             update_check::open_update_page,
+            self_update::update_install,
+            self_update::update_restart,
             node_runtime::node_runtime_status,
             node_runtime::node_runtime_install,
             lan::lan_status,
@@ -1165,6 +1223,8 @@ fn main() {
         .on_window_event(webview_memory::on_window_event)
         .setup(|app| {
             instances::register();
+            // 開 server 前的準備不需要視窗：先開始，跟下面建視窗同時進行
+            let preparing = tauri::async_runtime::spawn(prepare_start());
             // 單檔版：MCP server 內嵌在主程式，先解出來，設定面板的「安裝到 Claude Desktop」才找得到
             #[cfg(windows)]
             if let Some(dir) = platform::app_dir() {
@@ -1172,6 +1232,8 @@ fn main() {
             }
             // 沒聊過的空對話資料夾放太久就清掉
             std::thread::spawn(chats::cleanup_empty_chats);
+            // 一鍵更新換下來的舊執行檔
+            std::thread::spawn(self_update::remove_retired);
             // 以前當機或被強制結束留下的 Dev Tunnels 通道（佔著帳號的 10 條名額）
             std::thread::spawn(devtunnels::clean_orphans);
             // LINE 遙控上次是開著的就接上（要跑 devtunnel、呼叫 LINE API，放背景）
@@ -1195,6 +1257,7 @@ fn main() {
                     eprintln!("[browser] 控制埠開啟失敗：{e}");
                 }
             }
+            let (page_load_sender, page_loaded) = std::sync::mpsc::channel::<()>();
             let builder =
                 WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::App("index.html".into()))
                     .title(MAIN_WINDOW_TITLE)
@@ -1203,6 +1266,12 @@ fn main() {
                     .maximized(true)
                     // 主視窗帶著幾乎所有的高權限指令：只能停在 app 自己的頁面，不能被導到別的網址（見 is_app_navigation）
                     .on_navigation(is_app_navigation)
+                    .on_page_load(move |_, payload| {
+                        if payload.event() == tauri::webview::PageLoadEvent::Finished {
+                            // 收的那頭（open_office）結束後就沒人收了，送不出去是正常的
+                            let _ = page_load_sender.send(());
+                        }
+                    })
                     // agent-info.js 要最先跑：它包住 WebSocket，其他腳本也會用到它提供的 agent 資訊
                     .initialization_script(include_str!("ticker.js"))
                     .initialization_script(include_str!("agent-info.js"))
@@ -1280,7 +1349,14 @@ fn main() {
             // 檔案總管拖進來的檔案物件再由 file_drop 換回真實路徑。Mac 維持 Tauri 攔截（Finder 拿得到路徑）
             #[cfg(windows)]
             let builder = builder.disable_drag_drop_handler();
-            let window = builder.build()?;
+            let window = match builder.build() {
+                Ok(window) => window,
+                Err(e) => {
+                    // 上一個工坊的 WebView2 還沒收完就等一下再開；能再試的話不會回來
+                    webview_busy::retry_later(&e);
+                    return Err(e.into());
+                }
+            };
             // Windows 沒有選單列（功能都在頁面裡）：把 build_menu 建的空選單從視窗拿掉
             #[cfg(not(target_os = "macos"))]
             let _ = window.remove_menu();
@@ -1293,7 +1369,7 @@ fn main() {
                 }
             });
             webview_memory::lower_if_left_in_background(app.handle());
-            tauri::async_runtime::spawn(open_office(window));
+            tauri::async_runtime::spawn(open_office(OpenOffice { window, preparing, page_loaded }));
             Ok(())
         })
         .build(tauri::generate_context!())

@@ -311,6 +311,13 @@ pub fn is_running(app: &AppHandle) -> bool {
         .is_some_and(|state| state.0.lock().map(|slot| slot.is_some()).unwrap_or(false))
 }
 
+/// 接下來要開新的工坊接手、自己結束：讓新的不會跟著自己一起被收掉。沒開 server（只是客戶端）就沒有 Job，不用做事
+pub fn let_children_outlive(app: &AppHandle) -> Result<(), String> {
+    let Some(state) = app.try_state::<EmbeddedServer>() else { return Ok(()) };
+    let slot = state.0.lock().map_err(|e| e.to_string())?;
+    slot.as_ref().and_then(|running| running.process_tree.as_ref()).map_or(Ok(()), |tree| tree.let_children_outlive())
+}
+
 /// 關掉內建 server，最多等 SHUTDOWN_LIMIT。沒開過、已經關過都直接回來。
 /// 在 RunEvent::Exit（主執行緒、不在 tokio 裡）呼叫，所以可以 block_on
 pub fn shutdown(app: &AppHandle) {

@@ -125,9 +125,15 @@ pub fn clipboard_set_text(text: String) -> Result<(), String> {
 }
 
 /// 剪貼簿現在是不是「只有圖片」（沒有文字）：Ctrl+V 要不要當成貼圖處理。
-/// 用原生剪貼簿讀，不像網頁的剪貼簿 API 要權限、讀不到
+/// 用原生剪貼簿讀，不像網頁的剪貼簿 API 要權限、讀不到。
+/// async＋背景執行緒：終端機裡每按一次 Ctrl+V 都會問，而確認「有圖片」要把整張圖解出來（螢幕截圖有幾十 MB 的像素），
+/// 同步的 command 會在主執行緒做這件事，畫面會頓一下
 #[tauri::command]
-pub fn clipboard_has_only_image() -> bool {
+pub async fn clipboard_has_only_image() -> bool {
+    tauri::async_runtime::spawn_blocking(has_only_image).await.unwrap_or(false)
+}
+
+fn has_only_image() -> bool {
     let Ok(mut clipboard) = arboard::Clipboard::new() else {
         return false;
     };

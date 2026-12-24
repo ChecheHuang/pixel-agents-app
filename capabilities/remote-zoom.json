@@ -3,8 +3,7 @@
   "description": "pixel-agents 頁面（本機 server）呼叫整頁縮放、開 shell 終端機、存貼上截圖、發系統通知、同步 agent 名字給 MCP 的指令、內建瀏覽器的位置與網址列、刪除對話、Git 面板的查詢（status、diff、log、show）與固定的寫入動作（暫存、取消暫存、提交、捨棄、請 Claude 產生提交訊息）",
   "remote": {
     "urls": [
-      "http://127.0.0.1:3100",
-      "http://127.0.0.1:3199"
+      "http://127.0.0.1:(3100|3199)"
     ]
   },
   "permissions": [
@@ -73,6 +72,8 @@
     "allow-check-update",
     "allow-update-watch",
     "allow-open-update-page",
+    "allow-update-install",
+    "allow-update-restart",
     "allow-node-runtime-status",
     "allow-node-runtime-install",
     "allow-lan-status",

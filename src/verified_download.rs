@@ -1,6 +1,6 @@
-//! 執行時下載的外部程式（cloudflared、devtunnel、ffmpeg）：只下載固定版本，SHA-256 對得上才交給呼叫端。
+//! 執行時下載的外部程式（cloudflared、devtunnel、ffmpeg）與工坊自己的更新檔（self_update.rs）：SHA-256 對得上才交給呼叫端。
 //! 「最新版」網址或下載來源被換掉時，下載到的會是另一個程式，下次啟動就直接以使用者身分執行；
-//! 固定版本＋雜湊讓這種替換只會變成「下載失敗」。要升級版本時，同時改網址與雜湊。
+//! 固定版本＋雜湊讓這種替換只會變成「下載失敗」。外部程式要升級版本時，同時改網址與雜湊；更新檔的雜湊來自驗過的簽章。
 
 use sha2::{Digest, Sha256};
 use std::io::Read;
@@ -8,9 +8,9 @@ use std::path::Path;
 use std::process::Command;
 
 /// 一個固定版本的下載：網址＋發布檔的 SHA-256（小寫十六進位）
-pub struct PinnedDownload {
-    pub url: &'static str,
-    pub sha256: &'static str,
+pub struct PinnedDownload<'a> {
+    pub url: &'a str,
+    pub sha256: &'a str,
 }
 
 const READ_CHUNK: usize = 64 * 1024;
@@ -66,7 +66,7 @@ pub fn download(DownloadTo { pinned, destination }: DownloadTo) -> Result<(), St
 }
 
 pub struct DownloadTo<'a> {
-    pub pinned: &'a PinnedDownload,
+    pub pinned: &'a PinnedDownload<'a>,
     pub destination: &'a Path,
 }
 

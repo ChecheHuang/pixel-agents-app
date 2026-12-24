@@ -1,5 +1,5 @@
 //! 檢查有沒有新版：問 GitHub 的最新 Release，比對版本號，回給前端（update-check.js）。
-//! 只做「通知＋開下載頁」，不自己下載或換檔；下載頁固定開 RELEASES_PAGE，網址不由前端傳進來。
+//! 下載與換檔在 self_update.rs（只有 Windows 免安裝版）；其他版本開下載頁，固定是 RELEASES_PAGE，網址不由前端傳進來。
 //! 自動檢查的排程也在這裡（update_watch）：啟動後稍等一下查一次，之後每 24 小時一次；同一個新版只提示一次（記在檔案）。
 //! 有要提示的新版才通知頁面（__paUpdateChanged），頁面來拿（拿走就算提示過），所以頁面當下沒在聽也不會漏。
 
@@ -44,11 +44,18 @@ fn is_newer(latest: &str, current: &str) -> bool {
     matches!((parse_version(latest), parse_version(current)), (Some(latest), Some(current)) if latest > current)
 }
 
-fn fetch_latest_release() -> Result<String, String> {
+/// 開發版測試一鍵更新時可以指到自己架的假 Release（見 self_update.rs）；發布版一定問 GitHub
+fn release_api() -> String {
+    let test_api = if cfg!(debug_assertions) { std::env::var("PA_UPDATE_API").ok() } else { None };
+    test_api.unwrap_or_else(|| LATEST_RELEASE_API.to_string())
+}
+
+/// GET 一個小的文字檔
+pub(crate) fn fetch_text(url: &str) -> Result<String, String> {
     let tls = ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).build();
     let agent: ureq::Agent = ureq::Agent::config_builder().tls_config(tls).timeout_global(Some(REQUEST_TIMEOUT)).build().into();
     let mut response = agent
-        .get(LATEST_RELEASE_API)
+        .get(url)
         .header("User-Agent", USER_AGENT)
         .header("Accept", "application/vnd.github+json")
         .call()
@@ -58,11 +65,27 @@ fn fetch_latest_release() -> Result<String, String> {
 
 fn check_blocking() -> Result<Value, String> {
     let current = env!("CARGO_PKG_VERSION").to_string();
-    let latest = latest_version_of(&fetch_latest_release()?)?;
-    Ok(json!({ "isNewer": is_newer(&latest, &current), "current": current, "latest": latest }))
+    let latest = latest_version_of(&fetch_text(&release_api())?)?;
+    Ok(json!({ "isNewer": is_newer(&latest, &current), "current": current, "latest": latest, "canInstall": crate::self_update::can_install() }))
 }
 
-/// 查最新版。回 { current, latest, isNewer }；網路不通或 GitHub 沒回就丟出說明
+/// 比現在新的 Release：版本號與 GitHub 回的整份 JSON（裡面有下載檔）
+pub(crate) struct NewerRelease {
+    pub version: String,
+    pub json: Value,
+}
+
+pub(crate) fn fetch_newer_release() -> Result<NewerRelease, String> {
+    let body = fetch_text(&release_api())?;
+    let version = latest_version_of(&body)?;
+    if !is_newer(&version, env!("CARGO_PKG_VERSION")) {
+        return Err("已經是最新版".into());
+    }
+    let json = serde_json::from_str(&body).map_err(|e| format!("看不懂 GitHub 回的資料：{e}"))?;
+    Ok(NewerRelease { version, json })
+}
+
+/// 查最新版。回 { current, latest, isNewer, canInstall }，canInstall＝這個版本能自己換檔；網路不通或 GitHub 沒回就丟出說明
 #[tauri::command]
 pub async fn check_update() -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(check_blocking).await.map_err(|e| e.to_string())?

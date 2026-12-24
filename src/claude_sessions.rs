@@ -274,6 +274,12 @@ fn processes() -> std::collections::HashMap<u32, (u32, String)> {
     all
 }
 
+/// 程序清單裡有哪些 pid（純計算）
+#[cfg(windows)]
+fn pids_of(all: &std::collections::HashMap<u32, (u32, String)>) -> HashSet<u32> {
+    all.keys().copied().collect()
+}
+
 /// pid → 父 pid（ide.rs 用它從 Claude 程序往上找啟動它的 claude-shim）
 #[cfg(windows)]
 pub(crate) fn parent_pids() -> std::collections::HashMap<u32, u32> {
@@ -402,8 +408,10 @@ pub async fn external_focus(session: Option<String>, folder: Option<String>) -> 
 fn external_focus_now(session: Option<String>, folder: Option<String>) -> Result<(), String> {
     #[cfg(windows)]
     {
-        let picked = pick_session(&session_files(), &running_pids(), session.as_deref(), folder.as_deref()).ok_or("找不到這個 Claude（可能已經關掉了）")?;
-        match location_of(&picked, &processes(), &desktop()) {
+        // 程序清單只拍一次：活著的 pid 與程序鏈都從同一份來（列舉全系統的程序不便宜）
+        let all = processes();
+        let picked = pick_session(&session_files(), &pids_of(&all), session.as_deref(), folder.as_deref()).ok_or("找不到這個 Claude（可能已經關掉了）")?;
+        match location_of(&picked, &all, &desktop()) {
             Location::Window { hwnd, .. } => bring_to_front(hwnd),
             Location::Background => Err("它是小程式裡某個 agent 在背景開的 Claude，沒有自己的視窗可以叫出來".to_string()),
             Location::NoWindow => Err("找不到它所在的視窗（可能是從已經關掉的終端機開的）".to_string()),
@@ -429,8 +437,9 @@ fn external_hosts_now(agents: Vec<Value>, claimed: Option<Vec<String>>) -> Value
     #[cfg(windows)]
     {
         let files = session_files();
-        let running = running_pids();
+        // 程序清單只拍一次（卡片上有外部 agent 時每 5 秒會問一次）：活著的 pid 從同一份清單取，不另外再列舉一次
         let all = processes();
+        let running = pids_of(&all);
         let windows = desktop();
         let claimed: HashSet<&str> = claimed.iter().flatten().map(String::as_str).collect();
         let label = |agent: &Value| {
