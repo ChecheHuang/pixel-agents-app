@@ -8,3 +8,4 @@ _bmad-output/
 .claude/skills/bmad*/
 .claude/skills/bmod-*/
 skills-lock.json
+__pycache__/

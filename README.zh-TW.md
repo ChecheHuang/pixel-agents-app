@@ -7,7 +7,9 @@
 
 ![四個 agent 同時工作，其中一個發問，點一下就進去回答，它接著繼續做](docs/media/demo-office.zh.gif)
 
-**[▶ 總覽影片（不到兩分鐘）](docs/media/overview.zh.mp4)**
+**▶ 總覽影片（不到兩分鐘）**
+
+https://github.com/user-attachments/assets/38d6b40a-35b4-4ef4-aa83-b6d488e61ebc
 
 以開源的 [pixel-agents](https://github.com/pixel-agents-hq/pixel-agents)（MIT）為基礎：畫面在 `frontend/`，server 改用 Rust 重寫（`crates/server`），執行時不需要 Node.js。
 

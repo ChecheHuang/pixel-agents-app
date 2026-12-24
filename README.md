@@ -13,7 +13,9 @@ Supports macOS (Apple Silicon, M1 or later) and Windows 10/11 (64-bit).
 
 > The app UI is in Traditional Chinese.
 
-**[▶ Watch the overview (under two minutes)](docs/media/overview.mp4)**
+**▶ Watch the overview (under two minutes)**
+
+https://github.com/user-attachments/assets/da44b80f-3295-4032-8d8d-53a159ef5dad
 
 ## Install
 
