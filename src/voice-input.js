@@ -26,6 +26,8 @@
   const BROWSER_ID = 'pa-browser-ask';
   const BROWSER_POPOVER_ID = 'pa-browser-ask-pop';
   const BROWSER_SKILL_COMMAND = '/pixel-agents-app:app-browser';
+  const CHROME_SKILL_COMMAND = '/pixel-agents-app:connect-browser';
+  const DEFAULT_CHROME_REQUEST = '針對剛剛的內容，用我的 Chrome 幫我查';
   // 輸入框留白時，請 Claude 做的事
   const DEFAULT_BROWSER_REQUEST = '針對剛剛的內容，用內建瀏覽器幫我查';
   // 小程式內建的 skill 完整名稱（plugin 名稱：skill 名稱），用斜線指令叫它一定會載入
@@ -59,7 +61,7 @@
     { name: 'send', label: '⏎ 送出', isClaudeOnly: false },
     { name: 'html', label: '📄 HTML 頁面', isClaudeOnly: true },
     { name: 'ask', label: '❓ 問我', isClaudeOnly: true },
-    { name: 'browser', label: '🔍 內建瀏覽器', isClaudeOnly: true },
+    { name: 'browser', label: '🔍 用瀏覽器查', isClaudeOnly: true },
   ];
   const HIDDEN_BUTTONS_KEY = 'pixel-agents-app:toolbar-hidden';
   const readHiddenButtons = () => {
@@ -320,10 +322,16 @@
     closeBrowserPopover();
   };
 
+  // 叫 Claude 接上使用者自己開著的 Chrome（登入狀態、擴充功能都在）。按這顆就是同意用 Chrome，skill 不必再問一次
+  const askForChrome = (request) => {
+    submitToShownClaude(`${CHROME_SKILL_COMMAND} 我按了「用我的 Chrome」，就是同意這次對話用我自己開著的 Chrome（chrome-devtools 工具），不用再問要不要用、也不要改用內建瀏覽器。只在你自己新開的分頁操作，不要動我開著的分頁：${request.trim() || DEFAULT_CHROME_REQUEST}`);
+    closeBrowserPopover();
+  };
+
   const openBrowserPopover = (anchor) => {
     if (document.getElementById(BROWSER_POPOVER_ID)) return closeBrowserPopover();
     const popover = Object.assign(document.createElement('div'), { id: BROWSER_POPOVER_ID });
-    const input = Object.assign(document.createElement('textarea'), { rows: 3, spellcheck: false, placeholder: '要用內建瀏覽器查什麼？（留白＝針對剛剛的內容查）　Enter 送出、Esc 取消' });
+    const input = Object.assign(document.createElement('textarea'), { rows: 3, spellcheck: false, placeholder: '要用瀏覽器查什麼、做什麼？（留白＝針對剛剛的內容查）　Enter 用內建瀏覽器、Esc 取消' });
     input.addEventListener('keydown', (event) => {
       event.stopPropagation();
       if (event.key === 'Escape') {
@@ -334,9 +342,11 @@
         askForBrowser(input.value);
       }
     });
-    const go = Object.assign(document.createElement('button'), { type: 'button', textContent: '去查' });
+    const go = Object.assign(document.createElement('button'), { type: 'button', textContent: '用內建瀏覽器' });
     go.addEventListener('click', () => askForBrowser(input.value));
-    popover.append(window.__paVoiceField?.withMic(input) ?? input, go);
+    const chrome = Object.assign(document.createElement('button'), { type: 'button', className: 'pa-secondary', textContent: '用我的 Chrome', title: '接上你自己開著的 Chrome：已登入的網站、擴充功能都能用。Chrome 要 144 以上，第一次要在 chrome://inspect/#remote-debugging 開啟遠端除錯' });
+    chrome.addEventListener('click', () => askForChrome(input.value));
+    popover.append(window.__paVoiceField?.withMic(input) ?? input, go, chrome);
     document.body.append(popover);
     const rect = anchor.getBoundingClientRect();
     // 從按鈕左緣往右展開；超出視窗右邊就往左收
@@ -444,7 +454,7 @@
     }
     let browserButton = document.getElementById(BROWSER_ID);
     if (!browserButton) {
-      browserButton = Object.assign(document.createElement('button'), { id: BROWSER_ID, type: 'button', textContent: '🔍', title: '請 Claude 用工坊的內建瀏覽器查（可以先寫要查什麼）' });
+      browserButton = Object.assign(document.createElement('button'), { id: BROWSER_ID, type: 'button', textContent: '🔍', title: '請 Claude 用內建瀏覽器或你的 Chrome 查（可以先寫要查什麼）' });
       browserButton.addEventListener('mousedown', (event) => event.preventDefault());
       browserButton.addEventListener('click', () => openBrowserPopover(browserButton));
       document.body.append(browserButton);
@@ -514,6 +524,7 @@
       background: var(--color-bg-dark, #181828); color: inherit; border: 1px solid var(--color-border, #4a4a6a);
     }
     #${HTML_POPOVER_ID} textarea:focus, #${ASK_POPOVER_ID} textarea:focus, #${BROWSER_POPOVER_ID} textarea:focus { border-color: var(--color-accent-bright, #8b7bff); }
+    #${BROWSER_POPOVER_ID} button.pa-secondary { background: transparent; box-shadow: inset 0 0 0 2px var(--color-accent, #5b4bd5); }
     #${HTML_POPOVER_ID} button, #${ASK_POPOVER_ID} button, #${BROWSER_POPOVER_ID} button { cursor: pointer; padding: 6px 0; border: 0; color: #fff; font: inherit; font-weight: 600; background: var(--color-accent, #5b4bd5); }
     #${SEND_ID}:hover { opacity: 1; filter: brightness(1.15); }
     #${TOGGLE_ID}:hover { opacity: 1; background: var(--color-panel-hover, #3a3a52); }

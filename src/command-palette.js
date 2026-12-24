@@ -111,7 +111,7 @@
     { id: 'session-shell', group: '這個 session', title: '在這個專案開 shell 分頁', keywords: 'shell 終端機 分頁', ...clickOf('#pa-shell-toggle') },
     { id: 'share', group: '這個 session', title: '分享目前的頁面（公開網址）', keywords: 'share 分享 公開 網址 tunnel 🔗', ...clickOf('.pa-pg-share') },
     { id: 'ask-me', group: '這個 session', title: '請 Claude 把不確定的地方問我', keywords: 'ask me 問我 ❓', ...clickOf('#pa-ask-me') },
-    { id: 'browser-ask', group: '這個 session', title: '請 Claude 用內建瀏覽器查', keywords: 'browser 瀏覽器 查 網頁 搜尋 🔍', ...clickOf('#pa-browser-ask') },
+    { id: 'browser-ask', group: '這個 session', title: '請 Claude 用瀏覽器查（內建或我的 Chrome）', keywords: 'chrome browser 瀏覽器 查 網頁 搜尋 🔍', ...clickOf('#pa-browser-ask') },
     { id: 'html', group: '這個 session', title: '請 Claude 用 HTML 頁面回答', keywords: 'html 頁面 圖 📄', ...clickOf('#pa-html-ask') },
     { id: 'skills', group: '這個 session', title: '🧩 技能：列出這個資料夾能用的 skill，點了直接用（含 BMAD 角色）', keywords: 'skill 技能 bmad 角色 圓桌 🎭 🧩', isAvailable: () => terminalShown() && Boolean(app()?.dockSkills), run: () => app().dockSkills.open(app().terminalState().shownAgentId) },
     { id: 'voice', group: '這個 session', title: '語音輸入', keywords: 'voice mic 麥克風 🎤 語音', shortcut: () => {

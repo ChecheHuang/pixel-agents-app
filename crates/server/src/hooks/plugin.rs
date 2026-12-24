@@ -24,7 +24,7 @@ const ZH_TW_INSTRUCTION: &[&str] = &[
     "- 查網頁、讀連結、開網站、幫我查、登入後的頁面，一律先用小程式的內建瀏覽器（pixel-agents MCP 的 browser_* 工具，見 app-browser skill）。",
     "- 不要為此叫用 connect-browser、chrome-devtools 或 Claude in Chrome，也不要為此詢問使用者「要不要用 Chrome」。",
     "- 只有使用者明說要用他自己的 Chrome，或內建瀏覽器確實做不到時才改用，並先說明原因。開發時驗證 localhost 畫面不受這條限制。",
-    "- 這條規則整段對話都有效（對話變長、被壓縮後也一樣）：每次要查網頁、讀連結時，直接呼叫 browser_* 工具，不要先用 WebFetch／WebSearch，也不要先問使用者。使用者按工具列的 🔍 會送出 /pixel-agents-app:app-browser，那就是明確要求用內建瀏覽器。",
+    "- 這條規則整段對話都有效（對話變長、被壓縮後也一樣）：每次要查網頁、讀連結時，直接呼叫 browser_* 工具，不要先用 WebFetch／WebSearch，也不要先問使用者。使用者按工具列的 🔍 會送出 /pixel-agents-app:app-browser，那就是明確要求用內建瀏覽器；送出 /pixel-agents-app:connect-browser 則是明確要求用他自己的 Chrome。",
     "",
     "模型選擇（Pixel Agents 小程式設定）：",
     "- 開 subagent（Agent 工具）之前，先用 AskUserQuestion 問使用者要用哪個模型（對應 model 參數），並依任務難度給推薦：",
