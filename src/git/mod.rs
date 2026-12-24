@@ -1,7 +1,8 @@
 //! 「Git」面板（src/git.js）的後端：呼叫使用者本機的 git，結果跟終端機打 `git status`、`git diff` 一致。
 //! - 純計算（不啟動 git）在子模組：status 輸出解析、並排 diff 整理與折疊、圖譜線排版、檔案監看的過濾規則
-//! - 效能：repo 根目錄快取；status 一個 git 程序就拿到分支／stash／變更；查詢加 GIT_OPTIONAL_LOCKS=0；
-//!   status／log／diff 回傳簽章，前端帶上次的簽章來問，沒變就只回 { unchanged: true }
+//! - 效能：repo 根目錄快取，不在任何 repo 裡的資料夾不開 git；status 一個 git 程序就拿到分支／stash／變更；查詢加 GIT_OPTIONAL_LOCKS=0；
+//!   status／log／diff 回傳簽章，前端帶上次的簽章來問，沒變就只回 { unchanged: true }；
+//!   diff 原文、上好色的 diff、從頭讀的 log 各有小快取（檔案／分支沒動就不再開 git、不再上色）
 
 mod diffview;
 mod graph;
@@ -87,11 +88,23 @@ fn truncate_diff(text: String) -> String {
 /// 之後只確認那個根目錄的 .git 還在
 static ROOT_CACHE: LazyLock<Mutex<HashMap<String, PathBuf>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
+/// git 對不在任何 repo 裡的資料夾回的訊息
+const NOT_A_REPOSITORY: &str = "fatal: not a git repository (or any of the parent directories): .git";
+
+/// 這個資料夾往上一路都沒有 .git：一定不是 git 專案（純看檔案系統，不啟動 git）
+fn is_outside_any_repo(dir: &Path) -> bool {
+    !dir.ancestors().any(|folder| folder.join(".git").exists())
+}
+
 fn repo_root(dir: &str) -> Result<PathBuf, String> {
     if let Some(root) = ROOT_CACHE.lock().ok().and_then(|cache| cache.get(dir).cloned()) {
         if root.join(".git").exists() {
             return Ok(root);
         }
+    }
+    // 不是 git 專案的資料夾會一直被問（切換鈕上的小標、面板的定時重讀）：看一下檔案系統就知道答案，不必每次開一個 git
+    if is_outside_any_repo(Path::new(dir)) {
+        return Err(format!("這個資料夾不是 git 專案（{NOT_A_REPOSITORY}）"));
     }
     let output = run_git_ok(Path::new(dir), &["rev-parse", "--show-toplevel"]).map_err(|e| format!("這個資料夾不是 git 專案（{e}）"))?;
     let root = PathBuf::from(output.trim());
@@ -155,7 +168,7 @@ pub async fn git_status(dir: String, known: Option<String>) -> Result<Value, Str
     Ok(answer_with_signature(value, signature, known.as_deref()))
 }
 
-/// 一個 repo 在 Repo 選單上要顯示的東西；查不到狀態（壞掉的 repo）就只有名字
+/// 一個 repo 在「變更」側欄的標題列要顯示的東西；查不到狀態（壞掉的 repo）就只有名字
 fn repo_entry(path: String, name: String, is_root: bool) -> Value {
     let summary = repo_root(&path).and_then(|root| read_status(&root)).ok();
     json!({
@@ -163,7 +176,11 @@ fn repo_entry(path: String, name: String, is_root: bool) -> Value {
         "name": name,
         "isRoot": is_root,
         "branch": summary.as_ref().and_then(|status| status.branch.clone()),
-        "changes": summary.map(|status| status.changes.len()),
+        "changes": summary.as_ref().map(|status| status.changes.len()),
+        // 收著的段只靠這一筆畫標題列（變更數、Pull／Push 上的數字、stash），不必每個 repo 再各查一次狀態
+        "ahead": summary.as_ref().and_then(|status| status.ahead),
+        "behind": summary.as_ref().and_then(|status| status.behind),
+        "stashes": summary.as_ref().map(|status| status.stashes),
     })
 }
 
@@ -180,8 +197,8 @@ fn repos_of(dir: &str) -> Vec<Value> {
     })
 }
 
-/// 這個資料夾能看的 repo：[{ path, name, isRoot, branch, changes }]。isRoot 是資料夾本身所在的 repo（有的話排第一），
-/// 其餘是往下兩層找到的。頁面只在換 agent、打開 Repo 選單時問，不定時輪詢
+/// 這個資料夾能看的 repo：[{ path, name, isRoot, branch, changes, ahead, behind, stashes }]。isRoot 是資料夾本身所在的 repo（有的話排第一），
+/// 其餘是往下兩層找到的。頁面只在換 agent、打開 Git 面板、按重新整理時問，不定時輪詢
 #[tauri::command]
 pub async fn git_repos(dir: String) -> Result<Vec<Value>, String> {
     tauri::async_runtime::spawn_blocking(move || repos_of(&dir)).await.map_err(|e| e.to_string())
@@ -257,11 +274,38 @@ fn run_diff(root: &Path, path: &str, kind: &str) -> Result<String, String> {
     Ok(truncate_diff(String::from_utf8_lossy(&output.stdout).into_owned()))
 }
 
-/// 整理好的並排 diff（見 diffview::view_json）＋簽章；diff 原文與配色都沒變就只回 { unchanged: true }。
+/// 整理好的並排 diff（見 diffview::Prepared::view_json）＋簽章；diff 原文與配色都沒變就只回 { unchanged: true }。
 /// palette：程式碼配色名稱（見 highlight::Palette::from_name），換主題時簽章跟著變，前端才會拿到新顏色
 fn diff_answer(DiffSource { diff, path, palette }: DiffSource, known: Option<&str>) -> Value {
-    let view = diffview::view_json(diff, path, Palette::from_name(palette));
-    answer_with_signature(view, signature_of(&format!("{palette}\n{diff}")), known)
+    let signature = diff_signature(diff, palette);
+    // 先比簽章：整理成並排的列要把兩側整個檔案上色，沒變的時候（大多數的重讀）不必做
+    if known == Some(signature.as_str()) {
+        return json!({ "unchanged": true });
+    }
+    let view = prepared_diff(DiffSource { diff, path, palette }, &signature).view_json(diff);
+    answer_with_signature(view, signature, None)
+}
+
+/// 最近兩份解析好、上好色的 diff：（簽章＋路徑）→ 內容。上色要把兩側整個檔案走一遍（幾千行的檔案要好一陣子），
+/// 留著的話，在兩個 diff 分頁之間切換、展開隱藏行都不必重做。只留兩份：一份大檔案的上色結果可以到好幾 MB
+const MAX_PREPARED_DIFFS: usize = 2;
+static PREPARED_DIFFS: Mutex<Vec<(String, std::sync::Arc<diffview::Prepared>)>> = Mutex::new(Vec::new());
+
+/// signature 是這份 diff 原文加配色的簽章（見 diff_answer）；語法看副檔名，所以路徑也算進去
+fn prepared_diff(DiffSource { diff, path, palette }: DiffSource, signature: &str) -> std::sync::Arc<diffview::Prepared> {
+    let key = format!("{signature}\n{path}");
+    if let Some(found) = PREPARED_DIFFS.lock().ok().and_then(|cache| cache.iter().find(|(saved, _)| *saved == key).map(|(_, prepared)| prepared.clone())) {
+        return found;
+    }
+    // 上色時不佔著鎖
+    let prepared = std::sync::Arc::new(diffview::prepare(diff, path, Palette::from_name(palette)));
+    if let Ok(mut cache) = PREPARED_DIFFS.lock() {
+        if cache.len() >= MAX_PREPARED_DIFFS {
+            cache.remove(0);
+        }
+        cache.push((key, prepared.clone()));
+    }
+    prepared
 }
 
 /// 要畫成並排 diff 的來源：diff 原文、檔案路徑（決定語法）、配色名稱
@@ -272,7 +316,12 @@ struct DiffSource<'a> {
 }
 
 fn fold_answer(DiffSource { diff, path, palette }: DiffSource, id: usize) -> Value {
-    diffview::fold_json(diff, id, path, Palette::from_name(palette))
+    prepared_diff(DiffSource { diff, path, palette }, &diff_signature(diff, palette)).fold_json(id)
+}
+
+/// diff 原文加配色的簽章：兩個都沒變，畫出來的就一樣
+fn diff_signature(diff: &str, palette: &str) -> String {
+    signature_of(&format!("{palette}\n{diff}"))
 }
 
 /// 工作區的檔案 diff：{ kind: "empty" | "raw" | "rows", … , signature } 或 { unchanged: true }
@@ -333,6 +382,92 @@ fn is_commit_hash(hash: &str) -> bool {
     (4..=40).contains(&hash.len()) && hash.chars().all(|c| c.is_ascii_hexdigit())
 }
 
+/// refs 底下最多看幾個檔案；超過（很少見，git 平常會把它們收進 packed-refs）就不快取，免得光是讀它們就比開一次 git 還久
+const MAX_FINGERPRINT_REFS: usize = 500;
+
+/// 決定 `git log --branches --remotes --tags HEAD` 結果的東西：HEAD 與每個分支、標籤指到哪裡
+/// （HEAD 與 refs/ 底下每個檔案的內容、packed-refs 的大小與修改時間）。
+/// worktree／submodule 的 .git 是檔案、不是資料夾：回 None，不快取
+fn refs_fingerprint(root: &Path) -> Option<String> {
+    let git = root.join(".git");
+    if !git.is_dir() {
+        return None;
+    }
+    let head = std::fs::read_to_string(git.join("HEAD")).ok()?;
+    let packed = std::fs::metadata(git.join("packed-refs")).ok().map(|metadata| (metadata.len(), metadata.modified().ok()));
+    let mut refs: Vec<(PathBuf, String)> = Vec::new();
+    let mut folders = vec![git.join("refs")];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).ok()?.flatten() {
+            if entry.file_type().ok()?.is_dir() {
+                folders.push(entry.path());
+            } else if refs.len() >= MAX_FINGERPRINT_REFS {
+                return None;
+            } else {
+                // 正在被改寫而讀不到的當成空的：下次內容不同，自然會重讀
+                refs.push((entry.path(), std::fs::read_to_string(entry.path()).unwrap_or_default()));
+            }
+        }
+    }
+    refs.sort();
+    Some(signature_of(&format!("{head}\n{packed:?}\n{refs:?}")))
+}
+
+/// 要讀哪一段歷史
+#[derive(Clone, Copy)]
+struct LogRange {
+    skip: usize,
+    count: usize,
+}
+
+/// 每個 repo 最近一次「從頭讀」的 git log：repo → (筆數, refs_fingerprint, 輸出)；滿了就整個清掉
+const MAX_CACHED_LOGS: usize = 16;
+static LOG_CACHE: Mutex<Option<HashMap<PathBuf, (usize, String, String)>>> = Mutex::new(None);
+
+fn cached_log(root: &Path, count: usize, fingerprint: &str) -> Option<String> {
+    let cache = LOG_CACHE.lock().ok()?;
+    cache.as_ref()?.get(root).filter(|(saved_count, saved, _)| *saved_count == count && saved == fingerprint).map(|(_, _, text)| text.clone())
+}
+
+fn remember_log(root: &Path, entry: (usize, String, String)) {
+    let Ok(mut cache) = LOG_CACHE.lock() else {
+        return;
+    };
+    let logs = cache.get_or_insert_with(HashMap::new);
+    if logs.len() >= MAX_CACHED_LOGS && !logs.contains_key(root) {
+        logs.clear();
+    }
+    logs.insert(root.to_path_buf(), entry);
+}
+
+/// `git log` 的輸出（見 LOG_FORMAT）。從頭讀的那一種有快取：分支、標籤、HEAD 都沒動就沿用上次的，不必再開 git 走一遍歷史——
+/// 幾萬個 commit 的 repo 走一遍要一秒上下，而 Graph 開著時工作區每有檔案變動、每隔一陣子都會來問。
+/// 往下載入更多（skip > 0）是使用者捲動才會發生，不快取
+fn read_log(root: &Path, range: LogRange) -> Result<String, String> {
+    // 先算 fingerprint 再讀：中途分支動了，頂多是下次發現不一樣再讀一次
+    let fingerprint = if range.skip == 0 { refs_fingerprint(root) } else { None };
+    if let Some(text) = fingerprint.as_deref().and_then(|saved| cached_log(root, range.count, saved)) {
+        return Ok(text);
+    }
+    let text = run_log(root, range)?;
+    if let Some(fingerprint) = fingerprint {
+        remember_log(root, (range.count, fingerprint, text.clone()));
+    }
+    Ok(text)
+}
+
+fn run_log(root: &Path, LogRange { skip, count }: LogRange) -> Result<String, String> {
+    let skip_arg = format!("--skip={skip}");
+    let max_arg = format!("--max-count={count}");
+    let output = run_git(root, &["log", "--branches", "--remotes", "--tags", "HEAD", "--topo-order", "--decorate=full", &skip_arg, &max_arg, LOG_FORMAT])?;
+    // 還沒有任何 commit 的新 repo（HEAD 不存在）：當作空歷史，不算錯
+    let is_empty_repo = output.code != Some(0) && (output.stderr.contains("does not have any commits") || output.stderr.contains("unknown revision"));
+    if output.code != Some(0) && !is_empty_repo {
+        return Err(if output.stderr.is_empty() { "git log 失敗".to_string() } else { output.stderr });
+    }
+    Ok(if is_empty_repo { String::new() } else { String::from_utf8_lossy(&output.stdout).into_owned() })
+}
+
 /// 回傳 { commits: [{ hash, parents, author, time, refs, subject }], rows, lanes, signature }：
 /// 由新到舊（拓樸順序，父 commit 一定在子 commit 後面），包含分支、遠端分支、標籤與 HEAD（不含 stash）；
 /// skip／limit 給前端分頁。rows 是圖譜線的排版（見 graph.rs），lanes 是排完之後各線等待的 commit——
@@ -340,15 +475,7 @@ fn is_commit_hash(hash: &str) -> bool {
 #[tauri::command]
 pub async fn git_log(dir: String, skip: usize, limit: usize, lanes: Option<graph::Lanes>, known: Option<String>) -> Result<Value, String> {
     let root = repo_root(&dir)?;
-    let skip_arg = format!("--skip={skip}");
-    let max_arg = format!("--max-count={}", limit.clamp(1, MAX_LOG_COMMITS));
-    let output = run_git(&root, &["log", "--branches", "--remotes", "--tags", "HEAD", "--topo-order", "--decorate=full", &skip_arg, &max_arg, LOG_FORMAT])?;
-    // 還沒有任何 commit 的新 repo（HEAD 不存在）：當作空歷史，不算錯
-    let is_empty_repo = output.code != Some(0) && (output.stderr.contains("does not have any commits") || output.stderr.contains("unknown revision"));
-    if output.code != Some(0) && !is_empty_repo {
-        return Err(if output.stderr.is_empty() { "git log 失敗".to_string() } else { output.stderr });
-    }
-    let text = if is_empty_repo { String::new() } else { String::from_utf8_lossy(&output.stdout).into_owned() };
+    let text = read_log(&root, LogRange { skip, count: limit.clamp(1, MAX_LOG_COMMITS) })?;
     let signature = signature_of(&text);
     // 沒變就不必排版、也不必把整批 commit 再傳一次
     if known.as_deref() == Some(signature.as_str()) {
@@ -367,10 +494,16 @@ pub async fn git_log(dir: String, skip: usize, limit: usize, lanes: Option<graph
     }))
 }
 
-/// 解析 `git show --name-status -z --no-renames`：「狀態、路徑」成對以 NUL 分隔
-fn parse_name_status(output: &str) -> Vec<(String, String)> {
-    let parts: Vec<&str> = output.split('\0').filter(|part| !part.is_empty()).collect();
-    parts.chunks_exact(2).map(|pair| (pair[0].to_string(), pair[1].to_string())).collect()
+/// 從 `git show --raw -z --no-renames` 的輸出挑出每個檔案的（狀態, 路徑）：
+/// 每個檔案是「:舊模式 新模式 舊 hash 新 hash 狀態」接一筆路徑，以 NUL 分隔；其他的項目（同一次輸出裡的 numstat）略過
+fn parse_raw_status(output: &str) -> Vec<(String, String)> {
+    let mut parts = output.split('\0').map(|part| part.trim_start_matches('\n'));
+    std::iter::from_fn(|| {
+        let header = parts.by_ref().find(|part| part.starts_with(':'))?;
+        let path = parts.next()?;
+        Some((header.rsplit(' ').next().unwrap_or_default().to_string(), path.to_string()))
+    })
+    .collect()
 }
 
 /// 合併 commit 只跟第一個父 commit 比（-m --first-parent），跟 VS Code Git Graph 的預設一樣
@@ -386,7 +519,8 @@ pub async fn git_commit_message(dir: String, hash: String) -> Result<String, Str
     run_git_ok(&root, &["show", "-s", "--format=%B", &hash]).map(|message| message.trim().to_string())
 }
 
-/// numstat -z（--no-renames）：「新增\t刪除\t路徑\0」；二進位檔的數字是「-」，回 None（純計算）
+/// numstat -z（--no-renames）：「新增\t刪除\t路徑\0」；二進位檔的數字是「-」，回 None（純計算）。
+/// 不是這個樣子的項目（同一次輸出裡 --raw 的狀態與路徑）略過
 fn parse_numstat(output: &str) -> std::collections::HashMap<String, (Option<u64>, Option<u64>)> {
     output
         .split('\0')
@@ -407,12 +541,11 @@ pub async fn git_commit_files(dir: String, hash: String) -> Result<Value, String
         return Err(format!("commit 格式不對：{hash}"));
     }
     let root = repo_root(&dir)?;
-    let args: Vec<&str> = SHOW_BASE.iter().copied().chain(["--first-parent", "--name-status", "-z", &hash]).collect();
+    // 狀態（--raw）與行數（--numstat）一個 git 程序一起拿：輸出先是每個檔案的狀態，接著是每個檔案的行數
+    let args: Vec<&str> = SHOW_BASE.iter().copied().chain(["--first-parent", "--raw", "--numstat", "-z", &hash]).collect();
     let output = run_git_ok(&root, &args)?;
-    let stat_args: Vec<&str> = SHOW_BASE.iter().copied().chain(["--first-parent", "--numstat", "-z", &hash]).collect();
-    // 讀不到行數不影響清單，只是不顯示 +N｜-N
-    let stats = run_git_ok(&root, &stat_args).map(|text| parse_numstat(&text)).unwrap_or_default();
-    let files: Vec<Value> = parse_name_status(&output)
+    let stats = parse_numstat(&output);
+    let files: Vec<Value> = parse_raw_status(&output)
         .into_iter()
         .map(|(status, path)| {
             let (added, removed) = stats.get(&path).copied().unwrap_or((None, None));
@@ -1119,7 +1252,7 @@ pub async fn git_generate_message(dir: String) -> Result<String, String> {
 mod tests {
     use super::{
         build_commit_prompt, clean_commit_message, cut_at_char_boundary, editor_url, is_backup_id, is_commit_hash,
-        Path, answer_with_signature, is_safe_relative_path, parse_log, parse_name_status, signature_of, truncate_diff, Commit,
+        Path, answer_with_signature, is_safe_relative_path, parse_log, parse_numstat, parse_raw_status, signature_of, truncate_diff, Commit,
         MAX_DIFF_BYTES,
     };
 
@@ -1155,12 +1288,18 @@ mod tests {
         assert!(parse_log("").is_empty());
     }
 
+    /// git show --raw --numstat -z 的輸出：狀態與行數都從同一份讀
     #[test]
-    fn parses_name_status_pairs() {
+    fn parses_status_and_line_counts_from_one_output() {
+        let output = ":100644 100644 bcd9812 5aa4719 M\0src/a b.rs\0:000000 100644 0000000 1234567 A\0說明.md\0:100644 000000 1234567 0000000 D\0img.png\03\t1\tsrc/a b.rs\010\t0\t說明.md\0-\t-\timg.png\0";
         assert_eq!(
-            parse_name_status("M\0src/a.rs\0A\0說明.md\0"),
-            vec![("M".to_string(), "src/a.rs".to_string()), ("A".to_string(), "說明.md".to_string())]
+            parse_raw_status(output),
+            vec![("M".to_string(), "src/a b.rs".to_string()), ("A".to_string(), "說明.md".to_string()), ("D".to_string(), "img.png".to_string())]
         );
+        let stats = parse_numstat(output);
+        assert_eq!(stats.len(), 3);
+        assert_eq!((stats["src/a b.rs"], stats["說明.md"], stats["img.png"]), ((Some(3), Some(1)), (Some(10), Some(0)), (None, None)));
+        assert!(parse_raw_status("").is_empty());
     }
 
     #[test]
@@ -1435,5 +1574,126 @@ mod sync_tests {
         assert_eq!(checkout_args("origin/feat", &remotes, &["feat".to_string()]), ["checkout", "feat"]);
         assert_eq!(checkout_args("main", &remotes, &none), ["checkout", "main"]);
         assert_eq!(checkout_args("1a2b3c4", &remotes, &none), ["checkout", "1a2b3c4"]);
+    }
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::{diff_answer, git_log, is_outside_any_repo, refs_fingerprint, repo_root, DiffSource};
+    use std::path::Path;
+    use tauri::async_runtime::block_on;
+
+    fn git(dir: &Path, args: &[&str]) {
+        assert!(super::git_command(dir).args(args).status().unwrap().success(), "git {args:?} 失敗");
+    }
+
+    fn fresh_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("pa-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn unchanged_diff_is_answered_without_rebuilding_the_view() {
+        let diff = "diff --git a/f.rs b/f.rs\n--- a/f.rs\n+++ b/f.rs\n@@ -1,2 +1,2 @@\n fn a() {}\n-fn b() {}\n+fn c() {}\n";
+        let answer = |palette: &'static str, known: Option<&str>| diff_answer(DiffSource { diff, path: "f.rs", palette }, known);
+        let first = answer("dark", None);
+        assert_eq!(first["kind"], "rows");
+        let signature = first["signature"].as_str().unwrap();
+        assert_eq!(answer("dark", Some(signature)), serde_json::json!({ "unchanged": true }));
+        // 換配色要拿到新的顏色
+        let light = answer("light", Some(signature));
+        assert_eq!(light["kind"], "rows");
+        assert_ne!(light["signature"], first["signature"]);
+    }
+
+    #[test]
+    fn folders_without_a_git_entry_above_are_not_repos() {
+        let base = fresh_dir("outside-test");
+        std::fs::create_dir_all(base.join("repo/.git")).unwrap();
+        std::fs::create_dir_all(base.join("repo/src/deep")).unwrap();
+        // worktree／submodule：.git 是檔案
+        std::fs::create_dir_all(base.join("linked/sub")).unwrap();
+        std::fs::write(base.join("linked/.git"), "gitdir: elsewhere").unwrap();
+        assert!(!is_outside_any_repo(&base.join("repo")));
+        assert!(!is_outside_any_repo(&base.join("repo/src/deep")));
+        assert!(!is_outside_any_repo(&base.join("linked/sub")));
+        assert!(is_outside_any_repo(Path::new("Z:/definitely/not/here")));
+        assert!(repo_root("Z:/definitely/not/here").unwrap_err().contains("不是 git 專案"));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn refs_fingerprint_follows_head_branches_and_tags() {
+        let base = fresh_dir("refs-fingerprint-test");
+        let git_dir = base.join(".git");
+        std::fs::create_dir_all(git_dir.join("refs/heads/feature")).unwrap();
+        std::fs::create_dir_all(git_dir.join("refs/tags")).unwrap();
+        std::fs::write(git_dir.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        std::fs::write(git_dir.join("refs/heads/main"), "1111\n").unwrap();
+        let start = refs_fingerprint(&base).unwrap();
+        assert_eq!(refs_fingerprint(&base).unwrap(), start, "沒動就一樣");
+        // 工作區的檔案不影響
+        std::fs::write(base.join("file.txt"), "x").unwrap();
+        assert_eq!(refs_fingerprint(&base).unwrap(), start);
+
+        std::fs::write(git_dir.join("refs/heads/main"), "2222\n").unwrap();
+        let committed = refs_fingerprint(&base).unwrap();
+        assert_ne!(committed, start, "分支往前要不一樣");
+        std::fs::write(git_dir.join("refs/heads/feature/x"), "2222\n").unwrap();
+        let branched = refs_fingerprint(&base).unwrap();
+        assert_ne!(branched, committed, "新分支（在子資料夾裡）要不一樣");
+        std::fs::write(git_dir.join("refs/tags/v1"), "2222\n").unwrap();
+        let tagged = refs_fingerprint(&base).unwrap();
+        assert_ne!(tagged, branched, "新標籤要不一樣");
+        std::fs::write(git_dir.join("HEAD"), "2222\n").unwrap();
+        assert_ne!(refs_fingerprint(&base).unwrap(), tagged, "HEAD 換了要不一樣");
+
+        // .git 是檔案（worktree）：不快取
+        let linked = base.join("linked");
+        std::fs::create_dir_all(&linked).unwrap();
+        std::fs::write(linked.join(".git"), "gitdir: elsewhere").unwrap();
+        assert!(refs_fingerprint(&linked).is_none());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// git log 的快取：新 commit、新分支、新標籤都要讀到；沒變時帶簽章只回 unchanged
+    #[test]
+    fn cached_log_follows_commits_branches_and_tags() {
+        let dir = fresh_dir("log-cache-test");
+        git(&dir, &["init", "-q"]);
+        git(&dir, &["config", "user.email", "t@example.com"]);
+        git(&dir, &["config", "user.name", "tester"]);
+        let path = dir.to_string_lossy().into_owned();
+        let log = |known: Option<String>| block_on(git_log(path.clone(), 0, 50, None, known)).unwrap();
+        let subjects = |value: &serde_json::Value| value["commits"].as_array().unwrap().iter().map(|commit| commit["subject"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        let commit = |name: &str| {
+            std::fs::write(dir.join("f.txt"), name).unwrap();
+            git(&dir, &["add", "-A"]);
+            git(&dir, &["commit", "-q", "-m", name]);
+        };
+
+        assert!(subjects(&log(None)).is_empty(), "還沒有 commit");
+        commit("one");
+        let first = log(None);
+        assert_eq!(subjects(&first), ["one"]);
+        let signature = first["signature"].as_str().unwrap().to_string();
+        assert_eq!(log(Some(signature.clone()))["unchanged"], true);
+
+        commit("two");
+        let second = log(Some(signature));
+        assert_eq!(subjects(&second), ["two", "one"], "新 commit 要讀到");
+        git(&dir, &["tag", "v1"]);
+        let tagged = log(second["signature"].as_str().map(String::from));
+        assert!(tagged["commits"][0]["refs"].to_string().contains("refs/tags/v1"), "新標籤要讀到：{tagged}");
+        git(&dir, &["branch", "side", "HEAD~1"]);
+        let branched = log(tagged["signature"].as_str().map(String::from));
+        assert!(branched["commits"][1]["refs"].to_string().contains("refs/heads/side"), "新分支要讀到：{branched}");
+        // 收進 packed-refs 之後再動也要讀到
+        git(&dir, &["pack-refs", "--all"]);
+        commit("three");
+        assert_eq!(subjects(&log(branched["signature"].as_str().map(String::from))), ["three", "two", "one"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

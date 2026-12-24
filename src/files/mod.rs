@@ -92,13 +92,18 @@ pub(crate) fn ignored_paths(dir: &str, paths: &[String]) -> HashSet<String> {
     String::from_utf8_lossy(&output.stdout).split('\0').filter(|path| !path.is_empty()).map(str::to_string).collect()
 }
 
-/// 一層資料夾的內容（還沒問 .gitignore）：排好序、截斷，加上簽章（名字、類型、大小、修改時間與根目錄 .gitignore 都沒變就一樣）
+/// 一層資料夾的內容（還沒問 .gitignore）：排好序、截斷，加上簽章。
+/// 簽章只看畫面上看得出來的東西：有哪些項目、各是檔案還是資料夾，加上忽略規則（根目錄與這一層的 .gitignore）有沒有動。
+/// 檔案的大小、修改時間不算：agent 一直在改檔案內容時，清單其實沒變，不必每次都重傳、重問 git、重畫
 struct Listing {
     path: String,
-    entries: Vec<(String, bool, bool, u64)>,
+    /// (名字, 是資料夾, 是符號連結)
+    entries: Vec<(String, bool, bool)>,
     truncated: bool,
     signature: String,
 }
+
+const IGNORE_FILE: &str = ".gitignore";
 
 fn modified_ms(metadata: &std::fs::Metadata) -> u128 {
     metadata.modified().ok().and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |since| since.as_millis())
@@ -109,9 +114,9 @@ fn read_listing(dir: &str, path: &str) -> Result<Listing, String> {
     let (root, target) = resolve(dir, path)?;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     // .gitignore 改了，灰色標記會變：一起算進簽章
-    std::fs::metadata(root.join(".gitignore")).ok().map(|meta| (meta.len(), modified_ms(&meta))).hash(&mut hasher);
-    // (名字, 是資料夾, 是符號連結, 大小, 修改時間)
-    let mut found: Vec<(String, bool, bool, u64, u128)> = std::fs::read_dir(&target)
+    std::fs::metadata(root.join(IGNORE_FILE)).ok().map(|meta| (meta.len(), modified_ms(&meta))).hash(&mut hasher);
+    // (名字, 是資料夾, 是符號連結, 這一層自己的 .gitignore 的大小與修改時間)
+    let mut found: Vec<(String, bool, bool, Option<(u64, u128)>)> = std::fs::read_dir(&target)
         .map_err(|e| format!("無法讀取資料夾：{e}"))?
         .flatten()
         .filter_map(|entry| {
@@ -122,10 +127,9 @@ fn read_listing(dir: &str, path: &str) -> Result<Listing, String> {
             let is_symlink = entry.file_type().is_ok_and(|kind| kind.is_symlink());
             // 符號連結看它指到的東西是資料夾還是檔案
             let metadata = std::fs::metadata(entry.path()).ok()?;
-            // 資料夾的修改時間與大小不算（macOS 上資料夾的大小會隨項目數變）：裡面多一個檔案它們就會變，
-            // 但那是下一層清單的事，這一層看起來沒變
-            let (size, modified) = if metadata.is_dir() { (0, 0) } else { (metadata.len(), modified_ms(&metadata)) };
-            Some((name, metadata.is_dir(), is_symlink, size, modified))
+            // 子資料夾自己的 .gitignore 也會改變這一層的灰色標記
+            let rules = (name == IGNORE_FILE && !metadata.is_dir()).then(|| (metadata.len(), modified_ms(&metadata)));
+            Some((name, metadata.is_dir(), is_symlink, rules))
         })
         .collect();
     // read_dir 的順序不固定：排好序再算簽章
@@ -133,7 +137,7 @@ fn read_listing(dir: &str, path: &str) -> Result<Listing, String> {
     let truncated = found.len() > MAX_ENTRIES;
     found.truncate(MAX_ENTRIES);
     found.hash(&mut hasher);
-    let entries = found.into_iter().map(|(name, is_dir, is_symlink, size, _)| (name, is_dir, is_symlink, size)).collect();
+    let entries = found.into_iter().map(|(name, is_dir, is_symlink, _)| (name, is_dir, is_symlink)).collect();
     Ok(Listing { path: path.to_string(), entries, truncated, signature: format!("{:x}", hasher.finish()) })
 }
 
@@ -148,9 +152,7 @@ fn listing_json(Answer { listing, ignored }: Answer) -> Value {
         .entries
         .iter()
         .zip(paths_to_check(listing))
-        .map(|((name, is_dir, is_symlink, size), checked)| {
-            json!({ "name": name, "isDir": is_dir, "isSymlink": is_symlink, "isIgnored": ignored.contains(&checked), "size": if *is_dir { 0 } else { *size } })
-        })
+        .map(|((name, is_dir, is_symlink), checked)| json!({ "name": name, "isDir": is_dir, "isSymlink": is_symlink, "isIgnored": ignored.contains(&checked) }))
         .collect();
     json!({ "entries": items, "truncated": listing.truncated, "signature": listing.signature })
 }
@@ -160,7 +162,7 @@ struct Answer<'a> {
     ignored: &'a HashSet<String>,
 }
 
-/// 回傳 { entries: [{ name, isDir, isIgnored, isSymlink, size }], truncated, signature }；path 是相對於 dir 的資料夾（空字串＝最上層）。
+/// 回傳 { entries: [{ name, isDir, isIgnored, isSymlink }], truncated, signature }；path 是相對於 dir 的資料夾（空字串＝最上層）。
 /// 排序：資料夾在前。.git 資料夾本身不列出
 #[tauri::command]
 pub async fn files_list(dir: String, path: String) -> Result<Value, String> {
@@ -626,6 +628,20 @@ mod tests {
         let same = block_on(files_list_many(dir.clone(), paths.clone(), known.clone())).unwrap();
         assert_eq!(same["listings"][""]["unchanged"], true);
         assert_eq!(same["listings"]["src"]["unchanged"], true);
+
+        // 只改檔案內容（agent 一直在寫檔）：清單看起來沒變，一樣只回 unchanged
+        std::fs::write(folder.join("src/a.rs"), "a much longer file now").unwrap();
+        let edited = block_on(files_list_many(dir.clone(), paths.clone(), known.clone())).unwrap();
+        assert_eq!(edited["listings"]["src"]["unchanged"], true);
+
+        // 子資料夾自己的 .gitignore 改了：那一層的灰色標記會變，要回新內容
+        std::fs::write(folder.join("src/.gitignore"), "a.rs\n").unwrap();
+        let with_rules = block_on(files_list_many(dir.clone(), paths.clone(), known.clone())).unwrap();
+        let known_rules = with_rules["listings"]["src"]["signature"].as_str().unwrap().to_string();
+        std::fs::write(folder.join("src/.gitignore"), "a.rs\n*.tmp\n").unwrap();
+        let rules_edited = block_on(files_list_many(dir.clone(), vec!["src".to_string()], [("src".to_string(), known_rules)].into())).unwrap();
+        assert!(rules_edited["listings"]["src"]["entries"].as_array().unwrap().iter().any(|entry| entry["name"] == "a.rs" && entry["isIgnored"] == true));
+        std::fs::remove_file(folder.join("src/.gitignore")).unwrap();
 
         // src 多一個檔案：只有 src 回新內容
         std::fs::write(folder.join("src/b.rs"), "b").unwrap();

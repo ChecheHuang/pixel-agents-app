@@ -43,13 +43,16 @@
   };
 
   // ---- 檢視區的分頁（像 VS Code 的編輯器分頁）----
-  // editor = { tabs: [{ id, kind: 'graph'|'file'|'change'|'commit'|'page', path?, group?, hash?, isPreview }], activeId }
+  // editor = { tabs: [{ id, kind: 'graph'|'file'|'change'|'commit'|'page', path?, group?, hash?, repo?, isPreview }], activeId }
+  // repo：變更、commit、Graph 分頁屬於哪個 repo（資料夾底下有好幾個時；null＝資料夾本身）。不同 repo 的同一個檔案是不同分頁
   // page：Claude 用 HTML 回答產生的頁面（path 是絕對路徑，內容由 page-view.js 蓋在檢視區上）
 
-  const GRAPH_TAB = { id: 'graph', kind: 'graph', isPreview: false };
-  const tabIdOf = ({ kind, path, group, hash }) =>
+  const localTabIdOf = ({ kind, path, group, hash }) =>
     kind === 'graph' ? 'graph' : kind === 'change' ? `change:${group}:${path}` : kind === 'commit' ? `commit:${hash}:${path}` : `${kind}:${path}`;
-  const makeTab = ({ kind, path = null, group = null, hash = null }) => ({ id: tabIdOf({ kind, path, group, hash }), kind, path, group, hash, isPreview: kind !== 'graph' });
+  const tabIdOf = ({ repo, ...tab }) => (repo ? `${repo}|${localTabIdOf(tab)}` : localTabIdOf(tab));
+  const makeTab = ({ kind, path = null, group = null, hash = null, repo = null }) => ({ id: tabIdOf({ kind, path, group, hash, repo }), kind, path, group, hash, repo, isPreview: kind !== 'graph' });
+  // 內容跟著 repo 走的分頁；檔案、頁面分頁不分 repo
+  const isRepoTab = ({ kind }) => kind === 'graph' || kind === 'change' || kind === 'commit';
   const pinned = (tab) => ({ ...tab, isPreview: false });
 
   // 開分頁：已經開著就切過去（isPinned 時順便固定）；預覽開法會取代原本的預覽分頁（同一個位置），沒有預覽分頁才加在目前分頁右邊
@@ -97,6 +100,23 @@
       if (name.startsWith('refs/heads/')) return { name: name.slice('refs/heads/'.length), kind: isHead ? 'head' : 'branch' };
       return { name: name.replace(/^refs\//, ''), kind: 'other' };
     });
+
+  // git pull／push 失敗時要給使用者看的原因。git 的輸出很長：真正的原因在 fatal:／error:／! [rejected]／CONFLICT 開頭的那幾行，
+  // hint: 是建議做法。有原因就只留原因（最多兩行）；沒有這種行（例如沒設定上游）時，原因寫在最前面，取開頭兩行
+  const REASON_LINE = /^(fatal:|error:|CONFLICT |! \[)/;
+  const SUMMARY_LINES = 2;
+  const remoteErrorSummary = (text) => {
+    const lines = String(text)
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line && !line.startsWith('hint:'));
+    const reasons = lines.filter((line) => REASON_LINE.test(line));
+    return (reasons.length > 0 ? reasons : lines).slice(0, SUMMARY_LINES).join(' ');
+  };
+
+  // 重讀回來的最前面一段（head）跟手上已經載入的（loaded）開頭一樣嗎：同樣的 commit、同樣的分支與標籤
+  const isSameLogHead = ({ loaded, head }) =>
+    head.every((commit, index) => loaded[index]?.hash === commit.hash && loaded[index].refs.join('\n') === commit.refs.join('\n'));
 
   // commit 詳情的檔案樹：files（[{ path, ... }]）→ 依顯示順序排好的列。
   // 只有一個子資料夾、本身沒有檔案的資料夾合併成一列（apps / M901_New），跟 VS Code Git Graph 一樣；
@@ -170,13 +190,15 @@
     isStillListed,
     followSelection,
     isFolderPath,
-    GRAPH_TAB,
     makeTab,
+    isRepoTab,
     openTab,
     closeTab,
     pinTab,
     retargetTab,
     parseRefs,
+    remoteErrorSummary,
+    isSameLogHead,
     fileTree,
     formatDateTime,
     relativeTime,

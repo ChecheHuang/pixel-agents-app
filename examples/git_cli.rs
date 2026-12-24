@@ -18,6 +18,19 @@ mod platform {
     }
 }
 
+/// files/office.rs 找轉檔快取的資料夾用
+mod mcp_bridge {
+    pub fn app_dir() -> Option<std::path::PathBuf> {
+        crate::platform::app_dir()
+    }
+}
+/// 「在資料夾中顯示」會打開外部程式，測試用命令列不執行
+mod pages {
+    pub fn reveal_in_folder(_page: &std::path::Path) -> Result<(), String> {
+        Err("測試用命令列不開啟檔案總管".to_string())
+    }
+}
+
 use serde_json::{json, Value};
 use tauri::async_runtime::block_on;
 

@@ -243,7 +243,10 @@
       reported.timer = setTimeout(reportSelection, SELECTION_REPORT_MS);
     });
 
-    return { attach, holdsRender, sendButton };
+    // 這個 agent 的留言與草稿；沒有就是 null。每次改動都換一個新物件，所以「同一個物件」就是沒變（git.js 用來判斷 diff 要不要重畫）
+    const snapshotOf = (agentId) => byAgent.get(agentId) ?? null;
+
+    return { attach, holdsRender, sendButton, snapshotOf };
   };
 
   window.__paDiffComments = { create };

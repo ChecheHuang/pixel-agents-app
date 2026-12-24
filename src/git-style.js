@@ -53,17 +53,24 @@
     #${PANEL_ID} .pa-git-btn:hover { background: var(--color-panel-hover, #3a3a52); }
     #${PANEL_ID} .pa-git-tab { height: 26px; padding: 0 12px; cursor: pointer; background: transparent; border: 0; border-bottom: 2px solid transparent; opacity: .7; }
     #${PANEL_ID} .pa-git-tab { display: inline-flex; align-items: center; }
-    #${PANEL_ID} .pa-git-stash { margin-left: 4px; padding: 0 8px; font-size: 13px; line-height: 20px; border-radius: 10px; color: var(--pa-git-warn); border: 1px solid var(--pa-git-warn); white-space: nowrap; cursor: help; }
     #${PANEL_ID} .pa-git-tab[aria-selected="true"] { opacity: 1; border-bottom-color: var(--color-accent-bright, #8b7bff); }
     /* 側欄收著：目前的側欄頁籤底線改成虛線（再點一次就展開） */
-    #${PANEL_ID}[data-side-collapsed="true"] .pa-git-tab[aria-selected="true"]:not([data-tab="graph"]) { border-bottom-style: dashed; opacity: .85; }
-    #${PANEL_ID} .pa-git-branch { font-weight: 700; color: var(--color-accent-bright, #8b7bff); white-space: nowrap; margin-left: 8px; }
-    #${PANEL_ID} .pa-git-repo {
-      max-width: 260px; height: 24px; margin-left: 8px; padding: 0 4px; font: inherit; color: inherit; cursor: pointer;
-      background: var(--color-bg-dark, #00000040); border: 1px solid var(--color-border, #4a4a6a);
+    #${PANEL_ID}[data-side-collapsed="true"] .pa-git-tab[aria-selected="true"] { border-bottom-style: dashed; opacity: .85; }
+    /* 變更側欄：每個 repo 一段。標題列黏在上面，捲動時看得到現在是哪個 repo */
+    #${PANEL_ID} .pa-git-section { border-bottom: 1px solid var(--pa-git-line); }
+    #${PANEL_ID} .pa-git-section-head {
+      position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 6px; min-height: 32px; padding: 2px 6px; box-sizing: border-box;
+      cursor: pointer; user-select: none; background: var(--color-panel, #252538);
     }
-    #${PANEL_ID} .pa-git-repo:focus-visible { outline: 2px solid var(--color-accent-bright, #8b7bff); outline-offset: 1px; }
-    #${PANEL_ID} .pa-git-repo option { color: #fff; background: #1e1e2e; }
+    #${PANEL_ID} .pa-git-section-head:hover { background: var(--color-panel-hover, #33334a); }
+    #${PANEL_ID} .pa-git-section-head:focus-visible { outline: 1px solid var(--color-accent-bright, #8b7bff); outline-offset: -1px; }
+    #${PANEL_ID} .pa-git-section-name { flex: 0 1 auto; min-width: 40px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #${PANEL_ID} .pa-git-section-branch { flex: 0 2 auto; min-width: 0; color: var(--color-accent-bright, #8b7bff); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #${PANEL_ID} .pa-git-section-badges, #${PANEL_ID} .pa-git-section-actions { flex: none; display: flex; align-items: center; gap: 2px; }
+    #${PANEL_ID} .pa-git-section[data-open="false"] > .pa-git-commitbox, #${PANEL_ID} .pa-git-section[data-open="false"] > .pa-git-section-list { display: none; }
+    #${PANEL_ID} .pa-git-section > .pa-git-notice { padding: 6px 8px 0; }
+    #${PANEL_ID} .pa-git-section > .pa-git-notice[hidden] { display: none; }
+    #${PANEL_ID} .pa-git-section-list { padding-bottom: 6px; }
     #${PANEL_ID} .pa-git-root {
       flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
       color: var(--color-text-muted, #ffffff80); direction: rtl; text-align: left;
@@ -102,7 +109,8 @@
     #${PANEL_ID} .pa-git-commit:disabled { opacity: .45; cursor: default; }
     #${PANEL_ID} .pa-git-notice { font-size: 13px; color: var(--color-text-muted, #ffffff80); white-space: pre-wrap; overflow-wrap: anywhere; }
     #${PANEL_ID} .pa-git-notice[data-error="true"] { color: var(--color-status-error, #ff6b6b); }
-    #${PANEL_ID} .pa-git-list { flex: 1; min-height: 0; overflow: auto; }
+    /* scroll-padding：用鍵盤選到的列不要被黏在上面的 repo 標題列蓋住 */
+    #${PANEL_ID} .pa-git-list { flex: 1; min-height: 0; overflow: auto; scroll-padding-top: 34px; }
     #${PANEL_ID} .pa-git-group { display: flex; align-items: center; gap: 8px; padding: 6px 10px 3px 6px; font-size: 14px; font-weight: 600; cursor: pointer; user-select: none; }
     #${PANEL_ID} .pa-git-group:hover { background: var(--color-panel-hover, #ffffff14); }
     #${PANEL_ID} .pa-git-chevron { flex: none; width: 14px; text-align: center; font-size: 15px; line-height: 1; color: var(--color-text-muted, #ffffff80); }
@@ -322,7 +330,7 @@
     #${PANEL_ID} .pa-git-stat-del { color: var(--pa-git-del); margin-left: 6px; }
     #${PANEL_ID} .pa-git-diffnav { flex: none; display: flex; gap: 2px; }
     /* 鍵盤操作：清單可以聚焦，聚焦時畫一圈外框 */
-    #${PANEL_ID} .pa-git-list:focus-visible, #${PANEL_ID} .pa-git-commits:focus-visible, #${PANEL_ID} .pa-git-detail-files:focus-visible, #${PANEL_ID} .pa-git-diff:focus-visible {
+    #${PANEL_ID} .pa-git-list:focus-visible, #${PANEL_ID} .pa-git-section-list:focus-visible, #${PANEL_ID} .pa-git-commits:focus-visible, #${PANEL_ID} .pa-git-detail-files:focus-visible, #${PANEL_ID} .pa-git-diff:focus-visible {
       outline: 1px solid var(--color-accent-bright, #8b7bff); outline-offset: -1px;
     }
     /* 提示：複製成功、已復原…，面板底部中間短暫出現 */

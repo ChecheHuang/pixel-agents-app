@@ -1,10 +1,11 @@
 // Git 面板的頁面端（Rust 端見 git.rs，純計算見 git-calc.js）：
 // - 終端機上方工具列（名字旁邊）有「純 Claude」「📁 檔案」「⎇ Git」三顆切換鈕：檔案／Git 像 VS Code 一樣，左邊全高側欄＋右上檢視，
-//   終端機縮到右下照常可用（見 git-dock.js）；標題列的「檔案｜變更｜圖譜」頁籤切換內容，「純 Claude」收起回到只有終端機；每個 agent 各自記住用哪個
-// - 「變更」分頁（像 VS Code 的原始檔控制）：提交訊息＋提交按鈕、暫存的變更／變更／未追蹤的檔案，
+//   終端機縮到右下照常可用（見 git-dock.js）；標題列的「檔案｜變更」頁籤切換內容，「純 Claude」收起回到只有終端機；每個 agent 各自記住用哪個
+// - 「變更」分頁（像 VS Code 的原始檔控制）：資料夾底下每個 git repo 各一段（只有一個也一樣），標題列有分支與 Graph／Pull／Push，
+//   展開是提交訊息＋提交按鈕、暫存的變更／變更／未追蹤的檔案，
 //   每個檔案可以暫存、取消暫存、捨棄；右邊是左舊右新的並排 diff，沒改的行收成「N 條隱藏行」可展開
 // - 檔案樹、變更清單、圖譜的檔案清單每一列都能拖到終端機上放開，把路徑貼進去（見 dock-drag.js）
-// - 「圖譜」分頁（像 Git Graph）：所有分支的 commit 圖、分支／標籤徽章、作者、時間；點 commit 看改了哪些檔案與 diff
+// - 每個 repo 的「Git Graph」各自一個分頁：所有分支的 commit 圖、分支／標籤徽章、作者、時間；點 commit 看改了哪些檔案與 diff
 // - 每隔幾秒自動重讀，agent 改檔案或有新 commit 時畫面會跟著更新
 // - 鍵盤：清單用 ↑↓ 選、空白鍵暫存／取消暫存、Delete 捨棄、Enter 跳到 diff（圖譜的檔案清單 Enter 是開在「📁 檔案」面板）；右鍵選單可複製路徑／hash、在 VS Code 開啟
 // - 捨棄已追蹤檔案前 Rust 端會先備份，可以在幾秒內按「復原」
@@ -15,7 +16,7 @@
   const menu = window.__paGitMenu;
   if (!invoke || !calc || !menu || !window.__paGitStyle || !window.__paGitFiles || !window.__paGitDock || !window.__paDockDrag || !window.__paDiffComments) return;
   const { LETTER_LABELS, groupChanges, letterOf, splitPath, followSelection } = calc;
-  const { parseRefs, relativeTime, fileTree, formatDateTime, GRAPH_TAB, makeTab } = calc;
+  const { parseRefs, relativeTime, fileTree, formatDateTime, makeTab, isRepoTab } = calc;
 
   const TOGGLE_ID = 'pa-git-toggle';
   const FILES_TOGGLE_ID = 'pa-files-toggle';
@@ -34,8 +35,17 @@
   const PEEK_MS = 5000;
   // 檔案監看正常時的保底輪詢（事件可能漏掉）；沒有監看時才用上面那些短間隔
   const WATCHED_POLL_MS = 30000;
+  // 檢視區沒在看的 repo（側欄展開著的那幾段）沒有監看時多久重讀一次，最多同時讀幾個
+  const SECTION_POLL_MS = 10000;
+  // 收著的只要標題列上的變更數，更久才看一次
+  const FOLDED_SECTION_POLL_MS = 60000;
+  const MAX_SECTION_READS = 4;
+  // 除了正在看的 repo，最多再監看幾個；Rust 端有總數上限（git/watch.rs），其他的用輪詢
+  const MAX_WATCHED_SECTIONS = 6;
   const GRAPH_WATCHED_POLL_MS = 60000;
   const GRAPH_PAGE = 200;
+  // 重讀圖譜時一次最多讀幾筆：跟 Rust 端一次最多給的一樣（git/mod.rs 的 MAX_LOG_COMMITS）
+  const GRAPH_RELOAD_MAX = 1000;
   const LOAD_MORE_DISTANCE = 300;
   const HEADER_HEIGHT = 38;
   // 側欄寬度：「檔案」與「變更」共用同一個
@@ -100,6 +110,10 @@
     Object.entries(attributes).forEach(([name, value]) => el.setAttribute(name, value));
     return el;
   };
+  // 值不一樣才寫：寫了 DOM（就算是同樣的字）會觸發樣式重算與別人的監看器
+  const setIfChanged = ({ el, name, value }) => {
+    if (el[name] !== value) el[name] = value;
+  };
   const svgElement = ({ tag, attributes }) => {
     const el = document.createElementNS(SVG_NS, tag);
     Object.entries(attributes).forEach(([name, value]) => el.setAttribute(name, String(value)));
@@ -137,7 +151,7 @@
       // 瀏覽器不讓存（無痕、被擋）就只在這次開著的時候有效
     }
   };
-  // 變更清單裡收合起來的群組（'staged'、'unstaged'、'untracked'）
+  // 變更清單裡收合起來的群組（'staged'、'unstaged'、'untracked'；底下的 repo 前面加「路徑|」）
   const COLLAPSED_KEY = 'pixel-agents-app:git-collapsed-groups';
   const readCollapsed = () => {
     try {
@@ -147,8 +161,9 @@
     }
   };
   const collapsedGroups = readCollapsed();
-  const toggleGroup = (kind) => {
-    if (!collapsedGroups.delete(kind)) collapsedGroups.add(kind);
+  const groupKeyOf = ({ section, kind }) => (section.repo ? `${section.repo}|${kind}` : kind);
+  const toggleGroup = (key) => {
+    if (!collapsedGroups.delete(key)) collapsedGroups.add(key);
     try {
       localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...collapsedGroups]));
     } catch {
@@ -168,7 +183,7 @@
   // 各 agent 檢視區開著的分頁（Git Graph、檔案、diff；像 VS Code 的編輯器分頁），頁面重新整理前都記著
   const editorsOf = new Map();
   const EMPTY_EDITOR = { tabs: [], activeId: null };
-  // 各 agent 打到一半的提交訊息（切換 agent 時不會混在一起）
+  // 打到一半的提交訊息：`agentId|repo` → 文字（切換 agent、不同 repo 都不會混在一起）
   const drafts = new Map();
   // 「檔案」分頁（git-files.js）；面板第一次建立時才建
   const filesRef = { tab: null };
@@ -180,9 +195,17 @@
     width: 1,
     hasMore: true,
     isLoading: false,
+    // 正在往下載入更多（清單最下面那顆按鈕顯示「載入中…」）；背景重讀不算
+    isLoadingMore: false,
     lastFetch: 0,
     error: null,
+    // signature 是最前面 signatureLimit 筆的簽章（重讀時帶去問「有沒有變」）
     signature: '',
+    signatureLimit: 0,
+    // 畫好的列（hash → { key, el }）與展開的詳情（{ inputs, el }）：內容沒變就重用，不必每次重畫都重建幾千個節點
+    rowEls: new Map(),
+    detail: null,
+    more: null,
     selectedHash: null,
     files: null,
     // 展開詳情的檔案樹裡反白的那個（鍵盤上下移動；Enter 才開 diff 分頁）
@@ -192,9 +215,8 @@
     collapsedDirs: new Set(),
   });
 
-  // 目前正在看的 agent 的資料；isDirty 表示畫面要重畫
-  // 一個資料夾下可以有好幾個 git repo（放了好幾個專案的資料夾、或 repo 裡還有 repo）：標題列的 Repo 選單決定 Git 的部分看哪一個。
-  // 每個資料夾記得上次選了哪個（只在這台電腦）；沒選就是資料夾本身
+  // 一個資料夾下可以有好幾個 git repo（放了好幾個專案的資料夾、或 repo 裡還有 repo）：每個 repo 在側欄是一段（section），
+  // 狀態、提交、圖譜各自獨立。view.repo 是檢視區正在看的那個（目前分頁屬於誰就是誰），記在這台電腦，下次從它開始
   const REPO_CHOICE_KEY = 'pixel-agents-app:git-repo-choice';
   const REPOS_STALE_MS = 10000;
   const repoChoices = () => {
@@ -210,35 +232,56 @@
     localStorage.setItem(REPO_CHOICE_KEY, JSON.stringify(repo ? { ...others, [dir]: repo } : others));
   };
 
+  const newSection = (repo) => ({
+    // repo 的路徑；null＝agent 的資料夾本身
+    repo,
+    status: null,
+    // Rust 給的簽章，下次帶去問「有沒有變」
+    statusSignature: null,
+    error: null,
+    lastFetch: 0,
+    isLoading: false,
+    graph: emptyGraph(),
+    // 等使用者確認捨棄的檔案（`kind:path`）、提交框下面的通知
+    confirming: null,
+    notice: null,
+    isBusy: false,
+    isGenerating: false,
+    // 展開或收起；null＝還沒決定（見 isSectionOpen）
+    isOpen: null,
+    // 畫面上那則通知是照哪一個 notice 物件畫的（undefined＝還沒畫過）
+    shownNotice: undefined,
+    // 畫面上的節點（見 sectionElOf）；節點留著重用，打字到一半不會被重畫打斷。listKey：變更清單上次是照什麼畫的
+    el: null,
+    listKey: null,
+    // 清單上的列（`kind:path` → { key, el }，見 changeRowOf）與目前反白的那一列：換選取只改兩列的屬性，不重建整份清單
+    rowEls: new Map(),
+    shownSelection: null,
+  });
+
+  // 目前正在看的 agent 的資料；isDirty 表示畫面要重畫
   const view = {
     agentId: null,
     // agent 的工作資料夾：檔案、技能、shell 都看它
     dir: null,
-    // Git 的部分看哪個 repo（null＝資料夾本身）；repos 是資料夾底下找到的 repo 清單（null＝還沒問）
+    // 檢視區看哪個 repo（null＝資料夾本身）；repos 是資料夾底下找到的 repo 清單（null＝還沒問）
     repo: null,
     repos: null,
     reposAt: 0,
     isLoadingRepos: false,
+    // repo（null 也算一個）→ section
+    sections: new Map(),
     // 檢視區的分頁（見 git-calc.js 的 openTab）；變更 diff 看 selected，commit diff 看 commitDiff
     editor: EMPTY_EDITOR,
     commitDiff: null,
-    status: null,
-    error: null,
     selected: null,
-    // Rust 整理好的並排 diff 與它的簽章；statusSignature／diffSignature 是上次拿到的簽章，下次帶去問「有沒有變」
-    statusSignature: null,
+    // Rust 整理好的並排 diff 與它的簽章
     diffView: null,
     diffKey: null,
     diffSignature: null,
     // 展開過的隱藏行：foldKey → 那一段的列（向 Rust 要來的）
     expanded: new Map(),
-    confirming: null,
-    notice: null,
-    isBusy: false,
-    isGenerating: false,
     isLoading: false,
-    lastFetch: 0,
-    graph: emptyGraph(),
     // 停靠區現在顯示哪一個：'git' | 'files'（沒開就是 undefined）
     dock: undefined,
     // 檔案分頁目前載入的是哪個 agent＋資料夾（變了就重新載入）
@@ -247,11 +290,27 @@
     reveal: null,
     isDirty: true,
   };
+  const sectionOf = (repo) => {
+    const key = repo ?? null;
+    if (!view.sections.has(key)) view.sections.set(key, newSection(key));
+    return view.sections.get(key);
+  };
+  const activeSection = () => sectionOf(view.repo);
+  // view.status、view.graph…指的是檢視區正在看的那個 repo 的
+  ['status', 'statusSignature', 'error', 'lastFetch', 'graph'].forEach((name) =>
+    Object.defineProperty(view, name, {
+      get: () => activeSection()[name],
+      set: (value) => {
+        activeSection()[name] = value;
+      },
+    }),
+  );
   const touch = () => {
     view.isDirty = true;
     window.__paUiChanged?.();
   };
   // Git 指令對哪個資料夾下
+  const dirOf = (section) => section.repo ?? view.dir;
   const gitDir = () => view.repo ?? view.dir;
   const resetView = ({ agentId }) => {
     const dir = app().directoryOf?.(agentId) ?? app().launchedDirectoryOf?.(agentId) ?? null;
@@ -261,26 +320,53 @@
       repo: savedRepoOf(dir),
       repos: null,
       reposAt: 0,
+      sections: new Map(),
       editor: editorsOf.get(agentId) ?? EMPTY_EDITOR,
       commitDiff: null,
-      status: null,
-      error: null,
       selected: null,
-      statusSignature: null,
       diffView: null,
       diffKey: null,
       diffSignature: null,
       expanded: new Map(),
-      confirming: null,
-      notice: null,
-      isBusy: false,
-      isGenerating: false,
-      lastFetch: 0,
-      graph: emptyGraph(),
       reveal: null,
       filesKey: null,
     });
+    // 還原的分頁可能屬於另一個 repo（別的 agent 看過同一個資料夾）：以分頁為準，標題與內容才會一致
+    syncActiveTab();
+  };
+
+  // 側欄要列的各段：資料夾本身的 repo 排第一，其餘依路徑。還沒問到、或底下沒有任何 repo 時只有資料夾本身
+  const repoEntries = () => (view.repos?.length ? view.repos : [{ path: view.dir, name: '', isRoot: true, branch: null, changes: null }]);
+  const sectionEntries = () => repoEntries().map((entry) => ({ entry, section: sectionOf(entry.isRoot ? null : entry.path) }));
+  const hasManyRepos = () => (view.repos?.length ?? 0) > 1;
+  const folderNameOf = (path) => (path ?? '').replace(/[\\/]+$/, '').split(/[\\/]/).pop();
+  const repoNameOf = (repo) => view.repos?.find(({ path, isRoot }) => (repo ? path === repo : isRoot))?.name || folderNameOf(repo ?? view.dir);
+
+  // 各段展開或收起（`資料夾|repo` → true／false）。沒動過的：只有一個 repo、有變更、或正在看的那個展開，其他收著（一個資料夾可能有幾十個）
+  const OPEN_SECTIONS_KEY = 'pixel-agents-app:git-open-sections';
+  const readOpenSections = () => {
+    try {
+      return JSON.parse(localStorage.getItem(OPEN_SECTIONS_KEY) ?? '{}') ?? {};
+    } catch {
+      return {};
+    }
+  };
+  const openKeyOf = (section) => `${view.dir}|${section.repo ?? ''}`;
+  const isSectionOpen = ({ section, entry }) => {
+    // 只在第一次決定：之後變更提交完了也不會自己收起來
+    section.isOpen ??= readOpenSections()[openKeyOf(section)] ?? (!hasManyRepos() || section.repo === view.repo || (entry.changes ?? 0) > 0);
+    return section.isOpen;
+  };
+  const setSectionOpen = ({ section, isOpen }) => {
+    section.isOpen = isOpen;
+    if (isOpen) section.lastFetch = 0;
+    try {
+      localStorage.setItem(OPEN_SECTIONS_KEY, JSON.stringify({ ...readOpenSections(), [openKeyOf(section)]: isOpen }));
+    } catch {
+      // 存不進去就只在這次開著的時候有效
+    }
     touch();
+    sync();
   };
 
   // ---- 提示與通知 ----
@@ -300,15 +386,15 @@
     }, TOAST_MS);
   };
 
-  // 提交框下面的通知：{ text, kind?, isError?, spinner?, ttl?, action?: { label, run } }。
+  // 某個 repo 提交框下面的通知：{ text, kind?, isError?, spinner?, ttl?, action?: { label, run } }。
   // ttl（毫秒）到了自動消失；消失前如果已經換成別則通知，就不去動新的那則
-  const setNotice = (notice) => {
-    view.notice = notice;
+  const setNotice = ({ section, notice }) => {
+    section.notice = notice;
     touch();
     if (notice?.ttl > 0) {
       setTimeout(() => {
-        if (view.notice !== notice) return;
-        view.notice = null;
+        if (section.notice !== notice) return;
+        section.notice = null;
         touch();
         render();
       }, notice.ttl);
@@ -337,7 +423,8 @@
   const stashBadge = (stashes) =>
     element({ tag: 'span', className: 'pa-git-stash-badge', text: `📦 ${stashes}`, attributes: { title: `有 ${stashes} 筆 stash（用 git stash 暫放起來的變更），記得去看看要不要取回` } });
 
-  // 每個 agent 最近一次悄悄查到的結果：{ dir, changes, stashes, signature, lastFetch }
+  // 每個 agent 最近一次悄悄查到的結果：{ dir, changes, stashes, signature, lastFetch, isStale }。
+  // isStale：查過之後檔案又有變動（監看通知的），要再查一次
   const peeks = new Map();
   const peeking = new Set();
   const peekStatus = async ({ agentId, dir }) => {
@@ -345,13 +432,15 @@
     peeking.add(agentId);
     try {
       const previous = peeks.get(agentId);
+      // 查的途中又有變動的話，onGitChanged 會再標回去
+      if (previous) previous.isStale = false;
       // 帶上次的簽章：沒變 Rust 就只回 { unchanged: true }，不必傳整份變更清單
       const status = await invoke('git_status', { dir, known: previous?.signature ?? null });
       peeks.set(
         agentId,
         status.unchanged
           ? { ...previous, lastFetch: Date.now() }
-          : { dir, changes: status.changes.length, stashes: status.stashes ?? 0, signature: status.signature, lastFetch: Date.now() },
+          : { dir, changes: status.changes.length, stashes: status.stashes ?? 0, signature: status.signature, lastFetch: Date.now(), isStale: previous?.isStale ?? false },
       );
     } catch {
       // 這個資料夾不是 git 專案、或暫時查不到：不提醒，下次再試
@@ -370,13 +459,15 @@
   const watch = { listening: null, dirs: new Map() };
 
   const onGitChanged = (dir) => {
-    if (gitDir() === dir) {
-      view.lastFetch = 0;
-      view.graph.lastFetch = 0;
-    }
+    [...view.sections.values()]
+      .filter((section) => dirOf(section) === dir)
+      .forEach((section) => {
+        section.lastFetch = 0;
+        section.graph.lastFetch = 0;
+      });
     if ((view.dir === dir || gitDir() === dir) && view.dock === 'files') filesRef.tab?.refresh();
     peeks.forEach((peek) => {
-      if (peek.dir === dir) peek.lastFetch = 0;
+      if (peek.dir === dir) peek.isStale = true;
     });
   };
 
@@ -385,8 +476,8 @@
     watch.listening ??= (async () => {
       const handler = window.__TAURI_INTERNALS__.transformCallback((event) => onGitChanged(event.payload));
       await invoke('plugin:event|listen', { event: GIT_CHANGED_EVENT, target: { kind: 'Any' }, handler });
-      // 監看數有上限，被擠掉的資料夾改回定時輪詢（不然會一直以為有在監看、永遠不更新）
-      const lostHandler = window.__TAURI_INTERNALS__.transformCallback((event) => watch.dirs.set(event.payload, false));
+      // 監看數有上限，被擠掉的資料夾先改回定時輪詢；之後又要看它時會重新登記（ensureWatching）
+      const lostHandler = window.__TAURI_INTERNALS__.transformCallback((event) => watch.dirs.delete(event.payload));
       await invoke('plugin:event|listen', { event: 'git-watch-lost', target: { kind: 'Any' }, handler: lostHandler });
       return true;
     })();
@@ -479,15 +570,15 @@
       invoke('git_blame', { dir: gitDir(), path: blame.path, rev: rev === 'worktree' ? null : rev })
         .then((data) => diffBlame.cache.get(key) && Object.assign(diffBlame.cache.get(key), { data }))
         .catch(() => diffBlame.cache.get(key) && Object.assign(diffBlame.cache.get(key), { isFailed: true }))
-        .finally(() => {
-          touch();
-          render();
-        });
+        // 回來了就補在同一份 diff 上（還在畫面上的話）；整份重畫要重建幾萬個節點
+        .finally(() => grid.isConnected && showDiffBlame({ grid, scope, blame }));
       return;
     }
     const entry = cached.data?.commits[cached.data.lines[picked.no - 1]];
     if (!entry) return;
     const { text, title } = calc.blameLabel({ entry, now: Math.floor(Date.now() / 1000) });
+    // 左右兩側各問一次，後回來的那次會再走到這裡：先拿掉已經標上的
+    grid.querySelector('.pa-git-blame')?.remove();
     cell.querySelector('.pa-git-code')?.append(element({ tag: 'span', className: 'pa-git-blame', text, attributes: { title } }));
   };
 
@@ -512,7 +603,7 @@
   // 這個 diff 是哪個檔案的哪個版本。Claude 在 agent 的資料夾工作：repo 根目錄不是那個資料夾時，相對路徑它找不到，改給完整路徑
   const reviewContext = ({ scope, path, version, isWorktree }) => {
     const plain = (folder) => (folder ?? '').replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase();
-    const joined = absolutePathOf(path);
+    const joined = absolutePathOf({ path });
     // Claude 要跟它自己一樣的路徑格式（跟 git-files.js 的選取回報相同）
     const absolutePath = /^[A-Za-z]:/.test(joined) ? joined.replaceAll('/', '\\') : joined;
     const isAtRoot = plain(view.status?.root ?? gitDir()) === plain(view.dir);
@@ -620,7 +711,7 @@
     const nav = element({ tag: 'span', className: 'pa-git-diffnav' });
     const sendButton = comments.sendButton(view.agentId);
     if (sendButton) nav.append(sendButton);
-    if (!isMissing) nav.append(openFileButton(path));
+    if (!isMissing) nav.append(openFileButton({ path }));
     nav.append(
       iconButton({ text: '↑', title: '上一處變更', onClick: () => jumpChange({ scroller, direction: 'prev' }), isDisabled: !hasChanges }),
       iconButton({ text: '↓', title: '下一處變更', onClick: () => jumpChange({ scroller, direction: 'next' }), isDisabled: !hasChanges }),
@@ -638,63 +729,108 @@
   // ---- 畫面：變更分頁 ----
 
   // action 成功時回傳要顯示的通知（沒有就回 null）；失敗時顯示錯誤，並附「重試」按鈕
-  const runAction = async (action) => {
-    if (view.isBusy) return;
-    view.isBusy = true;
-    view.confirming = null;
+  const runAction = async ({ section, action }) => {
+    if (section.isBusy) return;
+    section.isBusy = true;
+    section.confirming = null;
     touch();
     render();
     try {
-      setNotice(await action());
+      setNotice({ section, notice: await action() });
     } catch (error) {
-      setNotice({ text: String(error), isError: true, action: { label: '重試', run: () => runAction(action) } });
+      setNotice({ section, notice: { text: String(error), isError: true, action: { label: '重試', run: () => runAction({ section, action }) } } });
     } finally {
-      view.isBusy = false;
+      section.isBusy = false;
       // 下一個計時週期就會重新讀 git status
-      view.lastFetch = 0;
+      section.lastFetch = 0;
+      section.graph.lastFetch = 0;
       touch();
       render();
     }
   };
 
-  const stage = (paths) =>
-    runAction(async () => {
-      await invoke('git_stage', { dir: gitDir(), paths });
-      return null;
+  const stage = ({ section, paths }) =>
+    runAction({
+      section,
+      action: async () => {
+        await invoke('git_stage', { dir: dirOf(section), paths });
+        return null;
+      },
     });
-  const unstage = (paths) =>
-    runAction(async () => {
-      await invoke('git_unstage', { dir: gitDir(), paths });
-      return null;
+  const unstage = ({ section, paths }) =>
+    runAction({
+      section,
+      action: async () => {
+        await invoke('git_unstage', { dir: dirOf(section), paths });
+        return null;
+      },
     });
 
   // 把剛捨棄的變更套回去
-  const restoreDiscarded = (backup) =>
-    runAction(async () => {
-      await invoke('git_restore_discarded', { dir: gitDir(), backup });
-      return { text: '✓ 已復原捨棄的變更', kind: 'success', ttl: NOTICE_SUCCESS_MS };
+  const restoreDiscarded = ({ section, backup }) =>
+    runAction({
+      section,
+      action: async () => {
+        await invoke('git_restore_discarded', { dir: dirOf(section), backup });
+        return { text: '✓ 已復原捨棄的變更', kind: 'success', ttl: NOTICE_SUCCESS_MS };
+      },
     });
 
   // 已追蹤的檔案捨棄前 Rust 端會先備份（回傳 backup），所以可以在 NOTICE_UNDO_MS 內按「復原」；未追蹤的新檔案進資源回收筒
-  const discard = ({ path, kind }) =>
-    runAction(async () => {
-      const result = await invoke('git_discard', { dir: gitDir(), path, kind: kind === 'untracked' ? 'untracked' : 'tracked' });
-      const { name } = splitPath(path);
-      return result.backup
-        ? { text: `已捨棄 ${name} 的變更`, ttl: NOTICE_UNDO_MS, action: { label: '復原', run: () => restoreDiscarded(result.backup) } }
-        : { text: `已把 ${name} 移到資源回收筒`, ttl: NOTICE_SUCCESS_MS };
+  const discard = ({ section, path, kind }) =>
+    runAction({
+      section,
+      action: async () => {
+        const result = await invoke('git_discard', { dir: dirOf(section), path, kind: kind === 'untracked' ? 'untracked' : 'tracked' });
+        const { name } = splitPath(path);
+        return result.backup
+          ? { text: `已捨棄 ${name} 的變更`, ttl: NOTICE_UNDO_MS, action: { label: '復原', run: () => restoreDiscarded({ section, backup: result.backup }) } }
+          : { text: `已把 ${name} 移到資源回收筒`, ttl: NOTICE_SUCCESS_MS };
+      },
     });
 
-  const commit = (textarea) => {
+  const draftKeyOf = (section) => `${view.agentId}|${section.repo ?? ''}`;
+  // 改掉草稿，畫面上那個輸入框也跟著換（途中切走再切回來時，輸入框已經是新的）。shouldReplace 看目前的字決定要不要換
+  const replaceDraft = ({ draftKey, text, shouldReplace = () => true }) => {
+    if (text) drafts.set(draftKey, text);
+    else drafts.delete(draftKey);
+    const section = [...view.sections.values()].find((candidate) => draftKeyOf(candidate) === draftKey);
+    const textarea = section?.el?.querySelector('.pa-git-message');
+    if (!textarea || !shouldReplace(textarea.value)) return null;
+    textarea.value = text;
+    autosizeMessage(textarea);
+    return textarea;
+  };
+  const commit = ({ section, textarea }) => {
     const message = textarea.value.trim();
     if (!message) return;
-    const { agentId } = view;
-    runAction(async () => {
-      const summary = await invoke('git_commit', { dir: gitDir(), message });
-      textarea.value = '';
-      drafts.delete(agentId);
-      autosizeMessage(textarea);
-      return { text: `✓ ${summary || '已提交'}`, kind: 'success', ttl: NOTICE_SUCCESS_MS };
+    const draftKey = draftKeyOf(section);
+    runAction({
+      section,
+      action: async () => {
+        const summary = await invoke('git_commit', { dir: dirOf(section), message });
+        // 提交途中又打了別的字就留著
+        replaceDraft({ draftKey, text: '', shouldReplace: (current) => current.trim() === message });
+        return { text: `✓ ${summary || '已提交'}`, kind: 'success', ttl: NOTICE_SUCCESS_MS };
+      },
+    });
+  };
+
+  // 跟遠端同步。git 的錯誤很長，只留說明原因的那幾行（見 git-calc.js 的 remoteErrorSummary）
+  const REMOTE_ACTIONS = { pull: { command: 'git_pull', label: 'Pull', doing: '正在從遠端拉下更新…' }, push: { command: 'git_push', label: 'Push', doing: '正在推上遠端…' } };
+  const lastLines = ({ text, count }) => String(text).split('\n').filter(Boolean).slice(-count).join(' ');
+  const syncRemote = ({ section, kind }) => {
+    const { command, label, doing } = REMOTE_ACTIONS[kind];
+    return runAction({
+      section,
+      action: async () => {
+        setNotice({ section, notice: { text: doing, spinner: true } });
+        render();
+        const result = await invoke(command, { dir: dirOf(section) }).catch((error) => {
+          throw `${label} 失敗：${calc.remoteErrorSummary(error)}`;
+        });
+        return { text: `✓ ${label} 完成${result ? `：${lastLines({ text: result, count: 1 })}` : ''}`, kind: 'success', ttl: NOTICE_SUCCESS_MS };
+      },
     });
   };
 
@@ -705,49 +841,52 @@
   };
 
   // 請 Claude（claude -p）根據已暫存的變更寫提交訊息，填進輸入框讓使用者改；不會自動提交
-  const generateMessage = async (textarea) => {
-    if (view.isGenerating || view.isBusy) return;
-    const { agentId } = view;
-    const dir = gitDir();
-    view.isGenerating = true;
-    setNotice({ text: 'Claude 正在讀已暫存的變更，寫提交訊息…', spinner: true });
+  const generateMessage = async (section) => {
+    if (section.isGenerating || section.isBusy) return;
+    const draftKey = draftKeyOf(section);
+    section.isGenerating = true;
+    setNotice({ section, notice: { text: 'Claude 正在讀已暫存的變更，寫提交訊息…', spinner: true } });
     render();
     try {
-      const message = await invoke('git_generate_message', { dir });
-      if (view.agentId !== agentId) return;
-      textarea.value = message;
-      drafts.set(agentId, message);
-      autosizeMessage(textarea);
-      textarea.focus();
-      setNotice(null);
+      const message = await invoke('git_generate_message', { dir: dirOf(section) });
+      setNotice({ section, notice: null });
+      // 途中換到別的 agent：草稿留著，不搶游標
+      replaceDraft({ draftKey, text: message })?.focus();
     } catch (error) {
-      if (view.agentId === agentId) {
-        setNotice({ text: String(error), isError: true, action: { label: '重試', run: () => generateMessage(textarea) } });
-      }
+      setNotice({ section, notice: { text: String(error), isError: true, action: { label: '重試', run: () => generateMessage(section) } } });
     } finally {
-      view.isGenerating = false;
+      section.isGenerating = false;
       touch();
       render();
     }
   };
 
-  const stagedCount = () => (view.status ? groupChanges(view.status.changes).find((g) => g.kind === 'staged')?.files.length ?? 0 : 0);
+  const groupsOf = (section) => (section.status ? groupChanges(section.status.changes) : []);
 
-  const updateCommitBox = (panel) => {
-    const textarea = panel.querySelector('.pa-git-message');
-    const button = panel.querySelector('.pa-git-commit');
-    const notice = panel.querySelector('.pa-git-notice');
-    const branch = view.status?.branch ?? '';
-    textarea.placeholder = `訊息（Ctrl+Enter 提交到 ${branch}）`;
-    button.disabled = view.isBusy || view.isGenerating || stagedCount() === 0 || textarea.value.trim() === '';
-    button.title = stagedCount() === 0 ? '先暫存要提交的檔案' : '提交暫存的變更';
-    const generate = panel.querySelector('.pa-git-generate');
-    generate.disabled = view.isBusy || view.isGenerating || stagedCount() === 0;
-    generate.replaceChildren(
-      ...(view.isGenerating ? [element({ tag: 'span', className: 'pa-git-spinner' }), document.createTextNode('產生中…')] : [document.createTextNode('✨ 產生')]),
-    );
-    // 通知：轉圈圈、文字、可能還有「復原」「重試」按鈕
-    const current = view.notice;
+  const updateCommitBox = (section) => {
+    const find = (selector) => section.el.querySelector(selector);
+    const textarea = find('.pa-git-message');
+    const button = find('.pa-git-commit');
+    const notice = find('.pa-git-notice');
+    const hasStaged = groupsOf(section).some(({ kind, files }) => kind === 'staged' && files.length > 0);
+    const isLocked = section.isBusy || section.isGenerating || !hasStaged;
+    // 每次重畫每一段都會走到這裡（資料夾底下可能有幾十個 repo）：值沒變的不寫
+    setIfChanged({ el: textarea, name: 'placeholder', value: `訊息（Ctrl+Enter 提交到 ${section.status?.branch ?? ''}）` });
+    button.disabled = isLocked || textarea.value.trim() === '';
+    setIfChanged({ el: button, name: 'title', value: hasStaged ? '提交暫存的變更' : '先暫存要提交的檔案' });
+    const generate = find('.pa-git-generate');
+    generate.disabled = isLocked;
+    if (generate.dataset.generating !== String(section.isGenerating)) {
+      generate.dataset.generating = String(section.isGenerating);
+      generate.replaceChildren(
+        ...(section.isGenerating ? [element({ tag: 'span', className: 'pa-git-spinner' }), document.createTextNode('產生中…')] : [document.createTextNode('✨ 產生')]),
+      );
+    }
+    // 通知：轉圈圈、文字、可能還有「復原」「重試」按鈕。每則通知是一個新物件，同一個就是已經畫好了
+    const current = section.notice;
+    if (section.shownNotice === current) return;
+    section.shownNotice = current;
+    notice.hidden = !current;
     notice.dataset.error = String(Boolean(current?.isError));
     notice.dataset.kind = current?.kind ?? '';
     notice.replaceChildren();
@@ -757,7 +896,7 @@
     if (current.action) {
       const link = element({ tag: 'button', className: 'pa-git-link', text: current.action.label, attributes: { type: 'button' } });
       link.addEventListener('click', () => {
-        setNotice(null);
+        setNotice({ section, notice: null });
         current.action.run();
       });
       notice.append(link);
@@ -765,8 +904,8 @@
   };
 
   // 像 VS Code 變更清單的「開啟檔案」：紙張加右上角箭頭，開在「📁 檔案」面板
-  const openFileButton = (path) => {
-    const button = iconButton({ text: '', title: '開啟檔案', onClick: () => app().openInFiles(absolutePathOf(path)) });
+  const openFileButton = ({ path, section = activeSection() }) => {
+    const button = iconButton({ text: '', title: '開啟檔案', onClick: () => app().openInFiles(absolutePathOf({ path, section })) });
     const svg = svgElement({ tag: 'svg', attributes: { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.3 } });
     svg.append(
       svgElement({ tag: 'path', attributes: { d: 'M9 1.5H3.5v13h9V8' } }),
@@ -776,42 +915,43 @@
     return button;
   };
 
-  const renderChangeRow = ({ kind, file }) => {
+  const renderChangeRow = ({ section, kind, file }) => {
     const letter = letterOf({ kind, file });
     const confirmKey = `${kind}:${file.path}`;
-    const isSelected = view.selected?.kind === kind && view.selected?.path === file.path;
+    // 反白由 showSelection 標（換選取時只改那兩列）
     const row = element({
       tag: 'div',
       className: 'pa-git-file',
-      attributes: { role: 'option', title: `${kind === 'untracked' ? '未追蹤' : LETTER_LABELS[letter] ?? letter}：${file.path}`, 'aria-selected': String(isSelected) },
+      attributes: { role: 'option', title: `${kind === 'untracked' ? '未追蹤' : LETTER_LABELS[letter] ?? letter}：${file.path}`, 'aria-selected': 'false' },
     });
-    row.addEventListener('click', () => selectChange({ kind, path: file.path }));
-    row.addEventListener('dblclick', () => selectChange({ kind, path: file.path, isPinned: true }));
-    drag.attach(row, () => dragEntryOf(file.path));
+    row.addEventListener('click', () => selectChange({ section, kind, path: file.path }));
+    row.addEventListener('dblclick', () => selectChange({ section, kind, path: file.path, isPinned: true }));
+    drag.attach(row, () => dragEntryOf({ path: file.path, section }));
     row.addEventListener('contextmenu', (event) => {
       event.preventDefault();
-      selectChange({ kind, path: file.path });
+      selectChange({ section, kind, path: file.path });
       openFileMenu({
         event,
         path: file.path,
+        section,
         isMissing: letter === 'D',
-        leading: [openInFilesItem({ path: file.path, isMissing: letter === 'D' }), revealInFilesItem({ path: file.path, isMissing: letter === 'D' })],
+        leading: [openInFilesItem({ path: file.path, isMissing: letter === 'D', section }), revealInFilesItem({ path: file.path, isMissing: letter === 'D', section })],
         extra: [
-          { label: kind === 'staged' ? '取消暫存' : '暫存', onClick: () => (kind === 'staged' ? unstage : stage)([file.path]) },
-          ...(kind === 'staged' ? [] : [{ label: '捨棄變更…', onClick: () => askDiscard(confirmKey) }]),
+          { label: kind === 'staged' ? '取消暫存' : '暫存', onClick: () => (kind === 'staged' ? unstage : stage)({ section, paths: [file.path] }) },
+          ...(kind === 'staged' ? [] : [{ label: '捨棄變更…', onClick: () => askDiscard({ section, confirmKey }) }]),
         ],
       });
     });
     row.append(window.__paGitFiles.fileIconOf({ name: splitPath(file.path).name, element }), ...renderFileLabel({ path: file.path }));
-    if (view.confirming === confirmKey) {
+    if (section.confirming === confirmKey) {
       const confirm = element({ tag: 'span', className: 'pa-git-confirm' });
       const question = kind === 'untracked' ? '移到資源回收筒？' : '捨棄這個檔案的變更？';
       const yes = element({ tag: 'button', className: 'pa-git-btn', text: '確定', attributes: { type: 'button' } });
       const no = element({ tag: 'button', className: 'pa-git-btn', text: '取消', attributes: { type: 'button' } });
-      yes.addEventListener('click', (event) => (event.stopPropagation(), discard({ path: file.path, kind })));
+      yes.addEventListener('click', (event) => (event.stopPropagation(), discard({ section, path: file.path, kind })));
       no.addEventListener('click', (event) => {
         event.stopPropagation();
-        view.confirming = null;
+        section.confirming = null;
         touch();
         render();
       });
@@ -821,37 +961,45 @@
     }
     const actions = element({ tag: 'span', className: 'pa-git-actions' });
     // 已刪除的檔案沒東西可開
-    if (letter !== 'D') actions.append(openFileButton(file.path));
+    if (letter !== 'D') actions.append(openFileButton({ path: file.path, section }));
     if (kind === 'staged') {
-      actions.append(iconButton({ text: '−', title: '取消暫存', onClick: () => unstage([file.path]) }));
+      actions.append(iconButton({ text: '−', title: '取消暫存', onClick: () => unstage({ section, paths: [file.path] }) }));
     } else {
       actions.append(
         iconButton({
           text: '↺',
           title: kind === 'untracked' ? '刪除這個新檔案（移到資源回收筒）' : '捨棄變更',
-          onClick: () => {
-            view.confirming = confirmKey;
-            touch();
-            render();
-          },
+          onClick: () => askDiscard({ section, confirmKey }),
         }),
-        iconButton({ text: '+', title: '暫存', onClick: () => stage([file.path]) }),
+        iconButton({ text: '+', title: '暫存', onClick: () => stage({ section, paths: [file.path] }) }),
       );
     }
     row.append(actions, element({ tag: 'span', className: 'pa-git-letter', text: letter, attributes: { 'data-letter': letter } }));
     return row;
   };
 
-  const renderChangeList = ({ groups }) => {
-    const list = document.createDocumentFragment();
-    groups.forEach(({ kind, title, files }) => {
-      const isCollapsed = collapsedGroups.has(kind);
+  // 清單的一列：狀態字母、是不是正在等確認捨棄都沒變，就用上次畫好的（previous 是上次的 section.rowEls）。
+  // 變更上千個檔案時，agent 每寫一個檔狀態就更新一次，不必每次重建整份清單
+  const changeRowOf = ({ section, kind, file, previous }) => {
+    const id = `${kind}:${file.path}`;
+    const key = `${letterOf({ kind, file })}:${section.confirming === id}`;
+    const cached = previous.get(id);
+    const entry = cached?.key === key ? cached : { key, el: renderChangeRow({ section, kind, file }) };
+    section.rowEls.set(id, entry);
+    return entry.el;
+  };
+
+  // 回傳清單裡依序的節點：每一組的標題列，接著它的檔案
+  const renderChangeList = ({ section, groups, previous }) =>
+    groups.flatMap(({ kind, title, files }) => {
+      const groupKey = groupKeyOf({ section, kind });
+      const isCollapsed = collapsedGroups.has(groupKey);
       const header = element({
         tag: 'div',
         className: 'pa-git-group',
         attributes: { role: 'button', 'aria-expanded': String(!isCollapsed), title: isCollapsed ? '點一下展開' : '點一下收合' },
       });
-      header.addEventListener('click', () => toggleGroup(kind));
+      header.addEventListener('click', () => toggleGroup(groupKey));
       const paths = files.map((file) => file.path);
       header.append(
         element({ tag: 'span', className: 'pa-git-chevron', text: isCollapsed ? '▸' : '▾' }),
@@ -859,32 +1007,187 @@
         element({ tag: 'span', className: 'pa-git-count', text: String(files.length) }),
         element({ tag: 'span', className: 'pa-git-spacer' }),
         kind === 'staged'
-          ? iconButton({ text: '−', title: '全部取消暫存', onClick: () => unstage(paths), isDisabled: view.isBusy })
-          : iconButton({ text: '+', title: '全部暫存', onClick: () => stage(paths), isDisabled: view.isBusy }),
+          ? iconButton({ text: '−', title: '全部取消暫存', onClick: () => unstage({ section, paths }), isDisabled: section.isBusy })
+          : iconButton({ text: '+', title: '全部暫存', onClick: () => stage({ section, paths }), isDisabled: section.isBusy }),
       );
-      list.append(header, ...(isCollapsed ? [] : files.map((file) => renderChangeRow({ kind, file }))));
+      return [header, ...(isCollapsed ? [] : files.map((file) => changeRowOf({ section, kind, file, previous })))];
     });
-    return list;
+
+  // Git Graph 的圖示：兩條分支線
+  const graphIcon = () => {
+    const svg = svgElement({ tag: 'svg', attributes: { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.4 } });
+    svg.append(
+      svgElement({ tag: 'path', attributes: { d: 'M4 5v6M4 8c5 0 8-1 8-3' } }),
+      ...[[4, 3], [4, 13], [12, 3]].map(([cx, cy]) => svgElement({ tag: 'circle', attributes: { cx, cy, r: 1.8 } })),
+    );
+    return svg;
+  };
+
+  // 一個 repo 的節點：標題列（點一下展開／收起）、通知、提交框、變更清單。只建一次，之後都更新同一份
+  const sectionElOf = (section) => {
+    if (section.el) return section.el;
+    const el = element({ tag: 'section', className: 'pa-git-section' });
+    const head = element({ tag: 'div', className: 'pa-git-section-head', attributes: { role: 'button', tabindex: '0' } });
+    const toggle = () => setSectionOpen({ section, isOpen: !section.isOpen });
+    head.addEventListener('click', toggle);
+    head.addEventListener('keydown', (event) => {
+      if (event.target !== head || (event.key !== 'Enter' && event.key !== ' ')) return;
+      consume(event);
+      toggle();
+    });
+    const graph = iconButton({ text: '', title: '打開這個 repo 的 Git Graph', onClick: () => openEditorTab({ tab: makeTab({ kind: 'graph', repo: section.repo }) }) });
+    graph.classList.add('pa-git-section-graph');
+    graph.append(graphIcon());
+    const pull = iconButton({ text: '↓', title: '', onClick: () => syncRemote({ section, kind: 'pull' }) });
+    pull.classList.add('pa-git-section-pull');
+    const push = iconButton({ text: '↑', title: '', onClick: () => syncRemote({ section, kind: 'push' }) });
+    push.classList.add('pa-git-section-push');
+    const actions = element({ tag: 'span', className: 'pa-git-section-actions' });
+    actions.append(graph, pull, push);
+    head.append(
+      element({ tag: 'span', className: 'pa-git-chevron' }),
+      element({ tag: 'span', className: 'pa-git-section-name' }),
+      element({ tag: 'span', className: 'pa-git-section-branch' }),
+      element({ tag: 'span', className: 'pa-git-section-badges' }),
+      element({ tag: 'span', className: 'pa-git-spacer' }),
+      actions,
+    );
+
+    const textarea = element({ tag: 'textarea', className: 'pa-git-message', attributes: { rows: '1', spellcheck: 'false' } });
+    textarea.value = drafts.get(draftKeyOf(section)) ?? '';
+    const commitButton = element({ tag: 'button', className: 'pa-git-commit', text: '✓ 提交', attributes: { type: 'button' } });
+    commitButton.addEventListener('click', () => commit({ section, textarea }));
+    const generateButton = element({ tag: 'button', className: 'pa-git-generate', text: '✨ 產生', attributes: { type: 'button', title: '請 Claude 根據已暫存的變更寫提交訊息（不會自動提交）' } });
+    generateButton.addEventListener('click', () => generateMessage(section));
+    textarea.addEventListener('input', () => {
+      drafts.set(draftKeyOf(section), textarea.value);
+      autosizeMessage(textarea);
+      updateCommitBox(section);
+    });
+    // 輸入框裡的按鍵不要傳給底下的終端機或 app 的快捷鍵
+    textarea.addEventListener('keydown', (event) => {
+      event.stopPropagation();
+      if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !commitButton.disabled) commit({ section, textarea });
+    });
+    const commitRow = element({ tag: 'div', className: 'pa-git-commitrow' });
+    commitRow.append(generateButton, commitButton);
+    const commitBox = element({ tag: 'div', className: 'pa-git-commitbox' });
+    commitBox.append(textarea, commitRow);
+    const list = element({ tag: 'div', className: 'pa-git-section-list', attributes: { tabindex: '0', role: 'listbox' } });
+    list.addEventListener('keydown', (event) => onChangesKey({ event, section }));
+    // 通知放在會收合的部分外面：收著時按 Pull 也看得到結果
+    el.append(head, element({ tag: 'div', className: 'pa-git-notice', attributes: { hidden: '' } }), commitBox, list);
+    section.el = el;
+    return el;
+  };
+
+  const updateSectionHead = ({ section, entry, isOpen }) => {
+    const find = (selector) => section.el.querySelector(selector);
+    const { status } = section;
+    const head = find('.pa-git-section-head');
+    if (head.getAttribute('aria-expanded') !== String(isOpen)) head.setAttribute('aria-expanded', String(isOpen));
+    setIfChanged({ el: head, name: 'title', value: `${status?.root ?? dirOf(section) ?? ''}\n${isOpen ? '點一下收起' : '點一下展開'}` });
+    setIfChanged({ el: find('.pa-git-chevron'), name: 'textContent', value: isOpen ? '▾' : '▸' });
+    setIfChanged({ el: find('.pa-git-section-name'), name: 'textContent', value: repoNameOf(section.repo) });
+    const branch = status?.branch ?? entry.branch;
+    setIfChanged({ el: find('.pa-git-section-branch'), name: 'textContent', value: branch ? `⎇ ${branch}` : '' });
+    const changes = status?.changes.length ?? entry.changes ?? 0;
+    const stashes = status?.stashes ?? entry.stashes ?? 0;
+    const badges = find('.pa-git-section-badges');
+    const badgeKey = `${changes}:${stashes}`;
+    if (badges.dataset.key !== badgeKey) {
+      badges.dataset.key = badgeKey;
+      badges.replaceChildren(...(changes > 0 ? [countBadge(changes)] : []), ...(stashes > 0 ? [stashBadge(stashes)] : []));
+    }
+    // 還沒讀過狀態的（收著的段）用 git_repos 給的
+    const ahead = (status ?? entry).ahead ?? 0;
+    const behind = (status ?? entry).behind ?? 0;
+    const remote = ({ selector, count, title }) => {
+      const button = find(selector);
+      button.disabled = section.isBusy;
+      setIfChanged({ el: button, name: 'title', value: title });
+      const text = `${selector.endsWith('pull') ? '↓' : '↑'}${count > 0 ? count : ''}`;
+      if (button.textContent !== text) button.textContent = text;
+    };
+    remote({ selector: '.pa-git-section-pull', count: behind, title: `從遠端拉下更新（git pull）${behind > 0 ? `：遠端多 ${behind} 個 commit` : ''}` });
+    remote({ selector: '.pa-git-section-push', count: ahead, title: `推上遠端（git push；還沒有遠端分支時會推到 origin 並設成上游）${ahead > 0 ? `：有 ${ahead} 個 commit 還沒推` : ''}` });
+  };
+
+  // 展開的那一段裡面依序要放的節點
+  const sectionBody = ({ section, previous }) => {
+    const groups = groupsOf(section);
+    if (groups.length > 0) return renderChangeList({ section, groups, previous });
+    if (section.status) return [element({ tag: 'div', className: 'pa-git-empty', text: '沒有未提交的變更' })];
+    if (!section.error) return [loadingBlock('讀取中…')];
+    const onRetry = () => {
+      Object.assign(section, { error: null, lastFetch: 0 });
+      touch();
+      render();
+    };
+    return [errorBlock({ text: section.error, onRetry })];
   };
 
   const renderChangesSidebar = (panel) => {
-    const groups = view.status ? groupChanges(view.status.changes) : [];
-    updateCommitBox(panel);
-    panel.querySelector('.pa-git-list').replaceChildren(
-      groups.length > 0
-        ? renderChangeList({ groups })
-        : view.status
-          ? element({ tag: 'div', className: 'pa-git-empty', text: '沒有未提交的變更' })
-          : view.error
-            ? document.createTextNode('')
-            : loadingBlock('讀取中…'),
-    );
+    const list = panel.querySelector('.pa-git-list');
+    const entries = sectionEntries();
+    const els = entries.map(({ section }) => sectionElOf(section));
+    // 段落沒增減就不動節點：搬動會讓正在打字的提交框失去游標
+    if (els.length !== list.children.length || els.some((el, index) => list.children[index] !== el)) {
+      list.replaceChildren(...els);
+      entries.forEach(({ section }) => autosizeMessage(section.el.querySelector('.pa-git-message')));
+    }
+    entries.forEach(({ section, entry }) => {
+      const isOpen = isSectionOpen({ section, entry });
+      updateSectionHead({ section, entry, isOpen });
+      updateCommitBox(section);
+      section.el.dataset.open = String(isOpen);
+      // 這一段的內容沒變就不重建：別的 repo 有動靜時，不用每一段都重畫
+      const key = JSON.stringify([
+        isOpen,
+        section.statusSignature,
+        section.error,
+        section.confirming,
+        section.isBusy,
+        ['staged', 'unstaged', 'untracked'].filter((kind) => collapsedGroups.has(groupKeyOf({ section, kind }))),
+      ]);
+      if (section.listKey !== key) {
+        section.listKey = key;
+        const previous = section.rowEls;
+        section.rowEls = new Map();
+        syncChildren({ parent: section.el.querySelector('.pa-git-section-list'), wanted: isOpen ? sectionBody({ section, previous }) : [] });
+      }
+      showSelection(section);
+    });
   };
+
+  // 把檢視區正在看的那個檔案在清單上反白。清單可能有上千列，換選取（鍵盤上下移動時每按一下一次）只改前後兩列
+  const showSelection = (section) => {
+    const wanted = section.repo === view.repo ? selectionKey(view.selected) : null;
+    const mark = ({ id, isSelected }) => {
+      const el = section.rowEls.get(id)?.el;
+      if (el && el.getAttribute('aria-selected') !== String(isSelected)) el.setAttribute('aria-selected', String(isSelected));
+    };
+    if (section.shownSelection !== wanted) mark({ id: section.shownSelection, isSelected: false });
+    mark({ id: wanted, isSelected: true });
+    section.shownSelection = wanted;
+  };
+
+  // 檢視區的兩個 diff 上次是照什麼畫的。畫它用到的東西都沒換（同一個物件或同樣的值）就不重畫：
+  // 一份 diff 可能有幾萬個節點，而側欄的通知、別的檔案的狀態更新都會觸發重畫；不重畫也才不會打斷使用者在 diff 裡選取的文字
+  const shownDiffs = { change: null, commit: null };
+  const isSameInputs = ({ shown, inputs }) => shown != null && shown.length === inputs.length && shown.every((value, index) => value === inputs[index]);
+  // 每個 diff 都會用到的：哪個 agent 的哪個 repo、展開了哪些隱藏行、留言與草稿
+  const diffInputs = (specific) => [view.agentId, gitDir(), [...view.expanded.keys()].join('\n'), comments.snapshotOf(view.agentId), ...specific];
 
   // 變更分頁的 diff：分頁對到的檔案已經沒有變更（提交或還原了）時 selected 是 null
   const renderChangeDiff = (panel) => {
     const diffEl = panel.querySelector('.pa-git-changes-diff');
     const headEl = panel.querySelector('.pa-git-changes-head');
+    const shownFile = view.selected && view.status?.changes.find((candidate) => candidate.path === view.selected.path);
+    const isMissing = shownFile != null && letterOf({ kind: view.selected.kind, file: shownFile }) === 'D';
+    const inputs = () => diffInputs([view.error, view.selected?.kind, view.selected?.path, view.diffView, view.diffSignature, isMissing]);
+    if (isSameInputs({ shown: shownDiffs.change, inputs: inputs() })) return;
+    shownDiffs.change = null;
     if (view.error) {
       const retry = () => {
         view.error = null;
@@ -893,10 +1196,12 @@
         render();
       };
       diffEl.replaceChildren(errorBlock({ text: view.error, onRetry: retry }));
+      shownDiffs.change = inputs();
       return renderDiffHead({ headEl, path: null, stats: null, scroller: diffEl });
     }
     if (!view.selected) {
       diffEl.replaceChildren(element({ tag: 'div', className: 'pa-git-empty', text: '這個檔案已經沒有未提交的變更' }));
+      shownDiffs.change = inputs();
       return renderDiffHead({ headEl, path: null, stats: null, scroller: diffEl });
     }
     const { kind, path } = view.selected;
@@ -911,8 +1216,9 @@
       blame: { path, signature: view.diffSignature, revs: CHANGE_BLAME_REVS[kind] ?? { left: null, right: null } },
     });
     diffEl.replaceChildren(fragment);
-    const file = view.status ? groupChanges(view.status.changes).find((group) => group.kind === kind)?.files.find((candidate) => candidate.path === path) : null;
-    renderDiffHead({ headEl, path, stats, scroller: diffEl, isMissing: file != null && letterOf({ kind, file }) === 'D' });
+    renderDiffHead({ headEl, path, stats, scroller: diffEl, isMissing });
+    // 畫的過程會動到留言的草稿（把游標給輸入框之後就不再要），所以畫完才記
+    shownDiffs.change = inputs();
   };
 
   // ---- 畫面：圖譜分頁 ----
@@ -970,16 +1276,19 @@
     remote: (name) => ({ label: `Checkout 遠端分支 ${name}`, description: `遠端分支「${name}」` }),
     tag: (name) => ({ label: `Checkout 標籤 ${name}（detached）`, description: `標籤「${name}」（不在任何分支上，detached HEAD）` }),
   };
+  // 確認視窗開著時可能換到別的 agent：先記下是哪個 repo
+  const repoLine = () => (hasManyRepos() ? [`Repo：${repoNameOf(view.repo)}`] : []);
   const renameBranch = async (from) => {
+    const dir = gitDir();
     const to = await window.__paUi.ask({
       title: `重新命名分支「${from}」`,
-      lines: ['只改本機分支；遠端上的分支名稱不會跟著改。'],
+      lines: [...repoLine(), '只改本機分支；遠端上的分支名稱不會跟著改。'],
       value: from,
       okText: '改名',
     });
     if (!to || to === from) return;
     try {
-      await invoke('git_rename_branch', { dir: gitDir(), from, to });
+      await invoke('git_rename_branch', { dir, from, to });
       showToast(`已把 ${from} 改名成 ${to}`);
       reloadAll();
     } catch (error) {
@@ -1021,15 +1330,15 @@
       ...badges.map(({ name, kind }) => renderBadge({ name, kind, lane: row.index })),
       element({ tag: 'span', className: 'pa-git-subject-text', text: commit.subject }),
     );
+    const time = element({ tag: 'span', className: 'pa-git-meta pa-git-time', text: formatDateTime(commit.time) });
+    // 「多久以前」等滑鼠移上去才算：列畫好之後會一直重用，畫的時候算的過一陣子就不準了
+    time.addEventListener('mouseenter', () => {
+      time.title = relativeTime({ time: commit.time, now: Math.floor(Date.now() / 1000) });
+    });
     rowEl.append(
       renderGraphCell({ row, width: view.graph.width, isHead: badges.some(({ kind }) => kind === 'head') }),
       subject,
-      element({
-        tag: 'span',
-        className: 'pa-git-meta pa-git-time',
-        text: formatDateTime(commit.time),
-        attributes: { title: relativeTime({ time: commit.time, now: Math.floor(Date.now() / 1000) }) },
-      }),
+      time,
       element({ tag: 'span', className: 'pa-git-meta pa-git-author', text: commit.author }),
       element({ tag: 'span', className: 'pa-git-meta pa-git-hash pa-git-hashcol', text: commit.hash.slice(0, 8) }),
     );
@@ -1114,7 +1423,7 @@
         event.stopPropagation();
         selectCommitFile({ path: file.path, isPinned: true });
       });
-      drag.attach(fileRow, () => dragEntryOf(file.path));
+      drag.attach(fileRow, () => dragEntryOf({ path: file.path }));
       fileRow.addEventListener('contextmenu', (event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -1191,14 +1500,65 @@
       commits.replaceChildren(graph.isLoading || graph.lastFetch === 0 ? loadingBlock('讀取中…') : element({ tag: 'div', className: 'pa-git-empty', text: '還沒有任何 commit' }));
     } else {
       const rows = graph.commits.flatMap((commit, index) => {
-        const rowEl = renderCommitRow({ commit, row: graph.rows[index] });
-        return commit === selected ? [rowEl, renderCommitDetail(commit)] : [rowEl];
+        const rowEl = commitRowOf({ graph, commit, row: graph.rows[index], isSelected: commit === selected });
+        return commit === selected ? [rowEl, commitDetailOf({ graph, commit })] : [rowEl];
       });
-      const more = element({ tag: 'button', className: 'pa-git-more', attributes: { type: 'button' } });
-      more.append(...(graph.isLoading ? [element({ tag: 'span', className: 'pa-git-spinner' }), document.createTextNode('載入中…')] : [document.createTextNode('載入更多')]));
-      more.addEventListener('click', () => loadGraph({ mode: 'more' }));
-      commits.replaceChildren(...rows, ...(graph.hasMore ? [more] : []));
+      if (graph.rowEls.size > graph.commits.length) forgetStaleRows(graph);
+      syncChildren({ parent: commits, wanted: [...rows, ...(graph.hasMore ? [moreButtonOf(graph)] : [])] });
     }
+  };
+
+  // 清單最下面的「載入更多」；載入中與否沒變就用同一顆
+  const moreButtonOf = (graph) => {
+    if (graph.more?.isLoading === graph.isLoadingMore) return graph.more.el;
+    const el = element({ tag: 'button', className: 'pa-git-more', attributes: { type: 'button' } });
+    el.append(...(graph.isLoadingMore ? [element({ tag: 'span', className: 'pa-git-spinner' }), document.createTextNode('載入中…')] : [document.createTextNode('載入更多')]));
+    el.addEventListener('click', () => loadGraph({ mode: 'more' }));
+    graph.more = { isLoading: graph.isLoadingMore, el };
+    return el;
+  };
+
+  // 讓 parent 的子節點變成 wanted：已經在對的位置的不動，只拿掉多的、插入缺的
+  const syncChildren = ({ parent, wanted }) => {
+    const kept = new Set(wanted);
+    [...parent.children].filter((child) => !kept.has(child)).forEach((child) => child.remove());
+    // 沿著現有的子節點往下走：對得上就前進，對不上就把要的那個插（或搬）到這個位置
+    wanted.reduce((cursor, el) => {
+      if (cursor === el) return cursor.nextElementSibling;
+      parent.insertBefore(el, cursor);
+      return cursor;
+    }, parent.firstElementChild);
+  };
+
+  // 圖譜的一列：內容（commit、線的排版、寬度、有沒有選、深淺色）沒變就用上次畫好的。
+  // 載入幾千個 commit 之後，點一個 commit、狀態更新都會重畫，每次重建全部的列要好幾萬個節點
+  const commitRowOf = ({ graph, commit, row, isSelected }) => {
+    const key = JSON.stringify([commit, row, graph.width, isSelected, view.lightMark]);
+    const cached = graph.rowEls.get(commit.hash);
+    if (cached?.key === key) return cached.el;
+    const el = renderCommitRow({ commit, row });
+    graph.rowEls.set(commit.hash, { key, el });
+    return el;
+  };
+  const forgetStaleRows = (graph) => {
+    const hashes = new Set(graph.commits.map((commit) => commit.hash));
+    [...graph.rowEls.keys()].filter((hash) => !hashes.has(hash)).forEach((hash) => graph.rowEls.delete(hash));
+  };
+
+  // 展開的詳情：畫它用到的東西都沒換（同一個物件或同樣的值）就留著，鍵盤焦點、捲動位置、選取的文字都不會被無關的重畫打斷
+  const commitDetailOf = ({ graph, commit }) => {
+    const shown = activeTab();
+    const inputs = [
+      commit.hash,
+      graph.info,
+      graph.files,
+      graph.focusedFile,
+      [...graph.collapsedDirs].join('\n'),
+      shown?.kind === 'commit' && shown.hash === commit.hash ? shown.path : null,
+    ];
+    if (graph.detail?.inputs.every((value, index) => value === inputs[index])) return graph.detail.el;
+    graph.detail = { inputs, el: renderCommitDetail(commit) };
+    return graph.detail.el;
   };
 
   // 目前的分頁是這個 commit 的這個檔案的 diff（展開詳情的檔案樹反白用）
@@ -1213,6 +1573,12 @@
     const diffHead = panel.querySelector('.pa-git-detail-diffhead');
     const { hash, path, diffView } = view.commitDiff;
     const scope = `${hash}:${path}`;
+    // 只有詳情正展開這個 commit 時才知道檔案狀態；其他情況照樣給按鈕，檔案不在時由檔案面板顯示原因
+    const file = view.graph.selectedHash === hash ? view.graph.files?.find((candidate) => candidate.path === path) : null;
+    const isMissing = file?.status.startsWith('D') ?? false;
+    const inputs = () => diffInputs([hash, path, diffView, isMissing]);
+    if (isSameInputs({ shown: shownDiffs.commit, inputs: inputs() })) return;
+    shownDiffs.commit = null;
     const context = reviewContext({ scope, path, version: `commit ${hash.slice(0, 8)}`, isWorktree: false });
     if (comments.holdsRender({ diffEl, ...context })) return;
     const { fragment, stats } = renderDiffView({
@@ -1224,9 +1590,8 @@
       blame: { path, signature: null, revs: { left: `${hash}^`, right: hash } },
     });
     diffEl.replaceChildren(fragment);
-    // 只有詳情正展開這個 commit 時才知道檔案狀態；其他情況照樣給按鈕，檔案不在時由檔案面板顯示原因
-    const file = view.graph.selectedHash === hash ? view.graph.files?.find((candidate) => candidate.path === path) : null;
-    renderDiffHead({ headEl: diffHead, path, stats, scroller: diffEl, isMissing: file?.status.startsWith('D') ?? false });
+    renderDiffHead({ headEl: diffHead, path, stats, scroller: diffEl, isMissing });
+    shownDiffs.commit = inputs();
   };
 
   // ---- 面板骨架與重畫 ----
@@ -1269,9 +1634,9 @@
     document.getElementById(PANEL_ID) ??
     (() => {
       const panel = element({ tag: 'div', attributes: { id: PANEL_ID } });
-      // 標題列的三個頁籤：檔案（檔案樹）、變更、圖譜（後兩個是 Git）
+      // 標題列的頁籤，切換左邊側欄。Git Graph 從「變更」裡各個 repo 的標題列打開
       const tab = ({ id, text }) => {
-        const button = element({ tag: 'button', className: 'pa-git-tab', attributes: { type: 'button', 'data-tab': id, ...(id === 'graph' ? {} : { title: '再點一次可以收起／展開左邊的側欄' }) } });
+        const button = element({ tag: 'button', className: 'pa-git-tab', attributes: { type: 'button', 'data-tab': id, title: '再點一次可以收起／展開左邊的側欄' } });
         button.append(element({ tag: 'span', className: 'pa-git-tab-text', text }), element({ tag: 'span', className: 'pa-git-tab-badge' }));
         button.addEventListener('click', () => selectMode(id));
         return button;
@@ -1282,67 +1647,32 @@
       viewButton.addEventListener('click', toggleView);
       const refresh = element({ tag: 'button', className: 'pa-git-btn', text: '⟳', attributes: { type: 'button', title: '重新整理' } });
       refresh.addEventListener('click', () => {
-        view.lastFetch = 0;
-        view.graph.lastFetch = 0;
+        [...view.sections.values()].forEach((section) => {
+          section.lastFetch = 0;
+          section.graph.lastFetch = 0;
+        });
+        // 順便看有沒有新的 repo
+        if (Date.now() - view.reposAt >= REPOS_STALE_MS) loadRepos();
         if (view.dock === 'files') filesRef.tab.refresh();
       });
       const headButton = element({ tag: 'button', className: 'pa-git-btn pa-git-head-button', text: '⌖ HEAD', attributes: { type: 'button', title: '跳到目前所在的 commit', hidden: '' } });
-      // 跟遠端同步：Git 模式（變更、Graph）才顯示
-      const pullButton = element({ tag: 'button', className: 'pa-git-btn pa-git-remote-button', text: '↓ Pull', attributes: { type: 'button', title: '從遠端拉下更新（git pull）', hidden: '' } });
-      pullButton.addEventListener('click', () => syncRemote({ action: 'pull', button: pullButton }));
-      const pushButton = element({ tag: 'button', className: 'pa-git-btn pa-git-remote-button', text: '↑ Push', attributes: { type: 'button', title: '推上遠端（git push；還沒有遠端分支時會推到 origin 並設成上游）', hidden: '' } });
-      pushButton.addEventListener('click', () => syncRemote({ action: 'push', button: pushButton }));
       headButton.addEventListener('click', jumpToHead);
-      // 資料夾底下有兩個以上的 repo 才出現；選了哪個，變更、圖譜、提交、推拉都對它做
-      const repoSelect = element({ tag: 'select', className: 'pa-git-repo', attributes: { title: '這個資料夾底下有好幾個 git repo：選要看哪一個', 'aria-label': '要看哪個 git repo', hidden: '' } });
-      repoSelect.addEventListener('change', () => switchRepo(repoSelect.value || null));
-      // 打開選單時順便更新各 repo 的分支與變更數（下次打開看得到）
-      repoSelect.addEventListener('pointerdown', () => {
-        if (Date.now() - view.reposAt >= REPOS_STALE_MS) loadRepos();
-      });
       const header = element({ tag: 'div', className: 'pa-git-header' });
       header.append(
         tab({ id: 'files', text: '📁 檔案' }),
         tab({ id: 'pages', text: '📄 頁面' }),
         tab({ id: 'skills', text: '🧩 技能' }),
         tab({ id: 'changes', text: '⎇ 變更' }),
-        tab({ id: 'graph', text: 'Graph' }),
-        repoSelect,
-        element({ tag: 'span', className: 'pa-git-branch' }),
-        element({ tag: 'span', className: 'pa-git-stash', attributes: { hidden: '' } }),
         element({ tag: 'span', className: 'pa-git-root' }),
         headButton,
-        pullButton,
-        pushButton,
         viewButton,
         terminalButton,
         refresh,
       );
       panel.append(header);
 
-      const textarea = element({ tag: 'textarea', className: 'pa-git-message', attributes: { rows: '1', spellcheck: 'false' } });
-      const commitButton = element({ tag: 'button', className: 'pa-git-commit', text: '✓ 提交', attributes: { type: 'button' } });
-      commitButton.addEventListener('click', () => commit(textarea));
-      const generateButton = element({ tag: 'button', className: 'pa-git-generate', text: '✨ 產生', attributes: { type: 'button', title: '請 Claude 根據已暫存的變更寫提交訊息（不會自動提交）' } });
-      generateButton.addEventListener('click', () => generateMessage(textarea));
-      textarea.addEventListener('input', () => {
-        drafts.set(view.agentId, textarea.value);
-        autosizeMessage(textarea);
-        updateCommitBox(panel);
-      });
-      // 輸入框裡的按鍵不要傳給底下的終端機或 app 的快捷鍵
-      textarea.addEventListener('keydown', (event) => {
-        event.stopPropagation();
-        if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !commitButton.disabled) commit(textarea);
-      });
-      const commitBox = element({ tag: 'div', className: 'pa-git-commitbox' });
-      const commitRow = element({ tag: 'div', className: 'pa-git-commitrow' });
-      commitRow.append(generateButton, commitButton);
-      commitBox.append(textarea, commitRow, element({ tag: 'div', className: 'pa-git-notice' }));
       const left = element({ tag: 'div', className: 'pa-git-left' });
-      const changesList = element({ tag: 'div', className: 'pa-git-list', attributes: { tabindex: '0', role: 'listbox' } });
-      changesList.addEventListener('keydown', onChangesKey);
-      left.append(commitBox, changesList);
+      left.append(element({ tag: 'div', className: 'pa-git-list' }));
 
       // ---- 檢視區：上面一排分頁，下面依目前分頁的種類顯示其中一個（data-holder） ----
       const commitsPane = element({ tag: 'div', className: 'pa-git-commits-pane' });
@@ -1441,7 +1771,7 @@
         filesRef.tab.viewer,
         // 頁面分頁：這裡只佔位置，頁面（iframe＋對話列）由 page-view.js 蓋在上面（搬動 iframe 會重新載入，所以不放進來）
         element({ tag: 'div', className: 'pa-git-pageslot', attributes: { 'data-holder': 'page' } }),
-        element({ tag: 'div', className: 'pa-git-empty pa-git-edempty', text: '從左邊點一個檔案就會開在這裡；按上面的「Graph」看 Git Graph', attributes: { 'data-holder': 'empty' } }),
+        element({ tag: 'div', className: 'pa-git-empty pa-git-edempty', text: '從左邊點一個檔案就會開在這裡；在「變更」按 repo 標題列的分支圖示看 Git Graph', attributes: { 'data-holder': 'empty' } }),
       );
 
       // 「頁面」側欄：Claude 用 HTML 回答產生的頁面清單（清單內容由 page-view.js 畫）
@@ -1506,6 +1836,7 @@
   // 目前分頁換了：變更 diff、commit diff、檔案內容跟著換
   const syncActiveTab = () => {
     const tab = activeTab();
+    if (tab && isRepoTab(tab)) activateRepo(tab.repo);
     const selected = tab?.kind === 'change' ? { kind: tab.group, path: tab.path } : null;
     if (selectionKey(selected) !== selectionKey(view.selected)) Object.assign(view, { selected, diffView: null, diffKey: null, diffSignature: null, lastFetch: 0 });
     if (tab?.kind === 'file' && view.filesKey === `${view.agentId}|${view.dir}`) filesRef.tab.showFile(tab.path);
@@ -1529,10 +1860,12 @@
 
   const TAB_NOTES = { staged: '已暫存', unstaged: '工作樹', untracked: '未追蹤' };
   const tabLabelOf = (tab) => {
-    if (tab.kind === 'graph') return { icon: '⎇', name: 'Git Graph', note: '' };
+    // 有好幾個 repo 時標出是哪一個的
+    const withRepo = (note) => [note, hasManyRepos() ? repoNameOf(tab.repo) : ''].filter(Boolean).join(' · ');
+    if (tab.kind === 'graph') return { icon: '⎇', name: 'Git Graph', note: withRepo('') };
     const { name } = splitPath(tab.path);
-    if (tab.kind === 'change') return { icon: '±', name, note: TAB_NOTES[tab.group] ?? '' };
-    if (tab.kind === 'commit') return { icon: '◇', name, note: tab.hash.slice(0, 7) };
+    if (tab.kind === 'change') return { icon: '±', name, note: withRepo(TAB_NOTES[tab.group] ?? '') };
+    if (tab.kind === 'commit') return { icon: '◇', name, note: withRepo(tab.hash.slice(0, 7)) };
     if (tab.kind === 'page') return { icon: '📄', name: window.__paPages?.titleOf(tab.path) ?? name, note: '' };
     return { icon: '', name, note: '' };
   };
@@ -1557,7 +1890,7 @@
   const renderTabStrip = (panel) => {
     const strip = panel.querySelector('.pa-git-edtabs');
     // 頁面的標題是讀到檔案後才知道的，也要算進去
-    const key = JSON.stringify([view.editor, view.editor.tabs.map((tab) => tabLabelOf(tab).name)]);
+    const key = JSON.stringify([view.editor, view.editor.tabs.map(tabLabelOf)]);
     if (strip.dataset.key === key) return;
     strip.dataset.key = key;
     strip.replaceChildren(
@@ -1566,7 +1899,7 @@
         const el = element({
           tag: 'div',
           className: 'pa-git-edtab',
-          attributes: { role: 'tab', title: tab.path ?? 'Git Graph', 'aria-selected': String(tab.id === view.editor.activeId), 'data-preview': String(tab.isPreview) },
+          attributes: { role: 'tab', title: tab.path ?? `Git Graph：${repoNameOf(tab.repo)}`, 'aria-selected': String(tab.id === view.editor.activeId), 'data-preview': String(tab.isPreview) },
         });
         const close = element({ tag: 'button', className: 'pa-git-edtab-close', text: '✕', attributes: { type: 'button', title: '關閉', 'aria-label': `關閉 ${name}` } });
         close.addEventListener('click', (event) => {
@@ -1609,41 +1942,24 @@
       const el = panel.querySelector(selector);
       return el ? { top: el.scrollTop, left: el.scrollLeft } : null;
     });
-    panel.querySelector('.pa-git-branch').textContent = view.status ? `⎇ ${view.status.branch}` : '';
-    const stashes = view.status?.stashes ?? 0;
-    const stashTag = panel.querySelector('.pa-git-stash');
-    stashTag.hidden = view.dock !== 'git' || stashes === 0;
-    stashTag.textContent = `📦 ${stashes} 個 stash`;
-    stashTag.title = `有 ${stashes} 筆 stash（用 git stash 暫放起來的變更），記得去看看要不要取回：終端機打 git stash list／git stash pop`;
-    const changeCount = view.status?.changes.length ?? 0;
-    panel.querySelector('[data-tab="changes"] .pa-git-tab-badge').replaceChildren(...(changeCount > 0 ? [countBadge(changeCount)] : []));
-    panel.querySelector('.pa-git-root').textContent = `‎${view.status?.root ?? gitDir() ?? ''}`;
+    // 詳情的檔案樹也是：鍵盤焦點在上面時，畫完要還給新的那個，上下鍵才能連續按
+    const hadFilesFocus = document.activeElement?.classList.contains('pa-git-cdetail-files') === true;
+    const changeCount = sectionEntries().reduce((sum, { section, entry }) => sum + (section.status?.changes.length ?? entry.changes ?? 0), 0);
+    const tabBadge = panel.querySelector('[data-tab="changes"] .pa-git-tab-badge');
+    if (tabBadge.dataset.count !== String(changeCount)) {
+      tabBadge.dataset.count = String(changeCount);
+      tabBadge.replaceChildren(...(changeCount > 0 ? [countBadge(changeCount)] : []));
+    }
+    setIfChanged({ el: panel.querySelector('.pa-git-root'), name: 'textContent', value: `‎${view.status?.root ?? gitDir() ?? ''}` });
     const isFiles = view.dock === 'files';
     const isPages = view.dock === 'pages';
     const isSkills = view.dock === 'skills';
     const isGit = !isFiles && !isPages && !isSkills;
     const holder = activeTab()?.kind ?? 'empty';
     panel.dataset.sideCollapsed = String(sideState.isCollapsed);
-    panel.querySelector('.pa-git-branch').hidden = !isGit;
-    const repoSelect = panel.querySelector('.pa-git-repo');
-    const repos = view.repos ?? [];
-    repoSelect.hidden = !isGit || repos.length < 2;
-    // 內容沒變就不重建選項（重建會把打開中的選單關掉）
-    const repoKey = JSON.stringify(repos);
-    if (repoSelect.dataset.key !== repoKey) {
-      repoSelect.dataset.key = repoKey;
-      repoSelect.replaceChildren(
-        ...repos.map(({ path, name, isRoot, branch, changes }) =>
-          element({ tag: 'option', text: [name, branch ? `⎇ ${branch}` : '', changes ? `●${changes}` : ''].filter(Boolean).join('　'), attributes: { value: isRoot ? '' : path } }),
-        ),
-      );
-    }
-    if (repoSelect.value !== (view.repo ?? '')) repoSelect.value = view.repo ?? '';
-    // 「檔案」「頁面」「變更」是左邊側欄；「Graph」是檢視區的一個分頁
     const sideTab = isFiles ? 'files' : isPages ? 'pages' : isSkills ? 'skills' : 'changes';
-    panel.querySelectorAll('.pa-git-tab').forEach((button) => button.setAttribute('aria-selected', String(button.dataset.tab === 'graph' ? holder === 'graph' : button.dataset.tab === sideTab)));
+    panel.querySelectorAll('.pa-git-tab').forEach((button) => button.setAttribute('aria-selected', String(button.dataset.tab === sideTab)));
     panel.querySelector('.pa-git-head-button').hidden = holder !== 'graph';
-    panel.querySelectorAll('.pa-git-remote-button').forEach((button) => (button.hidden = !isGit));
     const changesLeft = panel.querySelector('.pa-git-body > .pa-git-left:not(.pa-files-left):not(.pa-pages-left):not(.pa-skills-left)');
     changesLeft.style.display = isGit ? '' : 'none';
     filesRef.tab.left.style.display = isFiles ? '' : 'none';
@@ -1667,17 +1983,17 @@
       el.scrollTop = scrolls[index].top;
       el.scrollLeft = scrolls[index].left;
     });
+    if (hadFilesFocus && !document.activeElement?.classList.contains('pa-git-cdetail-files')) panel.querySelector('.pa-git-cdetail-files')?.focus({ preventScroll: true });
     if (view.reveal) {
       panel.querySelector(`${view.reveal} [aria-selected="true"]`)?.scrollIntoView({ block: 'nearest' });
       view.reveal = null;
     }
   };
 
-  // 標題列頁籤：「檔案」「頁面」「變更」切換左邊側欄，「Graph」打開 Git Graph 分頁。
+  // 標題列頁籤：切換左邊側欄。
   // 像 VS Code 的活動列：再點一次目前的側欄頁籤就收起側欄；收著時點任何一個都會展開
   const SIDE_DOCKS = { files: 'files', pages: 'pages', skills: 'skills', changes: 'git' };
   const selectMode = (id) => {
-    if (id === 'graph') return openEditorTab({ tab: GRAPH_TAB });
     const dockId = SIDE_DOCKS[id] ?? 'git';
     if (view.dock === dockId) return setSideCollapsed(!sideState.isCollapsed);
     if (sideState.isCollapsed) setSideCollapsed(false);
@@ -1743,30 +2059,52 @@
   };
   const selectionKey = (selection) => (selection ? `${selection.kind}:${selection.path}` : null);
 
-  // 換看另一個 repo：Git 的狀態全部重來；檢視區裡上一個 repo 的 diff、commit、圖譜分頁關掉（檔案、頁面分頁留著）
-  const switchRepo = (repo) => {
-    if ((repo ?? null) === view.repo) return;
-    saveRepoChoice({ dir: view.dir, repo });
-    const tabs = view.editor.tabs.filter(({ kind }) => kind === 'file' || kind === 'page');
-    setEditor({ tabs, activeId: tabs.some(({ id }) => id === view.editor.activeId) ? view.editor.activeId : (tabs.at(-1)?.id ?? null) });
-    Object.assign(view, {
-      repo: repo ?? null,
-      commitDiff: null,
-      status: null,
-      error: null,
-      selected: null,
-      statusSignature: null,
-      diffView: null,
-      diffKey: null,
-      diffSignature: null,
-      expanded: new Map(),
-      confirming: null,
-      notice: null,
-      lastFetch: 0,
-      graph: emptyGraph(),
-    });
+  // 檢視區換看另一個 repo：清掉上一個 repo 的 diff；各 repo 的狀態與圖譜留在自己的 section 裡，切回來不用重讀
+  const activateRepo = (repo) => {
+    const next = repo ?? null;
+    if (next === view.repo) return;
+    saveRepoChoice({ dir: view.dir, repo: next });
+    Object.assign(view, { repo: next, commitDiff: null, selected: null, diffView: null, diffKey: null, diffSignature: null, expanded: new Map() });
     touch();
-    render();
+  };
+
+  // 側欄展開著、但檢視區沒在看的 repo：只讀狀態（正在看的那個由 refreshNow 連 diff 一起讀）
+  const refreshSection = async (section) => {
+    const dir = dirOf(section);
+    section.isLoading = true;
+    try {
+      const answer = await invoke('git_status', { dir, known: section.status ? section.statusSignature : null });
+      if (answer.unchanged && section.error === null) return;
+      if (!answer.unchanged) Object.assign(section, { status: answer, statusSignature: answer.signature });
+      section.error = null;
+      touch();
+    } catch (error) {
+      if (section.error === String(error)) return;
+      section.error = String(error);
+      touch();
+    } finally {
+      section.isLoading = false;
+      section.lastFetch = Date.now();
+      render();
+    }
+  };
+  const refreshOtherSections = () => {
+    if (view.dock !== 'git' || view.repos == null) return;
+    const others = sectionEntries()
+      .filter(({ section }) => section.repo !== view.repo)
+      .map(({ section, entry }) => ({ section, isOpen: isSectionOpen({ section, entry }) }));
+    others
+      .filter(({ isOpen }) => isOpen)
+      .slice(0, MAX_WATCHED_SECTIONS)
+      .forEach(({ section }) => ensureWatching(dirOf(section)));
+    const free = MAX_SECTION_READS - others.filter(({ section }) => section.isLoading).length;
+    const isDue = ({ section, isOpen }) => {
+      const polling = isOpen ? SECTION_POLL_MS : FOLDED_SECTION_POLL_MS;
+      return !section.isLoading && Date.now() - section.lastFetch >= pollInterval({ dir: dirOf(section), polling, watched: Math.max(polling, WATCHED_POLL_MS) });
+    };
+    // 展開的先讀：它們的清單正等著內容，收著的只是更新標題列上的數字
+    const due = others.filter(isDue);
+    [...due.filter(({ isOpen }) => isOpen), ...due.filter(({ isOpen }) => !isOpen)].slice(0, Math.max(0, free)).forEach(({ section }) => refreshSection(section));
   };
 
   // 問這個資料夾底下有哪些 repo（同時只問一次）。資料夾本身不是 repo 又還沒選過、或記住的那個不見了，就改看清單的第一個
@@ -1779,7 +2117,14 @@
       if (view.agentId !== agentId || view.dir !== dir) return;
       Object.assign(view, { repos, reposAt: Date.now(), lastFetch: 0 });
       const isChoiceValid = view.repo == null ? repos.some(({ isRoot }) => isRoot) || repos.length === 0 : repos.some(({ path, isRoot }) => !isRoot && path === view.repo);
-      if (!isChoiceValid) switchRepo(repos.find(({ isRoot }) => isRoot) ? null : (repos[0]?.path ?? null));
+      if (!isChoiceValid) activateRepo(repos.find(({ isRoot }) => isRoot) ? null : (repos[0]?.path ?? null));
+      // 還沒讀過、又收著的段只需要標題列上的分支與數字，git_repos 剛剛都查過了：當作剛讀過，不必每個 repo 馬上再各開一次 git
+      // （一個資料夾可能有幾十個 repo，每次切到這個 agent 都會走到這裡）
+      sectionEntries()
+        .filter(({ section, entry }) => section.repo !== view.repo && section.status == null && section.error == null && entry.changes != null && !isSectionOpen({ section, entry }))
+        .forEach(({ section }) => {
+          section.lastFetch = Date.now();
+        });
       touch();
     } finally {
       view.isLoadingRepos = false;
@@ -1793,7 +2138,8 @@
     // 還不知道這個資料夾有哪些 repo：先問（資料夾本身不是 repo 時要靠它選一個），問完會再進來
     if (view.repos == null) return loadRepos();
     const dir = gitDir();
-    const isStale = () => view.agentId !== agentId || gitDir() !== dir;
+    const startedWith = selectionKey(view.selected);
+    const isStale = () => view.agentId !== agentId || gitDir() !== dir || selectionKey(view.selected) !== startedWith;
     ensureWatching(dir);
     view.isLoading = true;
     try {
@@ -1801,12 +2147,14 @@
       const answer = await invoke('git_status', { dir, known: view.status ? view.statusSignature : null });
       if (isStale()) return;
       const isStatusChanged = !answer.unchanged;
+      // 切走又切回來，手上的狀態已經清掉了：下一輪不帶簽章重讀
+      if (!isStatusChanged && !view.status) return;
       const status = isStatusChanged ? answer : view.status;
       const selected = followSelection({ groups: groupChanges(status.changes), selected: view.selected });
       // 檔案移到別組（暫存／取消暫存後）：分頁跟著換過去
       const shownTab = activeTab();
       if (selected && shownTab?.kind === 'change' && selected.kind !== shownTab.group) {
-        view.editor = calc.retargetTab({ editor: view.editor, id: shownTab.id, tab: makeTab({ kind: 'change', group: selected.kind, path: selected.path }) });
+        view.editor = calc.retargetTab({ editor: view.editor, id: shownTab.id, tab: makeTab({ kind: 'change', group: selected.kind, path: selected.path, repo: shownTab.repo }) });
         editorsOf.set(agentId, view.editor);
       }
       const diffKey = selectionKey(selected);
@@ -1838,58 +2186,84 @@
     } finally {
       view.isLoading = false;
       // 中途換了 repo：這一輪作廢，馬上再讀新的
-      view.lastFetch = isStale() ? 0 : Date.now();
+      view.lastFetch = isStale() || (!view.status && !view.error) ? 0 : Date.now();
       if (view.agentId === agentId) render();
     }
   };
 
   // 點變更清單的檔案：在檢視區開它的 diff 分頁（預覽；雙擊固定）
-  const selectChange = ({ kind, path, isPinned = false }) => {
+  const selectChange = ({ section, kind, path, isPinned = false }) => {
     // 點到的是資料夾（還沒追蹤的整個資料夾）：沒有內容可顯示，先不處理
     if (calc.isFolderPath(path)) return;
-    openEditorTab({ tab: makeTab({ kind: 'change', group: kind, path }), isPinned });
+    openEditorTab({ tab: makeTab({ kind: 'change', group: kind, path, repo: section.repo }), isPinned });
   };
 
-  // mode：'more' 往下多載一頁；'reload' 從頭重讀（至少讀到目前已載入的筆數）。
-  // 線的排版由 Rust 算好（git/graph.rs），分頁時把上一批留下的 lanes 帶回去；reload 時帶上次的簽章，沒變就不傳也不重畫
+  // 接著 pages（已經讀到的幾段，每段是 git_log 的回傳加上 hasMore）往下讀，直到至少有 wanted 筆、或歷史到底了
+  const readLogPages = async ({ dir, wanted, pages }) => {
+    const last = pages.at(-1);
+    const loaded = pages.reduce((sum, page) => sum + page.commits.length, 0);
+    if (!last.hasMore || loaded >= wanted) return pages;
+    const limit = clamp({ value: wanted - loaded, min: GRAPH_PAGE, max: GRAPH_RELOAD_MAX });
+    const batch = await invoke('git_log', { dir, skip: loaded, limit, lanes: last.lanes, known: null });
+    return readLogPages({ dir, wanted, pages: [...pages, { ...batch, hasMore: batch.commits.length === limit }] });
+  };
+
+  // 向 Rust 讀圖譜並放進 graph；回傳畫面要不要重畫（沒變就不用）。
+  // 線的排版由 Rust 算好（git/graph.rs），分頁時把上一批留下的 lanes 帶回去；重讀時帶上次的簽章，沒變就不傳
+  const readGraph = async ({ graph, dir, isMore }) => {
+    const loaded = graph.commits.length;
+    // 重讀先讀最前面那一段（Rust 一次最多給 GRAPH_RELOAD_MAX 筆）：絕大多數時候它沒變，後面的就不用動
+    const limit = isMore ? GRAPH_PAGE : clamp({ value: loaded, min: GRAPH_PAGE, max: GRAPH_RELOAD_MAX });
+    const batch = await invoke('git_log', {
+      dir,
+      skip: isMore ? loaded : 0,
+      limit,
+      lanes: isMore ? graph.lanes : [],
+      // 簽章是上次重讀那幾筆的：筆數不一樣（中間又載入了更多）就對不上，不帶
+      known: !isMore && graph.signatureLimit === limit ? graph.signature || null : null,
+    });
+    if (batch.unchanged) {
+      // 沒變；上次讀失敗留著的錯誤訊息要拿掉
+      const hadError = graph.error !== null;
+      graph.error = null;
+      return hadError;
+    }
+    // 從頭讀的（重讀、或第一次載入）記下簽章，下次重讀同樣筆數時帶去問
+    if (loaded === 0 || !isMore) Object.assign(graph, { signature: batch.signature, signatureLimit: limit });
+    const head = { ...batch, hasMore: batch.commits.length === limit };
+    // 手上的比這次讀的多（往下載入過超過 GRAPH_RELOAD_MAX 筆），而最前面這段跟手上的一樣：後面的照舊留著
+    const isHeadOnly = !isMore && loaded > batch.commits.length && head.hasMore;
+    if (isHeadOnly && graph.error === null && calc.isSameLogHead({ loaded: graph.commits, head: batch.commits })) return false;
+    // 重讀到不一樣的：把原本載入的筆數補齊了再一起換上去，使用者捲到的地方才不會不見
+    const pages = isMore ? [graph, head] : await readLogPages({ dir, wanted: loaded, pages: [head] });
+    Object.assign(graph, {
+      commits: pages.flatMap((page) => page.commits),
+      rows: pages.flatMap((page) => page.rows),
+      lanes: pages.at(-1).lanes,
+      width: Math.max(1, ...pages.map((page) => page.width)),
+      hasMore: pages.at(-1).hasMore,
+      error: null,
+    });
+    return true;
+  };
+
+  // mode：'more' 往下多載一頁；'reload' 從頭重讀（至少讀到目前已載入的筆數）
   const loadGraph = async ({ mode }) => {
     const { graph, agentId } = view;
     const dir = gitDir();
-    if (graph.isLoading || !dir || view.repos == null || (mode === 'more' && !graph.hasMore)) return;
+    const isMore = mode === 'more';
+    if (graph.isLoading || !dir || view.repos == null || (isMore && !graph.hasMore)) return;
     ensureWatching(dir);
-    graph.isLoading = true;
-    try {
-      const isMore = mode === 'more';
-      const limit = isMore ? GRAPH_PAGE : Math.max(GRAPH_PAGE, graph.commits.length);
-      const batch = await invoke('git_log', {
-        dir,
-        skip: isMore ? graph.commits.length : 0,
-        limit,
-        lanes: isMore ? graph.lanes : [],
-        known: isMore ? null : graph.signature || null,
-      });
-      if (view.agentId !== agentId || view.graph !== graph || batch.unchanged) return;
-      Object.assign(graph, {
-        commits: isMore ? [...graph.commits, ...batch.commits] : batch.commits,
-        rows: isMore ? [...graph.rows, ...batch.rows] : batch.rows,
-        lanes: batch.lanes,
-        width: Math.max(1, isMore ? graph.width : 1, batch.width),
-        hasMore: batch.commits.length === limit,
-        error: null,
-        signature: isMore ? '' : batch.signature,
-      });
-      touch();
-    } catch (error) {
+    Object.assign(graph, { isLoading: true, isLoadingMore: isMore });
+    const isChanged = await readGraph({ graph, dir, isMore }).catch((error) => {
       graph.error = String(error);
-      touch();
-    } finally {
-      graph.isLoading = false;
-      graph.lastFetch = Date.now();
-      if (view.agentId === agentId) {
-        touch();
-        render();
-      }
-    }
+      return true;
+    });
+    Object.assign(graph, { isLoading: false, isLoadingMore: false, lastFetch: Date.now() });
+    // 重讀大多數時候都沒變，不必重畫（重畫還會讓整個面板馬上再同步一輪）；載入更多的話按鈕要換回來
+    if (view.agentId !== agentId || !(isChanged || isMore)) return;
+    touch();
+    render();
   };
 
   // 點 commit 詳情裡的檔案：在檢視區開這個 commit 的 diff 分頁（預覽；雙擊固定）
@@ -1897,7 +2271,7 @@
     const hash = view.graph.selectedHash;
     if (!hash) return;
     view.graph.focusedFile = path;
-    openEditorTab({ tab: makeTab({ kind: 'commit', hash, path }), isPinned });
+    openEditorTab({ tab: makeTab({ kind: 'commit', hash, path, repo: view.repo }), isPinned });
   };
 
   // 讀 commit 分頁的 diff（開分頁時、換主題重新上色時）
@@ -1953,18 +2327,18 @@
   };
 
   // editor：'vscode' 或 'vscode-insiders'。Rust 端用系統開啟 vscode:// 網址，不需要 code 指令在 PATH 上
-  const openInEditor = async ({ path, editor }) => {
+  const openInEditor = async ({ path, editor, section = activeSection() }) => {
     try {
-      await invoke('git_open_in_editor', { dir: gitDir(), path, editor });
+      await invoke('git_open_in_editor', { dir: dirOf(section), path, editor });
     } catch (error) {
       showToast(String(error));
     }
   };
 
   // Git 路徑（相對於 repo 根目錄）→ 拖到終端機時的 { relative（相對於 agent 工作資料夾）, absolute }
-  const dragEntryOf = (gitPath) => {
+  const dragEntryOf = ({ path: gitPath, section = activeSection() }) => {
     const normalize = (value) => (value ?? '').replace(/\\/g, '/').replace(/\/+$/, '');
-    const root = normalize(view.status?.root ?? gitDir());
+    const root = normalize(section.status?.root ?? dirOf(section));
     const dir = normalize(view.dir);
     const prefix = root && dir.toLowerCase().startsWith(`${root.toLowerCase()}/`) ? `${dir.slice(root.length + 1)}/` : '';
     const relative = prefix && gitPath.startsWith(prefix) ? gitPath.slice(prefix.length) : gitPath;
@@ -1976,62 +2350,48 @@
     if (!tab.path) return null;
     if (tab.kind === 'file') return { relative: tab.path, absolute: `${(view.dir ?? '').replace(/\\/g, '/')}/${tab.path}` };
     if (tab.kind === 'page') return { relative: tab.path, absolute: tab.path };
-    return dragEntryOf(tab.path);
+    return dragEntryOf({ path: tab.path, section: sectionOf(tab.repo) });
   };
 
-  const absolutePathOf = (path) => `${view.status?.root ?? gitDir()}/${path}`;
+  const absolutePathOf = ({ path, section = activeSection() }) => `${section.status?.root ?? dirOf(section)}/${path}`;
 
   // 檔案的右鍵選單；leading 放在最上面、extra 放在最下面，都是這個地方才有的項目（例如開啟檔案、暫存、捨棄）；isMissing＝檔案已不在工作區，無法開啟
   // 「變更」與圖譜的檔案清單才需要（檔案分頁本身就是檔案面板）：跟清單列上的開啟檔案按鈕一樣，開在「📁 檔案」面板
-  const openInFilesItem = ({ path, isMissing }) => ({ label: '開啟檔案', isDisabled: isMissing, onClick: () => app().openInFiles(absolutePathOf(path)) });
-  const revealInFilesItem = ({ path, isMissing }) => ({ label: '在檔案樹中顯示', isDisabled: isMissing, onClick: () => revealInFiles(absolutePathOf(path)) });
+  const openInFilesItem = ({ path, isMissing, section }) => ({ label: '開啟檔案', isDisabled: isMissing, onClick: () => app().openInFiles(absolutePathOf({ path, section })) });
+  const revealInFilesItem = ({ path, isMissing, section }) => ({ label: '在檔案樹中顯示', isDisabled: isMissing, onClick: () => revealInFiles(absolutePathOf({ path, section })) });
 
-  const openFileMenu = ({ event, path, isMissing, leading = [], extra = [] }) =>
+  const openFileMenu = ({ event, path, section = activeSection(), isMissing, leading = [], extra = [] }) =>
     menu.show({
       x: event.clientX,
       y: event.clientY,
       items: [
         ...(leading.length > 0 ? [...leading, 'separator'] : []),
         { label: '複製路徑', onClick: () => copyToClipboard({ text: path, label: '路徑' }) },
-        { label: '複製完整路徑', onClick: () => copyToClipboard({ text: absolutePathOf(path), label: '完整路徑' }) },
+        { label: '複製完整路徑', onClick: () => copyToClipboard({ text: absolutePathOf({ path, section }), label: '完整路徑' }) },
         'separator',
-        { label: '在 VS Code 開啟', isDisabled: isMissing, onClick: () => openInEditor({ path, editor: 'vscode' }) },
-        { label: '在 VS Code Insiders 開啟', isDisabled: isMissing, onClick: () => openInEditor({ path, editor: 'vscode-insiders' }) },
+        { label: '在 VS Code 開啟', isDisabled: isMissing, onClick: () => openInEditor({ path, editor: 'vscode', section }) },
+        { label: '在 VS Code Insiders 開啟', isDisabled: isMissing, onClick: () => openInEditor({ path, editor: 'vscode-insiders', section }) },
         ...(extra.length > 0 ? ['separator', ...extra] : []),
       ],
     });
 
-  // 重新讀狀態與圖（pull、push、checkout 之後）
+  // 重新讀狀態與圖（checkout、改分支名之後）
   const reloadAll = () => {
     view.lastFetch = 0;
     view.graph.lastFetch = 0;
     loadGraph({ mode: 'reload' });
   };
 
-  const syncRemote = async ({ action, button }) => {
-    if (button.disabled) return;
-    const label = button.textContent;
-    Object.assign(button, { disabled: true, textContent: action === 'pull' ? '↓ 拉取中…' : '↑ 推送中…' });
-    try {
-      const result = await invoke(action === 'pull' ? 'git_pull' : 'git_push', { dir: gitDir() });
-      showToast(`${action === 'pull' ? 'Pull' : 'Push'} 完成${result ? `：${result.split('\n').filter(Boolean).pop()}` : ''}`);
-    } catch (error) {
-      showToast(`${action === 'pull' ? 'Pull' : 'Push'} 失敗：${String(error).split('\n').filter(Boolean).slice(-2).join(' ')}`);
-    } finally {
-      Object.assign(button, { disabled: false, textContent: label });
-      reloadAll();
-    }
-  };
-
   const checkout = async ({ target, description }) => {
+    const dir = gitDir();
     const isConfirmed = await window.__paUi.confirm({
       title: `切換到 ${description}？`,
-      lines: ['工作區有還沒提交的變更時，git 可能會拒絕切換（不會弄丟你的變更）。'],
+      lines: [...repoLine(), '工作區有還沒提交的變更時，git 可能會拒絕切換（不會弄丟你的變更）。'],
       okText: '切換',
     });
     if (!isConfirmed) return;
     try {
-      const result = await invoke('git_checkout', { dir: gitDir(), target });
+      const result = await invoke('git_checkout', { dir, target });
       showToast(result ? result.split('\n').filter(Boolean).pop() : `已切換到 ${target}`);
     } catch (error) {
       showToast(`切換失敗：${String(error).split('\n').filter(Boolean).slice(-2).join(' ')}`);
@@ -2095,50 +2455,48 @@
     event.stopPropagation();
   };
 
-  const orderedChanges = () =>
-    view.status
-      ? groupChanges(view.status.changes)
-          .filter(({ kind }) => !collapsedGroups.has(kind))
-          .flatMap(({ kind, files }) => files.map((file) => ({ kind, path: file.path })))
-      : [];
+  const orderedChanges = (section) =>
+    groupsOf(section)
+      .filter(({ kind }) => !collapsedGroups.has(groupKeyOf({ section, kind })))
+      .flatMap(({ kind, files }) => files.map((file) => ({ kind, path: file.path })));
 
-  const askDiscard = (confirmKey) => {
-    view.confirming = confirmKey;
+  const askDiscard = ({ section, confirmKey }) => {
+    section.confirming = confirmKey;
     touch();
     render();
   };
 
   // 變更清單：↑↓ 選檔案、空白鍵暫存／取消暫存、Delete 捨棄（會先確認；確認時 Enter 同意、Esc 取消）、Enter 跳到 diff
-  const onChangesKey = (event) => {
-    const items = orderedChanges();
+  const onChangesKey = ({ event, section }) => {
+    const items = orderedChanges(section);
     if (items.length === 0) return;
-    const current = items.findIndex((item) => view.selected?.kind === item.kind && view.selected?.path === item.path);
+    const current = section.repo === view.repo ? items.findIndex((item) => view.selected?.kind === item.kind && view.selected?.path === item.path) : -1;
     const selected = items[current];
     const index = targetIndex({ key: event.key, current, length: items.length });
     if (index !== null) {
       consume(event);
       view.reveal = '.pa-git-list';
-      return selectChange(items[index]);
+      return selectChange({ section, ...items[index] });
     }
     if (!selected) return;
     const confirmKey = `${selected.kind}:${selected.path}`;
     if (event.key === ' ') {
       consume(event);
-      return (selected.kind === 'staged' ? unstage : stage)([selected.path]);
+      return (selected.kind === 'staged' ? unstage : stage)({ section, paths: [selected.path] });
     }
     if ((event.key === 'Delete' || event.key === 'Backspace') && selected.kind !== 'staged') {
       consume(event);
-      return askDiscard(confirmKey);
+      return askDiscard({ section, confirmKey });
     }
-    if (event.key === 'Escape' && view.confirming) {
+    if (event.key === 'Escape' && section.confirming) {
       consume(event);
-      view.confirming = null;
+      section.confirming = null;
       touch();
       return render();
     }
     if (event.key === 'Enter') {
       consume(event);
-      if (view.confirming === confirmKey) return discard({ path: selected.path, kind: selected.kind });
+      if (section.confirming === confirmKey) return discard({ section, path: selected.path, kind: selected.kind });
       document.querySelector(`#${PANEL_ID} .pa-git-changes-diff`)?.focus();
     }
   };
@@ -2188,6 +2546,8 @@
   // 開（或切換）某個 agent 的停靠區
   const openDock = ({ agentId, id }) => {
     if (agentId == null) return;
+    // 打開 Git 時順便看有沒有新的 repo（新 clone 的）
+    if (id === 'git' && view.agentId === agentId && Date.now() - view.reposAt >= REPOS_STALE_MS) loadRepos();
     openDocks.set(agentId, id);
     view.lastFetch = 0;
     view.graph.lastFetch = 0;
@@ -2290,13 +2650,6 @@
         : '看這個 agent 工作資料夾的 Git：變更、提交、分支圖';
   };
 
-  // 把這個 agent 自己的提交草稿放進輸入框
-  const applyDraft = (panel) => {
-    const textarea = panel.querySelector('.pa-git-message');
-    textarea.value = drafts.get(view.agentId) ?? '';
-    autosizeMessage(textarea);
-  };
-
   // 目前頁籤的側欄寬度
   // 側欄收合：只剩右邊的檢視（寬度 0，終端機也往左貼齊）；記在 localStorage，每個 agent 共用
   const SIDE_COLLAPSED_KEY = 'pixel-agents-app:side-collapsed';
@@ -2365,7 +2718,11 @@
     const usage = isTopbarCollapsed ? null : document.querySelector('[data-testid="usage-panel"], .pa-usage');
     const usageLeft = usage ? usage.getBoundingClientRect().left : null;
     const isCompact = isTopbarCollapsed || (nameRect != null && usageLeft != null && usageLeft - nameRect.right < PILLS_FULL_WIDTH);
-    pills.container.dataset.compact = String(isCompact);
+    // 值沒變就不寫：這裡每次同步都會走到，寫了就會觸發樣式重算與別人的監看器
+    const press = ({ button, isPressed }) => {
+      if (button.getAttribute('aria-pressed') !== String(isPressed)) button.setAttribute('aria-pressed', String(isPressed));
+    };
+    if (pills.container.dataset.compact !== String(isCompact)) pills.container.dataset.compact = String(isCompact);
     const left = nameRect ? nameRect.right + TOGGLE_GAP : arrowRect ? arrowRect.right + TOGGLE_GAP / 2 : baseRect.left + TOGGLE_EDGE_GAP;
     const top = nameRect
       ? nameRect.top + (nameRect.height - pills.container.offsetHeight) / 2
@@ -2373,9 +2730,9 @@
         ? arrowRect.top + (arrowRect.height - pills.container.offsetHeight) / 2
         : baseRect.top + TOGGLE_EDGE_GAP;
     Object.assign(pills.container.style, { left: `${left}px`, top: `${top}px` });
-    pills.pure.setAttribute('aria-pressed', String(!dockView));
-    pills.files.setAttribute('aria-pressed', String(dockView === 'files' || dockView === 'pages' || dockView === 'skills'));
-    pills.git.setAttribute('aria-pressed', String(dockView === 'git'));
+    press({ button: pills.pure, isPressed: !dockView });
+    press({ button: pills.files, isPressed: dockView === 'files' || dockView === 'pages' || dockView === 'skills' });
+    press({ button: pills.git, isPressed: dockView === 'git' });
     // 面板開著時 refreshNow 也會更新 peeks，小標要跟著變（值沒變就不碰 DOM）
     updateToggleBadges({ toggle: pills.git, peek: peeks.get(shownAgentId) });
     if (!dockView) {
@@ -2390,7 +2747,9 @@
       const peek = peeks.get(shownAgentId);
       if (dir) {
         ensureWatching(dir);
-        if (Date.now() - (peek?.lastFetch ?? 0) >= pollInterval({ dir, polling: PEEK_MS, watched: WATCHED_POLL_MS })) peekStatus({ agentId: shownAgentId, dir });
+        // 有變動就查，但最快 PEEK_MS 一次：agent 連續寫檔時每一批都會通知，按鈕上的小標不必跟那麼緊（每查一次是一個 git 程序）
+        const peekGap = peek?.isStale ? PEEK_MS : pollInterval({ dir, polling: PEEK_MS, watched: WATCHED_POLL_MS });
+        if (Date.now() - (peek?.lastFetch ?? 0) >= peekGap) peekStatus({ agentId: shownAgentId, dir });
       }
       if (panel) panel.style.display = 'none';
       window.__paPages?.place(null);
@@ -2404,7 +2763,6 @@
     }
     if (!view.dir) view.dir = shellDirOf(shownAgentId);
     const shownPanel = panelOf();
-    if (isNewAgent) applyDraft(shownPanel);
     // 先重畫，再依目前頁籤的側欄寬度排版：側欄全高、檢視在右上，終端機縮到右下（pixel-agents 會自己重新計算欄列）
     render();
     // 「檔案」與「變更」的側欄共用寬度：在其中一邊拖過，另一邊也要跟上
@@ -2428,6 +2786,7 @@
     const slotRect = shownTab?.kind === 'page' && !isViewCollapsed ? shownPanel.querySelector('.pa-git-pageslot').getBoundingClientRect() : null;
     window.__paPages?.place(slotRect && slotRect.width > 0 && slotRect.height > 0 ? { agentId: shownAgentId, path: shownTab.path, rect: slotRect } : null);
     if (Date.now() - view.lastFetch >= pollInterval({ dir: gitDir(), polling: REFRESH_MS, watched: WATCHED_POLL_MS })) refreshNow();
+    refreshOtherSections();
     const { graph } = view;
     const graphInterval = pollInterval({ dir: gitDir(), polling: GRAPH_REFRESH_MS, watched: GRAPH_WATCHED_POLL_MS });
     if (activeTab()?.kind === 'graph' && Date.now() - graph.lastFetch >= graphInterval) loadGraph({ mode: graph.commits.length > 0 ? 'reload' : 'more' });

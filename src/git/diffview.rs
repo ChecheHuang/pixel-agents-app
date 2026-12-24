@@ -203,39 +203,50 @@ fn row_json(rows: &[Row], tokens: &(SideTokens, SideTokens), index: usize) -> Va
     })
 }
 
-/// 回給前端畫的內容：
-/// - `{ kind: "empty" }`：沒有差異；`{ kind: "raw", text }`：沒有 @@（二進位檔、只改權限），顯示 git 的原文
-/// - `{ kind: "rows", items, added, removed, note? }`：items 是 `{ row }` 或 `{ fold: { id, len } }`；
-///   note 是 diff 被截斷時結尾的那行說明。每一側有 tokens（上色後的片段，格式同 highlight::line_json）
-/// file_name 決定語法（看副檔名）
-pub fn view_json(diff: &str, file_name: &str, palette: Palette) -> Value {
-    if diff.trim().is_empty() {
-        return json!({ "kind": "empty" });
-    }
-    let rows = parse_side_by_side(diff);
-    if rows.is_empty() {
-        return json!({ "kind": "raw", "text": diff });
-    }
-    let (added, removed) = diff_stats(&rows);
-    let tokens = highlight_rows(&rows, file_name, palette);
-    let items: Vec<Value> = fold_rows(&rows, CONTEXT_LINES)
-        .into_iter()
-        .map(|item| match item {
-            Item::Shown(index) => json!({ "row": row_json(&rows, &tokens, index) }),
-            Item::Fold { id, len } => json!({ "fold": { "id": id, "len": len } }),
-        })
-        .collect();
-    // git/mod.rs 截斷過長的 diff 時會在最後一行加「… 內容太長」
-    let note = diff.trim_end().lines().last().filter(|line| line.starts_with("… "));
-    json!({ "kind": "rows", "items": items, "added": added, "removed": removed, "note": note })
+/// 一份 diff 解析好、上好色的結果。上色要把兩側整個檔案走一遍，是最貴的一步；
+/// 留著這個，同一份 diff 再要內容或展開隱藏行（git/mod.rs 的快取）就不必重做
+pub struct Prepared {
+    rows: Vec<Row>,
+    tokens: (SideTokens, SideTokens),
 }
 
-/// 展開某一段隱藏行：回傳那一段的列（整份重新上色，跟 view_json 的顏色一致）
-pub fn fold_json(diff: &str, id: usize, file_name: &str, palette: Palette) -> Value {
+/// 解析並上色（純計算）；file_name 決定語法（看副檔名）。沒有 `@@` 的 diff 沒有列，也就不必上色
+pub fn prepare(diff: &str, file_name: &str, palette: Palette) -> Prepared {
     let rows = parse_side_by_side(diff);
-    let Some(slice) = fold_range(&rows, CONTEXT_LINES, id) else { return json!([]) };
-    let tokens = highlight_rows(&rows, file_name, palette);
-    json!((id..id + slice.len()).map(|index| row_json(&rows, &tokens, index)).collect::<Vec<_>>())
+    let tokens = if rows.is_empty() { (Vec::new(), Vec::new()) } else { highlight_rows(&rows, file_name, palette) };
+    Prepared { rows, tokens }
+}
+
+impl Prepared {
+    /// 回給前端畫的內容（diff 是 prepare 時的那一份原文）：
+    /// - `{ kind: "empty" }`：沒有差異；`{ kind: "raw", text }`：沒有 @@（二進位檔、只改權限），顯示 git 的原文
+    /// - `{ kind: "rows", items, added, removed, note? }`：items 是 `{ row }` 或 `{ fold: { id, len } }`；
+    ///   note 是 diff 被截斷時結尾的那行說明。每一側有 tokens（上色後的片段，格式同 highlight::line_json）
+    pub fn view_json(&self, diff: &str) -> Value {
+        if diff.trim().is_empty() {
+            return json!({ "kind": "empty" });
+        }
+        if self.rows.is_empty() {
+            return json!({ "kind": "raw", "text": diff });
+        }
+        let (added, removed) = diff_stats(&self.rows);
+        let items: Vec<Value> = fold_rows(&self.rows, CONTEXT_LINES)
+            .into_iter()
+            .map(|item| match item {
+                Item::Shown(index) => json!({ "row": row_json(&self.rows, &self.tokens, index) }),
+                Item::Fold { id, len } => json!({ "fold": { "id": id, "len": len } }),
+            })
+            .collect();
+        // git/mod.rs 截斷過長的 diff 時會在最後一行加「… 內容太長」
+        let note = diff.trim_end().lines().last().filter(|line| line.starts_with("… "));
+        json!({ "kind": "rows", "items": items, "added": added, "removed": removed, "note": note })
+    }
+
+    /// 展開某一段隱藏行：回傳那一段的列（顏色跟 view_json 的一致）
+    pub fn fold_json(&self, id: usize) -> Value {
+        let Some(slice) = fold_range(&self.rows, CONTEXT_LINES, id) else { return json!([]) };
+        json!((id..id + slice.len()).map(|index| row_json(&self.rows, &self.tokens, index)).collect::<Vec<_>>())
+    }
 }
 
 #[cfg(test)]
@@ -304,7 +315,7 @@ mod tests {
     }
 
     fn view(diff: &str) -> Value {
-        view_json(diff, "f", Palette::Dark)
+        prepare(diff, "f", Palette::Dark).view_json(diff)
     }
 
     #[test]
@@ -322,7 +333,7 @@ mod tests {
     #[test]
     fn each_side_is_highlighted_by_file_type() {
         let diff = "@@ -1,2 +1,2 @@\n const a = 1\n-let b = 'x'\n+let b = 'y'\n";
-        let shown = view_json(diff, "a.ts", Palette::Dracula);
+        let shown = prepare(diff, "a.ts", Palette::Dracula).view_json(diff);
         let rows: Vec<&Value> = shown["items"].as_array().unwrap().iter().map(|item| &item["row"]).collect();
         let text_of = |tokens: &Value| tokens.as_array().unwrap().iter().map(|t| t[0].as_str().unwrap().to_string()).collect::<String>();
         assert_eq!(text_of(&rows[1]["left"]["tokens"]), "let b = 'x'");
@@ -331,7 +342,7 @@ mod tests {
         assert_eq!(keyword[1], "#8be9fd");
         // 展開隱藏行也帶上色結果
         let long: String = (1..=30).map(|n| format!(" line{n}\n")).collect();
-        let folded = fold_json(&format!("@@ -1,31 +1,31 @@\n-x\n+y\n{long}"), 4, "a.ts", Palette::Dark);
+        let folded = prepare(&format!("@@ -1,31 +1,31 @@\n-x\n+y\n{long}"), "a.ts", Palette::Dark).fold_json(4);
         assert!(folded[0]["right"]["tokens"].is_array());
     }
 

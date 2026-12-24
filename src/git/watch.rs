@@ -9,8 +9,8 @@ use std::time::Duration;
 
 /// 事件停下來多久才算一批（agent 連續寫很多檔案時合成一次通知）
 const QUIET_PERIOD: Duration = Duration::from_millis(300);
-/// 同時最多監看幾個 repo；超過就放掉最早開始的
-const MAX_WATCHED: usize = 6;
+/// 同時最多監看幾個 repo；超過就放掉最早開始的。Git 面板會同時列出一個資料夾底下的好幾個 repo，再加上其他 agent 的
+const MAX_WATCHED: usize = 12;
 
 /// 工作區裡不必理會的資料夾：依賴與建置產物，改動又多又跟 Git 面板無關（它們通常也在 .gitignore 裡）
 const IGNORED_DIRECTORIES: [&str; 8] = ["node_modules", "target", ".venv", "venv", "__pycache__", ".next", ".nuxt", ".gradle"];

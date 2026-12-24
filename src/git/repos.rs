@@ -1,4 +1,4 @@
-//! 找出一個資料夾底下的 git repo（Git 面板上方的 Repo 選單用）：agent 的資料夾常常是一個「放了好幾個專案」的資料夾，
+//! 找出一個資料夾底下的 git repo（Git 面板「變更」側欄每個 repo 一段）：agent 的資料夾常常是一個「放了好幾個專案」的資料夾，
 //! 本身不是 repo、或本身是 repo 但裡面還有別的 repo。只往下找 SCAN_DEPTH 層，略過相依套件、建置輸出與隱藏資料夾。
 
 use std::path::{Path, PathBuf};

@@ -69,12 +69,21 @@
       query: '',
       results: null,
       isDirty: true,
+      // 檢視（檔案內容）也要重畫；只有樹變的時候不必（見 touchTree）
+      isViewerDirty: true,
+      // 樹上的狀態標記上次是照哪一份 git 狀態畫的
+      shownStatus: null,
       isStale: false,
       reveal: false,
       paletteMark: null,
     };
     const timers = { open: null, search: null };
     const touch = () => {
+      state.isDirty = true;
+      state.isViewerDirty = true;
+    };
+    // 只有檔案樹要重畫。檢視可能是幾千行上好色的程式碼（十幾萬個節點），背景重讀資料夾時不要跟著重建
+    const touchTree = () => {
       state.isDirty = true;
     };
 
@@ -92,7 +101,7 @@
       const [r, d] = [normalize(root ?? ''), normalize(dir ?? '')];
       return r && d.startsWith(`${r}/`) ? `${d.slice(r.length + 1)}/` : '';
     };
-    // Git 面板選的是資料夾底下的另一個 repo（Repo 選單）：git 路徑前面要補上那個 repo 相對於資料夾的路徑
+    // Git 面板選的是資料夾底下的另一個 repo（檢視區正在看的那個）：git 路徑前面要補上那個 repo 相對於資料夾的路徑
     const nestedOf = ({ root, dir }) => {
       const trim = (path) => (path ?? '').replace(/\\/g, '/').replace(/\/+$/, '');
       const [r, d] = [trim(root), trim(dir)];
@@ -137,7 +146,7 @@
       const { agentId, dir } = state;
       if (state.loading.has(path) || !dir) return;
       state.loading.add(path);
-      touch();
+      touchTree();
       try {
         const result = await invoke('files_list', { dir, path });
         if (state.agentId !== agentId) return;
@@ -146,7 +155,7 @@
         if (state.agentId === agentId) state.listings.set(path, { entries: [], truncated: false, error: String(error) });
       } finally {
         state.loading.delete(path);
-        touch();
+        touchTree();
         ctx.requestRender();
       }
     };
@@ -978,8 +987,15 @@
       const paletteMark = codePalette();
       if (state.paletteMark !== null && state.paletteMark !== paletteMark && state.selectedPath && !isFolder(state.selectedPath)) loadFile(state.selectedPath);
       state.paletteMark = paletteMark;
+      // git 狀態換了一份（git.js 重讀到新的）：樹上的狀態標記要跟著變
+      const { status } = ctx.snapshot();
+      if (state.shownStatus !== status) {
+        state.shownStatus = status;
+        touchTree();
+      }
       if (!state.isDirty) return;
-      state.isDirty = false;
+      const { isViewerDirty } = state;
+      Object.assign(state, { isDirty: false, isViewerDirty: false });
       syncWatch();
       const statuses = statusMaps();
       const scroll = { tree: tree.scrollTop, code: viewer.querySelector('.pa-files-body').scrollTop, left: viewer.querySelector('.pa-files-body').scrollLeft };
@@ -987,10 +1003,12 @@
       tree.replaceChildren(
         ...(rows.length > 0 ? rows.map((row) => renderRow({ row, statuses })) : [element({ tag: 'div', className: 'pa-git-empty', text: state.results ? '沒有符合的檔案' : '空的資料夾' })]),
       );
-      renderViewer(viewer);
       tree.scrollTop = scroll.tree;
-      viewer.querySelector('.pa-files-body').scrollTop = scroll.code;
-      viewer.querySelector('.pa-files-body').scrollLeft = scroll.left;
+      if (isViewerDirty) {
+        renderViewer(viewer);
+        viewer.querySelector('.pa-files-body').scrollTop = scroll.code;
+        viewer.querySelector('.pa-files-body').scrollLeft = scroll.left;
+      }
       if (state.reveal) {
         state.reveal = false;
         tree.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
@@ -1037,15 +1055,16 @@
       const changed = Object.entries(result.listings).filter(([, listing]) => !listing.unchanged);
       changed.forEach(([path, listing]) => state.listings.set(path, listing));
       if (changed.length === 0) return;
-      touch();
+      touchTree();
       ctx.requestRender();
     };
+    // 重讀回來有變才重畫（資料夾清單見 reloadListings、檔案內容見 loadFile、git 狀態見 update）：
+    // agent 寫檔時這裡每秒被叫好幾次，大多數時候畫面上的東西都沒變
     const refresh = () => {
       if (!state.dir) return;
       state.isStale = false;
       reloadListings();
       if (state.selectedPath && !isFolder(state.selectedPath)) loadFile(state.selectedPath);
-      touch();
     };
     const markStale = () => {
       state.isStale = true;
