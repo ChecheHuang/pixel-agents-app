@@ -203,10 +203,10 @@ fn session_dirs_find_a_folder_whose_case_differs() {
     let projects = home.path().join(".claude").join("projects");
     std::fs::create_dir_all(projects.join("C--Work-App")).expect("建得了");
     let dirs = claude.session_dirs(Path::new("c:\\work\\app"));
-    // Windows 的檔案系統不分大小寫，完全相同的檢查就會成立（回傳的是要求的大小寫，跟 TS 一樣）；比對時不分大小寫。
+    // Windows 與 Mac 的檔案系統不分大小寫，完全相同的檢查就會成立（回傳的是要求的大小寫，跟 TS 一樣）；比對時不分大小寫。
     let lower = |p: &Path| p.to_string_lossy().to_lowercase();
     assert_eq!(dirs.iter().map(|d| lower(d)).collect::<Vec<_>>(), vec![lower(&projects.join("C--Work-App"))]);
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
     assert_eq!(dirs, vec![projects.join("C--Work-App")]);
 }
 
