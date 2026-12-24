@@ -60,7 +60,8 @@ function Stop-DevBuild($process) {
   taskkill /PID $process.Id /T /F 2>$null | Out-Null
   Start-Sleep -Seconds 3
 }
-function Measure-DevBuild { pwsh -NoProfile -File (Join-Path $PSScriptRoot 'measure-perf.ps1') -Seconds $Seconds -Json | ConvertFrom-Json }
+# 寫明 .exe：只寫 pwsh 可能先找到別的軟體放在 PATH 上的 pwsh.ps1（Warp 有一支）
+function Measure-DevBuild { pwsh.exe -NoProfile -File (Join-Path $PSScriptRoot 'measure-perf.ps1') -Seconds $Seconds -Json | ConvertFrom-Json }
 
 function Get-Median([double[]]$values) { ($values | Sort-Object)[[math]::Floor($values.Count / 2)] }
 # 幾次量測合成一次：每個數字各取中位數
@@ -125,8 +126,8 @@ try {
       Stop-DevBuild $process
     }
   }
-  if ($streamProblem) { $skipped += "終端機持續輸出：$streamProblem" }
-  else { $rows += [pscustomobject]@{ state = '終端機持續輸出'; data = Merge-Samples $streamSamples } }
+  if ($streamProblem) { $skipped += "終端機持續輸出：$streamProblem（量到 $($streamSamples.Count) 次）" }
+  if ($streamSamples) { $rows += [pscustomobject]@{ state = '終端機持續輸出'; data = Merge-Samples $streamSamples } }
 } finally {
   $original.Keys | ForEach-Object { [Environment]::SetEnvironmentVariable($_, $original[$_]) }
 }
