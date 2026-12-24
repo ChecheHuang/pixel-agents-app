@@ -86,6 +86,7 @@ export function TerminalDrawer({
               onStatusChange={onStatusChange}
               paneClassName="inset-4"
               keepHidden
+              keepsSize={!isOpen}
             />
             {shownAgentId !== null && <AgentNameButton agentId={shownAgentId} />}
           </div>

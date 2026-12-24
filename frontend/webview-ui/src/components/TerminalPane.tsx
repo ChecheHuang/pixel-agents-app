@@ -30,6 +30,11 @@ interface TerminalPaneProps {
   agentId: number;
   /** Whether this pane is the one shown (hidden ones are display:none). */
   isActive: boolean;
+  /** Keep the size it has while its container changes: true while the drawer is closed. Closing
+   *  takes the panel from the whole row to its own width, and following that sent the PTY a narrower
+   *  size on every close and the old one on every open — two full re-layouts by Claude, the second
+   *  one in view. */
+  keepsSize?: boolean;
   onStatusChange?: (agentId: number, status: TerminalConnectionStatus | null) => void;
   /** Override the terminal font size (mobile uses a smaller face for columns). */
   fontSizePx?: number;
@@ -60,6 +65,7 @@ export interface TerminalInputHandle {
 export function TerminalPane({
   agentId,
   isActive,
+  keepsSize = false,
   onStatusChange,
   fontSizePx = TERMINAL_FONT_SIZE_PX,
   autoFocus = true,
@@ -80,6 +86,8 @@ export function TerminalPane({
   statusRef.current = onStatusChange;
   const isActiveRef = useRef(isActive);
   isActiveRef.current = isActive;
+  const keepsSizeRef = useRef(keepsSize);
+  keepsSizeRef.current = keepsSize;
   const registerInputRef = useRef(onRegisterInput);
   registerInputRef.current = onRegisterInput;
   // Read only when the terminal first opens — as a dependency, flipping it
@@ -183,6 +191,8 @@ export function TerminalPane({
       // A hidden pane has zero dimensions; fit() would compute a nonsense size
       // and resize the PTY to it.
       if (host.clientWidth === 0 || host.clientHeight === 0) return;
+      // Opening again changes the container's size, so the observer brings us back here.
+      if (keepsSizeRef.current) return;
       // Deferred open: xterm measures its cell grid the moment open() runs,
       // and this pane mounts inside a display:none panel (App only flips the
       // drawer open in an effect that runs after ours). Measuring while
@@ -255,8 +265,13 @@ export function TerminalPane({
     // No-op until the terminal has opened (its first visible fit attaches then).
     gpuRef.current?.attach();
     const id = requestAnimationFrame(() => {
+      // Opening the closed drawer gets here a frame before its panel is laid out. fit() then reads
+      // the pane's "100%" as 100 px and squeezes the terminal to 10x5: Claude's full-screen buffer
+      // has no scrollback, so all but 5 rows are gone, and the pane stays blank until the PTY has
+      // repainted. The size it kept while hidden is the right one; the ResizeObserver checks it.
+      const isLaidOut = (hostRef.current?.clientWidth ?? 0) > 0;
       try {
-        fitRef.current?.fit();
+        if (isLaidOut) fitRef.current?.fit();
       } catch {
         // Not laid out yet; the ResizeObserver will catch up.
       }
@@ -276,7 +291,7 @@ export function TerminalPane({
     });
     return () => {
       cancelAnimationFrame(id);
-      gpuRef.current?.detach();
+      gpuRef.current?.detachOnceHidden();
     };
   }, [isActive, autoFocus]);
 

@@ -956,6 +956,13 @@
 .pa-terminal-full > .pa-col-terminal > div > div {
   width: 100% !important;
 }
+/* The row is taken at once (no width to slide out from behind), so the contents do not wait for
+   the slide and fade in after it (slideTransitions.ts): that hid text already drawn for ~0.2 s. */
+.pa-terminal-full > .pa-col-terminal > div > div {
+  opacity: 1 !important;
+  transform: none !important;
+  transition: none !important;
+}
 /* The usage bars live in the office; with it folded they are pinned over the terminal's
    toolbar instead (fixed, so the folded office's overflow does not clip them). */
 .pa-terminal-full > .pa-col-office .absolute.z-10.cursor-default.top-8 {
