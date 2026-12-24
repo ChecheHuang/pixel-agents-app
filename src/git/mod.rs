@@ -1630,8 +1630,9 @@ mod cache_tests {
         assert!(!is_outside_any_repo(&base.join("repo")));
         assert!(!is_outside_any_repo(&base.join("repo/src/deep")));
         assert!(!is_outside_any_repo(&base.join("linked/sub")));
-        assert!(is_outside_any_repo(Path::new("Z:/definitely/not/here")));
-        assert!(repo_root("Z:/definitely/not/here").unwrap_err().contains("不是 git 專案"));
+        let missing = if cfg!(windows) { "Z:/definitely/not/here" } else { "/definitely/not/here" };
+        assert!(is_outside_any_repo(Path::new(missing)));
+        assert!(repo_root(missing).unwrap_err().contains("不是 git 專案"));
         let _ = std::fs::remove_dir_all(&base);
     }
 

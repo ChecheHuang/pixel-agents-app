@@ -88,6 +88,15 @@ fn linked_git_of(root: &Path) -> Option<LinkedGit> {
     Some(LinkedGit { git_dir, common_dir })
 }
 
+/// 事件裡的路徑會用的根目錄。Mac 回報的是解開 symlink 之後的路徑，拿原本的路徑去比會全部對不上；
+/// Windows 照開始監看時給的路徑回報（canonicalize 還會多出特殊的開頭），不能換
+fn event_root(root: &Path) -> PathBuf {
+    if cfg!(windows) {
+        return root.to_path_buf();
+    }
+    root.canonicalize().unwrap_or_else(|_| root.to_path_buf())
+}
+
 struct EventPath<'a> {
     root: &'a Path,
     linked: Option<&'a LinkedGit>,
@@ -185,7 +194,7 @@ pub fn start<C: Fn() + Send + 'static, L: FnOnce() + Send + 'static>(watch: Watc
         return Ok(Started::default());
     }
     let (sender, receiver) = mpsc::channel::<Signal>();
-    let base = root.to_path_buf();
+    let base = event_root(root);
     let linked = linked_git_of(root);
     // 遞迴監看 common_dir 就包含 git_dir（worktree 的在 .git/worktrees/<名字>）
     let common_dir = linked.as_ref().map(|linked| linked.common_dir.clone());

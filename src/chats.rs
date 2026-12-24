@@ -235,6 +235,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    // 路徑的寫法（反斜線、不分大小寫）只有 Windows 認得
+    #[cfg(windows)]
     #[test]
     fn only_folders_directly_under_chats_can_be_deleted() {
         let root = Path::new(r"C:\Users\me\AppData\Local\pixel-agents-app\chats");
