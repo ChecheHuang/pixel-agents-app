@@ -452,7 +452,9 @@
     const buttonOf = { voice: button, send: sendButton, html: htmlButton, ask: askButton, browser: browserButton };
     // 瀏覽器角色的畫面有自己的對話列（browser-select.js），這幾顆按鈕會蓋住它，所以藏起來
     const isBrowserAgent = /^瀏覽器( \d+)?$/.test(app().agentNameOf?.(shownAgentId()) ?? '');
-    if (!xterm || isBrowserAgent) {
+    // 檔案／Git 模式把終端機藏起來時（git-dock.js 設 visibility），檢視會拉到最底，按鈕會蓋住頁面對話列的「送出」
+    const isTerminalHidden = xterm != null && getComputedStyle(xterm).visibility === 'hidden';
+    if (!xterm || isBrowserAgent || isTerminalHidden) {
       Object.values(buttonOf).forEach((node) => (node.style.display = 'none'));
       closeHtmlPopover();
       closeAskPopover();

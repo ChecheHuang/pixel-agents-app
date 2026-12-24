@@ -98,7 +98,9 @@
       open.click();
       await sleep(200);
       const copy = [...document.querySelectorAll('[data-am="copy-text"]')].find((button) => (button.dataset.text || '').startsWith('# Re:'));
-      const text = copy?.dataset.text ?? '';
+      // skill 把組好的文字放在回覆對話框的文字框；早期做的頁面放在「複製」按鈕的 data-text
+      const composed = document.querySelector('.am-reply textarea')?.value ?? '';
+      const text = composed.startsWith('# Re:') ? composed : (copy?.dataset.text ?? '');
       [...document.querySelectorAll('.am-reply button')].find((button) => /關閉|Close/.test(button.textContent))?.click();
       return withoutRemarks(text);
     };
