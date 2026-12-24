@@ -98,9 +98,9 @@
     }
     #${PANEL_ID} .pa-git-message:focus { border-color: var(--color-accent-bright, #8b7bff); }
     #${PANEL_ID} .pa-git-commitrow { display: flex; gap: 6px; }
-    #${PANEL_ID} .pa-git-generate { flex: none; height: 30px; padding: 0 10px; cursor: pointer; white-space: nowrap; background: var(--color-btn-bg, #2a2a3e); border: 1px solid var(--color-border, #4a4a6a); }
-    #${PANEL_ID} .pa-git-generate:hover:not(:disabled) { background: var(--color-panel-hover, #3a3a52); }
-    #${PANEL_ID} .pa-git-generate:disabled { opacity: .45; cursor: default; }
+    #${PANEL_ID} .pa-git-generate, #${PANEL_ID} .pa-git-security { flex: none; height: 30px; padding: 0 10px; cursor: pointer; white-space: nowrap; background: var(--color-btn-bg, #2a2a3e); border: 1px solid var(--color-border, #4a4a6a); }
+    #${PANEL_ID} .pa-git-generate:hover:not(:disabled), #${PANEL_ID} .pa-git-security:hover:not(:disabled) { background: var(--color-panel-hover, #3a3a52); }
+    #${PANEL_ID} .pa-git-generate:disabled, #${PANEL_ID} .pa-git-security:disabled { opacity: .45; cursor: default; }
     #${PANEL_ID} .pa-git-commit {
       flex: 1; height: 30px; cursor: pointer; border: 0; color: #fff; font-weight: 600;
       background: var(--color-accent, #5b4bd5);
@@ -353,6 +353,7 @@
     }
     .${MENU_CLASS} button:hover:not(:disabled), .${MENU_CLASS} button:focus-visible { background: var(--color-panel-hover, #3a3a52); outline: none; }
     .${MENU_CLASS} button:disabled { opacity: .4; cursor: default; }
+    .${MENU_CLASS} button small { display: block; font-size: 12px; color: var(--color-text-muted, #ffffff80); }
     .${MENU_CLASS} hr { margin: 4px 0; border: 0; border-top: 1px solid var(--pa-git-line); }
 
     /* ---- 檔案分頁（git-files.js）：檔案樹＋唯讀檢視 ---- */

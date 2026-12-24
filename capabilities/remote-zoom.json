@@ -190,7 +190,8 @@
     "allow-git-restore-discarded",
     "allow-git-open-in-editor",
     "allow-git-commit-message",
-    "allow-git-generate-message"
+    "allow-git-generate-message",
+    "allow-security-report-dir"
   ],
   "webviews": [
     "main"

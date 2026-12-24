@@ -4,7 +4,7 @@
 // 右鍵 skill：開啟 SKILL.md、在檔案總管顯示、刪除（只有專案與個人的，移到資源回收筒）。
 // 最後一組是這個資料夾的 Claude 會載入的 MCP server（工具是給 Claude 用的，不能單獨執行）：點了問「要用它做什麼」，組成一句話送給 Claude。
 // session 正在等你回答（權限確認、選項問答）時不送，免得送進去的字變成選了某個選項。
-// 掛在 window.__paSkills：mount({ list, dir })
+// 掛在 window.__paSkills：mount({ list, dir })、send(text)（把一行字送進正在看的 session，security-check.js 也用）
 (() => {
   if (location.hostname !== '127.0.0.1') return;
   const invoke = window.__TAURI_INTERNALS__?.invoke;
@@ -66,7 +66,7 @@
     const terminal = xterm ? app().terminalOf(xterm) : null;
     if (!terminal) return window.__paUi.notice({ title: '找不到目前的終端機' });
     // 權限確認、選項問答的畫面送字會變成選了某個選項
-    if (app().waitingAgents?.().some((waiting) => waiting.agentId === shownId)) return window.__paUi.notice({ title: '這個 session 正在等你回答', lines: ['先處理完再用 skill。'] });
+    if (app().waitingAgents?.().some((waiting) => waiting.agentId === shownId)) return window.__paUi.notice({ title: '這個 session 正在等你回答', lines: ['先處理完再試一次。'] });
     terminal.paste(text);
     setTimeout(() => terminal.input('\r'), SUBMIT_DELAY_MS);
     terminal.focus();
@@ -231,7 +231,7 @@
     .${ROOT_CLASS} .pa-skills-note:hover { opacity: 1; background: var(--color-panel-hover, #3a3a52); }
   `;
 
-  window.__paSkills = { mount };
+  window.__paSkills = { mount, send: sendToShownSession };
   const start = () => document.head.append(Object.assign(document.createElement('style'), { textContent: css }));
   if (document.head) start();
   else document.addEventListener('DOMContentLoaded', start, { once: true });

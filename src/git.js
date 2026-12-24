@@ -886,6 +886,10 @@
     setIfChanged({ el: textarea, name: 'placeholder', value: `訊息（Ctrl+Enter 提交到 ${section.status?.branch ?? ''}）` });
     button.disabled = isLocked || textarea.value.trim() === '';
     setIfChanged({ el: button, name: 'title', value: hasStaged ? '提交暫存的變更' : '先暫存要提交的檔案' });
+    const canCheck = Boolean(section.status) && (window.__paSecurity?.canRun() ?? false);
+    const security = find('.pa-git-security');
+    if (security.disabled === canCheck) security.disabled = !canCheck;
+    setIfChanged({ el: security, name: 'title', value: canCheck ? '請正在看的 Claude 檢查這個 repo 有沒有資安問題（只檢查，不改檔案）' : '正在看 Claude 的時候才能用' });
     const generate = find('.pa-git-generate');
     generate.disabled = isLocked;
     if (generate.dataset.generating !== String(section.isGenerating)) {
@@ -1071,6 +1075,11 @@
     commitButton.addEventListener('click', () => commit({ section, textarea }));
     const generateButton = element({ tag: 'button', className: 'pa-git-generate', text: '✨ 產生', attributes: { type: 'button', title: '請 Claude 根據已暫存的變更寫提交訊息（不會自動提交）' } });
     generateButton.addEventListener('click', () => generateMessage(section));
+    const securityButton = element({ tag: 'button', className: 'pa-git-security', text: '🛡 資安檢查', attributes: { type: 'button', 'aria-haspopup': 'menu' } });
+    securityButton.addEventListener('click', () => {
+      const { left: x, bottom: y } = securityButton.getBoundingClientRect();
+      window.__paSecurity.openMenu({ x, y, repo: { path: section.status?.root ?? dirOf(section), name: repoNameOf(section.repo) } });
+    });
     textarea.addEventListener('input', () => {
       drafts.set(draftKeyOf(section), textarea.value);
       autosizeMessage(textarea);
@@ -1082,7 +1091,7 @@
       if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !commitButton.disabled) commit({ section, textarea });
     });
     const commitRow = element({ tag: 'div', className: 'pa-git-commitrow' });
-    commitRow.append(generateButton, commitButton);
+    commitRow.append(securityButton, generateButton, commitButton);
     const commitBox = element({ tag: 'div', className: 'pa-git-commitbox' });
     commitBox.append(textarea, commitRow);
     const list = element({ tag: 'div', className: 'pa-git-section-list', attributes: { tabindex: '0', role: 'listbox' } });

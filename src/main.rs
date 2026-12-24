@@ -59,6 +59,7 @@ mod line;
 // 手機連線：同一個 Wi‑Fi 的手機掃 QR Code 看 agent 狀態、回答問題（設定 → 手機連線）
 mod lan;
 mod lan_camera;
+mod security_reports;
 mod self_update;
 mod update_check;
 mod phone_push;
@@ -187,6 +188,15 @@ fn claude_theme_of(theme: &str) -> Option<&'static str> {
 /// 終端機配色交給 16 色的主題（跟 theme.js 的 DRACULA_TERMINAL_COLORS 對應）
 const ANSI_COLOR_THEME: &str = "dracula";
 
+/// Claude 權限規則裡的絕對路徑：開頭兩條斜線，Windows 的 C:\a 寫成 //c/a（純計算）
+fn permission_path(path: &str) -> String {
+    let slashed = path.replace('\\', "/");
+    match slashed.split_once(':') {
+        Some((drive, rest)) => format!("//{}{rest}", drive.to_lowercase()),
+        None => format!("/{slashed}"),
+    }
+}
+
 fn claude_settings_json(theme: &str) -> String {
     let mut settings = serde_json::json!({ "language": CLAUDE_LANGUAGE });
     if let Some(claude_theme) = claude_theme_of(theme) {
@@ -199,6 +209,11 @@ fn claude_settings_json(theme: &str) -> String {
     settings["permissions"] = serde_json::json!({
         "additionalDirectories": std::iter::once(temp_images).chain(am_home).collect::<Vec<_>>(),
     });
+    // security-audit 的說明分成很多檔，也在工作資料夾外面：不放行的話按「🛡 資安檢查」會先跳出詢問。只給讀，而且只有這一個 skill
+    if let Some(dir) = platform::app_dir() {
+        let skill = dir.join(PLUGIN_DIR).join("skills").join("security-audit");
+        settings["permissions"]["allow"] = serde_json::json!([format!("Read({}/**)", permission_path(&skill.to_string_lossy()))]);
+    }
     // answer-me-with-html：頁面與設定放在小程式資料夾（「頁面」檢視從這裡讀）、不自己開瀏覽器、不連網檢查更新（版本釘在小程式裡）
     if let Some(dir) = platform::app_dir() {
         settings["env"] = serde_json::json!({
@@ -225,7 +240,7 @@ const PLUGIN_DIR: &str = "plugin";
 
 /// plugin 內容編進執行檔，啟動時寫出，不必另外打包檔案
 /// （hooks/hooks.json 不在這裡：要看 hook 程式在不在才決定內容，見 plugin_hook.rs）
-const PLUGIN_FILES: [(&str, &str); 15] = [
+const PLUGIN_FILES: [(&str, &str); 66] = [
     (".claude-plugin/plugin.json", include_str!("../plugin/.claude-plugin/plugin.json")),
     ("skills/ask-me/SKILL.md", include_str!("../plugin/skills/ask-me/SKILL.md")),
     ("skills/connect-browser/SKILL.md", include_str!("../plugin/skills/connect-browser/SKILL.md")),
@@ -247,6 +262,60 @@ const PLUGIN_FILES: [(&str, &str); 15] = [
     // deslop（Apache-2.0，https://github.com/getsentry/skills，釘在 e5fc9c5，原檔未修改；Sentry 後來從 repo 移除了這個 skill）：清掉分支裡 AI 加的多餘註解與檢查
     ("skills/deslop/SKILL.md", include_str!("../plugin/skills/deslop/SKILL.md")),
     ("skills/deslop/LICENSE", include_str!("../plugin/skills/deslop/LICENSE")),
+    // security-audit（MIT，https://github.com/cloudflare/security-audit-skill，釘在 ff8913c）：Git 面板「🛡 資安檢查」用（security-check.js）。
+    // 只帶 diff review 與 unit review 會用到的檔案（測試、six-phase、CI 範例不帶，約 1 MB）；SKILL.md 加了 disable-model-invocation 與一段「少了哪些」的說明
+    ("skills/security-audit/SKILL.md", include_str!("../plugin/skills/security-audit/SKILL.md")),
+    ("skills/security-audit/UNIT-REVIEW.md", include_str!("../plugin/skills/security-audit/UNIT-REVIEW.md")),
+    ("skills/security-audit/DIFF-REVIEW.md", include_str!("../plugin/skills/security-audit/DIFF-REVIEW.md")),
+    ("skills/security-audit/DELEGATION.md", include_str!("../plugin/skills/security-audit/DELEGATION.md")),
+    ("skills/security-audit/THREAT-MODEL.md", include_str!("../plugin/skills/security-audit/THREAT-MODEL.md")),
+    ("skills/security-audit/ORG-CONTEXT-TEMPLATE.md", include_str!("../plugin/skills/security-audit/ORG-CONTEXT-TEMPLATE.md")),
+    ("skills/security-audit/prompt-parts.md", include_str!("../plugin/skills/security-audit/prompt-parts.md")),
+    ("skills/security-audit/ATTACK-CLASSES.md", include_str!("../plugin/skills/security-audit/ATTACK-CLASSES.md")),
+    ("skills/security-audit/AI-AND-LLM.md", include_str!("../plugin/skills/security-audit/AI-AND-LLM.md")),
+    ("skills/security-audit/CLIENT-SIDE.md", include_str!("../plugin/skills/security-audit/CLIENT-SIDE.md")),
+    ("skills/security-audit/CLOUD-AND-DEPLOYMENT.md", include_str!("../plugin/skills/security-audit/CLOUD-AND-DEPLOYMENT.md")),
+    ("skills/security-audit/DATA-ISOLATION-AND-LIFECYCLE.md", include_str!("../plugin/skills/security-audit/DATA-ISOLATION-AND-LIFECYCLE.md")),
+    ("skills/security-audit/DESKTOP-MOBILE-AND-LOCAL-IPC.md", include_str!("../plugin/skills/security-audit/DESKTOP-MOBILE-AND-LOCAL-IPC.md")),
+    ("skills/security-audit/MEMORY-SAFETY-AND-BINARY.md", include_str!("../plugin/skills/security-audit/MEMORY-SAFETY-AND-BINARY.md")),
+    ("skills/security-audit/PROTOCOLS-RPC-AND-MESSAGING.md", include_str!("../plugin/skills/security-audit/PROTOCOLS-RPC-AND-MESSAGING.md")),
+    ("skills/security-audit/RESOURCE-EXHAUSTION-AND-AVAILABILITY.md", include_str!("../plugin/skills/security-audit/RESOURCE-EXHAUSTION-AND-AVAILABILITY.md")),
+    ("skills/security-audit/SUPPLY-CHAIN-AND-RELEASE.md", include_str!("../plugin/skills/security-audit/SUPPLY-CHAIN-AND-RELEASE.md")),
+    ("skills/security-audit/WEB-PROTOCOL-AND-AUTH.md", include_str!("../plugin/skills/security-audit/WEB-PROTOCOL-AND-AUTH.md")),
+    ("skills/security-audit/FRAMEWORK-DEFAULTS.md", include_str!("../plugin/skills/security-audit/FRAMEWORK-DEFAULTS.md")),
+    ("skills/security-audit/advise.cjs", include_str!("../plugin/skills/security-audit/advise.cjs")),
+    ("skills/security-audit/attack-classes.cjs", include_str!("../plugin/skills/security-audit/attack-classes.cjs")),
+    ("skills/security-audit/framework-defaults.cjs", include_str!("../plugin/skills/security-audit/framework-defaults.cjs")),
+    ("skills/security-audit/org-context.cjs", include_str!("../plugin/skills/security-audit/org-context.cjs")),
+    ("skills/security-audit/safe-git.cjs", include_str!("../plugin/skills/security-audit/safe-git.cjs")),
+    ("skills/security-audit/safe-open.cjs", include_str!("../plugin/skills/security-audit/safe-open.cjs")),
+    ("skills/security-audit/target-files.cjs", include_str!("../plugin/skills/security-audit/target-files.cjs")),
+    ("skills/security-audit/delegate/run-agents.cjs", include_str!("../plugin/skills/security-audit/delegate/run-agents.cjs")),
+    ("skills/security-audit/deps/parsers.cjs", include_str!("../plugin/skills/security-audit/deps/parsers.cjs")),
+    ("skills/security-audit/deps/scan-deps.cjs", include_str!("../plugin/skills/security-audit/deps/scan-deps.cjs")),
+    ("skills/security-audit/diff-review/build-packet.cjs", include_str!("../plugin/skills/security-audit/diff-review/build-packet.cjs")),
+    ("skills/security-audit/diff-review/gate.cjs", include_str!("../plugin/skills/security-audit/diff-review/gate.cjs")),
+    ("skills/security-audit/diff-review/instructions.md", include_str!("../plugin/skills/security-audit/diff-review/instructions.md")),
+    ("skills/security-audit/diff-review/verify.md", include_str!("../plugin/skills/security-audit/diff-review/verify.md")),
+    ("skills/security-audit/unit-review/candidate-rules.md", include_str!("../plugin/skills/security-audit/unit-review/candidate-rules.md")),
+    ("skills/security-audit/unit-review/chain.md", include_str!("../plugin/skills/security-audit/unit-review/chain.md")),
+    ("skills/security-audit/unit-review/cross-unit.md", include_str!("../plugin/skills/security-audit/unit-review/cross-unit.md")),
+    ("skills/security-audit/unit-review/dep-parser.md", include_str!("../plugin/skills/security-audit/unit-review/dep-parser.md")),
+    ("skills/security-audit/unit-review/entry-group.md", include_str!("../plugin/skills/security-audit/unit-review/entry-group.md")),
+    ("skills/security-audit/unit-review/entry-inventory.md", include_str!("../plugin/skills/security-audit/unit-review/entry-inventory.md")),
+    ("skills/security-audit/unit-review/instructions.md", include_str!("../plugin/skills/security-audit/unit-review/instructions.md")),
+    ("skills/security-audit/unit-review/lifecycle-flow.md", include_str!("../plugin/skills/security-audit/unit-review/lifecycle-flow.md")),
+    ("skills/security-audit/unit-review/lifecycle-inventory.md", include_str!("../plugin/skills/security-audit/unit-review/lifecycle-inventory.md")),
+    ("skills/security-audit/unit-review/variant.md", include_str!("../plugin/skills/security-audit/unit-review/variant.md")),
+    ("skills/security-audit/unit-review/verify.md", include_str!("../plugin/skills/security-audit/unit-review/verify.md")),
+    ("skills/security-audit/unit-review/cross-unit.cjs", include_str!("../plugin/skills/security-audit/unit-review/cross-unit.cjs")),
+    ("skills/security-audit/unit-review/final-report.cjs", include_str!("../plugin/skills/security-audit/unit-review/final-report.cjs")),
+    ("skills/security-audit/unit-review/merge-units.cjs", include_str!("../plugin/skills/security-audit/unit-review/merge-units.cjs")),
+    ("skills/security-audit/unit-review/plan-units.cjs", include_str!("../plugin/skills/security-audit/unit-review/plan-units.cjs")),
+    ("skills/security-audit/LICENSE", include_str!("../plugin/skills/security-audit/LICENSE")),
+    // xss-audit（MIT，https://github.com/songjianyang/xss-audit，釘在 1cd6fc2）；SKILL.md 只加了 disable-model-invocation
+    ("skills/xss-audit/SKILL.md", include_str!("../plugin/skills/xss-audit/SKILL.md")),
+    ("skills/xss-audit/LICENSE", include_str!("../plugin/skills/xss-audit/LICENSE")),
 ];
 
 /// 「用 HTML 回答」skill 的觸發方式：預設只在使用者要求時才用；打開「主動」後恢復原作者設計的「有圖比較好懂就主動產頁面」。
@@ -1172,6 +1241,7 @@ fn main() {
             git::git_open_in_editor,
             git::git_commit_message,
             git::git_generate_message,
+            security_reports::security_report_dir,
             notify::notify_agent,
             desktop_ops::desktop_confirm_settings,
             desktop_ops::image_preview,
@@ -1318,6 +1388,7 @@ fn main() {
                     .initialization_script(include_str!("shell-panel.js"))
                     .initialization_script(include_str!("git-dock.js"))
                     .initialization_script(include_str!("skills-panel.js"))
+                    .initialization_script(include_str!("security-check.js"))
                     .initialization_script(include_str!("git.js"))
                     .initialization_script(include_str!("page-links.js"))
                     .initialization_script(include_str!("voice-field.js"))
@@ -1448,6 +1519,12 @@ mod tests {
     }
 
     /// Claude 主題跟著小程式主題：淡色→light、Dracula→dark-ansi（吃終端機的 16 色），其他深色不指定
+    #[test]
+    fn permission_path_is_absolute_for_claude_rules() {
+        assert_eq!(permission_path(r"C:\Users\me\plugin"), "//c/Users/me/plugin");
+        assert_eq!(permission_path("/Users/me/plugin"), "//Users/me/plugin");
+    }
+
     #[test]
     fn claude_theme_follows_app_theme() {
         assert_eq!(claude_theme_of("latte"), Some("light"));

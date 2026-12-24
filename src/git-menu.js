@@ -1,5 +1,5 @@
 // Git 面板的右鍵選單與複製到剪貼簿。掛在 window.__paGitMenu：
-//   show({ x, y, items })：在滑鼠位置開選單；items 是 { label, onClick, isDisabled? } 或 'separator'
+//   show({ x, y, items })：在滑鼠位置開選單；items 是 { label, detail?, onClick, isDisabled? }（detail 是第二行小字說明）或 'separator'
 //   close()：關掉選單
 //   copyText(text)：複製文字，成功回 true
 // 選單點選項目、點別處、按 Esc、視窗失焦或捲動時都會關閉；↑↓ 可以用鍵盤選。
@@ -28,6 +28,7 @@
       button.type = 'button';
       button.setAttribute('role', 'menuitem');
       button.textContent = item.label;
+      if (item.detail) button.append(Object.assign(document.createElement('small'), { textContent: item.detail }));
       button.disabled = Boolean(item.isDisabled);
       button.addEventListener('click', () => {
         close();

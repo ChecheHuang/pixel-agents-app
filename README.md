@@ -35,7 +35,7 @@ Every character in the office is one Claude agent. Click a character or its avat
 
 ### Files and Git, like VS Code
 
-Switch between **Claude only**, **Files**, and **Git**. Browse a read-only file tree with syntax highlighting, Markdown/HTML/image/Word/Excel previews, and see changes, side-by-side diffs, commits, and a branch graph. Click a line number in a diff to leave a comment, then paste all comments into Claude at once. Drag files into the terminal to paste their paths.
+Switch between **Claude only**, **Files**, and **Git**. Browse a read-only file tree with syntax highlighting, Markdown/HTML/image/Word/Excel previews, and see changes, side-by-side diffs, commits, and a branch graph. Click a line number in a diff to leave a comment, then paste all comments into Claude at once. Drag files into the terminal to paste their paths. **🛡 Security check** in the Git panel asks the Claude you are looking at to review the current changes, look for XSS, or audit the whole repo; reports go to `.security-reports/` in that repo, which git ignores.
 
 ![Two repos in one folder: review a diff, commit, and open a Git Graph for each](docs/media/demo-git.en.gif)
 
@@ -146,6 +146,8 @@ This project's code is MIT licensed (see [LICENSE](LICENSE)). Third-party compon
 - answer-me-with-html: MIT (`plugin/skills/answer-me-with-html/LICENSE`; the Bangers font is OFL).
 - humanizer: MIT (https://github.com/blader/humanizer, `plugin/skills/humanizer/LICENSE`).
 - deslop: Apache-2.0 (https://github.com/getsentry/skills, `plugin/skills/deslop/LICENSE`), unmodified.
+- security-audit: MIT (https://github.com/cloudflare/security-audit-skill, `plugin/skills/security-audit/LICENSE`), pinned to commit `ff8913c`. Only the files that the diff review and the unit review need are included; `SKILL.md` has `disable-model-invocation: true` and a note about what was left out.
+- xss-audit: MIT (https://github.com/songjianyang/xss-audit, `plugin/skills/xss-audit/LICENSE`), pinned to commit `1cd6fc2`; `SKILL.md` has `disable-model-invocation: true` added.
 - html-to-image: MIT (https://github.com/bubkoo/html-to-image), in `src/vendor/`, license in `src/vendor/html-to-image.LICENSE`.
 - BMAD role skills: MIT (`plugin/bmad/LICENSE-BMAD.txt`).
 - The office UI in `frontend/` is derived from pixel-agents (https://github.com/pixel-agents-hq/pixel-agents, MIT; see `frontend/LICENSE` and `frontend/README.md`).
