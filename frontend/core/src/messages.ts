@@ -146,7 +146,8 @@ export interface AgentStatus {
   awaitingInput?: boolean;
 }
 
-export type AgentActivityStatus = 'active' | 'waiting';
+/** 'idle': the user interrupted the turn — at rest, but not "done" (no chime, no checkmark). */
+export type AgentActivityStatus = 'active' | 'waiting' | 'idle';
 
 export interface AgentToolStart {
   type: 'agentToolStart';

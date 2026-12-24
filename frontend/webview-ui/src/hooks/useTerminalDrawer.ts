@@ -205,7 +205,7 @@ export function useTerminalDrawer({
       const tools = agentTools[id];
       if (tools?.some((t) => t.permissionWait && !t.done)) return 'attention';
       if (tools?.some((t) => !t.done)) return 'working';
-      if (agentStatuses[id] === 'waiting') return 'idle';
+      if (agentStatuses[id]) return 'idle';
       return 'working';
     },
     [agentSeenActivity, agentTools, agentStatuses],

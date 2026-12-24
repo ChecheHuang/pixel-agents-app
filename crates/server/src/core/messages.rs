@@ -391,6 +391,8 @@ impl ServerMessage {
 pub enum AgentActivityStatus {
     Active,
     Waiting,
+    /// 使用者中斷了這一輪：沒在忙，但也不是做完（不出完成提示）。
+    Idle,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
