@@ -7,7 +7,7 @@
 
 ![四個 agent 同時工作，其中一個發問，點一下就進去回答，它接著繼續做](docs/media/demo-office.zh.gif)
 
-**[▶ 看一分鐘總覽影片](docs/media/overview.zh.mp4)**
+**[▶ 總覽影片（不到兩分鐘）](docs/media/overview.zh.mp4)**
 
 以開源的 [pixel-agents](https://github.com/pixel-agents-hq/pixel-agents)（MIT）為基礎：畫面在 `frontend/`，server 改用 Rust 重寫（`crates/server`），執行時不需要 Node.js。
 
@@ -29,29 +29,82 @@
 
 辦公室裡每個小人是一個 Claude agent，點小人或頭像卡片就進入它的終端機。卡片顯示名字與狀態，agent 做完了、在問問題或等權限時，旁邊會跳出對話框提醒你。
 
-### 檔案與 Git，像 VS Code
+### agent 之間互相交接、互相問
 
-在「純 Claude」「檔案」「Git」之間切換：唯讀檔案樹、語法上色、Markdown／HTML／圖片／Word／Excel 預覽；變更清單、並排 diff、提交、分支圖。
+一個做完，按「🤝 交給…」把成果和你的一句話送給下一個。它們也能自己去問別的 agent，送出前會先讓你確認。
 
-![一個資料夾兩個 repo：看 diff、提交，並各自打開 Git Graph](docs/media/demo-git.zh.gif)
+![後端的 Claude 做完，成果交給前端的 Claude；它們也會自己互相問](docs/media/demo-team.zh.gif)
 
-### agent 能操作的內建瀏覽器
+### 各改各的分支，不會互相蓋掉
 
-可以同時開好幾個，各有分頁與你的登入狀態。agent 透過 MCP 在背景操作，不打斷你；你也能框一塊畫面或點一個元素，連同說明送給 agent。
+同一個專案開好幾個 agent，每個在自己的分支（git worktree）上改，做完按一下合併。有衝突會還原並列出檔案，不會自動亂解。
+
+![兩個 Claude 改同一個檔案，各在自己的分支，最後合併回主分支](docs/media/demo-worktree.zh.gif)
+
+### agent 能操作的瀏覽器
+
+可以同時開好幾個，各有分頁與你的登入狀態。agent 透過 MCP 在背景操作，不打斷你；你也能框一塊畫面或點一個元素，連同說明送給 agent。需要你自己 Chrome 裡的登入或擴充功能時，按 🔍 選「用我的 Chrome」。
 
 ![Claude 在內建瀏覽器裡自己測登入表單](docs/media/demo-browser.zh.gif)
-
-### 用 HTML 回答
-
-Claude 產生的互動頁面開在終端機旁邊。在頁面上選一塊區域、一列表格或一段文字，加上打字或語音的備註，直接送回給 agent。
-
-![在 Claude 做的頁面上對表格留言，頁面跟著更新](docs/media/demo-html.zh.gif)
 
 ### 離開座位，用手機接手
 
 同一個 Wi-Fi 下掃 QR code，手機就看得到所有 agent；有人在問問題或等權限時，按一下就能回答。
 
 ![在手機上按同意，電腦上的 agent 繼續做](docs/media/demo-phone.zh.gif)
+
+### 把 Claude 做的頁面變成網址
+
+分享給別人，對方打開就能看、直接留言；留言送回來，按一下交給 Claude 修改。關掉分享，網址就失效。
+
+![分享頁面，對方留言，Claude 照著改](docs/media/demo-share.zh.gif)
+
+### 更多示範
+
+<details>
+<summary><b>檔案與 Git，像 VS Code</b></summary>
+
+在「純 Claude」「檔案」「Git」之間切換：唯讀檔案樹、語法上色、Markdown／HTML／圖片／Word／Excel 預覽；變更清單、並排 diff、提交、分支圖。「🛡 資安檢查」請 Claude 檢查這次的改動。
+
+![一個資料夾兩個 repo：看 diff、提交，並各自打開 Git Graph](docs/media/demo-git.zh.gif)
+
+</details>
+
+<details>
+<summary><b>用 HTML 回答，在頁面上圈起來留言</b></summary>
+
+Claude 產生的互動頁面開在終端機旁邊。在頁面上選一塊區域、一列表格或一段文字，加上打字或語音的備註，直接送回給 agent。
+
+![在 Claude 做的頁面上對表格留言，頁面跟著更新](docs/media/demo-html.zh.gif)
+
+</details>
+
+<details>
+<summary><b>操作電腦上的其他程式</b></summary>
+
+沒有網頁、沒有 API 的舊程式也能請 Claude 操作。每一步都先倒數，隨時可以按「拒絕」。
+
+![Claude 幫忙在訂單程式裡填單並儲存](docs/media/demo-desktop.zh.gif)
+
+</details>
+
+<details>
+<summary><b>手機當鏡頭，Claude 看得到</b></summary>
+
+把手機對著草圖、裝置或螢幕，Claude 就能看著做事（影片裡的鏡頭畫面是示意）。
+
+![照著紙上的草圖做成網頁](docs/media/demo-camera.zh.gif)
+
+</details>
+
+<details>
+<summary><b>圖片直接跳出來對照</b></summary>
+
+截圖、產出的圖直接在工坊中間打開，前後對照、放大細看，不用去翻檔案。
+
+![Claude 改完外觀，直接顯示前後兩張截圖](docs/media/demo-images.zh.gif)
+
+</details>
 
 ## 完整功能
 

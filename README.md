@@ -13,7 +13,7 @@ Supports macOS (Apple Silicon, M1 or later) and Windows 10/11 (64-bit).
 
 > The app UI is in Traditional Chinese.
 
-**[▶ Watch the one-minute overview](docs/media/overview.mp4)**
+**[▶ Watch the overview (under two minutes)](docs/media/overview.mp4)**
 
 ## Install
 
@@ -33,29 +33,82 @@ You can also download an installer from [Releases](https://github.com/ChecheHuan
 
 Every character in the office is one Claude agent. Click a character or its avatar card to jump into that agent's terminal. Cards show the agent's name and status, and a speech bubble tells you when an agent is done, asking a question, or waiting for a permission.
 
-### Files and Git, like VS Code
+### Agents hand work to each other
 
-Switch between **Claude only**, **Files**, and **Git**. Browse a read-only file tree with syntax highlighting, Markdown/HTML/image/Word/Excel previews, and see changes, side-by-side diffs, commits, and a branch graph. Click a line number in a diff to leave a comment, then paste all comments into Claude at once. Drag files into the terminal to paste their paths. **🛡 Security check** in the Git panel asks the Claude you are looking at to review the current changes, look for XSS, or audit the whole repo; reports go to `.security-reports/` in that repo, which git ignores.
+When one finishes, press **🤝 交給…** (Hand to…) to send its result and a note from you to the next one. Agents can also ask each other directly; you confirm before a message is sent.
 
-![Two repos in one folder: review a diff, commit, and open a Git Graph for each](docs/media/demo-git.en.gif)
+![The back-end agent hands its result to the front-end agent, and they ask each other questions](docs/media/demo-team.en.gif)
 
-### A built-in browser your agents can drive
+### One branch each, no overwriting
 
-Open several browsers, each with tabs and your logged-in state. Agents operate them through MCP, in the background by default so they do not interrupt you. You can also box-select a region or pick a DOM element and send it to an agent together with your message.
+Run several agents on one project, each on its own branch (git worktree), then merge with one click. If there is a conflict, the merge is undone and the files are listed; nothing is resolved behind your back.
+
+![Two agents edit the same file on their own branches, then merge into main](docs/media/demo-worktree.en.gif)
+
+### A browser your agents can drive
+
+Open several browsers, each with tabs and your logged-in state. Agents operate them through MCP, in the background by default so they do not interrupt you. You can also box-select a region or pick a DOM element and send it to an agent together with your message. When a task needs the logins or extensions in your own Chrome, press 🔍 and choose **用我的 Chrome** (Use my Chrome).
 
 ![Claude testing a sign-in form by itself in the built-in browser](docs/media/demo-browser.en.gif)
-
-### Answer with HTML
-
-Claude's interactive HTML pages open as tabs next to the terminal. Select a region, a panel, a table row, or some text on the page, add a typed or spoken note, and send it straight back to the agent.
-
-![Commenting on a table in Claude's page, and Claude updating the page](docs/media/demo-html.en.gif)
 
 ### Carry on from your phone
 
 On the same Wi-Fi, scan a QR code to see every agent on your phone. When one asks a question or needs a permission, answer with one tap.
 
 ![Approving a command on the phone, and the agent on the desktop carrying on](docs/media/demo-phone.en.gif)
+
+### Turn Claude's page into a link
+
+Share a page and people can read it and comment on it. Comments come back to you, and one click passes them to Claude. Stop sharing and the link stops working.
+
+![Sharing a page, getting a comment, and Claude applying it](docs/media/demo-share.en.gif)
+
+### More demos
+
+<details>
+<summary><b>Files and Git, like VS Code</b></summary>
+
+Switch between **Claude only**, **Files**, and **Git**. Browse a read-only file tree with syntax highlighting, Markdown/HTML/image/Word/Excel previews, and see changes, side-by-side diffs, commits, and a branch graph. Click a line number in a diff to leave a comment, then paste all comments into Claude at once. Drag files into the terminal to paste their paths. **🛡 Security check** in the Git panel asks the Claude you are looking at to review the current changes, look for XSS, or audit the whole repo; reports go to `.security-reports/` in that repo, which git ignores.
+
+![Two repos in one folder: review a diff, commit, and open a Git Graph for each](docs/media/demo-git.en.gif)
+
+</details>
+
+<details>
+<summary><b>Answer with HTML, and comment right on the page</b></summary>
+
+Claude's interactive HTML pages open as tabs next to the terminal. Select a region, a panel, a table row, or some text on the page, add a typed or spoken note, and send it straight back to the agent.
+
+![Commenting on a table in Claude's page, and Claude updating the page](docs/media/demo-html.en.gif)
+
+</details>
+
+<details>
+<summary><b>Use other apps on your computer</b></summary>
+
+Old apps with no web page and no API work too. Every step counts down first, and you can refuse at any time.
+
+![Claude filling in and saving an order in a desktop app](docs/media/demo-desktop.en.gif)
+
+</details>
+
+<details>
+<summary><b>Your phone as a camera Claude can see</b></summary>
+
+Point your phone at a sketch, a device or a screen, and Claude can work from what it sees (the camera image in this clip is simulated).
+
+![Turning a paper sketch into a web page](docs/media/demo-camera.en.gif)
+
+</details>
+
+<details>
+<summary><b>Images pop up for comparison</b></summary>
+
+Screenshots and generated images open right in the app. Compare before and after, and zoom in, without digging for files.
+
+![Claude shows before and after screenshots of a redesign](docs/media/demo-images.en.gif)
+
+</details>
 
 ## More features
 

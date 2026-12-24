@@ -44,13 +44,14 @@ await s.start();
 await s.alsoRecord({ label: 'phone', connection: phone, rect: [1600 - DOCK / 2 - 215, 50, 430, 882] });
 s.say('離開座位了？用手機也能接手', 'Away from your desk? Use your phone');
 await sleep(500);
-await tell(page, ids.shop, 'Run exactly this command: git -C web commit -am "Check empty fields". Then write a detailed README.md for web, about 80 lines.');
+await tell(page, ids.shop, 'Run exactly this command: git -C web commit -am "Check empty fields". Then, without using any more tools, reply with a 400-word English overview of what the web folder is for.');
 
 await sleep(2000);
 s.cut();
 const findButton = `[...document.querySelectorAll('.card .keys button')].find((b) => /^1|Yes/.test(b.textContent))`;
 for (let i = 0; !(await phone.run(`Boolean(${findButton})`)); i++) { if (i > 300) throw new Error('手機沒看到詢問'); await sleep(150); }
-await sleep(500);
+// 錄到的畫面比頁面晚一點，等它跟上
+await sleep(1800);
 s.speed(1);
 s.say('Claude 要你同意，手機就會跳出來', 'Claude needs your OK? It shows up here', 'top');
 await sleep(500);
