@@ -49,3 +49,13 @@ jobs:
           name: pixel-agents-macos-arm64
           path: target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
           if-no-files-found: error
+
+      # 編得過不代表開得起來：真的裝起來開一次（截圖與 log 放在 mac-smoke）
+      - name: Smoke test
+        run: bash scripts/smoke-mac.sh target/aarch64-apple-darwin/release/bundle/dmg/*.dmg smoke
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: mac-smoke
+          path: smoke/
