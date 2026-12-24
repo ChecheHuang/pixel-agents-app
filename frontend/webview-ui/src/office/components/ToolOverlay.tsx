@@ -23,6 +23,7 @@ import {
 import { officeTag } from '../../displayNames.js';
 import { useDisplayNames } from '../../hooks/useDisplayNames.js';
 import type { SubagentCharacter } from '../../hooks/useExtensionMessages.js';
+import { activityTextOf, waitingKindOf } from '../agentActivity.js';
 import { ContextBar } from '../ContextBar.js';
 import { contextLeft } from '../contextGauge.js';
 import type { OfficeState } from '../engine/officeState.js';
@@ -53,38 +54,6 @@ interface ToolOverlayProps {
   /** Agents with a terminal here; the others run outside this app and are
    *  tagged so. Null where there are no terminals (nothing is "outside"). */
   terminalAgentIds: readonly number[] | null;
-}
-
-/** Derive a short human-readable activity string from tools/status */
-function getActivityText(
-  agentId: number,
-  agentTools: Record<number, ToolActivity[]>,
-  isActive: boolean,
-  bubbleType: 'permission' | 'waiting' | null,
-  waitingAwaitingInput: boolean,
-): string {
-  if (bubbleType === 'permission') return '等待核准';
-  // Only the idle case ("Waiting for input") gets a dedicated label. A finished
-  // turn (Stop, waitingAwaitingInput=false) falls through so the checkmark alone
-  // signals "done", same as the original behavior.
-  if (bubbleType === 'waiting' && waitingAwaitingInput) return WAITING_INPUT_ACTIVITY_TEXT;
-
-  const tools = agentTools[agentId];
-  if (tools && tools.length > 0) {
-    // Find the latest non-done tool
-    const activeTool = [...tools].reverse().find((t) => !t.done);
-    if (activeTool) {
-      if (activeTool.permissionWait) return '等待核准';
-      return activeTool.status;
-    }
-    // All tools done but agent still active (mid-turn) — keep showing last tool status
-    if (isActive) {
-      const lastTool = tools[tools.length - 1];
-      if (lastTool) return lastTool.status;
-    }
-  }
-
-  return '閒置';
 }
 
 /** A speech-bubble sprite blitted into a DOM canvas. Bubbles live in the DOM
@@ -309,18 +278,18 @@ export function ToolOverlay({
             activityText = activeRow?.status ?? (sub?.label || '子任務');
           }
         } else {
-          activityText = getActivityText(
-            id,
-            agentTools,
-            ch.isActive,
-            ch.bubbleType,
-            ch.waitingAwaitingInput ?? false,
-          );
+          activityText = activityTextOf({
+            tools: agentTools[id] ?? [],
+            bubbleType: ch.bubbleType,
+            isActive: ch.isActive,
+          });
         }
 
         // Determine dot color
         const tools = agentTools[id];
-        const hasPermission = subHasPermission || tools?.some((t) => t.permissionWait && !t.done);
+        const hasPermission =
+          subHasPermission ||
+          (!isSub && waitingKindOf({ tools: tools ?? [], bubbleType: ch.bubbleType }) !== null);
         const hasActiveTools = tools?.some((t) => !t.done);
         const isActive = ch.isActive;
         const hasWaiting = ch.bubbleType === 'waiting';
@@ -328,7 +297,7 @@ export function ToolOverlay({
         let dotColor: string | null = null;
         if (hasPermission || hasWaiting) {
           dotColor = 'var(--color-status-permission)';
-        } else if (isActive && hasActiveTools) {
+        } else if (isActive && (hasActiveTools || !isSub)) {
           dotColor = 'var(--color-status-active)';
         }
 

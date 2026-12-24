@@ -346,9 +346,20 @@ pub struct TerminalSession {
     /// 最後一次有人用它的時間（epoch ms）：送字進來、或正在被看（見 [`super::nap`]）
     used_at: AtomicU64,
     has_draft: AtomicBool,
+    /// 正在看選單還在不在（見 [`super::menu`]）
+    is_watching_menu: AtomicBool,
     /// 是睡著才結束的：agent 要留著
     is_napping: AtomicBool,
     ready: watch::Sender<bool>,
+}
+
+/// 見 [`TerminalSession::begin_menu_watch`]。
+pub struct MenuWatch<'a>(&'a AtomicBool);
+
+impl Drop for MenuWatch<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
 }
 
 fn epoch_ms() -> u64 {
@@ -380,6 +391,21 @@ impl TerminalSession {
 
     pub fn has_draft(&self) -> bool {
         self.has_draft.load(Ordering::Relaxed)
+    }
+
+    /// 距離最後一次有人用它多久。
+    pub fn idle_ms(&self) -> u64 {
+        epoch_ms().saturating_sub(self.used_at())
+    }
+
+    /// 目前畫面的純文字。
+    pub fn screen_text(&self) -> String {
+        lock(&self.shared).mirror.screen_text()
+    }
+
+    /// 開始看選單；已經有人在看就回 None。回傳的東西丟掉就是看完了。
+    pub fn begin_menu_watch(&self) -> Option<MenuWatch<'_>> {
+        (!self.is_watching_menu.swap(true, Ordering::SeqCst)).then_some(MenuWatch(&self.is_watching_menu))
     }
 
     pub fn is_napping(&self) -> bool {
@@ -706,6 +732,7 @@ fn spawn_session(spawn: SpawnSession<'_>) -> Result<Arc<TerminalSession>, Termin
         cwd: request.cwd.clone(),
         used_at: AtomicU64::new(epoch_ms()),
         has_draft: AtomicBool::new(false),
+        is_watching_menu: AtomicBool::new(false),
         is_napping: AtomicBool::new(false),
         ready: watch::channel(!request.is_waking).0,
     });

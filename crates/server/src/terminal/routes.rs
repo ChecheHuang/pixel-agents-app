@@ -33,6 +33,7 @@ use crate::core::context::ServerContext;
 use crate::core::frames::{encode_server_frame, parse_client_frame, TerminalClientFrame, TerminalServerFrame};
 use crate::core::messages::AgentId;
 
+use super::menu::clear_answered_permission;
 use super::sessions::{RequestedSize, TerminalAttachment, TerminalSession, TerminalSize};
 
 /// 拒絕連線時送的關閉碼與原因。
@@ -117,7 +118,7 @@ async fn terminal_socket(
             Err(reason) => Err(reason),
         };
         match session {
-            Ok(session) => serve(socket, session).await,
+            Ok(session) => serve(socket, Serve { context, session }).await,
             Err(reason) => close(socket, reason).await,
         }
     })
@@ -158,9 +159,15 @@ fn encode_output(data: &str) -> String {
     serde_json::to_string(&OutputFrame { kind: "output", data }).unwrap_or_default()
 }
 
+struct Serve {
+    context: Arc<ServerContext>,
+    session: Arc<TerminalSession>,
+}
+
 /// 接上之後：第一個訊框一定是 replay，之後依序轉送輸出；輸出結束（程序結束且剩下的都送完）才送 exit。
 /// 連線關閉只放開 attach，PTY 繼續跑。
-async fn serve(mut socket: WebSocket, session: Arc<TerminalSession>) {
+async fn serve(mut socket: WebSocket, serve: Serve) {
+    let Serve { context, session } = serve;
     let TerminalAttachment { replay, mut output, mut exit } = session.attach().await;
     let replay_frame = TerminalServerFrame::Replay {
         data: replay.data,
@@ -177,8 +184,8 @@ async fn serve(mut socket: WebSocket, session: Arc<TerminalSession>) {
             // 先收對方送來的：對方送完輸入就關連線時，先去送輸出可能因為連線已關而直接結束，那筆輸入就丟了
             biased;
             incoming = socket.recv() => match incoming {
-                Some(Ok(Message::Text(text))) => handle_client_frame(&session, text.as_str()),
-                Some(Ok(Message::Binary(bytes))) => handle_client_frame(&session, &String::from_utf8_lossy(&bytes)),
+                Some(Ok(Message::Text(text))) => handle_client_frame(ClientInput { context: &context, session: &session, raw: text.as_str() }),
+                Some(Ok(Message::Binary(bytes))) => handle_client_frame(ClientInput { context: &context, session: &session, raw: &String::from_utf8_lossy(&bytes) }),
                 Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return,
                 Some(Ok(_)) => {}
             },
@@ -207,10 +214,27 @@ async fn serve(mut socket: WebSocket, session: Arc<TerminalSession>) {
     }
 }
 
+struct ClientInput<'a> {
+    context: &'a Arc<ServerContext>,
+    session: &'a Arc<TerminalSession>,
+    raw: &'a str,
+}
+
+/// 滑鼠按下、移動、滾輪的回報（SGR，`M` 結尾；放開是 `m`）：不會回答選單，量又大。
+fn is_mouse_motion(data: &str) -> bool {
+    data.starts_with("\x1b[<") && data.ends_with('M')
+}
+
 /// 前端送來的訊框；解析不了的忽略，不要斷線。
-fn handle_client_frame(session: &TerminalSession, raw: &str) {
+fn handle_client_frame(input: ClientInput<'_>) {
+    let ClientInput { context, session, raw } = input;
     match parse_client_frame(raw) {
-        Some(TerminalClientFrame::Input { data }) => session.write(&data),
+        Some(TerminalClientFrame::Input { data }) => {
+            session.write(&data);
+            if !is_mouse_motion(&data) {
+                tokio::spawn(clear_answered_permission(Arc::clone(context), Arc::clone(session)));
+            }
+        }
         Some(TerminalClientFrame::Resize { cols, rows }) => {
             if let Some(size) = TerminalSize::checked(RequestedSize { cols, rows }) {
                 session.resize(size);

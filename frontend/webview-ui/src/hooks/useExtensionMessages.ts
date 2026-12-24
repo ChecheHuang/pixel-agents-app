@@ -447,6 +447,8 @@ export function useExtensionMessages(
           // A resumed conversation asks for the seat its agent sat in.
           const seatId = msg.seatId as string | undefined;
           os.addAgent(id, palette, repeat, seatId, undefined, directoryName);
+          // 剛開好的 agent 還沒收到指示：在休息，不是在工作。真的在忙的話 server 會接著送 agentStatus。
+          os.restAgent(id);
           noteDirectoryName(directoryName);
         }
         saveAgentSeats(os);

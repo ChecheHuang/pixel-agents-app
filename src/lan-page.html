@@ -197,15 +197,6 @@
     document.getElementById(`files-${picker.agentId}`)?.redraw();
   });
 
-  // 終端機摘錄前面可能夾著之前的對話：只留最後一條分隔線（────）之後的選單
-  const menuOnly = (menu) => (menu ?? '').split(/\n[─━]{8,}\n/).pop().trim();
-
-  // 選單裡看得到的選項（「❯ 1. Yes」「  2. No」）→ [{ digit, label }]；同一個編號只留第一個；看不出來就給 1～3（沒有文字）
-  const optionsOf = (menu) => {
-    const found = new Map();
-    [...(menu ?? '').matchAll(/^\s*(?:[❯>›]\s*)?([1-9])[.)]\s+(.*)$/gm)].forEach((match) => found.has(match[1]) || found.set(match[1], match[2].trim()));
-    return found.size ? [...found].map(([digit, label]) => ({ digit, label })) : ['1', '2', '3'].map((digit) => ({ digit, label: '' }));
-  };
   // 按鈕上的字：「1. Yes」；選項文字太長就截短，完整的放在 title
   const OPTION_LABEL_MAX_CHARS = 24;
   const optionText = ({ digit, label }) => (label ? `${digit}. ${label.length > OPTION_LABEL_MAX_CHARS ? `${label.slice(0, OPTION_LABEL_MAX_CHARS)}…` : label}` : digit);
@@ -543,10 +534,14 @@
     top.append(make('span', { className: 'name', textContent: agent.name }), badge);
     card.append(top, make('div', { className: 'sub', textContent: [agent.folder, agent.context != null ? `context ${agent.context}%` : '', agent.isExternal ? '外部（只能看）' : ''].filter(Boolean).join('　·　') }));
 
-    if (isWaiting && agent.hasTerminal) {
-      if (agent.menu) card.append(make('pre', { textContent: menuOnly(agent.menu) }));
+    // 選單（lan.rs 從終端機畫面讀的 { text, options }）不在畫面上就沒有按鈕：這時按數字會變成打字
+    if (isWaiting && agent.hasTerminal && !agent.menu) {
+      card.append(make('div', { className: 'sub', textContent: '畫面上看不到選單，可能剛回答完；要操作請打開「🖥 終端機」' }));
+    }
+    if (isWaiting && agent.menu) {
+      card.append(make('pre', { textContent: agent.menu.text }));
       const keys = make('div', { className: 'keys' });
-      optionsOf(agent.menu).forEach((option) => {
+      agent.menu.options.forEach((option) => {
         const { digit } = option;
         const button = make('button', { type: 'button', className: 'primary', textContent: optionText(option), title: option.label });
         button.addEventListener('click', () => act({ path: `/api/agents/${agent.agentId}/key`, body: { key: digit } }));

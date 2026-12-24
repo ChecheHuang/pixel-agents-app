@@ -145,6 +145,22 @@ impl ScreenMirror {
         self.term.resize(MirrorSize(size));
     }
 
+    /// 目前畫面（不含捲動區）的純文字，一列一行。
+    pub fn screen_text(&self) -> String {
+        let grid = GridView::new(self.term.grid());
+        (grid.history..grid.line_count())
+            .map(|row| {
+                (0..grid.cols())
+                    .map(|col| match grid.cell(row, col).text {
+                        CellText::Glyph { base, .. } => base.to_string(),
+                        CellText::Null => String::new(),
+                    })
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
     /// 給全新、同大小的終端機重現目前畫面的字串（格式見 [`super::serialize`]）。
     pub fn serialize(&self) -> String {
         let mode = *self.term.mode();
@@ -304,6 +320,13 @@ mod tests {
         let mut term = mirror(10, 3);
         term.feed(b"hello\r\nworld");
         assert_eq!(term.serialize(), "hello\r\nworld");
+    }
+
+    #[test]
+    fn screen_text_is_what_is_on_the_screen_now() {
+        let mut screen = mirror(12, 2);
+        screen.feed("捲走的\r\n❯ 1. 好\r\n  2. 不要".as_bytes());
+        assert_eq!(screen.screen_text().lines().map(str::trim_end).collect::<Vec<_>>(), ["❯ 1. 好", "  2. 不要"]);
     }
 
     #[test]

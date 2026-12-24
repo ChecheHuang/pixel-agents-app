@@ -120,14 +120,14 @@ pub fn process_transcript_line(world: &mut World, line: TranscriptLine<'_>) {
             eprintln!("[Pixel Agents] Agent {}: assistant record has no content. Keys: {}", ctx.agent_id, keys.join(", "));
         }
         ("progress", _) => process_progress_record(world, ctx, &record, provider),
-        ("user", content) => process_user_record(world, ctx, content, provider),
+        ("user", content) => process_user_record(world, UserRecord { ctx, record: &record, content, provider }),
         _ if spawn_notices.is_some() => {
             if let Some(notices) = spawn_notices {
                 apply_spawn_notices(world, ctx, &notices);
             }
         }
         ("system", _) if record.get("subtype").and_then(Value::as_str) == Some("turn_duration") => {
-            process_turn_end(world, ctx, provider)
+            process_turn_end(world, TurnEnd { ctx, provider, is_interrupted: false })
         }
         (record_type, _) => note_unknown_type(world, ctx, record_type, &record),
     }
@@ -332,7 +332,48 @@ fn mark_team_tmux(agents: &mut Agents, bus: &Broadcaster, lead_id: AgentId) {
     });
 }
 
-fn process_user_record(world: &mut World, ctx: Ctx, content: Option<&Value>, provider: &dyn HookProvider) {
+/// 使用者按 Esc 中斷時 Claude 寫的那一則（後面可能接「 for tool use」）。
+const INTERRUPTED_PREFIX: &str = "[Request interrupted by user";
+/// 在 Claude Code 裡直接處理掉的指令（/model、/clear…）留下的紀錄：說明、指令名稱、輸出。會讓 Claude 做事的自訂指令
+/// 是 `<command-message>` 開頭，不在這裡。
+const LOCAL_COMMAND_PREFIXES: [&str; 2] = ["<command-name>", "<local-command-"];
+
+fn user_text(content: &Value) -> Option<&str> {
+    match content {
+        Value::String(text) => Some(text),
+        Value::Array(blocks) => blocks.iter().find_map(|b| b.get("text").and_then(Value::as_str)),
+        _ => None,
+    }
+}
+
+fn is_interruption(content: Option<&Value>) -> bool {
+    content.and_then(user_text).is_some_and(|text| text.trim_start().starts_with(INTERRUPTED_PREFIX))
+}
+
+/// 記成 user、但不是新的一輪：本機指令與壓縮後的摘要。Claude 不會接著回答，也就不會有 Stop；當成新的一輪會一直顯示在忙。
+fn starts_no_turn(record: &Map<String, Value>, content: Option<&Value>) -> bool {
+    let is_local_command = content
+        .and_then(user_text)
+        .is_some_and(|text| LOCAL_COMMAND_PREFIXES.iter().any(|prefix| text.trim_start().starts_with(prefix)));
+    is_local_command || record.get("isCompactSummary") == Some(&Value::Bool(true))
+}
+
+#[derive(Clone, Copy)]
+struct UserRecord<'a> {
+    ctx: Ctx,
+    record: &'a Map<String, Value>,
+    content: Option<&'a Value>,
+    provider: &'a dyn HookProvider,
+}
+
+fn process_user_record(world: &mut World, user: UserRecord<'_>) {
+    let UserRecord { ctx, record, content, provider } = user;
+    if is_interruption(content) {
+        return process_turn_end(world, TurnEnd { ctx, provider, is_interrupted: true });
+    }
+    if starts_no_turn(record, content) {
+        return;
+    }
     match content {
         Some(Value::Array(blocks)) if blocks.iter().any(|b| block_type(b) == Some("tool_result")) => {
             blocks
@@ -504,9 +545,19 @@ enum Cleared {
     Nothing,
 }
 
+#[derive(Clone, Copy)]
+struct TurnEnd<'a> {
+    ctx: Ctx,
+    provider: &'a dyn HookProvider,
+    /// 使用者按 Esc 中斷的：沒有 Stop hook，也不算「做完了」。
+    is_interrupted: bool,
+}
+
 /// `turn_duration`：明確的回合結束。清掉前景工具（背景 agent 保留並重送），標成 waiting。
 /// hook 開著時 Stop hook 已經改過狀態，這裡仍然清狀態當保險，只是不廣播。
-fn process_turn_end(world: &mut World, ctx: Ctx, provider: &dyn HookProvider) {
+/// 中斷則一定要廣播（沒有別人會說），送 idle：waiting 會觸發完成的提示音、手機通知與 agent 接力。
+fn process_turn_end(world: &mut World, end: TurnEnd<'_>) {
+    let TurnEnd { ctx, provider, is_interrupted } = end;
     cancel_waiting_timer(world, ctx.target());
     cancel_permission_timer(world, ctx.target());
     let Some((cleared, dropped_spawns)) = ctx.with(world, |agent, _| clear_turn_tools(agent, provider)) else { return };
@@ -518,18 +569,22 @@ fn process_turn_end(world: &mut World, ctx: Ctx, provider: &dyn HookProvider) {
         );
     });
     ctx.with_all(world, |agents, bus| {
-        let resends = if cleared == Cleared::Foreground { background_resends(agents, ctx.agent_id) } else { Vec::new() };
+        let resends =
+            if cleared == Cleared::Foreground || is_interrupted { background_resends(agents, ctx.agent_id) } else { Vec::new() };
         let Some(agent) = agents.get_mut(ctx.agent_id) else { return };
-        if cleared != Cleared::Nothing && !agent.hook_delivered {
+        if is_interrupted || (cleared != Cleared::Nothing && !agent.hook_delivered) {
             bus.broadcast(ServerMessage::AgentToolsClear { id: ctx.agent_id });
         }
         // toolName 與 runInBackground 一定要帶，前端才認得出這是子 agent 的 spawn、把子角色長回來。
         resends.into_iter().for_each(|message| bus.broadcast(message));
-        agent.is_waiting = true;
+        agent.is_waiting = !is_interrupted;
         agent.turn_active = false;
         agent.permission_sent = false;
         agent.had_tools_in_turn = false;
-        if !agent.hook_delivered {
+        if is_interrupted {
+            agent.current_hook_tool_id = None;
+            bus.broadcast(ServerMessage::AgentStatus { id: ctx.agent_id, status: AgentActivityStatus::Idle, awaiting_input: None });
+        } else if !agent.hook_delivered {
             // turn_duration＝這一輪做完了，所以是「完成」不是「等你輸入」。
             bus.broadcast(ServerMessage::AgentStatus {
                 id: ctx.agent_id,
@@ -919,6 +974,41 @@ mod tests {
         assert!(a.is_waiting && !a.turn_active && a.active_tool_ids.is_empty());
         world.advance_time(PERMISSION_TIMER_DELAY_MS);
         assert!(sent.take().is_empty());
+    }
+
+    #[test]
+    fn interrupting_a_turn_puts_the_agent_at_rest_even_with_hooks() {
+        let (mut world, mut sent) = world();
+        world.store.get_mut(1).expect("在").hook_delivered = true;
+        feed(&mut world, 1, &tool_use("t1", "Bash", json!({})));
+        world.store.get_mut(1).expect("在").permission_sent = true;
+        sent.take();
+        let line = json!({"type": "user", "message": {"content": [{"type": "text", "text": "[Request interrupted by user for tool use]"}]}});
+        feed(&mut world, 1, &line.to_string());
+        assert_eq!(
+            sent.take(),
+            vec![json!({"type": "agentToolsClear", "id": 1}), json!({"type": "agentStatus", "id": 1, "status": "idle"})]
+        );
+        let a = world.store.get(1).expect("在");
+        assert!(!a.turn_active && !a.is_waiting && !a.permission_sent && a.active_tool_ids.is_empty());
+    }
+
+    #[test]
+    fn local_commands_and_compact_summaries_do_not_start_a_turn() {
+        let (mut world, mut sent) = world();
+        [
+            json!({"type": "user", "isMeta": true, "message": {"content": "<local-command-caveat>Caveat</local-command-caveat>"}}),
+            json!({"type": "user", "message": {"content": "<command-name>/model</command-name>"}}),
+            json!({"type": "user", "message": {"content": "<local-command-stdout>Set model</local-command-stdout>"}}),
+            json!({"type": "user", "isCompactSummary": true, "message": {"content": "This session is being continued"}}),
+        ]
+        .iter()
+        .for_each(|line| feed(&mut world, 1, &line.to_string()));
+        assert!(sent.take().is_empty());
+        assert!(!world.store.get(1).expect("在").turn_active);
+        // 自訂指令會讓 Claude 做事
+        feed(&mut world, 1, &json!({"type": "user", "message": {"content": "<command-message>release</command-message>"}}).to_string());
+        assert!(world.store.get(1).expect("在").turn_active);
     }
 
     #[test]

@@ -43,6 +43,7 @@
 
 pub mod env;
 pub mod launcher;
+pub mod menu;
 pub mod mirror;
 pub mod nap;
 pub mod process;

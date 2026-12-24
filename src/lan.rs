@@ -35,6 +35,7 @@ use crate::lan_tls;
 use crate::page_notice::PageNotice;
 use crate::line::logic::screen_excerpt;
 use crate::terminal;
+use pixel_agents_server::terminal::menu::{menu_of, Menu};
 
 const PAGE: &str = include_str!("lan-page.html");
 // 固定一個好記的埠，被佔用才讓系統挑
@@ -501,7 +502,18 @@ fn agent_in(agents: &[Value], agent_id: u64) -> Result<&Value, String> {
     agents.iter().find(|agent| agent["agentId"].as_u64() == Some(agent_id)).ok_or_else(|| "找不到這個 agent（可能已經關掉了）".to_string())
 }
 
-/// 給手機的清單：在等的 agent 附上終端機最下面的選單（對話另外用 /conversation 讀）
+/// 終端機最下面的選單；已經回答過、讀不到畫面都是 None
+fn menu_on_screen(agent_id: u64) -> Option<Menu> {
+    terminal::read_output(agent_id, MENU_LINES).ok().as_deref().and_then(menu_of)
+}
+
+/// 選單給手機的樣子：內容（不含框線，窄螢幕會折成好幾行）與每個選項一顆按鈕
+fn menu_json(menu: &Menu) -> Value {
+    let options: Vec<Value> = menu.options.iter().map(|option| json!({ "digit": option.digit.to_string(), "label": option.label })).collect();
+    json!({ "text": screen_excerpt(&menu.text), "options": options })
+}
+
+/// 給手機的清單：在等的 agent 附上終端機最下面的選單，選單已經不在就是 null（對話另外用 /conversation 讀）
 fn agents_view(app: &AppHandle) -> Result<Value, String> {
     let agents = snapshot(app)?;
     let rows: Vec<Value> = agents
@@ -511,7 +523,7 @@ fn agents_view(app: &AppHandle) -> Result<Value, String> {
             let agent_id = agent["agentId"].as_u64().unwrap_or_default();
             let can_type = agent["hasTerminal"].as_bool().unwrap_or(false);
             if is_waiting(&status) && can_type {
-                agent["menu"] = terminal::read_output(agent_id, MENU_LINES).map(|screen| screen_excerpt(&screen)).map_or(Value::Null, Value::from);
+                agent["menu"] = menu_on_screen(agent_id).as_ref().map_or(Value::Null, menu_json);
             }
             agent
         })
@@ -530,8 +542,8 @@ fn press_key(app: &AppHandle, agent_id: u64, body: &[u8]) -> Result<Value, Strin
     if !agent["hasTerminal"].as_bool().unwrap_or(false) {
         return Err("這個 agent 不是工坊開的，沒辦法替它按鍵".into());
     }
-    // 選單已經不在了（在電腦上回答過）就不按，免得數字被當成打字
-    if !is_waiting(agent["status"].as_str().unwrap_or_default()) && !terminal::shows_menu(agent_id) {
+    // 選單已經不在了（在電腦上回答過）就不按，免得數字被當成打字。看畫面不看狀態：狀態會晚一點才變
+    if menu_on_screen(agent_id).is_none() && !terminal::shows_menu(agent_id) {
         return Err("它已經沒有在等你選了".into());
     }
     terminal::send_key(agent_id, key).map(|_| json!({ "ok": true }))
@@ -1003,6 +1015,15 @@ mod tests {
         assert_eq!(key_sequence("0"), None);
         assert_eq!(key_sequence("12"), None);
         assert_eq!(key_sequence("\u{3}"), None);
+    }
+
+    #[test]
+    fn menu_for_the_phone_has_text_and_one_button_per_option() {
+        let menu = menu_of("────────────\n Bash command\n╌╌╌╌╌╌╌╌\n   ls\n ❯ 1. Yes\n   2. No").unwrap();
+        assert_eq!(
+            menu_json(&menu),
+            json!({ "text": "Bash command\n   ls\n ❯ 1. Yes\n   2. No", "options": [{ "digit": "1", "label": "Yes" }, { "digit": "2", "label": "No" }] })
+        );
     }
 
     #[test]
