@@ -1,209 +1,241 @@
-# 工坊 (Workshop)
+# 工坊
 
-**English** | [繁體中文](README.zh-TW.md)
+[English](README.en.md) | **繁體中文**
 
-A desktop app (Tauri 2 + Rust) that turns your Claude Code agents into characters in a pixel-art office.
-Click a character to jump into its terminal. Around that it adds Git and file viewers, a built-in browser agents can drive through MCP, plain terminals, themes, and more.
+把 Claude Code agent 變成像素辦公室裡的小人的桌面 App（Tauri 2 + Rust）。
+點一下小人就進入它的終端機；另外有 Git 與檔案檢視、agent 能透過 MCP 操作的內建瀏覽器、普通終端機、外觀主題等。
 
-![Four agents at work: one asks a question, you click it, answer, and it carries on](docs/media/demo-office.en.gif)
+![四個 agent 同時工作，其中一個發問，點一下就進去回答，它接著繼續做](docs/media/demo-office.zh.gif)
 
-Built on the open-source [pixel-agents](https://github.com/pixel-agents-hq/pixel-agents) (MIT): its web UI lives in `frontend/`, and its server was rewritten in Rust (`crates/server`), so the app runs without Node.js.
+**▶ 總覽影片（不到兩分鐘）**
 
-Supports macOS (Apple Silicon, M1 or later) and Windows 10/11 (64-bit).
+https://github.com/user-attachments/assets/38d6b40a-35b4-4ef4-aa83-b6d488e61ebc
 
-> The app UI is in Traditional Chinese.
+以開源的 [pixel-agents](https://github.com/pixel-agents-hq/pixel-agents)（MIT）為基礎：畫面在 `frontend/`，server 改用 Rust 重寫（`crates/server`），執行時不需要 Node.js。
 
-**▶ Watch the overview (under two minutes)**
+支援 macOS（Apple Silicon，M1 以後）與 Windows 10／11（64 位元）。
 
-https://github.com/user-attachments/assets/da44b80f-3295-4032-8d8d-53a159ef5dad
+## 安裝
 
-## Install
-
-Open Claude Code (the Code tab in Claude Desktop, or `claude` in a terminal), paste this sentence, and it will download the latest version and walk you through the setup:
+打開 Claude Code（Claude Desktop 的 Code 分頁，或終端機的 `claude`），貼上這句話，它會自己下載最新版並帶你裝好：
 
 ```
 請讀 https://raw.githubusercontent.com/ChecheHuang/pixel-agents-app/main/INSTALL.html ，照裡面「給 Claude 的指示」幫我安裝工坊
 ```
 
-(It reads: "Read this INSTALL.html and follow its *Instructions for Claude* to install 工坊 for me.")
+也可以自己到 [Releases](https://github.com/ChecheHuang/pixel-agents-app/releases) 下載；詳細步驟見 [`INSTALL.html`](INSTALL.html)。
 
-You can also download an installer from [Releases](https://github.com/ChecheHuang/pixel-agents-app/releases). Detailed steps are in [`INSTALL.html`](INSTALL.html).
+## 重點功能
 
-## Highlights
+### 所有 agent 都在一間像素辦公室
 
-### A pixel office for all your agents
+辦公室裡每個小人是一個 Claude agent，點小人或頭像卡片就進入它的終端機。卡片顯示名字與狀態，agent 做完了、在問問題或等權限時，旁邊會跳出對話框提醒你。
 
-Every character in the office is one Claude agent. Click a character or its avatar card to jump into that agent's terminal. Cards show the agent's name and status, and a speech bubble tells you when an agent is done, asking a question, or waiting for a permission.
+### agent 之間互相交接、互相問
 
-### Agents hand work to each other
+一個做完，按「🤝 交給…」把成果和你的一句話送給下一個。它們也能自己去問別的 agent，送出前會先讓你確認。
 
-When one finishes, press **🤝 交給…** (Hand to…) to send its result and a note from you to the next one. Agents can also ask each other directly; you confirm before a message is sent.
+![後端的 Claude 做完，成果交給前端的 Claude；它們也會自己互相問](docs/media/demo-team.zh.gif)
 
-![The back-end agent hands its result to the front-end agent, and they ask each other questions](docs/media/demo-team.en.gif)
+### 各改各的分支，不會互相蓋掉
 
-### One branch each, no overwriting
+同一個專案開好幾個 agent，每個在自己的分支（git worktree）上改，做完按一下合併。有衝突會還原並列出檔案，不會自動亂解。
 
-Run several agents on one project, each on its own branch (git worktree), then merge with one click. If there is a conflict, the merge is undone and the files are listed; nothing is resolved behind your back.
+![兩個 Claude 改同一個檔案，各在自己的分支，最後合併回主分支](docs/media/demo-worktree.zh.gif)
 
-![Two agents edit the same file on their own branches, then merge into main](docs/media/demo-worktree.en.gif)
+### agent 能操作的瀏覽器
 
-### A browser your agents can drive
+可以同時開好幾個，各有分頁與你的登入狀態。agent 透過 MCP 在背景操作，不打斷你；你也能框一塊畫面或點一個元素，連同說明送給 agent。需要你自己 Chrome 裡的登入或擴充功能時，按 🔍 選「用我的 Chrome」。
 
-Open several browsers, each with tabs and your logged-in state. Agents operate them through MCP, in the background by default so they do not interrupt you. You can also box-select a region or pick a DOM element and send it to an agent together with your message. When a task needs the logins or extensions in your own Chrome, press 🔍 and choose **用我的 Chrome** (Use my Chrome).
+![Claude 在內建瀏覽器裡自己測登入表單](docs/media/demo-browser.zh.gif)
 
-![Claude testing a sign-in form by itself in the built-in browser](docs/media/demo-browser.en.gif)
+### 離開座位，用手機接手
 
-### Carry on from your phone
+同一個 Wi-Fi 下掃 QR code，手機就看得到所有 agent；有人在問問題或等權限時，按一下就能回答。
 
-On the same Wi-Fi, scan a QR code to see every agent on your phone. When one asks a question or needs a permission, answer with one tap.
+![在手機上按同意，電腦上的 agent 繼續做](docs/media/demo-phone.zh.gif)
 
-![Approving a command on the phone, and the agent on the desktop carrying on](docs/media/demo-phone.en.gif)
+### 把 Claude 做的頁面變成網址
 
-### Turn Claude's page into a link
+分享給別人，對方打開就能看、直接留言；留言送回來，按一下交給 Claude 修改。關掉分享，網址就失效。
 
-Share a page and people can read it and comment on it. Comments come back to you, and one click passes them to Claude. Stop sharing and the link stops working.
+![分享頁面，對方留言，Claude 照著改](docs/media/demo-share.zh.gif)
 
-![Sharing a page, getting a comment, and Claude applying it](docs/media/demo-share.en.gif)
-
-### More demos
+### 更多示範
 
 <details>
-<summary><b>Files and Git, like VS Code</b></summary>
+<summary><b>檔案與 Git，像 VS Code</b></summary>
 
-Switch between **Claude only**, **Files**, and **Git**. Browse a read-only file tree with syntax highlighting, Markdown/HTML/image/Word/Excel previews, and see changes, side-by-side diffs, commits, and a branch graph. Click a line number in a diff to leave a comment, then paste all comments into Claude at once. Drag files into the terminal to paste their paths. **🛡 Security check** in the Git panel asks the Claude you are looking at to review the current changes, look for XSS, or audit the whole repo; reports go to `.security-reports/` in that repo, which git ignores.
+在「純 Claude」「檔案」「Git」之間切換：唯讀檔案樹、語法上色、Markdown／HTML／圖片／Word／Excel 預覽；變更清單、並排 diff、提交、分支圖。「🛡 資安檢查」請 Claude 檢查這次的改動。
 
-![Two repos in one folder: review a diff, commit, and open a Git Graph for each](docs/media/demo-git.en.gif)
+![一個資料夾兩個 repo：看 diff、提交，並各自打開 Git Graph](docs/media/demo-git.zh.gif)
 
 </details>
 
 <details>
-<summary><b>Answer with HTML, and comment right on the page</b></summary>
+<summary><b>用 HTML 回答，在頁面上圈起來留言</b></summary>
 
-Claude's interactive HTML pages open as tabs next to the terminal. Select a region, a panel, a table row, or some text on the page, add a typed or spoken note, and send it straight back to the agent.
+Claude 產生的互動頁面開在終端機旁邊。在頁面上選一塊區域、一列表格或一段文字，加上打字或語音的備註，直接送回給 agent。
 
-![Commenting on a table in Claude's page, and Claude updating the page](docs/media/demo-html.en.gif)
-
-</details>
-
-<details>
-<summary><b>Use other apps on your computer</b></summary>
-
-Old apps with no web page and no API work too. Every step counts down first, and you can refuse at any time.
-
-![Claude filling in and saving an order in a desktop app](docs/media/demo-desktop.en.gif)
+![在 Claude 做的頁面上對表格留言，頁面跟著更新](docs/media/demo-html.zh.gif)
 
 </details>
 
 <details>
-<summary><b>Your phone as a camera Claude can see</b></summary>
+<summary><b>操作電腦上的其他程式</b></summary>
 
-Point your phone at a sketch, a device or a screen, and Claude can work from what it sees (the camera image in this clip is simulated).
+沒有網頁、沒有 API 的舊程式也能請 Claude 操作。每一步都先倒數，隨時可以按「拒絕」。
 
-![Turning a paper sketch into a web page](docs/media/demo-camera.en.gif)
+![Claude 幫忙在訂單程式裡填單並儲存](docs/media/demo-desktop.zh.gif)
 
 </details>
 
 <details>
-<summary><b>Images pop up for comparison</b></summary>
+<summary><b>手機當鏡頭，Claude 看得到</b></summary>
 
-Screenshots and generated images open right in the app. Compare before and after, and zoom in, without digging for files.
+把手機對著草圖、裝置或螢幕，Claude 就能看著做事（影片裡的鏡頭畫面是示意）。
 
-![Claude shows before and after screenshots of a redesign](docs/media/demo-images.en.gif)
+![照著紙上的草圖做成網頁](docs/media/demo-camera.zh.gif)
 
 </details>
 
-## More features
+<details>
+<summary><b>圖片直接跳出來對照</b></summary>
 
-- **Terminals**: a plain terminal (Git Bash on Windows, PowerShell as a fallback), multiple shell tabs and split panes, right-click to paste, voice input, backgrounds with weather effects.
+截圖、產出的圖直接在工坊中間打開，前後對照、放大細看，不用去翻檔案。
 
-  <img src="docs/media/terminal-background.jpg" alt="A terminal over a Mount Fuji photo background with falling cherry petals" width="560">
+![Claude 改完外觀，直接顯示前後兩張截圖](docs/media/demo-images.zh.gif)
 
-- **Command palette** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>, <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> on Mac): every feature in one searchable list.
+</details>
 
-  <img src="docs/media/command-palette.png" alt="The command palette listing every action in one searchable list" width="480">
+## 完整功能
 
-- **Git worktree launcher**: start an agent on its own branch so agents never overwrite each other, then merge back or discard from the avatar card. List ignored files such as `.env` in a `.worktreeinclude` file (same syntax as `.gitignore`) and they are copied into each new branch folder.
+**終端機與 agent**
+- 辦公室裡每個小人對應一個 agent，單擊小人或頭像卡片就進入它的終端機；卡片下方直接顯示名字。
+- 開 agent 時用資料夾名稱自動取名，重複就加編號（`終端機 2`）。
+- 左下「>_」開普通終端機（Windows 是 Git Bash，沒有才用 PowerShell），不跑 Claude，可以打 git、npm。
+- 終端機背景可以換成內建的風景照或自己的圖片，並加天氣動畫（雨、雪、櫻花、螢火蟲…）。
 
-  <img src="docs/media/worktree.png" alt="Command palette entries that start Claude on its own worktree branch" width="480">
+  <img src="docs/media/terminal-background.jpg" alt="終端機疊在富士山背景上，有櫻花瓣飄落的天氣特效" width="560">
 
-- **Phone remote** (same Wi-Fi): scan a QR code to watch agents, read the conversation, answer questions, approve permissions, and send messages. Off by default, LAN only, and the first phone to scan is bound to the session.
+  <img src="docs/media/appearance.png" alt="外觀選單：配色主題與風景背景" width="240">
 
-  <img src="docs/media/phone.png" alt="The phone remote page: one card per agent with a terminal button and a message box" width="260">
+**檔案與 Git（像 VS Code）**
+- 終端機上方工具列有「✦ 純 Claude」「📁 檔案」「⎇ Git」三顆切換鈕。
+- 檔案／Git 模式：左邊全高側欄（頁籤「檔案｜頁面｜技能｜變更」；「變更」裡每個 git repo 各一段，各有自己的提交框與 Git Graph），右上是檢視，終端機縮到右下照常使用；兩條分隔線都能拖曳，大小會記住。
+- 檔案：唯讀檔案樹（git 忽略的項目變灰、顯示變更狀態）、語法上色、Markdown 與 HTML 預設顯示成排好版的樣子並即時更新、圖片預覽、依檔名搜尋；Word（.docx）與 Excel（.xlsx）直接預覽（Excel 每張表前 1000 列 × 50 欄、公式只顯示結果）；檔案樹會自己更新、右鍵可刪除（移到資源回收筒）。
+- Git：變更清單（暫存／取消暫存／捨棄／復原捨棄）、並排 diff（折疊沒改的行；點行號逐行留言，攢好一次貼給 Claude；選取的內容 Claude 也看得到）、提交（可請 Claude 產生提交訊息）、分支圖與 commit 詳細。
+- 資安檢查：「變更」每個 repo 的「🛡 資安檢查」（指令面板也有）請正在看的 Claude 檢查這次的改動、找 XSS，或做整個專案健檢（可能一兩個小時，會先確認）。只檢查不改檔案，報告寫在那個 repo 的 `.security-reports/`，git 會忽略它，不會被 commit。
+- 檔案樹、變更清單、圖譜的檔案都能用滑鼠拉到終端機上放開，貼上路徑（Claude agent 貼 `@相對路徑`，普通終端機貼相對路徑，按住 Alt 放開改貼絕對路徑）。
+- 檔案／Git 模式下按 <kbd>Ctrl</kbd>+<kbd>`</kbd> 隱藏或顯示終端機。
 
-- **Phone camera**: let Claude grab a frame from your phone camera over WebRTC, peer to peer on your LAN. While it is on, the app keeps the last 30 seconds in memory, so Claude can also get a few seconds as one time-stamped contact sheet (`phone_camera_clip`) and catch things that flash by. You can also record a clip on the phone and send it to an agent.
-- **Computer use** (top-right 🖥 switch): agents can list windows, take screenshots, read on-screen text, and click or type through `desktop_*` tools. Every action except screenshots shows a countdown toast first and you can reject it; one switch turns the whole thing off.
+<details>
+<summary><b>其他（33 項，點開看）</b></summary>
 
-  <img src="docs/media/computer-use.png" alt="The Computer use panel: a master switch, a countdown note, and a box to hand a task to an agent" width="320">
+- 內建瀏覽器角色（可同時開多個），agent 能透過 MCP 操作它；網址列的「✂ 框選」「▢ 元素」可以框出一塊畫面或點一個 DOM 元素（選擇器、文字、屬性、HTML 片段），連同你的話從網頁下方的對話列送給選定的 Claude agent。
+- 內建瀏覽器像 Chrome 有分頁（「＋」開新分頁、各自「✕」關閉；網頁的新視窗也開成分頁）。agent 預設在背景操作、不打斷你；省 token：元素編號穩定、操作完只回「變化」，另有 `browser_find`／`browser_extract`／`browser_wait`／`browser_do`（批次）。
+- 頭像卡片右上角徽章（📄 有頁面沒在看、🌐 瀏覽器使用中）；左下「🎭」BMAD 角色啟動器（偵測專案裡的 `bmad-agent-*`，一鍵開角色，沒裝可確認後安裝）。
+- BMAD 角色啟動器內建 BMAD 7.2.1 的角色技能（MIT，授權全文在 `plugin/bmad/LICENSE-BMAD.txt`）：安裝＝離線複製到專案的 `.claude/skills`，不跑 npx、不蓋掉已存在的檔案；裝完在該專案的 Claude 裡說 `bmad setup`。
+- 在 Claude session 的終端機右下角按「🎭」，直接在目前的對話叫 BMAD 角色出來討論，或開圓桌討論；瀏覽器對話列沒有選 Claude 時，送出會新開一個 session 並把瀏覽器變成它專屬的。
+- Claude Desktop 連線：設定面板顯示連線狀態；Desktop 要對 agent 送字或開新 agent 時，工坊會先跳確認視窗。
+- Windows 上剪貼簿只有圖片時，Ctrl+V 直接貼成 Claude 的圖片附件；自己畫的輸入框旁邊都有「🎤」語音輸入。
+- 省資源：閒置的瀏覽器分頁自動暫停、視窗看不到時停止輪詢、設定面板有「省電模式」。
+- 「💬 新對話」：不用選資料夾直接跟 Claude 聊；右鍵列出以前的對話，可以「搬到專案」在專案裡接著聊。
+- 檔案／Git 模式下的終端機面板：像 VS Code 一樣多開 shell 分頁、左右分割；純 Claude 模式也能開。面板可透出背景。
+- 公開網址（Cloudflare 快速通道，免帳號）：頁面面板「🔗 分享」把 HTML 頁面給別人看、對方可以留言並把頁面上的作答一起送回；也能轉送本機連接埠。
+- 辦公室裡點一下人物選取、點地板或方向鍵讓他走動（按住方向鍵連續走），再點一下或按 Enter 進終端機；外部 agent 標示「🔒 外部」。
+- Git 面板：↓ Pull、↑ Push，Graph 右鍵 checkout 分支、遠端分支或 commit。
+- 每個 Claude session 有自己的內建瀏覽器，開在 session 右邊的工作區；內建瀏覽器可以下載檔案（存到「下載」資料夾，Claude 會拿到檔案路徑）。
+- 內建瀏覽器錄影（Windows）：網址列旁「⏺」或 F9，倒數 3、2、1 後開始錄，再按一次停止，存成 MP4 到「下載」；Claude 也能自己錄，點擊處會畫紅圈。
+- 外部 agent 頭像右鍵：從辦公室拿掉，或一鍵清掉 Claude 已經關掉的殘留。
+- HTML 頁面風格：設定面板「上傳 HTML 模板…」選一個 HTML 檔，目前顯示的 Claude 會照它的配色、字型做成專屬主題並設成預設。
+- 拖資料夾進視窗（終端機以外的地方）：自動加進「+」的資料夾清單並在那裡啟動一個 Claude；拖到終端機上則照舊貼上路徑。
+- 首頁「🗂 工作區」：先打開工作區看頁面，再在左邊開 session（新對話或選資料夾）；開好後預覽中的頁面直接開在那個 session 的工作區，中間可拖曳調寬度。
+- 頭像卡片旁的 RPG 對話框：agent 做完了（點進去看過就消失）、在問問題或等權限（回答或關掉就消失）時提示你，點對話框直接切過去。
+- 終端機右下角「❓」：請 Claude 用內建的 ask-me skill 把不確定的地方拿出來問你（可以先寫要討論什麼）；終端機裡按右鍵直接貼上剪貼簿的文字。
+- 語音輸入：終端機右下角「🎤」按一下開始／停止，或按住快捷鍵說話、放開結束（預設右 Alt，設定面板可改成其他右側修飾鍵或 F 鍵），說的話（zh-TW）貼進目前終端機的輸入框，不自動送出。
+- 「🎨 外觀」：8 套配色主題（含淡色）與背景；頂端列可整條收起。
+- 右鍵刪除「最近」清單裡的對話、系統通知、整頁縮放、介面繁體中文化。
+- **用 HTML 回答**：內建 [answer-me-with-html](https://github.com/QingYunA/answer-me-with-html)（MIT，釘在 v0.6.4）。Claude 產生的互動頁面自動在終端機右邊開成分頁（左右並排，每個 agent 各自一排分頁，路徑也可以直接點）；頁面在隔離的沙箱裡執行，其「下載」「複製成圖片」「列印」由外層代為處理。跟 Claude 說話不走 skill 的「複製回覆」：頁面上框選一塊畫面（截圖）、點一個面板／節點／表格列、或反白文字，選到的東西連同打字或語音的內容，由面板底下的對話列直接送進 agent 的終端機。
+- 設定面板可把 MCP server 安裝到 Claude Desktop，讓 Claude Desktop 也能查看各 agent 的狀態、讀終端機內容。
+- **指令面板**（<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>，Mac 是 <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>）：所有功能入口集中在一個可以搜尋的清單（打「錄影」「分享」「交接」、agent 名字、資料夾名稱），現在不能用的也會列出來並說明要先做什麼；裡面有「快捷鍵一覽」。
 
-- **Public URLs**: share an HTML page or forward a local port through a Cloudflare quick tunnel, no account needed.
-- **BMAD role launcher**: one click to start a BMAD agent role in a project.
-- **Claude Desktop link**: install the bundled MCP server so Claude Desktop can see each agent's status and read its terminal.
-- **Screen recording** (Windows): record the built-in browser to MP4.
-- **Low idle cost**: idle browser tabs are suspended, polling stops when the window is hidden, and there is a power-saving mode.
-- 8 color themes (including light), page zoom, and system notifications.
+  <img src="docs/media/command-palette.png" alt="指令面板：所有功能集中在一個可搜尋的清單" width="480">
 
-  <img src="docs/media/appearance.png" alt="The appearance menu: color themes and photo backgrounds" width="240">
+- 設定面板最上面可以搜尋設定。
+- 收件匣（右上角「☰」）多了「全部 agent」分頁：每個 agent 的狀態、維持多久、context 用量、最後一則回覆，點一下切過去。
+- **開在獨立分支（git worktree）**：左邊資料夾面板右鍵或指令面板「在 X 開 Claude（獨立分支）」，新 agent 在 `<repo>/.claude/worktrees/<名字>`、分支 `agent/<名字>` 上改，不會跟其他 agent 互相蓋掉。做完在頭像卡片右鍵「合併回原分支」（有衝突就還原並列出衝突檔案，不自動解）或「丟棄這個分支」。專案根目錄放一個 `.worktreeinclude`（寫法跟 `.gitignore` 一樣），列在裡面、被 git 忽略的檔案（例如 `.env`）會一起複製到新分支的資料夾。
 
-The full list is in the [Traditional Chinese README](README.zh-TW.md).
+  <img src="docs/media/worktree.png" alt="指令面板中「在資料夾開 Claude（獨立分支 worktree）」" width="480">
 
-## How it works
+- **手機連線（同一個 Wi‑Fi）**：設定或指令面板打開後掃 QR Code，手機上看 agent 狀態、展開「💬 對話」看完整對話（你說的話、AI 的回覆，工具步驟縮成一行，每 2 秒更新）、回答問題或核准權限、傳一句話給 agent，也能按 📎 附圖片或影片（單檔 200 MB 內，存在電腦上 7 天後自動清掉，路徑接在訊息後面交給 agent）；展開「終端機＋按鍵」看畫面並直接按 Enter、方向鍵、Tab、⇧Tab、Ctrl+C；「＋ 開新」在「+」清單的資料夾開新 agent，卡片上可以關掉 agent；有 agent 開始等你時手機震動、嗶一聲（頁面開著時）。第一支掃描的手機會被綁定，別台裝置拿到同一個 QR Code 也連不上，換手機就關掉再打開。預設關、每次打開換新的連線碼、只接受區網連線；區網走 http 不加密，只在信任的 Wi‑Fi 開。
+- **手機即時取景**：手機連線頁按「📷 開啟取景」（切到 https，第一次要接受憑證警告、允許相機；Android 與 iPhone 都可以，取景中能切換前後鏡頭，也能按「📸 截圖」加備註後直接傳給某個 agent），電腦主視窗右下角的小窗（可拖曳）即時顯示手機相機；Claude 用 `phone_camera_snapshot` 向工坊要畫面。畫面用 WebRTC 在區網內直連，沒有經過任何第三方；手機沒開「取景中」時 Claude 拿不到畫面。取景中工坊會留著最近 30 秒（只在記憶體，停止就丟掉），Claude 用 `phone_camera_clip` 把剛剛或接下來幾秒排成一張標好秒數的連拍拼圖，按下去的反應、一閃而過的畫面也看得到；你也能在手機上按「⏺ 錄一段」，把拼圖直接傳給某個 agent。
+- **電腦操作（右上角 🖥 總開關）**：agent 可以用 `desktop_*` 工具列出視窗、截圖、讀螢幕上的文字、點擊與打字。除了截圖，每個動作都會先在右上角跳出倒數提醒，倒數內可以按「拒絕」；總開關關掉就全部被擋下。
 
-After launch, the app runs the pixel-agents server inside its own process (a Rust port in `crates/server`; no Node.js at runtime) and the main window loads its web page, built from `frontend/`. Additional features are layered on top of that page with **initialization scripts**.
+  <img src="docs/media/computer-use.png" alt="電腦操作面板：總開關、倒數說明與交辦輸入框" width="320">
+
+</details>
+
+## 運作方式
+
+App 啟動後在自己的程序裡跑 pixel-agents 的 server（Rust 改寫，在 `crates/server`；執行時不需要 Node.js），主視窗載入它的網頁（從 `frontend/` 建出來）；額外功能用 **初始化腳本（init script）** 疊在那個頁面上。
 
 ```
-src/main.rs            window, menus, command registration, init script load order
-src/*.js               features layered on the page (one file per topic)
-src/git/, src/files/   Rust backend for Git and files (status, diff, graph, watching, syntax highlighting, Markdown)
-src/pages.rs           HTML pages generated by Claude
-src/browser.rs         built-in browser (child webviews over the main window)
-src/bin/claude-shim.rs shim that lets "+" start a shell or Claude
-src/bin/pixel-agents-mcp/  MCP server for Claude Desktop and agents
-plugin/                Claude Code plugin loaded with every agent (hooks and skills)
-capabilities/, permissions/  which Tauri commands the pages may call
+src/main.rs            視窗、選單、指令註冊、初始化腳本的載入順序
+src/*.js               疊在頁面上的功能（每個檔案一個主題，開頭註解說明做法）
+src/git/, src/files/   Git 與檔案的 Rust 後端（status、diff、graph、監看、語法上色、Markdown）
+src/pages.rs           Claude 產生的 HTML 頁面（列出、讀取、另存新檔）
+src/page-view.js, page-links.js  終端機右邊的「頁面」分頁面板、終端機裡的頁面路徑連結與掃描
+src/browser.rs         內建瀏覽器（在主視窗裡疊一個子 webview）
+src/bin/claude-shim.rs 轉接程式：讓「+」能啟動 shell 或 Claude（見檔頭說明）
+src/bin/pixel-agents-mcp/  給 Claude Desktop／agent 用的 MCP server
+plugin/                每個 agent 啟動時帶上的 Claude Code plugin（hooks 與 skills）
+capabilities/, permissions/  頁面能呼叫哪些 Tauri 指令（新增指令要同步 build.rs 與這裡）
 ```
 
-Design choices:
+幾個設計取向：
 
-- Heavy work lives in Rust (git parsing, side-by-side diffs, graph lane layout, syntax highlighting); the front end only renders.
-- Front-end code favors pure functions, with side effects pushed to the outermost layer.
-- Git access is read-only apart from a few fixed write actions, and uses `GIT_OPTIONAL_LOCKS=0` so it never interferes with your own git.
-- Paths are always validated in Rust and cannot escape the working folder.
+- 重的運算放 Rust（git 解析、diff 並排與折疊、圖譜 lane 配置、語法上色），前端只負責顯示。
+- 前端以純函式（calculation）為主，副作用集中在最外層。
+- Git 只做唯讀查詢與固定的幾個寫入動作；呼叫 git 時用 `GIT_OPTIONAL_LOCKS=0`，不干擾使用者自己的 git。
+- 路徑一律在 Rust 端驗證（不允許跳出工作資料夾）。
 
-## Development
+## 開發
 
-Requirements: Rust (stable) and Node.js 20+ (only to build the frontend in `frontend/`: `npm ci && npm run build`; dev builds read `frontend/dist`). Build the hook program once with `cargo build -p pixel-agents-server --bin pixel-agents-hook`. Packaging a release also needs Python 3 (`scripts/build-server-bundle.py`).
+需求：Rust（stable）、Node.js 20+（只用來建 `frontend/` 的前端：`npm ci && npm run build`，開發版直接讀 `frontend/dist`）。hook 程式要先編一次：`cargo build -p pixel-agents-server --bin pixel-agents-hook`。打包發布版另需 Python 3（`scripts/build-server-bundle.py`）。
 
 ```bash
-cargo build            # build
-cargo test             # unit tests and tests against real git repos
-cargo run              # dev build (on Windows, close any running pixel-agents-app.exe first or linking fails)
+cargo build            # 編譯
+cargo test             # 單元測試與真實 repo 的 git 測試（約 75 個）
+cargo run              # 開發版（Windows 建議先關掉舊的 pixel-agents-app.exe，否則連結會失敗）
 ```
 
-Inspect the UI over a remote debugging port (Windows, WebView2):
+用遠端除錯埠檢查畫面（Windows，WebView2）：
 
 ```powershell
 $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9223'
 .\target\debug\pixel-agents-app.exe
-# then connect CDP to a page at http://127.0.0.1:9223/json to run JS, take screenshots, and send mouse and keyboard events
+# 之後用 CDP 連 http://127.0.0.1:9223/json 的 page，即可執行 JS、截圖、送滑鼠與鍵盤事件
 ```
 
-## Packaging
+`examples/git_cli.rs` 是把 Git／檔案後端包成命令列的測試工具，供瀏覽器端的互動測試使用。
 
-- **Windows**: `bash scripts/build-windows.sh` produces an installer (NSIS) and a portable single exe into `dist-windows/`.
-- **macOS**: GitHub Actions (`.github/workflows/build-macos.yml`) builds a dmg on a macOS runner (ad-hoc signed, no Apple developer certificate).
+## 打包
 
-The version number lives in `tauri.conf.json` and `Cargo.toml`.
+- **Windows**：`bash scripts/build-windows.sh`，產出安裝版（NSIS）與免安裝版（單一 exe，輔助程式內嵌）到 `dist-windows/`。
+- **macOS**：GitHub Actions（`.github/workflows/build-macos.yml`）在 macOS runner 上產出 dmg（ad-hoc 簽章，沒有 Apple 開發者憑證）。
 
-## License and notices
+版本號在 `tauri.conf.json` 與 `Cargo.toml`。
 
-This project's code is MIT licensed (see [LICENSE](LICENSE)). Third-party components keep their own licenses:
+## 授權與注意事項
 
-- answer-me-with-html: MIT (`plugin/skills/answer-me-with-html/LICENSE`; the Bangers font is OFL).
-- humanizer: MIT (https://github.com/blader/humanizer, `plugin/skills/humanizer/LICENSE`).
-- deslop: Apache-2.0 (https://github.com/getsentry/skills, `plugin/skills/deslop/LICENSE`), unmodified.
-- security-audit: MIT (https://github.com/cloudflare/security-audit-skill, `plugin/skills/security-audit/LICENSE`), pinned to commit `ff8913c`. Only the files that the diff review and the unit review need are included; `SKILL.md` has `disable-model-invocation: true` and a note about what was left out.
-- xss-audit: MIT (https://github.com/songjianyang/xss-audit, `plugin/skills/xss-audit/LICENSE`), pinned to commit `1cd6fc2`; `SKILL.md` has `disable-model-invocation: true` added.
-- html-to-image: MIT (https://github.com/bubkoo/html-to-image), in `src/vendor/`, license in `src/vendor/html-to-image.LICENSE`.
-- BMAD role skills: MIT (`plugin/bmad/LICENSE-BMAD.txt`).
-- The office UI in `frontend/` is derived from pixel-agents (https://github.com/pixel-agents-hq/pixel-agents, MIT; see `frontend/LICENSE` and `frontend/README.md`).
-- Landscape background photos are from Unsplash ([license](https://unsplash.com/license)).
+- answer-me-with-html 為 MIT 授權（plugin/skills/answer-me-with-html/LICENSE，字型 Bangers 為 OFL）。
+- humanizer 為 MIT 授權（https://github.com/blader/humanizer，plugin/skills/humanizer/LICENSE）。
+- deslop 為 Apache-2.0 授權（https://github.com/getsentry/skills，plugin/skills/deslop/LICENSE），原檔未修改。
+- security-audit 為 MIT 授權（https://github.com/cloudflare/security-audit-skill，plugin/skills/security-audit/LICENSE），釘在 commit `ff8913c`。只帶 diff review 與 unit review 會用到的檔案；`SKILL.md` 加了 `disable-model-invocation: true` 與一段「少了哪些」的說明。
+- xss-audit 為 MIT 授權（https://github.com/songjianyang/xss-audit，plugin/skills/xss-audit/LICENSE），釘在 commit `1cd6fc2`；`SKILL.md` 只加了 `disable-model-invocation: true`。
+- 頁面框選截圖使用 html-to-image（MIT，https://github.com/bubkoo/html-to-image），放在 src/vendor/（授權全文見 src/vendor/html-to-image.LICENSE）。
+- BMAD 角色技能為 MIT 授權（plugin/bmad/LICENSE-BMAD.txt）。
+- `frontend/` 的辦公室畫面源自 pixel-agents（https://github.com/pixel-agents-hq/pixel-agents，MIT；見 `frontend/LICENSE` 與 `frontend/README.md`）。
+- 風景背景照片來自 Unsplash（[授權](https://unsplash.com/license)，免費使用、不需標示作者）。
+- 本專案程式碼為 MIT 授權（見 [LICENSE](LICENSE)）；上面列的第三方元件依各自的授權。
