@@ -35,6 +35,32 @@ mcp() { # <工具> <JSON>
   return 0
 }
 
+newest_shot() { ls -t "$data"/screenshots/*.png | head -1; }
+
+# 圖最上面與最下面中間那一點的顏色：截圖「成功」但全白的情況只有看顏色才抓得到
+colors_of() { # <png>
+  sips -s format bmp "$1" --out "$out/check.bmp" > /dev/null
+  python3 - "$out/check.bmp" << 'PY'
+import struct, sys
+data = open(sys.argv[1], 'rb').read()
+start, = struct.unpack_from('<I', data, 10)
+width, height, _, bits = struct.unpack_from('<iiHH', data, 18)
+step = bits // 8
+stride = (width * step + 3) // 4 * 4
+def name(row):
+    at = start + (row if height < 0 else abs(height) - 1 - row) * stride + width // 2 * step
+    blue, green, red = data[at:at + 3]
+    return 'red' if red > 180 > max(green, blue) else 'blue' if blue > 180 > max(green, red) else f'rgb({red},{green},{blue})'
+print(name(2), name(abs(height) - 3))
+PY
+  rm -f "$out/check.bmp"
+}
+
+expect() { # <說明> <實際> <應該>
+  [ "$2" = "$3" ] || { echo "$1 是「$2」，應該是「$3」"; exit 1; }
+  echo "OK：$1 $2"
+}
+
 mount=$(mktemp -d)
 hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$dmg" > /dev/null
 rm -rf "$app"
@@ -58,11 +84,11 @@ wait_for "測試頁" 10 curl -sf http://127.0.0.1:8765/
 mcp browser_open '{"url":"http://127.0.0.1:8765/"}'
 sleep 3
 mcp browser_screenshot '{}'
+expect "可視範圍截圖的顏色" "$(colors_of "$(newest_shot)")" "red red"
 sleep 1
 mcp browser_screenshot '{"full_page":true}'
-full=$(ls -t "$data"/screenshots/*.png | head -1)
-height=$(sips -g pixelHeight "$full" | awk '/pixelHeight/ {print $2}')
-[ "$height" = "$page_height" ] || { echo "整頁截圖高 $height，應該是 $page_height"; exit 1; }
-echo "OK：整頁截圖高 $height"
+full=$(newest_shot)
+expect "整頁截圖的高度" "$(sips -g pixelHeight "$full" | awk '/pixelHeight/ {print $2}')" "$page_height"
+expect "整頁截圖的顏色" "$(colors_of "$full")" "red blue"
 pgrep -f "工坊.app/Contents/MacOS/pixel-agents-app" > /dev/null || { echo "工坊已經不在了"; exit 1; }
 echo "OK：工坊還活著"

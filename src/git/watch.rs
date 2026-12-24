@@ -297,6 +297,9 @@ mod tests {
         std::fs::create_dir_all(root.join("src")).unwrap();
         std::fs::create_dir_all(root.join("dist")).unwrap();
         std::fs::write(root.join(".gitignore"), "dist/\n*.log\n").unwrap();
+        // Mac 會把開始監看前一瞬間的變動也補報一次：等上面建的檔案過去再開始
+        #[cfg(not(windows))]
+        std::thread::sleep(Duration::from_millis(1500));
         let count = Arc::new(AtomicUsize::new(0));
         let counter = Arc::clone(&count);
         let on_change = move || {
