@@ -156,8 +156,8 @@ const AWAKE_IDLE: Duration = Duration::from_secs(90);
 const AGENT_ACTIVE_WINDOW: Duration = Duration::from_secs(10);
 const OFFSCREEN: f64 = -20000.0;
 /// Mac 只往左移：WebKit 會把網頁超出標題列上方的距離當成要避開的邊界，往上移兩萬點的話，
-/// 網頁的可視高度會變成負的（innerHeight -19232），版面全壞、截圖全白
-const OFFSCREEN_TOP: f64 = if cfg!(target_os = "macos") { 0.0 } else { OFFSCREEN };
+/// 網頁的可視高度會變成負的（innerHeight -19232），版面全壞、截圖全白。貼齊頂端也會少掉標題列那 32 點，所以放在它下面
+const OFFSCREEN_TOP: f64 = if cfg!(target_os = "macos") { 100.0 } else { OFFSCREEN };
 // 「沒有分頁就建第一個」要一次只讓一條執行緒做，不然同時有人量位置、有人讀分頁，會各建一個
 static FIRST_TAB: Mutex<()> = Mutex::new(());
 // 瀏覽器放在哪：藏著（分頁在主視窗裡藏著）、獨立視窗、主視窗最右邊一欄
