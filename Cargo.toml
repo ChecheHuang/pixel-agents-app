@@ -1,6 +1,6 @@
 [package]
 name = "pixel-agents-app"
-version = "0.10.22"
+version = "0.10.23"
 edition = "2021"
 default-run = "pixel-agents-app"
 description = "工坊：pixel-agents 加上 Rust 後端的桌面程式"
