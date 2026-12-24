@@ -5,7 +5,7 @@
 A desktop app (Tauri 2 + Rust) that turns your Claude Code agents into characters in a pixel-art office.
 Click a character to jump into its terminal. Around that it adds Git and file viewers, a built-in browser agents can drive through MCP, plain terminals, themes, and more.
 
-![Two agents working at their desks in the pixel office](docs/media/office-overview.gif)
+![Four agents at work: one asks a question, you click it, answer, and it carries on](docs/media/demo-office.en.gif)
 
 Built on the open-source [pixel-agents](https://github.com/pixel-agents-hq/pixel-agents) (MIT): its web UI lives in `frontend/`, and its server was rewritten in Rust (`crates/server`), so the app runs without Node.js.
 
@@ -13,7 +13,7 @@ Supports macOS (Apple Silicon, M1 or later) and Windows 10/11 (64-bit).
 
 > The app UI is in Traditional Chinese.
 
-**[▶ Watch the 40-second overview](docs/media/overview.mp4)**
+**[▶ Watch the one-minute overview](docs/media/overview.mp4)**
 
 ## Install
 
@@ -37,19 +37,25 @@ Every character in the office is one Claude agent. Click a character or its avat
 
 Switch between **Claude only**, **Files**, and **Git**. Browse a read-only file tree with syntax highlighting, Markdown/HTML/image/Word/Excel previews, and see changes, side-by-side diffs, commits, and a branch graph. Click a line number in a diff to leave a comment, then paste all comments into Claude at once. Drag files into the terminal to paste their paths.
 
-![Browsing files, reviewing a diff and committing](docs/media/files-and-git.gif)
+![Two repos in one folder: review a diff, commit, and open a Git Graph for each](docs/media/demo-git.en.gif)
 
 ### A built-in browser your agents can drive
 
 Open several browsers, each with tabs and your logged-in state. Agents operate them through MCP, in the background by default so they do not interrupt you. You can also box-select a region or pick a DOM element and send it to an agent together with your message.
 
-![The built-in browser window with tabs, showing a demo page](docs/media/browser.gif)
+![Claude testing a sign-in form by itself in the built-in browser](docs/media/demo-browser.en.gif)
 
 ### Answer with HTML
 
 Claude's interactive HTML pages open as tabs next to the terminal. Select a region, a panel, a table row, or some text on the page, add a typed or spoken note, and send it straight back to the agent.
 
-![Asking Claude for an HTML page and replying from the page](docs/media/answer-with-html.gif)
+![Commenting on a table in Claude's page, and Claude updating the page](docs/media/demo-html.en.gif)
+
+### Carry on from your phone
+
+On the same Wi-Fi, scan a QR code to see every agent on your phone. When one asks a question or needs a permission, answer with one tap.
+
+![Approving a command on the phone, and the agent on the desktop carrying on](docs/media/demo-phone.en.gif)
 
 ## More features
 

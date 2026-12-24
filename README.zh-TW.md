@@ -5,7 +5,9 @@
 把 Claude Code agent 變成像素辦公室裡的小人的桌面 App（Tauri 2 + Rust）。
 點一下小人就進入它的終端機；另外有 Git 與檔案檢視、agent 能透過 MCP 操作的內建瀏覽器、普通終端機、外觀主題等。
 
-![兩個 agent 在像素辦公室的座位上工作](docs/media/office-overview.gif)
+![四個 agent 同時工作，其中一個發問，點一下就進去回答，它接著繼續做](docs/media/demo-office.zh.gif)
+
+**[▶ 看一分鐘總覽影片](docs/media/overview.zh.mp4)**
 
 以開源的 [pixel-agents](https://github.com/pixel-agents-hq/pixel-agents)（MIT）為基礎：畫面在 `frontend/`，server 改用 Rust 重寫（`crates/server`），執行時不需要 Node.js。
 
@@ -31,19 +33,25 @@
 
 在「純 Claude」「檔案」「Git」之間切換：唯讀檔案樹、語法上色、Markdown／HTML／圖片／Word／Excel 預覽；變更清單、並排 diff、提交、分支圖。
 
-![瀏覽檔案、看 diff 並提交](docs/media/files-and-git.gif)
+![一個資料夾兩個 repo：看 diff、提交，並各自打開 Git Graph](docs/media/demo-git.zh.gif)
 
 ### agent 能操作的內建瀏覽器
 
 可以同時開好幾個，各有分頁與你的登入狀態。agent 透過 MCP 在背景操作，不打斷你；你也能框一塊畫面或點一個元素，連同說明送給 agent。
 
-![有分頁的內建瀏覽器視窗](docs/media/browser.gif)
+![Claude 在內建瀏覽器裡自己測登入表單](docs/media/demo-browser.zh.gif)
 
 ### 用 HTML 回答
 
 Claude 產生的互動頁面開在終端機旁邊。在頁面上選一塊區域、一列表格或一段文字，加上打字或語音的備註，直接送回給 agent。
 
-![請 Claude 做一頁 HTML，並從頁面上回覆](docs/media/answer-with-html.gif)
+![在 Claude 做的頁面上對表格留言，頁面跟著更新](docs/media/demo-html.zh.gif)
+
+### 離開座位，用手機接手
+
+同一個 Wi-Fi 下掃 QR code，手機就看得到所有 agent；有人在問問題或等權限時，按一下就能回答。
+
+![在手機上按同意，電腦上的 agent 繼續做](docs/media/demo-phone.zh.gif)
 
 ## 完整功能
 
