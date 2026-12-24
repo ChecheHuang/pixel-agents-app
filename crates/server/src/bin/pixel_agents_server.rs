@@ -21,6 +21,7 @@ const HOOK_BINARY_NAME: &str = if cfg!(windows) { "pixel-agents-hook.exe" } else
 const DEBUG_LOG_ENV: &str = "PIXEL_AGENTS_DEBUG_LOG";
 
 fn main() -> ExitCode {
+    pixel_agents_server::terminal::process::use_system_conpty();
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let args = match parse_args(&argv) {
         Ok(args) => args,

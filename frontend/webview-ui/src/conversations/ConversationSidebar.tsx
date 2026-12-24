@@ -1,8 +1,14 @@
+import { memo } from 'react';
+
 import type { TabStatus } from '../components/AgentCard.js';
 import { Button } from '../components/ui/Button.js';
 import { CONVERSATION_SIDEBAR_WIDTH_PX, SIDE_PANEL_CONTENT_SHIFT_PX } from '../constants.js';
 import { useSlidePanel } from '../hooks/useSlidePanel.js';
-import { ConversationList, type ConversationSearchScope } from './ConversationList.js';
+import {
+  ConversationList,
+  type ConversationSearchScope,
+  type FolderPanel,
+} from './ConversationList.js';
 
 /**
  * Left-docked home of the recent conversations (ConversationList) on the
@@ -26,9 +32,11 @@ interface ConversationSidebarProps {
   onToggleSettings: () => void;
   /** Open the conversation search. */
   onSearch?: (scope: ConversationSearchScope) => void;
+  folders: FolderPanel;
 }
 
-export function ConversationSidebar({
+// memo：App 每收到一則 agent 訊息就重畫，這個面板（可能有幾百個資料夾）只在自己的 props 變了才跟。
+export const ConversationSidebar = memo(function ConversationSidebar({
   open,
   onResume,
   onOpenAgent,
@@ -36,6 +44,7 @@ export function ConversationSidebar({
   isSettingsOpen,
   onToggleSettings,
   onSearch,
+  folders,
 }: ConversationSidebarProps) {
   const { rendered, shown, panelTransition, contentTransition, onPanelTransitionEnd } =
     useSlidePanel(open, { initiallyOpen: open });
@@ -68,6 +77,7 @@ export function ConversationSidebar({
           onOpenAgent={onOpenAgent}
           statusFor={statusFor}
           onSearch={onSearch}
+          folders={folders}
         />
         <div className="p-8 border-t-2 border-border">
           <Button
@@ -84,4 +94,4 @@ export function ConversationSidebar({
       </aside>
     </div>
   );
-}
+});

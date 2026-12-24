@@ -31,6 +31,7 @@ import { getCachedSprite } from '../sprites/spriteCache.js';
 import { BUBBLE_PERMISSION_SPRITE, BUBBLE_WAITING_SPRITE } from '../sprites/spriteData.js';
 import type { ToolActivity } from '../types.js';
 import { CharacterState } from '../types.js';
+import { overlayInputs, sameInputs } from './overlayInputs.js';
 
 // Both turn-end states show the green checkmark bubble. A finished turn (Stop)
 // shows ONLY the checkmark (the label falls through to its normal idle text);
@@ -124,14 +125,31 @@ export function ToolOverlay({
   const [, setTick] = useState(0);
   useEffect(() => {
     let rafId = 0;
+    let shown: unknown[] | null = null;
     const tick = () => {
-      // Nothing to reposition while the office has no width (see gameLoop).
-      if (containerRef.current?.clientWidth !== 0) setTick((n) => n + 1);
       rafId = requestAnimationFrame(tick);
+      const container = containerRef.current;
+      // Nothing to reposition while the office has no width (see gameLoop).
+      if (container?.clientWidth === 0) return;
+      // 角色沒動、鏡頭沒動的那幾格，畫出來的東西一樣，不必重新 render（overlayInputs.ts）。
+      const inputs =
+        container &&
+        overlayInputs({
+          characters: officeState.characters.values(),
+          selectedAgentId: officeState.selectedAgentId,
+          hoveredAgentId: officeState.hoveredAgentId,
+          layout: officeState.getLayout(),
+          container: container.getBoundingClientRect(),
+          pan: panRef.current,
+          dpr: window.devicePixelRatio || 1,
+        });
+      if (inputs && shown && sameInputs(inputs, shown)) return;
+      shown = inputs;
+      setTick((n) => n + 1);
     };
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [containerRef]);
+  }, [containerRef, officeState, panRef]);
 
   const el = containerRef.current;
   if (!el) return null;

@@ -458,6 +458,7 @@ pub fn list_conversations(request: ListConversations<'_>) -> Vec<DirectoryConver
                 path: directory.path.clone(),
                 conversations,
                 more: more.then_some(true),
+                missing: (!Path::new(&directory.path).is_dir()).then_some(true),
             }
         })
         .collect();
@@ -699,6 +700,8 @@ mod tests {
 
     fn directory(name: &str, path: &Path) -> Directory {
         Directory {
+            tags: Vec::new(),
+            last_used: None,
             name: name.into(),
             path: path.to_string_lossy().into_owned(),
             source: DirectorySource::User,

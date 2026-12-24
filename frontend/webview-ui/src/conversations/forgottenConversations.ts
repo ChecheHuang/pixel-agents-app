@@ -45,6 +45,17 @@ export function subscribeForgotten(listener: () => void): () => void {
   };
 }
 
+/** A folder removed earlier was added again: list it. */
+export function recallFolder(path: string): void {
+  const key = folderKey(path);
+  if (!forgotten.folders.has(key)) return;
+  forgotten = {
+    ...forgotten,
+    folders: new Set([...forgotten.folders].filter((folder) => folder !== key)),
+  };
+  listeners.forEach((listener) => listener());
+}
+
 /** Drop these from the sidebar now and ask the server for a fresh listing. */
 export function forgetConversations({
   sessionIds = [],

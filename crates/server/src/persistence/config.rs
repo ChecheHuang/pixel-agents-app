@@ -21,6 +21,8 @@ use super::json_file::{read_json_file, write_json_atomic};
 
 /// 一個資料夾最多記幾個預設角色（`MAX_DIRECTORY_CHARACTERS`）。
 pub const MAX_DIRECTORY_CHARACTERS: usize = 64;
+/// 一個資料夾最多幾個標籤。
+const MAX_DIRECTORY_TAGS: usize = 10;
 
 /// config.json 裡兩個命名空間（每個介面一份設定）。工坊只用 standalone；vscode 原樣保留（正規化後寫回，跟 Node 一樣）。
 const NAMESPACE_VSCODE: &str = "vscode";
@@ -32,6 +34,9 @@ const KEY_HOOKS_ENABLED: &str = "hooksEnabled";
 const KEY_DIRECTORIES: &str = "directories";
 const KEY_RECENT_CHARACTERS: &str = "recentCharacters";
 const KEY_AREA_MAPPINGS: &str = "areaMappings";
+/// 工坊專用：資料夾路徑 → 標籤。不放在 `directories` 的每一筆裡：0.10.19 以前的版本（與 Node 版）重寫那裡時只留認得的
+/// 子欄位，放頂層它們才會原樣保留。
+const KEY_DIRECTORY_TAGS: &str = "directoryTags";
 
 const CONSENT_GRANTED: &str = "granted";
 const CONSENT_DECLINED: &str = "declined";
@@ -84,6 +89,8 @@ pub struct UserDirectory {
     pub path: String,
     pub characters: Option<Vec<u32>>,
     pub character_order: Option<crate::core::messages::DirectoryCharacterOrder>,
+    /// 工坊的資料夾面板用來分組（Node 版沒有）；存在頂層的 `directoryTags`。
+    pub tags: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -118,7 +125,7 @@ pub fn config_from_value(value: &Value) -> PixelAgentsConfig {
     PixelAgentsConfig {
         external_asset_directories: string_list(field(KEY_EXTERNAL_ASSET_DIRECTORIES)),
         area_mappings,
-        user_directories: parse_user_directories(field(KEY_DIRECTORIES)),
+        user_directories: with_stored_tags(TaggedDirectories { directories: parse_user_directories(field(KEY_DIRECTORIES)), tags: field(KEY_DIRECTORY_TAGS) }),
         recent_characters: field(KEY_RECENT_CHARACTERS)
             .as_array()
             .map(|list| list.iter().filter_map(js_index).collect())
@@ -190,7 +197,24 @@ pub fn parse_user_directories(raw: &Value) -> Vec<UserDirectory> {
                 path,
                 characters: object.get("characters").unwrap_or(&Value::Null),
                 character_order: object.get("characterOrder").unwrap_or(&Value::Null),
+                tags: &Value::Null,
             }))
+        })
+        .collect()
+}
+
+struct TaggedDirectories<'a> {
+    directories: Vec<UserDirectory>,
+    tags: &'a Value,
+}
+
+fn with_stored_tags(input: TaggedDirectories<'_>) -> Vec<UserDirectory> {
+    input
+        .directories
+        .into_iter()
+        .map(|directory| {
+            let tags = input.tags.get(&directory.path).map(parse_directory_tags).unwrap_or_default();
+            UserDirectory { tags, ..directory }
         })
         .collect()
 }
@@ -202,13 +226,15 @@ pub struct UserDirectoryInput<'a> {
     pub path: &'a str,
     pub characters: &'a Value,
     pub character_order: &'a Value,
+    pub tags: &'a Value,
 }
 
 /// `withDirectoryCharacters`：只在有預設角色時才存欄位；順序是預設（priority）就不存 characterOrder。
 pub fn user_directory_with_characters(input: UserDirectoryInput<'_>) -> UserDirectory {
+    let tags = parse_directory_tags(input.tags);
     let characters = parse_directory_characters(input.characters);
     if characters.is_empty() {
-        return UserDirectory { name: input.name.to_owned(), path: input.path.to_owned(), characters: None, character_order: None };
+        return UserDirectory { name: input.name.to_owned(), path: input.path.to_owned(), characters: None, character_order: None, tags };
     }
     let order = parse_character_order(input.character_order);
     UserDirectory {
@@ -216,7 +242,18 @@ pub fn user_directory_with_characters(input: UserDirectoryInput<'_>) -> UserDire
         path: input.path.to_owned(),
         characters: Some(characters),
         character_order: (order == DirectoryCharacterOrder::Random).then_some(order),
+        tags,
     }
+}
+
+/// 去掉前後空白與空的、去重、最多 [`MAX_DIRECTORY_TAGS`] 個。
+pub fn parse_directory_tags(raw: &Value) -> Vec<String> {
+    string_list(raw).iter().map(|tag| tag.trim()).filter(|tag| !tag.is_empty()).fold(Vec::new(), |mut out, tag| {
+        if out.len() < MAX_DIRECTORY_TAGS && !out.iter().any(|known| known == tag) {
+            out.push(tag.to_owned());
+        }
+        out
+    })
 }
 
 /// 非負整數、去重（第一次出現的優先）、最多 [`MAX_DIRECTORY_CHARACTERS`] 個。
@@ -251,6 +288,7 @@ pub fn with_directory_characters(directory: &Directory, characters: Option<Vec<u
         path: &directory.path,
         characters: &Value::Array(list),
         character_order: &order,
+        tags: &Value::from(directory.tags.clone()),
     });
     Directory { characters: stored.characters, character_order: stored.character_order, ..directory.clone() }
 }
@@ -258,7 +296,21 @@ pub fn with_directory_characters(directory: &Directory, characters: Option<Vec<u
 // ── 寫 ──────────────────────────────────────────────────────
 
 pub fn write_config(paths: &AppPaths, config: &PixelAgentsConfig) -> std::io::Result<()> {
+    keep_unreadable_copy(paths)?;
     write_json_atomic(&paths.config_file(), &config_to_value(config))
+}
+
+/// 現有的檔案讀不懂（手改時少一個逗號）時，[`read_config`] 給的是空設定，寫回去就把使用者的設定全洗掉了：先留一份原檔。
+fn keep_unreadable_copy(paths: &AppPaths) -> std::io::Result<()> {
+    let file = paths.config_file();
+    match read_json_file(&file) {
+        Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
+            let copy = file.with_extension("broken.json");
+            eprintln!("[Pixel Agents] config.json 讀不懂（{error}），原檔另存在 {}", copy.display());
+            std::fs::copy(&file, copy).map(drop)
+        }
+        _ => Ok(()),
+    }
 }
 
 /// 要寫進檔案的 JSON（純函式，見模組說明的形狀）。
@@ -288,9 +340,16 @@ pub fn config_to_value(config: &PixelAgentsConfig) -> Value {
         (KEY_DIRECTORIES, Value::Array(config.user_directories.iter().map(user_directory_value).collect())),
         (KEY_RECENT_CHARACTERS, Value::from(config.recent_characters.clone())),
     ];
-    let unknown = config.raw.iter().filter(|(key, _)| !KNOWN_TOP_LEVEL_KEYS.contains(&key.as_str()));
+    let unknown = config.raw.iter().filter(|(key, _)| !KNOWN_TOP_LEVEL_KEYS.contains(&key.as_str()) && key.as_str() != KEY_DIRECTORY_TAGS);
+    let tags: Map<String, Value> = config
+        .user_directories
+        .iter()
+        .filter(|directory| !directory.tags.is_empty())
+        .map(|directory| (directory.path.clone(), Value::from(directory.tags.clone())))
+        .collect();
+    let tags = (!tags.is_empty()).then(|| (KEY_DIRECTORY_TAGS.to_owned(), Value::Object(tags)));
     let object: Map<String, Value> =
-        known.into_iter().map(|(key, value)| (key.to_owned(), value)).chain(unknown.map(|(k, v)| (k.clone(), v.clone()))).collect();
+        known.into_iter().map(|(key, value)| (key.to_owned(), value)).chain(unknown.map(|(k, v)| (k.clone(), v.clone()))).chain(tags).collect();
     Value::Object(object)
 }
 
@@ -691,8 +750,30 @@ mod tests {
     }
 
     #[test]
+    fn tags_live_in_their_own_top_level_field_so_older_versions_keep_them() {
+        let raw = json!({ "directories": [{ "name": "A", "path": "/a" }, { "name": "B", "path": "/b" }], "directoryTags": { "/a": ["工作"], "/gone": ["x"] } });
+        let config = config_from_value(&raw);
+        assert_eq!(config.user_directories[0].tags, vec!["工作"]);
+        let written = config_to_value(&config);
+        assert_eq!(written["directoryTags"], json!({ "/a": ["工作"] }));
+        assert_eq!(written["directories"][0], json!({ "name": "A", "path": "/a" }));
+        assert!(config_to_value(&config_from_value(&json!({}))).get("directoryTags").is_none());
+    }
+
+    #[test]
+    fn a_config_that_cannot_be_read_is_kept_aside_before_it_is_replaced() {
+        let (_home, paths) = test_support::temp_paths();
+        std::fs::create_dir_all(paths.pixel_agents_dir()).expect("建得了資料夾");
+        std::fs::write(paths.config_file(), "{ broken").expect("寫得進去");
+        write_config(&paths, &read_config(&paths)).expect("寫得進去");
+        assert_eq!(std::fs::read_to_string(paths.config_file().with_extension("broken.json")).expect("留了一份"), "{ broken");
+    }
+
+    #[test]
     fn with_directory_characters_drops_the_order_with_an_emptied_list() {
         let directory = Directory {
+            tags: Vec::new(),
+            last_used: None,
             name: "P".into(),
             path: "/p".into(),
             source: crate::core::messages::DirectorySource::User,

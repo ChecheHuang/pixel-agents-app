@@ -99,9 +99,7 @@ impl Broadcaster {
     pub fn broadcast(&self, message: ServerMessage) {
         self.write_debug_log(&message);
         if !self.subscribers.borrow().is_empty() {
-            let text: Arc<str> = Arc::from(message.to_json());
-            let privileged_only = message.is_privileged_only();
-            self.fan_out(&text, privileged_only);
+            self.fan_out(&message);
         }
         if let Some(outbox) = &self.outbox {
             outbox.borrow_mut().push(message);
@@ -113,14 +111,22 @@ impl Broadcaster {
         if self.subscribers.borrow().is_empty() {
             return;
         }
-        self.fan_out(&Arc::from(message.to_json()), false);
+        self.fan_out(message);
     }
 
-    fn fan_out(&self, text: &Arc<str>, privileged_only: bool) {
+    fn fan_out(&self, message: &ServerMessage) {
+        let text: Arc<str> = Arc::from(message.to_json());
+        // 唯讀連線：帳號用量這類不送；有的訊息要拿掉一部分（大多數時候沒有唯讀連線，不必先算）
+        let has_viewers = self.subscribers.borrow().iter().any(|subscriber| subscriber.access == Access::ReadOnly);
+        let viewer_text = match message.read_only_version().filter(|_| has_viewers) {
+            Some(version) => Arc::from(version.to_json()),
+            None => Arc::clone(&text),
+        };
+        let privileged_only = message.is_privileged_only();
         // 送失敗代表那條連線已經關了：順手移除，免得之後每則廣播都再試一次。
-        self.subscribers.borrow_mut().retain(|subscriber| {
-            let skip = privileged_only && subscriber.access == Access::ReadOnly;
-            skip || subscriber.channel.send_text(Arc::clone(text))
+        self.subscribers.borrow_mut().retain(|subscriber| match subscriber.access {
+            Access::ReadOnly => privileged_only || subscriber.channel.send_text(Arc::clone(&viewer_text)),
+            Access::Privileged => subscriber.channel.send_text(Arc::clone(&text)),
         });
     }
 

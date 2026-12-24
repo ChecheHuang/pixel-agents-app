@@ -137,6 +137,7 @@ pub fn remap_shared_character_refs(paths: &AppPaths, remap: PaletteRemap<'_>) ->
                 path: &directory.path,
                 characters: &Value::from(next),
                 character_order: &order,
+                tags: &Value::from(directory.tags.clone()),
             })
         })
         .collect();

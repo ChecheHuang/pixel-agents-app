@@ -322,6 +322,39 @@ export const ICONS = {
     '........',
     '........',
   ],
+  // A label with its string hole.
+  tag: [
+    '####....',
+    '#...#...',
+    '#.#..#..',
+    '#.....#.',
+    '.#.....#',
+    '..#...#.',
+    '...#.#..',
+    '....#...',
+  ],
+  // Lines growing shorter: a sort order.
+  sort: [
+    '########',
+    '........',
+    '######..',
+    '........',
+    '####....',
+    '........',
+    '##......',
+    '........',
+  ],
+  // A box with a minus: fold everything.
+  collapse: [
+    '########',
+    '#......#',
+    '#......#',
+    '#.####.#',
+    '#.####.#',
+    '#......#',
+    '#......#',
+    '########',
+  ],
   // A magnifying glass: the lens top-left, the handle out to the corner.
   search: [
     '.####...',

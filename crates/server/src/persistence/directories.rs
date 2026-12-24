@@ -17,6 +17,7 @@ use crate::core::messages::{Directory, DirectorySource, ServerMessage};
 use crate::core::paths::AppPaths;
 
 use super::config::{read_config, user_directory_with_characters, write_config, UserDirectory, UserDirectoryInput};
+use super::projects::{self, HideProject};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostDirectoryEntry {
@@ -104,15 +105,15 @@ fn case_fold(path: String) -> String {
 }
 
 /// 驗證使用者打的路徑：要存在、要是資料夾。成功時回傳展開後的絕對路徑（存檔的就是它，前端永遠不必再展開 `~`）。
-fn validate_directory_path(input: ExpandTilde<'_>) -> Result<String, String> {
+pub(super) fn validate_directory_path(input: ExpandTilde<'_>) -> Result<String, String> {
     let trimmed = input.raw.trim();
     if trimmed.is_empty() {
-        return Err("Enter a directory path.".to_owned());
+        return Err("要填資料夾的路徑。".to_owned());
     }
     let resolved = resolve_path(&expand_tilde(ExpandTilde { raw: trimmed, home: input.home }));
     match std::fs::metadata(&resolved) {
-        Err(_) => Err(format!("No such directory: {resolved}")),
-        Ok(meta) if !meta.is_dir() => Err(format!("Not a directory: {resolved}")),
+        Err(_) => Err(format!("找不到這個資料夾：{resolved}")),
+        Ok(meta) if !meta.is_dir() => Err(format!("這是檔案，不是資料夾：{resolved}")),
         Ok(_) => Ok(resolved),
     }
 }
@@ -125,6 +126,8 @@ pub fn user_directory(user: &UserDirectory) -> Directory {
         source: DirectorySource::User,
         characters: user.characters.clone(),
         character_order: user.character_order,
+        tags: user.tags.clone(),
+        last_used: None,
     }
 }
 
@@ -132,6 +135,10 @@ pub fn user_directory(user: &UserDirectory) -> Directory {
 pub struct DirectoryUnion<'a> {
     pub user_directories: &'a [UserDirectory],
     pub host_directories: &'a [HostDirectoryEntry],
+    /// 自動偵測到的 git repo 路徑；同路徑時主機的、使用者的都贏過它。
+    pub detected: &'a [String],
+    /// [`directory_key`] → 最後一次開 agent 的時間（毫秒）。
+    pub last_used: &'a Map<String, Value>,
     pub home: &'a Path,
 }
 
@@ -146,12 +153,28 @@ pub fn build_directory_union(input: DirectoryUnion<'_>) -> Vec<Directory> {
             source: DirectorySource::Host,
             characters: None,
             character_order: None,
+            tags: Vec::new(),
+            last_used: None,
+        })
+    });
+    let detected = input.detected.iter().map(|path| {
+        (key(path), Directory {
+            name: directory_name_for(Path::new(path)),
+            path: path.clone(),
+            source: DirectorySource::Detected,
+            characters: None,
+            character_order: None,
+            tags: Vec::new(),
+            last_used: None,
         })
     });
     let users = input.user_directories.iter().map(|user| (key(&user.path), user_directory(user)));
-    // 後放的（使用者）蓋掉同 key 的主機資料夾；加入順序不重要，最後會排序。
-    let by_path: indexmap::IndexMap<String, Directory> = hosts.chain(users).collect();
-    let mut directories: Vec<Directory> = by_path.into_values().collect();
+    // 後放的蓋掉同 key 的（偵測 < 主機 < 使用者）；加入順序不重要，最後會排序。
+    let by_path: indexmap::IndexMap<String, Directory> = detected.chain(hosts).chain(users).collect();
+    let mut directories: Vec<Directory> = by_path
+        .into_iter()
+        .map(|(key, directory)| Directory { last_used: input.last_used.get(&key).and_then(Value::as_u64), ..directory })
+        .collect();
     directories.sort_by(|a, b| source_rank(a.source).cmp(&source_rank(b.source)).then_with(|| compare_names(&a.name, &b.name)));
     directories
 }
@@ -159,7 +182,7 @@ pub fn build_directory_union(input: DirectoryUnion<'_>) -> Vec<Directory> {
 fn source_rank(source: DirectorySource) -> u8 {
     match source {
         DirectorySource::Host => 0,
-        DirectorySource::User => 1,
+        DirectorySource::User | DirectorySource::Detected => 1,
     }
 }
 
@@ -181,6 +204,8 @@ pub fn list_directories(request: ListDirectories<'_>) -> Vec<Directory> {
     build_directory_union(DirectoryUnion {
         user_directories: &config.user_directories,
         host_directories: request.host_directories,
+        detected: &projects::detected_projects(request.paths, &config),
+        last_used: &projects::last_used(request.paths),
         home: request.paths.home(),
     })
 }
@@ -255,16 +280,29 @@ fn handle_save(input: SaveInput<'_>) -> DirectoryReply {
     let SaveInput { message, msg } = input;
     let submitted_path = string_field(msg, "path").unwrap_or("");
     let home = message.paths.home();
-    let resolved = match validate_directory_path(ExpandTilde { raw: submitted_path, home }) {
+    let mut config = read_config(message.paths);
+    let submitted_key = directory_key(DirectoryKey { raw: submitted_path, home });
+    // 只是改既有那一筆的名稱、標籤：資料夾已經不在硬碟上也要能改，不必再驗證路徑
+    let unmoved = string_field(msg, "previousPath")
+        .filter(|previous| directory_key(DirectoryKey { raw: previous, home }) == submitted_key)
+        .and_then(|_| config.user_directories.iter().find(|entry| directory_key(DirectoryKey { raw: &entry.path, home }) == submitted_key))
+        .map(|entry| entry.path.clone());
+    let resolved = match unmoved.map_or_else(|| validate_directory_path(ExpandTilde { raw: submitted_path, home }), Ok) {
         Ok(resolved) => resolved,
         Err(reason) => return rejected(submitted_path, reason),
     };
     let typed_name = string_field(msg, "name").unwrap_or("").trim();
     let name = if typed_name.is_empty() { directory_name_for(Path::new(&resolved)) } else { typed_name.to_owned() };
 
-    let mut config = read_config(message.paths);
     let new_key = directory_key(DirectoryKey { raw: &resolved, home });
     let previous_key = string_field(msg, "previousPath").map(|raw| directory_key(DirectoryKey { raw, home }));
+    // 訊息沒帶 tags（編輯視窗、改名都不帶）就沿用原本的，不能把標籤洗掉。
+    let edited_key = previous_key.as_ref().unwrap_or(&new_key);
+    let kept_tags = config
+        .user_directories
+        .iter()
+        .find(|entry| directory_key(DirectoryKey { raw: &entry.path, home }) == *edited_key)
+        .map_or(Value::Null, |entry| Value::from(entry.tags.clone()));
     // 拿掉正在編輯的那筆，以及目標路徑上已經有的那筆：改指到既有資料夾時合併，不會重複。
     config.user_directories.retain(|entry| {
         let key = directory_key(DirectoryKey { raw: &entry.path, home });
@@ -275,7 +313,9 @@ fn handle_save(input: SaveInput<'_>) -> DirectoryReply {
         path: &resolved,
         characters: msg.get("characters").unwrap_or(&Value::Null),
         character_order: msg.get("characterOrder").unwrap_or(&Value::Null),
+        tags: msg.get("tags").unwrap_or(&kept_tags),
     });
+    projects::unhide(&mut config, &new_key);
     config.user_directories.push(stored.clone());
     if let Err(error) = write_config(message.paths, &config) {
         eprintln!("[Pixel Agents] 寫 config.json 失敗：{error}");
@@ -297,6 +337,7 @@ fn handle_remove(input: SaveInput<'_>) -> DirectoryReply {
     let mut config = read_config(message.paths);
     let key = directory_key(DirectoryKey { raw: raw_path, home });
     config.user_directories.retain(|entry| directory_key(DirectoryKey { raw: &entry.path, home }) != key);
+    projects::hide_detected(&mut config, HideProject { paths: message.paths, key: &key });
     if let Err(error) = write_config(message.paths, &config) {
         eprintln!("[Pixel Agents] 寫 config.json 失敗：{error}");
         return rejected(raw_path, DIRECTORY_WRITE_FAILED_REASON.to_owned());
@@ -354,7 +395,7 @@ mod tests {
     }
 
     fn user(name: &str, path: &str) -> UserDirectory {
-        UserDirectory { name: name.into(), path: path.into(), characters: None, character_order: None }
+        UserDirectory { name: name.into(), path: path.into(), characters: None, character_order: None, tags: Vec::new() }
     }
 
     // ── 基本 ──
@@ -390,6 +431,8 @@ mod tests {
         let union = build_directory_union(DirectoryUnion {
             user_directories: &[user("Mine", &fx.alpha)],
             host_directories: &[host("beta", &fx.beta)],
+            detected: &[],
+            last_used: &Map::new(),
             home: fx.paths.home(),
         });
         let names: Vec<(&str, DirectorySource)> = union.iter().map(|d| (d.name.as_str(), d.source)).collect();
@@ -402,6 +445,8 @@ mod tests {
         let union = build_directory_union(DirectoryUnion {
             user_directories: &[user("My Project", &format!("{}{}", fx.alpha, std::path::MAIN_SEPARATOR))],
             host_directories: &[host("alpha", "~/alpha")],
+            detected: &[],
+            last_used: &Map::new(),
             home: fx.paths.home(),
         });
         assert_eq!(union.len(), 1);
@@ -415,12 +460,42 @@ mod tests {
         let union = build_directory_union(DirectoryUnion {
             user_directories: &[user("zulu", "/g"), user("Alpha", "/a")],
             host_directories: &[host("mike", &fx.beta)],
+            detected: &[],
+            last_used: &Map::new(),
             home: fx.paths.home(),
         });
         assert_eq!(union.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), vec!["mike", "Alpha", "zulu"]);
     }
 
+    #[test]
+    fn detected_projects_yield_to_saved_ones_and_carry_when_they_were_last_used() {
+        let fx = fixture();
+        let beta_key = directory_key(DirectoryKey { raw: &fx.beta, home: fx.paths.home() });
+        let last_used: Map<String, Value> = [(beta_key, json!(42))].into_iter().collect();
+        let union = build_directory_union(DirectoryUnion {
+            user_directories: &[user("Mine", &fx.alpha)],
+            host_directories: &[],
+            detected: &[fx.alpha.clone(), fx.beta.clone()],
+            last_used: &last_used,
+            home: fx.paths.home(),
+        });
+        let rows: Vec<_> = union.iter().map(|d| (d.name.as_str(), d.source, d.last_used)).collect();
+        assert_eq!(rows, vec![("beta", DirectorySource::Detected, Some(42)), ("Mine", DirectorySource::User, None)]);
+    }
+
     // ── 存與刪 ──
+
+    #[test]
+    fn tags_are_cleaned_and_survive_an_edit_that_does_not_mention_them() {
+        let fx = fixture();
+        save(&fx, json!({ "name": "Mine", "path": fx.alpha, "tags": [" 工作 ", "", "工作", 3, "web"] }));
+        save(&fx, json!({ "name": "Renamed", "path": fx.beta, "previousPath": fx.alpha }));
+        let tags = || read_config(&fx.paths).user_directories[0].tags.clone();
+        assert_eq!(stored(&fx), vec![json!({ "name": "Renamed", "path": fx.beta })]);
+        assert_eq!(tags(), vec!["工作", "web"]);
+        save(&fx, json!({ "name": "Renamed", "path": fx.beta, "previousPath": fx.beta, "tags": [] }));
+        assert!(tags().is_empty());
+    }
 
     #[test]
     fn save_persists_broadcasts_then_acks_with_the_stored_entry() {
@@ -433,6 +508,8 @@ mod tests {
             source: DirectorySource::User,
             characters: None,
             character_order: None,
+            tags: Vec::new(),
+            last_used: None,
         };
         assert_eq!(reply.broadcast, Some(ServerMessage::DirectoriesLoaded { directories: vec![expected.clone()] }));
         assert_eq!(reply.to_sender, Some(ServerMessage::DirectorySaved { directory: expected }));
@@ -453,9 +530,9 @@ mod tests {
         assert_eq!(reply.broadcast, None);
         let Some(ServerMessage::DirectoryRejected { path, reason }) = reply.to_sender else { panic!("要回 directoryRejected") };
         assert_eq!(path, "~/nope");
-        assert!(reason.starts_with("No such directory: "), "{reason}");
+        assert!(reason.starts_with("找不到這個資料夾："), "{reason}");
         let empty = save(&fx, json!({ "path": "  " }));
-        assert!(matches!(empty.to_sender, Some(ServerMessage::DirectoryRejected { reason, .. }) if reason == "Enter a directory path."));
+        assert!(matches!(empty.to_sender, Some(ServerMessage::DirectoryRejected { reason, .. }) if reason == "要填資料夾的路徑。"));
     }
 
     #[test]
@@ -464,7 +541,7 @@ mod tests {
         let file = fx.paths.home().join("file.txt");
         std::fs::write(&file, "x").expect("寫得進去");
         let reply = save(&fx, json!({ "path": file.to_string_lossy() }));
-        assert!(matches!(reply.to_sender, Some(ServerMessage::DirectoryRejected { reason, .. }) if reason.starts_with("Not a directory: ")));
+        assert!(matches!(reply.to_sender, Some(ServerMessage::DirectoryRejected { reason, .. }) if reason.starts_with("這是檔案，不是資料夾：")));
     }
 
     #[test]
@@ -513,6 +590,18 @@ mod tests {
         assert_eq!(saved.broadcast, None);
         let removed = remove(&fx, json!({ "path": fx.alpha }));
         assert!(matches!(&removed.to_sender, Some(ServerMessage::DirectoryRejected { path, .. }) if *path == fx.alpha));
+    }
+
+    #[test]
+    fn a_folder_that_is_gone_can_still_be_renamed_but_not_added() {
+        let fx = fixture();
+        save(&fx, json!({ "name": "Mine", "path": fx.alpha }));
+        std::fs::remove_dir(&fx.alpha).expect("刪得掉");
+        save(&fx, json!({ "name": "Renamed", "path": fx.alpha, "previousPath": fx.alpha }));
+        assert_eq!(stored(&fx), vec![json!({ "name": "Renamed", "path": fx.alpha })]);
+        remove(&fx, json!({ "path": fx.alpha }));
+        let again = save(&fx, json!({ "path": fx.alpha, "previousPath": fx.alpha }));
+        assert!(matches!(again.to_sender, Some(ServerMessage::DirectoryRejected { .. })));
     }
 
     // ── directoryAt ──

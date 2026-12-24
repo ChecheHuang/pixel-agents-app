@@ -14,6 +14,7 @@ import { transport } from '../../transport/index.js';
 import { furnitureAt } from '../editor/editorActions.js';
 import { buildEditorRenderState } from '../editor/editorRenderState.js';
 import type { EditorState, SelectionButton } from '../editor/editorState.js';
+import { FrameRecorder } from '../engine/frameRecorder.js';
 import { startGameLoop } from '../engine/gameLoop.js';
 import type { OfficeState } from '../engine/officeState.js';
 import type { EditorRenderState, SelectionRenderState } from '../engine/renderer.js';
@@ -134,6 +135,9 @@ export function OfficeCanvas({
 
     resizeCanvas();
 
+    // 畫面沒變的那幾格不碰畫布（frameRecorder.ts）。
+    const recorder = new FrameRecorder();
+
     const loop = startGameLoop(canvas, {
       update: (dt) => {
         officeState.update(dt);
@@ -183,8 +187,9 @@ export function OfficeCanvas({
         };
 
         const layout = officeState.getLayout();
+        recorder.begin();
         const { offsetX, offsetY } = renderFrame(
-          ctx,
+          recorder,
           w,
           h,
           officeState.tileMap,
@@ -205,6 +210,7 @@ export function OfficeCanvas({
           activeAreaLabel,
           officeState.pets,
         );
+        recorder.flush(ctx);
         offsetRef.current = { x: offsetX, y: offsetY };
 
         // Store delete/rotate button bounds for hit-testing
@@ -218,15 +224,20 @@ export function OfficeCanvas({
     // sliding) would otherwise flash blank.
     const observer = new ResizeObserver(() => {
       resizeCanvas();
+      recorder.invalidate();
       loop.redraw();
     });
     if (containerRef.current) {
       observer.observe(containerRef.current);
     }
+    // 繪圖環境重建後畫布是空的：靜止的畫面也要補畫一次。
+    const onContextRestored = () => recorder.invalidate();
+    canvas.addEventListener('contextrestored', onContextRestored);
 
     return () => {
       loop.stop();
       observer.disconnect();
+      canvas.removeEventListener('contextrestored', onContextRestored);
     };
   }, [
     officeState,

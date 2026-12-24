@@ -26,24 +26,33 @@
   // agent 的工作資料夾：server 只告訴我們資料夾「名字」（agentCreated、existingAgents），
   // 名字對應的路徑要查資料夾清單（directoriesLoaded、conversationsLoaded）。Git 面板靠這個知道要查哪個 repo
   const directoryNames = new Map();
+  // agentId → 工作資料夾的路徑（server 給的，只有工坊開的 agent 有）。資料夾會同名，能用這個就不用名稱反查
+  const launchPaths = new Map();
   const directoryPaths = new Map();
   // 路徑 → server 給的整筆資料夾設定（改名時要原樣帶回角色設定，見 renameDirectory）
   const directoryEntries = new Map();
+  // 已經不在硬碟上的資料夾（只有對話清單會帶這個標記）
+  const missingFolders = new Set();
+  // 路徑 → 那個資料夾最新一段對話的時間（毫秒）
+  const latestConversations = new Map();
   const pathKey = (path) => String(path ?? '').replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase();
   const DIRECTORY_MESSAGES = ['agentCreated', 'existingAgents', 'directoriesLoaded'];
-  const rememberDirectories = (directories) =>
+  const rememberDirectories = ({ directories, isComplete }) =>
     (directories ?? [])
       .filter(({ name, path }) => name && path)
       .forEach(({ conversations: _conversations, ...directory }) => {
         directoryPaths.set(directory.name, directory.path);
-        // 對話清單帶的資料夾不一定有角色設定：跟原本的合併，不要蓋掉
-        directoryEntries.set(pathKey(directory.path), { ...directoryEntries.get(pathKey(directory.path)), ...directory });
+        // 對話清單帶的資料夾沒有角色設定：跟原本的合併，不要蓋掉。資料夾清單是完整的：整筆換掉，清空的角色才不會又存回去
+        const known = isComplete ? null : directoryEntries.get(pathKey(directory.path));
+        directoryEntries.set(pathKey(directory.path), { ...known, ...directory });
       });
   const onDirectoryMessage = (message) => {
     if (message.type === 'agentCreated' && message.directoryName) directoryNames.set(message.id, message.directoryName);
+    if (message.type === 'agentCreated' && message.directoryPath) launchPaths.set(message.id, message.directoryPath);
     if (message.type === 'existingAgents')
       Object.entries(message.directoryNames ?? {}).forEach(([agentId, name]) => directoryNames.set(Number(agentId), name));
-    if (message.type === 'directoriesLoaded') rememberDirectories(message.directories);
+    if (message.type === 'existingAgents') Object.entries(message.directoryPaths ?? {}).forEach(([agentId, path]) => launchPaths.set(Number(agentId), path));
+    if (message.type === 'directoriesLoaded') rememberDirectories({ directories: message.directories, isComplete: true });
   };
 
   // pixel-agents 的正式接口；官方版沒有，維持 null。
@@ -87,7 +96,12 @@
   const onInfoMessage = (message) => {
     if (DIRECTORY_MESSAGES.includes(message.type)) onDirectoryMessage(message);
     if (message.type !== CONVERSATIONS_MESSAGE) return;
-    rememberDirectories(message.directories);
+    rememberDirectories({ directories: message.directories, isComplete: false });
+    missingFolders.clear();
+    (message.directories ?? [])
+      .filter(({ conversations }) => conversations?.length > 0)
+      .forEach(({ path, conversations }) => latestConversations.set(pathKey(path), Math.max(...conversations.map(({ updatedAt }) => updatedAt ?? 0))));
+    (message.directories ?? []).filter(({ missing }) => missing).forEach(({ path }) => missingFolders.add(pathKey(path)));
     (message.directories ?? []).forEach((directory) =>
       (directory.conversations ?? []).filter(({ agentId }) => agentId != null).forEach(({ agentId }) => conversationFolders.set(agentId, directory.name)),
     );
@@ -140,7 +154,9 @@
   // 改專案（資料夾）的顯示名稱：pixel-agents 的 saveDirectory 帶 previousPath 就是編輯既有的；名稱空白時 server 會用資料夾原名。
   // 只改清單裡的名稱，硬碟上的資料夾不動。server 只在 agent 建立時記下資料夾名稱，所以跑著的 agent 這裡自己換成新名稱
   const RENAME_WAIT_MS = 5000;
-  const renameDirectory = ({ path, name }) =>
+  const renameDirectory = ({ path, name }) => updateDirectory({ path, changes: { name } });
+  // 改既有資料夾的設定：沒提到的欄位沿用原本的（標籤由 server 沿用，見 crates/server 的 directories.rs）
+  const updateDirectory = ({ path, changes }) =>
     new Promise((resolve, reject) => {
       const entry = directoryEntries.get(pathKey(path));
       const oldName = entry?.name ?? null;
@@ -155,11 +171,11 @@
         if (message.type !== 'directorySaved' || pathKey(message.directory?.path) !== pathKey(path)) return;
         const newName = message.directory.name;
         [...directoryNames].filter(([, current]) => current === oldName).forEach(([agentId]) => directoryNames.set(agentId, newName));
-        rememberDirectories([message.directory]);
+        rememberDirectories({ directories: [message.directory], isComplete: true });
         finish(() => resolve(newName));
       });
       try {
-        sendToServer({ type: 'saveDirectory', name, path, previousPath: path, characters: entry?.characters, characterOrder: entry?.characterOrder });
+        sendToServer({ type: 'saveDirectory', name: oldName ?? '', path, previousPath: path, characters: entry?.characters, characterOrder: entry?.characterOrder, ...changes });
       } catch (error) {
         finish(() => reject(error));
       }
@@ -216,12 +232,16 @@
     keyOf: (agentId) => (sessions.has(agentId) ? `session:${sessions.get(agentId)}` : `${TEMP_PREFIX}${agentId}`),
     onSessionsChange: (listener) => listeners.add(listener),
     // 這個 agent 的工作資料夾路徑；對不到（還沒收到資料夾清單、或資料夾不在清單裡）回 null
-    directoryOf: (agentId) => directoryPaths.get(directoryNames.get(agentId)) ?? null,
+    directoryOf: (agentId) => launchPaths.get(agentId) ?? directoryPaths.get(directoryNames.get(agentId)) ?? null,
     // 工作資料夾的名稱（最後一段）；外部 agent 不一定對得到路徑，但名稱一定有
     directoryNameOf: (agentId) => directoryNames.get(agentId) ?? null,
     // 專案（資料夾）目前的顯示名稱；不在清單裡回 null
     directoryLabelOf: (path) => directoryEntries.get(pathKey(path))?.name ?? null,
+    // 這個資料夾最後一次用是什麼時候（毫秒，沒用過是 0）。server 從 0.10.20 才開始記開 agent 的時間，以前的看對話
+    folderUsedAt: (directory) => directory.lastUsed ?? latestConversations.get(pathKey(directory.path)) ?? 0,
+    isFolderMissing: (path) => missingFolders.has(pathKey(path)),
     renameDirectory,
+    updateDirectory,
     terminalState,
     avatarColumn,
     cardOf,

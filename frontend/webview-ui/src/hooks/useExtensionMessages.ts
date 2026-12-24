@@ -608,7 +608,8 @@ export function useExtensionMessages(
         markSeenActivity(id);
         setAgentStatuses((prev) => {
           if (status === 'active') return omitKey(prev, id);
-          return { ...prev, [id]: status };
+          // 同一個狀態再報一次（waiting 之後又一次 waiting）不換物件，整個 App 才不會白白重畫一輪。
+          return prev[id] === status ? prev : { ...prev, [id]: status };
         });
         os.setAgentActive(id, status === 'active');
         if (status === 'waiting') {

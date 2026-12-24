@@ -21,6 +21,9 @@
   const MS_PER_SEC = 1000;
   // 兩格切換的像素動畫，每秒 30 次就夠
   const FRAME_MS = 1000 / 30;
+  // 迴圈停下來之後多久看一次要不要重新開始：有變動訊號時最快這麼久一次，沒訊號時的保底
+  const WAKE_MS = 250;
+  const WAKE_IDLE_MS = 1000;
   // 各狀態的動畫：frameSec＝換格速度，hop＝跳的高度（世界 px），hopSec＝一次跳多久
   const MOTION = {
     working: { frameSec: 0.18, hop: 2, hopSec: 0.36 },
@@ -69,19 +72,35 @@
       return canvas;
     })();
 
-  // 座標都換成裝置像素再取整，每一格像素大小一致、邊緣不糊
-  const drawSprite = ({ ctx, pet, frame, left, top, px, isFlipped }) => {
-    const cell = Math.max(1, Math.round(px));
-    const originX = Math.round(left);
-    const originY = Math.round(top);
+  // 一隻小怪獸的一格動畫（某個放大倍率、某個方向）先畫成一張小圖，之後每格畫面貼一次就好；
+  // 以前每格畫面每隻都一個像素一個像素填（最多 120 次），agent 一多就是每秒幾萬次
+  const paintSprite = ({ pet, frame, cell, isFlipped }) => {
+    const sprite = document.createElement('canvas');
+    sprite.width = SPRITE_W * cell;
+    sprite.height = SPRITE_H * cell;
+    const ctx = sprite.getContext('2d');
     PETS[pet].frames[frame].forEach((row, y) =>
       [...row].forEach((ch, x) => {
         if (ch === '.') return;
         ctx.fillStyle = PETS[pet].palette[ch];
         const col = isFlipped ? SPRITE_W - 1 - x : x;
-        ctx.fillRect(originX + col * cell, originY + y * cell, cell, cell);
+        ctx.fillRect(col * cell, y * cell, cell, cell);
       }),
     );
+    return sprite;
+  };
+  // 放大倍率（縮放辦公室、換螢幕）變了就整批重畫：舊倍率的圖用不到了，不留著
+  const sprites = { cell: 0, byKey: new Map() };
+  const spriteOf = ({ pet, frame, cell, isFlipped }) => {
+    if (sprites.cell !== cell) Object.assign(sprites, { cell, byKey: new Map() });
+    const key = `${pet}:${frame}:${isFlipped}`;
+    if (!sprites.byKey.has(key)) sprites.byKey.set(key, paintSprite({ pet, frame, cell, isFlipped }));
+    return sprites.byKey.get(key);
+  };
+  // 座標都換成裝置像素再取整，每一格像素大小一致、邊緣不糊
+  const drawSprite = ({ ctx, pet, frame, left, top, px, isFlipped }) => {
+    const cell = Math.max(1, Math.round(px));
+    ctx.drawImage(spriteOf({ pet, frame, cell, isFlipped }), Math.round(left), Math.round(top));
   };
 
   const step = ({ follower, character, dt }) => {
@@ -116,23 +135,31 @@
     ctx.globalAlpha = 1;
   };
 
+  const clearPets = () => document.querySelectorAll(`.${CANVAS_CLASS}`).forEach((canvas) => canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height));
+  // 辦公室畫面真的看得到（還沒出現、被終端機／工作區蓋住、視窗不在前景都不算）
+  const visibleOffice = () => {
+    const view = app().officeView?.();
+    return view && app().isOfficeVisible?.(view.container) ? view : null;
+  };
+
   const tick = (now) => {
     // 省電模式：清掉小怪獸、迴圈停下來；關掉省電時重新開始
     if (window.__paPowerSave?.isOn()) {
       loop.isRunning = false;
-      document.querySelectorAll(`.${CANVAS_CLASS}`).forEach((canvas) => canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height));
+      clearPets();
       return;
     }
-    loop.isRunning = true;
-    requestAnimationFrame(tick);
-    if (now - (loop.last || 0) < FRAME_MS) return;
+    if (now - (loop.last || 0) < FRAME_MS) return void requestAnimationFrame(tick);
     const dt = Math.min(MAX_FRAME_SEC, (now - (loop.last || now)) / MS_PER_SEC);
+    const view = visibleOffice();
+    // 辦公室看不到：整個迴圈停下來，不是每一格醒來查一次（小怪獸停在原地，回來時由 wake 重新開始、接著走）
+    if (!view) {
+      Object.assign(loop, { isRunning: false, last: 0 });
+      return;
+    }
     loop.last = now;
-    const view = app().officeView?.();
-    if (!view) return;
+    requestAnimationFrame(tick);
     const { container, props, map } = view;
-    // 辦公室被終端機、工作區蓋住或視窗不在前景：不畫（小怪獸停在原地，回來再接著走）
-    if (!app().isOfficeVisible?.(container)) return;
     const rect = container.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return;
     const canvas = canvasOf(container);
@@ -162,9 +189,18 @@
     // 疊在辦公室畫布上、不吃滑鼠；跟對話泡泡層同一層但放最前面，泡泡會蓋在小怪獸上面
     style.textContent = `.${CANVAS_CLASS} { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }`;
     document.head.append(style);
-    requestAnimationFrame(tick);
+    const wake = () => {
+      if (loop.isRunning || window.__paPowerSave?.isOn() || !visibleOffice()) return;
+      loop.isRunning = true;
+      requestAnimationFrame(tick);
+    };
+    wake();
+    // 迴圈停著的時候：畫面有變動訊號才看辦公室是不是回來了，沒訊號時慢慢保底（見 ticker.js 的 __paOnUiChange）
+    window.__paOnUiChange({ task: wake, pollMs: WAKE_MS, idleMs: WAKE_IDLE_MS });
     window.__paPowerSave?.onChange((isOn) => {
-      if (!isOn && !loop.isRunning) requestAnimationFrame(tick);
+      // 迴圈停著（辦公室被蓋住）時開省電，沒有下一格會來清：這裡直接清掉
+      if (isOn) clearPets();
+      else wake();
     });
   };
 

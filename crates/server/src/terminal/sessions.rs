@@ -187,16 +187,87 @@ impl Utf8Carry {
     }
 }
 
-/// ConPTY 開好時先問一次游標位置（`ESC[6n`）並停住等回答：portable-pty 固定用 `PSEUDOCONSOLE_INHERIT_CURSOR`，
-/// node-pty 預設沒有。沒有人 attach（agent 剛開、使用者還沒打開終端機）時就永遠卡住，所以由我們回答「左上角」
-/// （全新終端機的位置），並且不把這個詢問送給前端：前端的 xterm.js 若也回答，ConPTY 會把多的回答當成按鍵
-/// 交給 Claude。只看第一段輸出，之後程式自己發的 `ESC[6n` 照常交給前端回答（跟 Node 版一樣）。
-const CONPTY_CURSOR_QUERY: &str = "\x1b[6n";
-const CONPTY_CURSOR_REPLY: &str = "\x1b[1;1R";
+/// ConPTY 開好時先問終端機問題，並停住等回答：游標位置（`ESC[6n`，portable-pty 固定用 `PSEUDOCONSOLE_INHERIT_CURSOR`，
+/// node-pty 預設沒有），較新的 ConPTY 還會問終端機種類（`ESC[c`）。Windows 內建的（26300 實測）只問前一個，
+/// Warp 附的新版兩個都問；工坊固定用內建的（[`process::use_system_conpty`]），兩種都回答是為了內建的哪天也跟著換新。沒回答時內建的永遠卡住、新版等 3 秒才開始跑，
+/// 而且這段時間內關掉 ConPTY，裡面的程序收不到結束通知，只能等寬限時間到被強制結束。沒有人 attach（agent 剛開、
+/// 使用者還沒打開終端機）時沒有前端會回答，所以由我們回答，並且不把詢問送給前端：前端的 xterm.js 若也回答，
+/// ConPTY 會把多的回答當成按鍵交給 Claude。
+/// 剛開就關時，最多等開場多久、多久看一次、結束後再等多久。
+const OPENING_LIMIT: Duration = Duration::from_millis(500);
+const OPENING_POLL: Duration = Duration::from_millis(5);
+const OPENING_SETTLE: Duration = Duration::from_millis(50);
 
-/// 第一段輸出若以 ConPTY 的游標詢問開頭，回傳去掉它之後的內容（純計算）。
-pub fn strip_conpty_cursor_query(first_output: &str) -> Option<&str> {
-    first_output.strip_prefix(CONPTY_CURSOR_QUERY)
+const CSI: &str = "\x1b[";
+const CONPTY_CURSOR_QUERY: &str = "\x1b[6n";
+/// 「左上角」：全新終端機的位置。
+const CONPTY_CURSOR_REPLY: &str = "\x1b[1;1R";
+const CONPTY_DEVICE_QUERY: &str = "\x1b[c";
+/// VT level 1。不能用 xterm.js 的回答（`ESC[?1;2c`）：Warp 附的 ConPTY 不認，照樣等滿 3 秒（實測）。
+const CONPTY_DEVICE_REPLY: &str = "\x1b[?61c";
+
+/// 開場的詢問：只看最前面連續的控制序列，碰到一般文字、或兩種都回答過就結束，之後程式自己發的詢問照常交給前端回答
+/// （跟 Node 版一樣）。純計算，不碰 PTY。
+#[derive(Debug, Default)]
+struct ConptyHandshake {
+    /// 還沒收完的控制序列（輸出可能在任何地方被切開）。
+    partial: String,
+    has_answered_cursor: bool,
+    has_answered_device: bool,
+    is_done: bool,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct HandshakeStep {
+    /// 要送給前端的輸出（拿掉已經回答的詢問）。
+    output: String,
+    /// 要寫回 ConPTY 的回答；沒有就是空字串。
+    reply: String,
+}
+
+impl ConptyHandshake {
+    fn feed(&mut self, text: &str) -> HandshakeStep {
+        let joined = std::mem::take(&mut self.partial) + text;
+        let mut step = HandshakeStep::default();
+        let mut rest = joined.as_str();
+        while !self.is_done && !rest.is_empty() {
+            let Some(length) = control_sequence_length(rest) else {
+                if CSI.starts_with(rest) || rest.starts_with(CSI) {
+                    self.partial = rest.to_owned();
+                    return step;
+                }
+                self.is_done = true;
+                break;
+            };
+            let (sequence, after) = rest.split_at(length);
+            match sequence {
+                CONPTY_CURSOR_QUERY if !self.has_answered_cursor => {
+                    self.has_answered_cursor = true;
+                    step.reply.push_str(CONPTY_CURSOR_REPLY);
+                }
+                CONPTY_DEVICE_QUERY if !self.has_answered_device => {
+                    self.has_answered_device = true;
+                    step.reply.push_str(CONPTY_DEVICE_REPLY);
+                }
+                other => step.output.push_str(other),
+            }
+            self.is_done = self.has_answered_cursor && self.has_answered_device;
+            rest = after;
+        }
+        step.output.push_str(rest);
+        step
+    }
+
+    /// 輸出結束時還沒收完的部分。
+    fn finish(self) -> String {
+        self.partial
+    }
+}
+
+/// 開頭是完整的 CSI 控制序列（`ESC[`、參數、一個結尾字元 `@`～`~`）時，回傳它的長度（位元組）。
+fn control_sequence_length(text: &str) -> Option<usize> {
+    let body = text.strip_prefix(CSI)?;
+    body.bytes().position(|byte| (0x40..=0x7e).contains(&byte)).map(|end| CSI.len() + end + 1)
 }
 
 fn exit_from(status: std::io::Result<portable_pty::ExitStatus>) -> TerminalExit {
@@ -266,6 +337,8 @@ pub struct TerminalSession {
     /// ConPTY 的把手：drop 就是 `ClosePseudoConsole`。等待執行緒在程序結束後、dispose 時拿走它。
     master: MasterSlot,
     input: std::sync::mpsc::Sender<String>,
+    /// 開場的問答結束了沒（見 [`wait_for_opening`]）
+    has_opened: Arc<AtomicBool>,
     exit: Arc<watch::Sender<Option<TerminalExit>>>,
     tree: Arc<ProcessTree>,
     is_terminating: AtomicBool,
@@ -410,7 +483,10 @@ impl TerminalSession {
         let exit = self.exit.subscribe();
         let tree = Arc::clone(&self.tree);
         let agent_id = self.agent_id;
+        let has_opened = Arc::clone(&self.has_opened);
         let escalate = move || {
+            // 開場還沒結束就關 ConPTY，裡面的程序收不到結束通知，只能等下面的強制結束
+            wait_for_opening(&has_opened);
             drop(master);
             std::thread::sleep(Duration::from_millis(TERMINAL_KILL_GRACE_MS));
             if exit.borrow().is_none() {
@@ -422,6 +498,18 @@ impl TerminalSession {
             self.tree.force_kill();
         }
     }
+}
+
+/// 等 ConPTY 的開場問答結束，再多等一下讓它把裡面的程序接上；最多 [`OPENING_LIMIT`]。
+fn wait_for_opening(has_opened: &AtomicBool) {
+    if has_opened.load(Ordering::Acquire) {
+        return;
+    }
+    let deadline = std::time::Instant::now() + OPENING_LIMIT;
+    while !has_opened.load(Ordering::Acquire) && std::time::Instant::now() < deadline {
+        std::thread::sleep(OPENING_POLL);
+    }
+    std::thread::sleep(OPENING_SETTLE);
 }
 
 fn pty_size(size: TerminalSize) -> PtySize {
@@ -483,6 +571,7 @@ impl TerminalSessions {
         if is_waking {
             match tokio::runtime::Handle::try_current() {
                 Ok(runtime) => drop(runtime.spawn(Arc::clone(&session).announce_ready())),
+                // World 執行緒有 runtime（core::world）；沒有的只剩單純的測試，等不了就當作準備好了
                 Err(_) => drop(session.ready.send_replace(true)),
             }
         }
@@ -610,6 +699,7 @@ fn spawn_session(spawn: SpawnSession<'_>) -> Result<Arc<TerminalSession>, Termin
         shared: parts.shared,
         master: parts.master,
         input: parts.input,
+        has_opened: parts.has_opened,
         exit: Arc::new(watch::channel(None).0),
         tree,
         is_terminating: AtomicBool::new(false),
@@ -646,6 +736,7 @@ struct StartThreads<'a> {
 }
 
 struct SessionParts {
+    has_opened: Arc<AtomicBool>,
     shared: Arc<Mutex<Shared>>,
     master: MasterSlot,
     input: std::sync::mpsc::Sender<String>,
@@ -670,16 +761,18 @@ fn start_threads(start: StartThreads<'_>) -> Result<(SessionParts, std::sync::mp
     let reader_shared = Arc::clone(&shared);
     let (input, input_queue) = std::sync::mpsc::channel::<String>();
     let reader_input = input.clone();
+    let has_opened = Arc::new(AtomicBool::new(!cfg!(windows)));
+    let reader_opened = Arc::clone(&has_opened);
     std::thread::Builder::new()
         .name(format!("pa-term-read-{}", start.agent_id))
-        .spawn(move || read_until_eof(ReadLoop { reader, shared: reader_shared, done: done_sender, input: reader_input }))
+        .spawn(move || read_until_eof(ReadLoop { reader, shared: reader_shared, done: done_sender, has_opened: reader_opened, input: reader_input }))
         .map_err(|error| spawn_error("無法開讀取執行緒", error))?;
     let agent_id = start.agent_id;
     std::thread::Builder::new()
         .name(format!("pa-term-write-{agent_id}"))
         .spawn(move || write_inputs(WriteLoop { writer, queue: input_queue, agent_id }))
         .map_err(|error| spawn_error("無法開寫入執行緒", error))?;
-    Ok((SessionParts { shared, master: Arc::new(Mutex::new(Some(start.master))), input }, reader_done))
+    Ok((SessionParts { has_opened, shared, master: Arc::new(Mutex::new(Some(start.master))), input }, reader_done))
 }
 
 struct StartRecorder<'a> {
@@ -702,7 +795,9 @@ struct ReadLoop {
     reader: Box<dyn Read + Send>,
     shared: Arc<Mutex<Shared>>,
     done: std::sync::mpsc::Sender<()>,
-    /// 回答 ConPTY 開頭的游標詢問用（只有 Windows）。
+    /// 開場的問答結束了（見 [`ConptyHandshake`]）
+    has_opened: Arc<AtomicBool>,
+    /// 回答 ConPTY 開場的詢問用（只有 Windows）。
     input: std::sync::mpsc::Sender<String>,
 }
 
@@ -710,18 +805,21 @@ struct ReadLoop {
 fn read_until_eof(mut read: ReadLoop) {
     let mut buffer = vec![0_u8; READ_BUFFER_BYTES];
     let mut carry = Utf8Carry::default();
-    let mut is_first_output = cfg!(windows);
+    let mut handshake = cfg!(windows).then(ConptyHandshake::default);
     loop {
         match read.reader.read(&mut buffer) {
             Ok(0) => break,
             Ok(count) => {
                 let mut text = carry.decode(&buffer[..count]);
-                if is_first_output && !text.is_empty() {
-                    is_first_output = false;
-                    if let Some(rest) = strip_conpty_cursor_query(&text) {
+                if let Some(asking) = handshake.as_mut().filter(|asking| !asking.is_done) {
+                    let step = asking.feed(&text);
+                    if !step.reply.is_empty() {
                         // 寫入執行緒已經在跑；送不出去代表程序已經不在，不用回答
-                        let _ = read.input.send(CONPTY_CURSOR_REPLY.to_owned());
-                        text = rest.to_owned();
+                        let _ = read.input.send(step.reply);
+                    }
+                    text = step.output;
+                    if asking.is_done {
+                        read.has_opened.store(true, Ordering::Release);
                     }
                 }
                 lock(&read.shared).publish(text);
@@ -730,7 +828,8 @@ fn read_until_eof(mut read: ReadLoop) {
             Err(_) => break,
         }
     }
-    lock(&read.shared).publish(carry.finish());
+    let unfinished = handshake.take().map(ConptyHandshake::finish).unwrap_or_default();
+    lock(&read.shared).publish(unfinished + &carry.finish());
     // 等待端可能已經逾時不等了；那時沒人收也沒關係
     let _ = read.done.send(());
 }
@@ -811,10 +910,37 @@ mod tests {
         assert_eq!(carry.finish(), "");
     }
 
+    fn step(output: &str, reply: &str) -> HandshakeStep {
+        HandshakeStep { output: output.to_owned(), reply: reply.to_owned() }
+    }
+
     #[test]
-    fn only_a_leading_conpty_cursor_query_is_stripped() {
-        assert_eq!(strip_conpty_cursor_query("\x1b[6n\x1b[?25l"), Some("\x1b[?25l"));
-        assert_eq!(strip_conpty_cursor_query("hi\x1b[6n"), None);
+    fn the_opening_questions_of_an_older_conpty_are_answered_and_hidden() {
+        let mut asking = ConptyHandshake::default();
+        assert_eq!(asking.feed("\x1b[6n\x1b[?25l"), step("\x1b[?25l", CONPTY_CURSOR_REPLY));
+        // 一般文字出現後就不是開場了：程式自己問的交給前端回答
+        assert_eq!(asking.feed("hi\x1b[c"), step("hi\x1b[c", ""));
+        assert_eq!(asking.feed("\x1b[6n"), step("\x1b[6n", ""));
+    }
+
+    #[test]
+    fn a_newer_conpty_also_asks_for_the_device_and_may_be_cut_anywhere() {
+        let opening = "\x1b[1t\x1b[6n\x1b[c\x1b[?1004h\x1b[c";
+        let expected = step("\x1b[1t\x1b[?1004h\x1b[c", &format!("{CONPTY_CURSOR_REPLY}{CONPTY_DEVICE_REPLY}"));
+        assert_eq!(ConptyHandshake::default().feed(opening), expected);
+        let mut asking = ConptyHandshake::default();
+        let whole = opening.chars().map(|c| asking.feed(&c.to_string())).fold(HandshakeStep::default(), |all, next| HandshakeStep {
+            output: all.output + &next.output,
+            reply: all.reply + &next.reply,
+        });
+        assert_eq!(whole, expected);
+    }
+
+    #[test]
+    fn an_unfinished_sequence_is_not_lost_when_the_output_ends() {
+        let mut asking = ConptyHandshake::default();
+        assert_eq!(asking.feed("\x1b[?25"), step("", ""));
+        assert_eq!(asking.finish(), "\x1b[?25");
     }
 
     #[test]
@@ -909,8 +1035,11 @@ mod pty_tests {
         let sessions = TerminalSessions::new();
         let one = sessions.create(shell_request(3)).expect("開得起來");
         let two = sessions.create(shell_request(4)).expect("開得起來");
+        let started = std::time::Instant::now();
         tokio::time::timeout(Duration::from_secs(10), sessions.shutdown()).await.expect("要在保底時間內結束");
         assert!(one.exit_status().is_some() && two.exit_status().is_some());
+        // 剛開就關也要讓程序自己結束，不是等到強制結束
+        assert!(started.elapsed() < Duration::from_millis(TERMINAL_KILL_GRACE_MS), "花了 {:?}", started.elapsed());
     }
 
     #[test]

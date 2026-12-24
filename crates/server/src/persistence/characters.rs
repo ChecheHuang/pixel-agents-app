@@ -1199,7 +1199,7 @@ mod tests {
         record_conversation_looks_for_seats(RecordSeatLooks { paths: &fx.world.paths, agents: fx.world.store.agents(), seats: &seats, now: 1 });
         let paths = Arc::clone(&fx.world.paths);
         let mut config = read_config(&paths);
-        config.user_directories = vec![UserDirectory { name: "Work".into(), path: "/w".into(), characters: Some(vec![2, 1]), character_order: None }];
+        config.user_directories = vec![UserDirectory { name: "Work".into(), path: "/w".into(), characters: Some(vec![2, 1]), character_order: None, tags: vec!["工作".into()] }];
         config.recent_characters = vec![2, 0, 1];
         write_config(&paths, &config).expect("寫得進去");
 
@@ -1212,6 +1212,7 @@ mod tests {
         assert_eq!(conversation_look(&paths, "session-3").map(|l| l.palette), Some(3));
         let config = read_config(&paths);
         assert_eq!(config.user_directories[0].characters, Some(vec![3, 2]));
+        assert_eq!(config.user_directories[0].tags, vec!["工作"], "重新編號不能弄丟標籤");
         assert_eq!(config.recent_characters, vec![3, 0, 2]);
     }
 

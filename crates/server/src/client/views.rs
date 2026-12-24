@@ -111,6 +111,7 @@ pub(crate) fn existing_agents(agents: &Agents, seats: &IndexMap<String, Persiste
             .iter()
             .filter_map(|(id, agent)| agent.directory_name.clone().filter(|name| !name.is_empty()).map(|name| (id, name)))
             .collect(),
+        directory_paths: agents.iter().filter_map(|(id, agent)| agent.launch_path.clone().map(|path| (id, path))).collect(),
         external_agents: agents.iter().filter(|(_, agent)| agent.is_external).map(|(id, _)| (id, true)).collect(),
     }
 }

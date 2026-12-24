@@ -282,9 +282,14 @@
   // 這個 agent 是不是 Claude（普通終端機沒有 skill 可以叫）：有 session 或名字不是「終端機」
   const isClaudeAgent = (agentId) => agentId != null && (Boolean(app().sessionOf(agentId)) || !/^終端機( \d+)?$/.test(app().agentNameOf?.(agentId) ?? ''));
 
+  // 值沒變就不寫：placeToggle 每半秒會叫到下面三個 close（不是 Claude 的畫面、辦公室），每次都寫會一直叫醒整頁的監看器
+  const markCollapsed = (id) => {
+    const anchor = document.getElementById(id);
+    if (anchor && anchor.getAttribute('aria-expanded') !== 'false') anchor.setAttribute('aria-expanded', 'false');
+  };
   const closeHtmlPopover = () => {
     document.getElementById(HTML_POPOVER_ID)?.remove();
-    document.getElementById(HTML_ID)?.setAttribute('aria-expanded', 'false');
+    markCollapsed(HTML_ID);
   };
 
   // 貼進目前顯示的 Claude 並送出
@@ -306,7 +311,7 @@
 
   const closeBrowserPopover = () => {
     document.getElementById(BROWSER_POPOVER_ID)?.remove();
-    document.getElementById(BROWSER_ID)?.setAttribute('aria-expanded', 'false');
+    markCollapsed(BROWSER_ID);
   };
 
   // 叫 Claude 用內建瀏覽器查：斜線指令一定載入 app-browser skill，後面再明講不要用 Chrome（使用者全域設定可能寫別的做法）
@@ -343,7 +348,7 @@
 
   const closeAskPopover = () => {
     document.getElementById(ASK_POPOVER_ID)?.remove();
-    document.getElementById(ASK_ID)?.setAttribute('aria-expanded', 'false');
+    markCollapsed(ASK_ID);
   };
 
   // 叫 Claude 用 ask-me 問你：斜線指令一定載入這個 skill，後面接要討論什麼（沒寫就是剛剛的內容）

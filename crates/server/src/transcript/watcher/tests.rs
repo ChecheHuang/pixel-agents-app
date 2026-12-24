@@ -397,6 +397,65 @@ fn does_not_adopt_a_transcript_whose_session_already_ended() {
     assert_eq!(fx.adopted(), vec!["alive.jsonl", "dead.jsonl"]);
 }
 
+// ── 全域掃描（「看所有 session」）──
+
+/// 根目錄底下一個沒被追蹤的專案資料夾，裡面每個名字一份夠大、剛寫過的對話紀錄。
+fn global_fixture(names: &[&str]) -> Fixture {
+    let fx = Fixture::new(TestProvider::new(None));
+    let project = fx.dir.path().join("-work-app");
+    fs::create_dir(&project).expect("建資料夾");
+    let body = "x".repeat(GLOBAL_SCAN_ACTIVE_MIN_SIZE as usize);
+    names.iter().for_each(|name| {
+        fx.transcript(&format!("-work-app/{name}"), &body, 0);
+    });
+    *fx.provider.roots.lock().unwrap() = vec![fx.dir.path().to_path_buf()];
+    fx
+}
+
+#[test]
+fn global_scan_adopts_only_transcripts_of_running_sessions() {
+    let mut fx = global_fixture(&["alive.jsonl", "dead.jsonl", "notes.txt"]);
+    *fx.provider.live.lock().unwrap() = live(&["alive", "elsewhere"]);
+    scan_global_project_dirs(&mut fx.world);
+    assert_eq!(fx.adopted(), vec!["alive.jsonl"]);
+    assert_eq!(fx.world.store.get(10).and_then(|a| a.directory_name.clone()).as_deref(), Some("app"));
+    // 沒被認領的不算看過：之後開始跑了還能認領
+    *fx.provider.live.lock().unwrap() = live(&["alive", "dead"]);
+    scan_global_project_dirs(&mut fx.world);
+    assert_eq!(fx.adopted(), vec!["alive.jsonl", "dead.jsonl"]);
+}
+
+#[test]
+fn global_scan_adopts_nothing_when_no_session_is_running() {
+    let mut fx = global_fixture(&["a.jsonl", "b.jsonl"]);
+    *fx.provider.live.lock().unwrap() = live(&[]);
+    scan_global_project_dirs(&mut fx.world);
+    assert!(fx.adopted().is_empty());
+}
+
+#[test]
+fn global_scan_looks_at_every_transcript_when_the_provider_keeps_no_record() {
+    let mut fx = global_fixture(&["b.jsonl", "a.jsonl"]);
+    let small = fx.transcript("-work-app/small.jsonl", "{}
+", 0);
+    let old = fx.transcript("-work-app/old.jsonl", &"x".repeat(GLOBAL_SCAN_ACTIVE_MIN_SIZE as usize), GLOBAL_SCAN_ACTIVE_MAX_AGE_MS + 1);
+    scan_global_project_dirs(&mut fx.world);
+    assert_eq!(fx.adopted(), vec!["a.jsonl", "b.jsonl"]);
+    assert!(!is_tracked_by_agent(&fx.world, &small) && !is_tracked_by_agent(&fx.world, &old));
+}
+
+#[test]
+fn session_file_listing_keeps_only_the_requested_sessions_in_name_order() {
+    let fx = global_fixture(&["b.jsonl", "a.jsonl", "c.jsonl", "a.txt"]);
+    let dir = fx.dir.path().join("-work-app").to_string_lossy().into_owned();
+    let names = |files: Option<Vec<String>>| files.map(|files| files.iter().map(|f| file_name(f)).collect::<Vec<_>>());
+    assert_eq!(names(jsonl_files_in(&dir)), Some(vec!["a.jsonl".to_owned(), "b.jsonl".to_owned(), "c.jsonl".to_owned()]));
+    let wanted: BTreeSet<String> = ["c".to_owned(), "a".to_owned(), "missing".to_owned()].into_iter().collect();
+    let listed = jsonl_files_of_sessions(SessionFiles { dir: &dir, sessions: Some(&wanted) });
+    assert_eq!(names(listed), Some(vec!["a.jsonl".to_owned(), "c.jsonl".to_owned()]));
+    assert_eq!(jsonl_files_in(&format!("{dir}-missing")), None);
+}
+
 #[test]
 fn removes_an_external_agent_after_two_checks_find_its_session_ended() {
     let mut fx = Fixture::new(TestProvider::new(None));

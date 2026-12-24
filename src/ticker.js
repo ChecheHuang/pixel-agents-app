@@ -71,8 +71,8 @@
     });
   };
   window.__paOnDomChange = (task) => {
-    // 第一個登記的人出現時才開始看：這支腳本最早跑，那時 <html> 可能還不存在
-    if (domTasks.length === 0) new MutationObserver(onDomRecords).observe(document.documentElement, { childList: true, subtree: true });
+    // 第一個登記的人出現時才開始看。看 document 不看 <html>：腳本在頁面一開始就跑，那時 <html> 可能還不存在
+    if (domTasks.length === 0) new MutationObserver(onDomRecords).observe(document, { childList: true, subtree: true });
     domTasks.push(task);
   };
 

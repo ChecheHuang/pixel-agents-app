@@ -447,12 +447,29 @@ pub(crate) fn mtime_ms(path: &str) -> Option<u64> {
 
 /// 資料夾裡的 `.jsonl`（完整路徑，依名稱排序）；讀不到回 None。
 fn jsonl_files_in(dir: &str) -> Option<Vec<String>> {
-    let mut files: Vec<String> = fs::read_dir(dir)
+    jsonl_files_of_sessions(SessionFiles { dir, sessions: None })
+}
+
+struct SessionFiles<'a> {
+    dir: &'a str,
+    /// 只要這些 session 的對話紀錄（檔名去掉 `.jsonl`）；None＝全部。
+    sessions: Option<&'a BTreeSet<String>>,
+}
+
+/// [`jsonl_files_in`] 加上「只要指定 session」的篩選：不要的檔案連路徑都不組（全域掃描每 3 秒會列過所有專案資料夾）。
+fn jsonl_files_of_sessions(request: SessionFiles<'_>) -> Option<Vec<String>> {
+    let mut files: Vec<String> = fs::read_dir(request.dir)
         .ok()?
         .flatten()
-        .map(|entry| entry.file_name().to_string_lossy().into_owned())
-        .filter(|name| name.ends_with(JSONL_EXTENSION))
-        .map(|name| Path::new(dir).join(name).to_string_lossy().into_owned())
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            let session_id = name.strip_suffix(JSONL_EXTENSION)?;
+            request
+                .sessions
+                .is_none_or(|sessions| sessions.contains(session_id))
+                .then(|| Path::new(request.dir).join(name.as_ref()).to_string_lossy().into_owned())
+        })
         .collect();
     files.sort();
     Some(files)
@@ -964,11 +981,15 @@ impl RunningCheck {
         Self { running: None }
     }
 
+    /// 還在跑的 session id；None＝提供者沒有記錄。
+    fn sessions(&mut self, world: &World) -> Option<&BTreeSet<String>> {
+        self.running
+            .get_or_insert_with(|| world.provider.live_sessions().map(|live| live.into_iter().map(|s| s.session_id).collect()))
+            .as_ref()
+    }
+
     fn is_running(&mut self, world: &World, session_id: &str) -> bool {
-        let running = self.running.get_or_insert_with(|| {
-            world.provider.live_sessions().map(|live| live.into_iter().map(|s| s.session_id).collect())
-        });
-        running.as_ref().is_none_or(|running| running.contains(session_id))
+        self.sessions(world).is_none_or(|running| running.contains(session_id))
     }
 }
 
@@ -1054,7 +1075,16 @@ fn lead_tracked_for(world: &World, path: &Path) -> bool {
 }
 
 /// 「看所有 session」：提供者的所有 session 根目錄裡活躍的 session（大於 3KB、10 分鐘內改過）。
+///
+/// 先問「哪些 session 還在跑」，只看它們的對話紀錄：不在跑的本來就不會被認領（下面最後一關），先篩掉就不必每 3 秒
+/// stat 所有專案的每一份對話紀錄（幾百個專案、上萬個檔案時，那是閒置時最大的開銷）。沒有任何 session 在跑就整輪不做。
+/// 提供者沒有記錄（舊版 CLI）時照舊全部看。
 fn scan_global_project_dirs(world: &mut World) {
+    let mut running = RunningCheck::new();
+    let live = running.sessions(world).cloned();
+    if live.as_ref().is_some_and(BTreeSet::is_empty) {
+        return;
+    }
     let roots = world.provider.all_session_roots();
     let project_dirs: Vec<String> = roots
         .iter()
@@ -1064,11 +1094,10 @@ fn scan_global_project_dirs(world: &mut World) {
         .map(|entry| entry.path().to_string_lossy().into_owned())
         .collect();
     let now = world.scheduler.now_ms();
-    let mut running = RunningCheck::new();
     let untracked: Vec<String> =
         project_dirs.into_iter().filter(|dir| !is_tracked_project_dir(world, Path::new(dir))).collect();
     untracked.iter().for_each(|dir| {
-        jsonl_files_in(dir).unwrap_or_default().iter().for_each(|file| {
+        jsonl_files_of_sessions(SessionFiles { dir, sessions: live.as_ref() }).unwrap_or_default().iter().for_each(|file| {
             if world.transcript.known_jsonl_files.contains(file) || is_tracked_by_agent(world, file) {
                 return;
             }

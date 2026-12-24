@@ -1,10 +1,13 @@
 import type { ReactNode } from 'react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { LAUNCH_DRAWER_PENCIL_GAP_PX } from '../constants.js';
+import { groupByTag, sortDirectories } from '../conversations/folderGroups.js';
+import { groupKey, useFolderPrefs } from '../conversations/folderPrefs.js';
 import { extensionStore } from '../extensionStore.js';
 import type { Directory } from '../hooks/useExtensionMessages.js';
 import { useLongPress } from '../hooks/useLongPress.js';
+import { isChatFolder } from '../workshopHost.js';
 import { DirectoryCharacterStrip } from './DirectoryCharacterStrip.js';
 import { Dropdown, DropdownItem } from './ui/Dropdown.js';
 import { PixelIcon } from './ui/PixelIcon.js';
@@ -41,9 +44,9 @@ export interface RosterPick {
  * above the button by the shared Dropdown. Every launch goes through a row
  * here — the button itself never launches.
  *
- * Rows arrive already ordered (host rows first, then user rows, each group
- * alphabetical) and already deduped: the union is built host-side, so every
- * office shows the same list in the same order.
+ * Rows arrive already ordered (host rows first, then the rest by name) and
+ * already deduped: the union is built host-side. This viewer's sort and the
+ * folders' tags then arrange them as the sidebar's folder panel does.
  *
  * Only user-defined rows are editable — host-contributed rows (VS Code's
  * workspace folders, standalone's start directory) are the host's to define,
@@ -69,6 +72,12 @@ export function LaunchDrawer({
   className = '',
 }: LaunchDrawerProps) {
   const drawerRef = useRef<HTMLDivElement>(null);
+  // The sidebar's order and groups, so a folder is in the same place in both.
+  const { sort } = useFolderPrefs();
+  // The workshop's chat folders are launched into from its own button, never from here.
+  const folders = directories.filter((directory) => !isChatFolder(directory.path));
+  const groups = groupByTag(sortDirectories({ directories: folders, sort }));
+  const hasTags = groups.some((group) => group.tag !== null);
   // The row whose pencil shows: the pencil hangs outside the drawer's right
   // border, level with the row. Kept until another row (or `+ Directory`) is
   // hovered, a scroll moves the rows, or the drawer closes — not on leaving
@@ -127,7 +136,11 @@ export function LaunchDrawer({
     // the screen, so the drawer is capped at the room above the button and
     // only the rows scroll. w-max: the panel is positioned against the narrow
     // launch button, so without it the rows would be squeezed to fit that.
-    <Dropdown isOpen={isOpen} fitViewport className={`relative min-w-128 w-max ${className}`}>
+    <Dropdown
+      isOpen={isOpen}
+      fitViewport
+      className={`relative min-w-128 w-max max-w-[min(420px,calc(100vw-32px))] ${className}`}
+    >
       <div ref={drawerRef} data-testid="launch-drawer" className="flex flex-col min-h-0">
         {pick && (
           <div className="shrink-0 px-12 pt-2 pb-4 text-sm text-text-muted">{pick.heading}</div>
@@ -146,16 +159,25 @@ export function LaunchDrawer({
           className="min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain pixel-scrollbar menu-stagger-up"
           onScroll={() => setPencilRow(null)}
         >
-          {directories.map((directory) => (
-            <DirectoryRow
-              key={directory.path}
-              directory={directory}
-              isPencilRow={pencil?.directory.path === directory.path}
-              showCharacters={!pick}
-              onSelect={select}
-              onEditDirectory={onEditDirectory}
-              onHover={showPencil}
-            />
+          {groups.map((group) => (
+            <Fragment key={groupKey(group.tag)}>
+              {hasTags && (
+                <div className="px-12 pt-4 text-2xs text-text-muted overflow-hidden text-ellipsis whitespace-nowrap">
+                  {group.tag ?? '其他'}
+                </div>
+              )}
+              {group.directories.map((directory) => (
+                <DirectoryRow
+                  key={directory.path}
+                  directory={directory}
+                  isPencilRow={pencil?.directory.path === directory.path}
+                  showCharacters={!pick}
+                  onSelect={select}
+                  onEditDirectory={onEditDirectory}
+                  onHover={showPencil}
+                />
+              ))}
+            </Fragment>
           ))}
         </div>
       </div>
@@ -241,12 +263,12 @@ function DirectoryRow({
           <span className="overflow-hidden text-ellipsis" title={directory.path}>
             {directory.name}
           </span>
-          {directory.source === 'host' && (
+          {directory.source !== 'user' && (
             <span
               aria-hidden="true"
               className="shrink-0 text-2xs text-text-muted border-2 border-border pl-4 pr-2 leading-none"
             >
-              host
+              {directory.source === 'host' ? 'host' : 'git'}
             </span>
           )}
         </span>

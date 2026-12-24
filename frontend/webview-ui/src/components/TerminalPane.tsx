@@ -18,6 +18,7 @@ import { readClipboardText } from '../terminal/clipboard.js';
 import { attachClipboardInput } from '../terminal/clipboardInput.js';
 import type { GpuRenderer } from '../terminal/gpuRenderer.js';
 import { gpuRenderer, USES_GPU } from '../terminal/gpuRenderer.js';
+import { skipSelectionRedrawWhileHidden } from '../terminal/hiddenRender.js';
 import { terminalLinkProvider } from '../terminal/linkProvider.js';
 import type { TerminalConnectionStatus } from '../terminal/terminalClient.js';
 import { TerminalConnection } from '../terminal/terminalClient.js';
@@ -193,6 +194,7 @@ export function TerminalPane({
       // here.
       if (!term.element) {
         term.open(host);
+        skipSelectionRedrawWhileHidden(term);
         if (isActiveRef.current) gpu.attach();
         if (autoFocusRef.current) term.focus();
       }
@@ -237,6 +239,8 @@ export function TerminalPane({
       statusRef.current?.(agentId, null);
       connection.dispose();
       extensionStore.setTerminal(agentId, null);
+      // Before the terminal goes: the renderer leaves a timer behind otherwise (gpuRenderer.ts).
+      gpu.detach();
       term.dispose();
       termRef.current = null;
       fitRef.current = null;

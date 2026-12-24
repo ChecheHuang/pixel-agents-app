@@ -16,6 +16,7 @@ import {
 } from '../../constants.js';
 import type { Character, SpriteData } from '../types.js';
 import { MATRIX_EFFECT_DURATION } from '../types.js';
+import type { DrawTarget } from './frameRecorder.js';
 
 /** Hash-based flicker: ~70% visible for shimmer effect */
 function flickerVisible(col: number, row: number, time: number): boolean {
@@ -29,7 +30,7 @@ function flickerVisible(col: number, row: number, time: number): boolean {
  * Per-pixel rendering: each column sweeps top-to-bottom with a bright head and fading green trail.
  */
 export function renderMatrixEffect(
-  ctx: CanvasRenderingContext2D,
+  ctx: DrawTarget,
   ch: Character,
   spriteData: SpriteData,
   drawX: number,

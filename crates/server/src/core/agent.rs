@@ -54,6 +54,8 @@ pub struct AgentState {
     pub had_tools_in_turn: bool,
     /// 角色的來源標籤（啟動時所在資料夾的名字）。
     pub directory_name: Option<String>,
+    /// 我們開的 agent 在哪個資料夾跑（完整路徑）；外部 agent 沒有。前端靠它找 repo，不能用名稱反查：資料夾會同名。
+    pub launch_path: Option<String>,
     /// 最後收到對話紀錄資料的時間（ms）；0 代表從來沒有。
     pub last_data_at: u64,
     pub lines_processed: u64,
@@ -132,6 +134,7 @@ impl AgentState {
             permission_sent: false,
             had_tools_in_turn: false,
             directory_name: None,
+            launch_path: None,
             last_data_at: 0,
             lines_processed: 0,
             seen_unknown_record_types: HashSet::new(),
@@ -172,6 +175,7 @@ pub fn agent_created_message(agent: &AgentState) -> ServerMessage {
     ServerMessage::AgentCreated {
         id: agent.id,
         directory_name: agent.directory_name.clone(),
+        directory_path: agent.launch_path.clone(),
         is_external: agent.is_external.then_some(true),
         is_teammate: agent.lead_agent_id.map(|_| true),
         teammate_name: agent.agent_name.clone(),

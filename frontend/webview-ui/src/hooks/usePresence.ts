@@ -27,10 +27,14 @@ export function usePresence(open: boolean): { mounted: boolean; closing: boolean
   return { mounted: open || lingering, closing: !open && lingering };
 }
 
+// 同一個查詢留著重複用：側欄每個資料夾每次重畫都會問，每問一次就新建一個查詢很貴。
+// `matches` 讀到的是當下的設定，不必自己監聽。
+let reducedMotionQuery: MediaQueryList | null = null;
+
 export function prefersReducedMotion(): boolean {
-  return typeof window.matchMedia === 'function'
-    ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    : false;
+  if (typeof window.matchMedia !== 'function') return false;
+  reducedMotionQuery ??= window.matchMedia('(prefers-reduced-motion: reduce)');
+  return reducedMotionQuery.matches;
 }
 
 /** The class that plays a menu's open or close (index.css, "Menu juice"). */

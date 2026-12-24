@@ -1,4 +1,5 @@
 import type { CSSProperties } from 'react';
+import { memo } from 'react';
 
 import { PIXEL_ICON_SCALE } from '../../constants.js';
 import { useDevicePixelRatio } from '../../hooks/useDevicePixelRatio.js';
@@ -15,8 +16,10 @@ export type { PixelIconName } from './pixelIcons.js';
  * of device pixels (`scale` CSS px, rounded down when the display or browser
  * zoom makes that fractional), so its rows and columns all come out equal
  * (pixelSnap.ts).
+ *
+ * memo：圖示到處都是（側欄每個資料夾就有一兩個），外層重畫時，沒變的圖示不必重算格子、重比每個 rect。
  */
-export function PixelIcon({
+export const PixelIcon = memo(function PixelIcon({
   name,
   scale = PIXEL_ICON_SCALE,
   className = '',
@@ -44,4 +47,4 @@ export function PixelIcon({
       style={style}
     />
   );
-}
+});

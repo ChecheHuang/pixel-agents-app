@@ -6,6 +6,8 @@
   if (location.hostname !== '127.0.0.1') return;
 
   const DIRECTORY_ROW = '[data-testid="directory-row"]';
+  // 左邊資料夾面板每一列的「＋」；同一個 section 的第一個 <span> 是資料夾名稱
+  const FOLDER_LAUNCH = '[data-testid="folder-launch"]';
   const NAME_MAX_LENGTH = 20;
   // 跟 shell-terminal.js 一樣：新 agent 通常幾秒內出現
   const NAME_WAIT_MS = 15000;
@@ -64,8 +66,9 @@
 
   // 捕獲階段先記下來：點下去後選單會關掉、元件就拿不到了
   const onClick = (event) => {
-    const row = event.target instanceof Element ? event.target.closest(DIRECTORY_ROW) : null;
-    const folderName = row?.querySelector('span[title]')?.textContent?.trim();
+    const target = event.target instanceof Element ? event.target : null;
+    const nameEl = target?.closest(DIRECTORY_ROW)?.querySelector('span[title]') ?? target?.closest(FOLDER_LAUNCH)?.closest('section')?.querySelector('span');
+    const folderName = nameEl?.textContent?.trim();
     if (!folderName) return;
     nameNewAgent({ before: new Set(app().terminalState().agentIds), folderName });
   };

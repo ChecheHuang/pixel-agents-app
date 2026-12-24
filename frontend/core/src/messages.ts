@@ -48,6 +48,7 @@ export type ServerMessage =
   | DirectorySaved
   | DirectoryRejected
   | DirectorySuggestions
+  | ProjectRootsLoaded
   | ConversationsLoaded
   | ConversationSearchResults
   | TerminalAvailability
@@ -89,7 +90,10 @@ export type ClientMessage =
   | RequestConversations
   | SearchConversations
   | ResumeConversation
-  | RequestDiagnostics;
+  | RequestDiagnostics
+  | AddProjectRoot
+  | RemoveProjectRoot
+  | RescanProjects;
 
 export interface ProviderCapabilities {
   type: 'providerCapabilities';
@@ -101,6 +105,8 @@ export interface AgentCreated {
   type: 'agentCreated';
   id: number;
   directoryName?: string;
+  /** Where an agent this server launched runs (names are not unique). */
+  directoryPath?: string;
   isExternal?: boolean;
   palette?: number;
   repeat?: number;
@@ -122,6 +128,8 @@ export interface ExistingAgents {
   agents: number[];
   agentMeta: Record<string, AgentSeatMeta>;
   directoryNames: Record<string, string>;
+  /** As agentCreated's directoryPath. */
+  directoryPaths?: Record<string, string>;
   externalAgents: Record<string, boolean>;
 }
 
@@ -445,9 +453,14 @@ export interface Directory {
   source: DirectorySource;
   characters?: number[];
   characterOrder?: DirectoryCharacterOrder;
+  /** What the folder lists group it by. */
+  tags?: string[];
+  /** When an agent was last launched in it (ms). */
+  lastUsed?: number;
 }
 
-export type DirectorySource = 'user' | 'host';
+/** `detected`: a git repository found under one of the user's project roots. */
+export type DirectorySource = 'user' | 'host' | 'detected';
 
 export type DirectoryCharacterOrder = 'priority' | 'random';
 
@@ -467,6 +480,14 @@ export interface DirectorySuggestions {
   paths: string[];
 }
 
+/** The folders whose git repositories are listed automatically; `error` is why the sender's
+ *  last change was refused. */
+export interface ProjectRootsLoaded {
+  type: 'projectRootsLoaded';
+  roots: string[];
+  error?: string;
+}
+
 export interface ConversationsLoaded {
   type: 'conversationsLoaded';
   directories: DirectoryConversations[];
@@ -477,6 +498,8 @@ export interface DirectoryConversations {
   path: string;
   conversations: Conversation[];
   more?: boolean;
+  /** The folder is no longer on disk. */
+  missing?: boolean;
 }
 
 export interface Conversation {
@@ -677,6 +700,22 @@ export interface SaveDirectory {
   previousPath?: string;
   characters?: number[];
   characterOrder?: DirectoryCharacterOrder;
+  /** Absent: the entry keeps the tags it has. */
+  tags?: string[];
+}
+
+export interface AddProjectRoot {
+  type: 'addProjectRoot';
+  path: string;
+}
+
+export interface RemoveProjectRoot {
+  type: 'removeProjectRoot';
+  path: string;
+}
+
+export interface RescanProjects {
+  type: 'rescanProjects';
 }
 
 export interface RemoveDirectory {

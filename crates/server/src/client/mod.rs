@@ -50,6 +50,7 @@ pub mod diagnostics;
 mod execute;
 mod hooks_flow;
 pub(crate) mod nap;
+mod projects;
 mod route;
 mod views;
 

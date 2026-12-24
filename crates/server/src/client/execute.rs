@@ -3,7 +3,7 @@
 //! 每個命令都 `await` 到做完（包括寫進 channel 的回覆）才回來，http 區塊收完一則才處理下一則，
 //! 所以同一條連線的訊息嚴格依序處理（見 [`super`] 的「順序保證」）。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::{Map, Value};
@@ -12,11 +12,12 @@ use crate::assets::{self, BuildAssets};
 use crate::core::adapter::{AdapterSetting, SettingsRead};
 use crate::core::context::ServerContext;
 use crate::core::messages::{AgentId, ServerMessage};
-use crate::core::store::ClientChannel;
+use crate::core::store::{Access, ClientChannel};
 use crate::core::world::{RuntimeHandle, World, WorldStopped};
 use crate::persistence::characters::{self, SaveProfiles, SaveProfilesOutcome};
 use crate::persistence::conversations::{self, ListConversations, ResumeInput, SearchConversations};
 use crate::persistence::directories::{self, DirectoryEdit, DirectoryMessage, DirectoryReply, ListDirectories};
+use crate::persistence::projects::{record_directory_use, DirectoryUse};
 use crate::persistence::suggestions::{self, CollectSuggestions};
 use crate::persistence::{card_order, config, display_names, layout, palette, recent};
 use crate::terminal::launcher::{self, LaunchAgent, LaunchOptions, ResumeTarget};
@@ -25,6 +26,7 @@ use crate::terminal::TerminalSessions;
 use super::burst::{send_initial_state, Outgoing};
 use super::diagnostics::build_agent_diagnostics;
 use super::hooks_flow;
+use super::projects;
 use super::route::{self, Command, Refusal, SearchEcho, SettingChange, SettingFollowUp, WorldStep};
 use super::views;
 use super::ClientConnection;
@@ -33,10 +35,27 @@ pub(crate) async fn execute(ctx: &Arc<ServerContext>, connection: &ClientConnect
     let channel = &connection.channel;
     match command {
         Command::Ignore => Ok(()),
-        Command::WebviewReady => send_initial_state(ctx, connection).await,
+        Command::WebviewReady => {
+            send_initial_state(ctx, connection).await?;
+            if connection.access == Access::Privileged {
+                projects::greet(ctx, channel).await?;
+            }
+            Ok(())
+        }
+        Command::ChangeProjectRoots(edit) => projects::change_roots(ctx, channel, edit).await,
+        Command::RescanProjects => {
+            projects::rescan(ctx);
+            Ok(())
+        }
         Command::Refuse { message_type, reply } => refuse(ctx, channel, RefusedMessage { message_type, reply }).await,
         Command::OnWorld(step) => {
             run_world_step(&ctx.runtime, StepTarget { channel: channel.clone(), host_directory: ctx.host_directory.clone() }, step).await
+        }
+        // 資料夾不在了：PTY 會悄悄改在家目錄開，使用者以為在專案裡。擋下來並說明
+        Command::Launch { directory_path: Some(path), .. } if !is_directory(&path).await => {
+            let reason = format!("這個資料夾已經不在了：{path}");
+            Outgoing::Message(ServerMessage::DirectoryRejected { path, reason }).send(channel);
+            Ok(())
         }
         Command::Launch { directory_path, palette } => {
             let inputs = LaunchInputs::from_context(ctx, LaunchChoice { directory_path: directory_path.map(PathBuf::from), palette });
@@ -72,6 +91,10 @@ pub(crate) async fn execute(ctx: &Arc<ServerContext>, connection: &ClientConnect
         Command::Conversations { limits } => list_conversations(ctx, channel, limits).await,
         Command::Search { message, echo } => search_conversations(ctx, channel, SearchRequest { message, echo }).await,
     }
+}
+
+async fn is_directory(path: &str) -> bool {
+    tokio::fs::metadata(path).await.is_ok_and(|meta| meta.is_dir())
 }
 
 // ── 只需要 World 的工作 ─────────────────────────────────────
@@ -261,7 +284,22 @@ pub(crate) fn launch_on_world(world: &mut World, inputs: &LaunchInputs) -> Optio
     if let Some(recent) = recent::record_character_use(world, &picked_value) {
         world.store.broadcast(recent);
     }
+    let path = inputs.choice.directory_path.as_deref().unwrap_or(&inputs.host_directory);
+    note_directory_use(world, UsedDirectory { path, host_directory: &inputs.host_directory });
     Some(launched)
+}
+
+struct UsedDirectory<'a> {
+    path: &'a Path,
+    host_directory: &'a Path,
+}
+
+/// 記下「剛在這個資料夾開過 agent」並重送清單（依最近使用排序的畫面要跟著換）。寫不進去只影響排序，不擋開 agent。
+fn note_directory_use(world: &World, used: UsedDirectory<'_>) {
+    match record_directory_use(DirectoryUse { paths: &world.paths, path: &used.path.to_string_lossy(), now_ms: crate::http::now_ms() }) {
+        Ok(()) => world.store.broadcast(views::directories_loaded(world, used.host_directory)),
+        Err(error) => eprintln!("[Pixel Agents] 記最近使用的資料夾失敗：{error}"),
+    }
 }
 
 pub(crate) struct ResumeInputs {
@@ -293,18 +331,21 @@ pub(crate) fn resume_on_world(world: &mut World, inputs: &ResumeInputs) -> Optio
         }
     };
     let look = request.look;
+    let directory_path = PathBuf::from(&request.directory_path);
     let options = LaunchOptions {
-        directory_path: Some(PathBuf::from(&request.directory_path)),
+        directory_path: Some(directory_path.clone()),
         bypass_permissions: bypass_permissions(world),
         palette: look.as_ref().map(|look| look.palette),
         // 坐回上次的座位（辦公室記過它才有）。
         resume: Some(ResumeTarget { session_id: request.session_id, transcript: request.transcript, seat_id: look.and_then(|look| look.seat_id) }),
         size: None,
     };
-    launcher::launch_standalone_agent(
+    let resumed = launcher::launch_standalone_agent(
         world,
         LaunchAgent { terminals: &inputs.terminals, host_directory: &inputs.host_directory, options },
-    )
+    )?;
+    note_directory_use(world, UsedDirectory { path: &directory_path, host_directory: &inputs.host_directory });
+    Some(resumed)
 }
 
 /// `closeAgent`：兩種 agent 都走這裡。我們開的 PTY 先結束（程序結束是非同步的），再移除 agent（廣播 agentClosed）；
@@ -572,7 +613,7 @@ mod tests {
     }
 
     fn user_directory(name: &str) -> Directory {
-        Directory { name: name.into(), path: format!("/{name}"), source: DirectorySource::User, characters: None, character_order: None }
+        Directory { name: name.into(), path: format!("/{name}"), source: DirectorySource::User, characters: None, character_order: None, tags: Vec::new(), last_used: None }
     }
 
     #[test]

@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { DirectoryModalValues } from '../components/DirectoryModal.js';
+import { folderKey, recallFolder } from '../conversations/forgottenConversations.js';
 import type { OfficeState } from '../office/engine/officeState.js';
 import { transport } from '../transport/index.js';
+import { createFolder, pickFolder } from '../workshopHost.js';
 import type { Directory, DirectorySaved } from './useExtensionMessages.js';
 
 /** The Area mapping a Directory save still owes once the host accepts it. Its
@@ -22,7 +24,7 @@ type PendingDirectoryMutation =
 
 interface DirectoryEditorInputs {
   directories: Directory[];
-  directoryRejection: { reason: string } | null;
+  directoryRejection: { path: string; reason: string } | null;
   directorySaved: DirectorySaved | null;
   areaMappings: Record<string, string[]>;
   setAreaMappings: (next: Record<string, string[]>) => void;
@@ -117,6 +119,60 @@ export function useDirectoryEditor({
     transport.send({ type: 'requestDirectorySuggestions' });
   }, []);
 
+  // Straight from the folder dialog into the list, without the modal: the host names the entry
+  // after the folder. `added` then points the folder panel at its row. A refusal opens the modal
+  // with the reason.
+  const quickAddRef = useRef<string | null>(null);
+  const [added, setAdded] = useState<{ path: string } | null>(null);
+  const clearAdded = useCallback(() => setAdded(null), []);
+  const failQuickAdd = useCallback((reason: string) => {
+    quickAddRef.current = null;
+    setDirectoryModal({ open: true, editing: null });
+    setDirectoryError(reason);
+  }, []);
+  const quickAdd = useCallback(
+    async (choose: (() => Promise<string | null>) | null) => {
+      const path = await choose?.().catch((error: unknown) => {
+        failQuickAdd(error instanceof Error ? error.message : String(error));
+        return null;
+      });
+      if (!path) return;
+      recallFolder(path);
+      const key = folderKey(path);
+      // Saving again would reset the entry's name and characters: only show where it is.
+      const saved = directories.find((d) => d.source === 'user' && folderKey(d.path) === key);
+      if (saved) {
+        setAdded({ path: saved.path });
+        return;
+      }
+      quickAddRef.current = path;
+      transport.send({ type: 'saveDirectory', name: '', path });
+    },
+    [directories, failQuickAdd],
+  );
+
+  const handlePickExisting = useCallback(() => void quickAdd(pickFolder), [quickAdd]);
+  const handleCreateNew = useCallback(() => void quickAdd(createFolder), [quickAdd]);
+
+  // However it was added (the modal, a drop, a worktree): one removed earlier is listed again.
+  useEffect(() => {
+    if (directorySaved !== null) recallFolder(directorySaved.directory.path);
+  }, [directorySaved]);
+
+  useEffect(() => {
+    const quickAdded = quickAddRef.current;
+    if (directorySaved === null || quickAdded === null) return;
+    const { path } = directorySaved.directory;
+    if (folderKey(path) !== folderKey(quickAdded)) return;
+    quickAddRef.current = null;
+    setAdded({ path });
+  }, [directorySaved]);
+
+  useEffect(() => {
+    if (directoryRejection === null || directoryRejection.path !== quickAddRef.current) return;
+    failQuickAdd(directoryRejection.reason);
+  }, [directoryRejection, failQuickAdd]);
+
   const handleEditDirectory = useCallback((directory: Directory) => {
     setDirectoryError(null);
     setDirectoryModal({ open: true, editing: directory });
@@ -166,6 +222,11 @@ export function useDirectoryEditor({
     error: directoryError,
     assignedAreas: directoryModal.editing ? (areaMappings[directoryModal.editing.name] ?? []) : [],
     add: handleAddDirectory,
+    /** The folder panel's two ways to add, or null where there is no folder dialog (`add` then). */
+    pickExisting: pickFolder && handlePickExisting,
+    createNew: createFolder && handleCreateNew,
+    added,
+    clearAdded,
     edit: handleEditDirectory,
     close: handleCloseDirectoryModal,
     submit: handleSubmitDirectory,

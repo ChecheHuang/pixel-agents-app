@@ -454,7 +454,7 @@
     },
     {
       title: 'Agent 與對話',
-      keys: ['監看所有工作階段', '即時偵測 agent 狀態', '用量條', 'data-pa-advisor-mode', 'data-pa-coding-style', 'data-pa-html-proactive', 'data-pa-combo-template', 'data-pa-voice-hotkey'],
+      keys: ['data-pa-project-roots', '監看所有工作階段', '即時偵測 agent 狀態', '用量條', 'data-pa-advisor-mode', 'data-pa-coding-style', 'data-pa-html-proactive', 'data-pa-combo-template', 'data-pa-voice-hotkey'],
     },
     { title: '工具與整合', keys: ['data-pa-new-window', 'data-pa-ide-bridge', 'data-pa-install-mcp', 'data-pa-combo-record', 'data-pa-update', 'data-pa-node'] },
     // 會讓 Claude 不問就動手的開關放最底下，避免夾在外觀選項裡被誤點

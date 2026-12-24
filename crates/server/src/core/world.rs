@@ -173,7 +173,9 @@ impl WorldThread {
         let (handle, mut inbox) = RuntimeHandle::new();
         let thread_handle = handle.clone();
         let join = std::thread::Builder::new().name("pixel-agents-world".into()).spawn(move || {
-            let scheduler = Scheduler::live(runtime, thread_handle.clone());
+            // World 上的工作要能 tokio::spawn（例如叫醒終端機後等它安靜下來）；只是設定目前的 runtime，不影響下面的 blocking_recv
+            let _in_runtime = runtime.enter();
+            let scheduler = Scheduler::live(runtime.clone(), thread_handle.clone());
             let mut world = World::new(deps, scheduler, thread_handle);
             // blocking_recv：所有把手都 drop（或 stop 送來的結束工作）時回 None，迴圈結束。
             while let Some(job) = inbox.blocking_recv() {

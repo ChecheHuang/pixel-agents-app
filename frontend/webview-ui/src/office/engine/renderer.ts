@@ -67,6 +67,7 @@ import type {
 import { CharacterState, TILE_SIZE, TileType } from '../types.js';
 import { getWallInstances, hasWallSprites, wallColorToHex } from '../wallTiles.js';
 import { getCharacterSprite } from './characters.js';
+import type { DrawTarget } from './frameRecorder.js';
 import { renderMatrixEffect } from './matrixEffect.js';
 import { getPetSpriteData } from './petEntity.js';
 import type {
@@ -113,7 +114,7 @@ export function isGhostHeadlessAgentsEnabled(): boolean {
  * @internal
  */
 export function renderCarpetLayer(
-  ctx: CanvasRenderingContext2D,
+  ctx: DrawTarget,
   carpetTiles: Array<CarpetTile | null>,
   cols: number,
   rows: number,
@@ -196,7 +197,7 @@ export function renderCarpetLayer(
  * @internal
  */
 export function renderAreaOverlay(
-  ctx: CanvasRenderingContext2D,
+  ctx: DrawTarget,
   areaTiles: Array<string | null> | undefined,
   areas: AreaDefinition[] | undefined,
   cols: number,
@@ -239,7 +240,7 @@ export function renderAreaOverlay(
  * @internal
  */
 export function renderAreaLabels(
-  ctx: CanvasRenderingContext2D,
+  ctx: DrawTarget,
   areaTiles: Array<string | null> | undefined,
   areas: AreaDefinition[] | undefined,
   cols: number,
@@ -300,7 +301,7 @@ export function renderAreaLabels(
 
 /** @internal */
 export function renderTileGrid(
-  ctx: CanvasRenderingContext2D,
+  ctx: DrawTarget,
   tileMap: TileTypeVal[][],
   offsetX: number,
   offsetY: number,
@@ -347,12 +348,12 @@ export function renderTileGrid(
 
 interface ZDrawable {
   zY: number;
-  draw: (ctx: CanvasRenderingContext2D) => void;
+  draw: (ctx: DrawTarget) => void;
 }
 
 /** @internal */
 export function renderScene(
-  ctx: CanvasRenderingContext2D,
+  ctx: DrawTarget,
   furniture: FurnitureInstance[],
   characters: Character[],
   offsetX: number,
@@ -497,7 +498,7 @@ export function renderScene(
 // ── Seat indicators ─────────────────────────────────────────────
 
 function renderSeatIndicators(
-  ctx: CanvasRenderingContext2D,
+  ctx: DrawTarget,
   seats: Map<string, Seat>,
   characters: Map<number, Character>,
   selectedAgentId: number | null,
@@ -537,7 +538,7 @@ function renderSeatIndicators(
 
 /** @internal */
 export function renderGridOverlay(
-  ctx: CanvasRenderingContext2D,
+  ctx: DrawTarget,
   offsetX: number,
   offsetY: number,
   zoom: number,
@@ -582,7 +583,7 @@ export function renderGridOverlay(
 
 /** Draw faint expansion placeholders 1 tile outside grid bounds (ghost border). */
 function renderGhostBorder(
-  ctx: CanvasRenderingContext2D,
+  ctx: DrawTarget,
   offsetX: number,
   offsetY: number,
   zoom: number,
@@ -626,7 +627,7 @@ function renderGhostBorder(
 
 /** @internal */
 export function renderGhostPreview(
-  ctx: CanvasRenderingContext2D,
+  ctx: DrawTarget,
   sprite: SpriteData,
   col: number,
   row: number,
@@ -659,7 +660,7 @@ export function renderGhostPreview(
 
 /** @internal */
 export function renderSelectionHighlight(
-  ctx: CanvasRenderingContext2D,
+  ctx: DrawTarget,
   col: number,
   row: number,
   w: number,
@@ -689,7 +690,7 @@ export function renderSelectionHighlight(
  * zoom, so it stays the toolbar icons' size.
  */
 function renderSelectionButton(
-  ctx: CanvasRenderingContext2D,
+  ctx: DrawTarget,
   geometry: ButtonGeometry,
   at: { x: number; y: number },
   colors: { idle: string; lit: string },
@@ -725,7 +726,7 @@ function renderSelectionButton(
 /** The selected item's buttons (selectionButtons.ts places them), and where
  *  each one rests for the hit test. */
 function renderSelectionButtons(
-  ctx: CanvasRenderingContext2D,
+  ctx: DrawTarget,
   placement: ButtonPlacement,
   hovered: SelectionButton | null,
   pressed: SelectionButton | null,
@@ -762,7 +763,7 @@ function renderSelectionButtons(
 // here: pets have no overlay labels to collide with.
 
 function renderPetBubbles(
-  ctx: CanvasRenderingContext2D,
+  ctx: DrawTarget,
   pets: Pet[],
   offsetX: number,
   offsetY: number,
@@ -840,7 +841,7 @@ export interface SelectionRenderState {
 }
 
 export function renderFrame(
-  ctx: CanvasRenderingContext2D,
+  ctx: DrawTarget,
   canvasWidth: number,
   canvasHeight: number,
   tileMap: TileTypeVal[][],

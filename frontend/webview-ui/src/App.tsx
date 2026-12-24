@@ -27,6 +27,7 @@ import { useIsMobile } from './hooks/useIsMobile.js';
 import { useKeyboardViewport } from './hooks/useKeyboardViewport.js';
 import { useLaunchActions } from './hooks/useLaunchActions.js';
 import { popClass, usePresence } from './hooks/usePresence.js';
+import { useProjectRoots } from './hooks/useProjectRoots.js';
 import { useTerminalDrawer } from './hooks/useTerminalDrawer.js';
 import { MobileMenu, MobileMenuButton } from './mobile/MobileMenu.js';
 import { MobileShell } from './mobile/MobileShell.js';
@@ -115,12 +116,14 @@ function App() {
     saveCardOrder,
   } = useExtensionMessages(getOfficeState, editor.setLastSavedLayout, isEditDirty);
   const usage = useUsageBridge();
+  const projectRoots = useProjectRoots();
 
   // Show migration notice once layout reset is detected
   const [migrationNoticeDismissed, setMigrationNoticeDismissed] = useState(false);
   const showMigrationNotice = layoutWasReset && !migrationNoticeDismissed;
 
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const toggleSettings = useCallback(() => setIsSettingsOpen((v) => !v), []);
   // The Layout editor's panel, kept on screen while it rolls shut.
   const editorPanel = usePresence(editor.isEditMode);
   const sidebar = useConversationSidebar(terminalAvailable, officeReadOnly);
@@ -193,6 +196,14 @@ function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lastLaunched]);
 
+  // The folder panel, whatever covers it: an open terminal folds the sidebar away.
+  const { close: closeTerminal } = terminalDrawer;
+  const { open: isSidebarOpen, toggle: toggleSidebar } = sidebar;
+  const showFolders = useCallback(() => {
+    closeTerminal();
+    if (!isSidebarOpen) toggleSidebar();
+  }, [closeTerminal, isSidebarOpen, toggleSidebar]);
+
   // Sync alwaysShowOverlay from persisted settings
   useEffect(() => {
     setAlwaysShowOverlay(alwaysShowLabels);
@@ -206,6 +217,35 @@ function App() {
     setAreaMappings,
     getOfficeState,
   });
+
+  // 側欄是 memo 的（ConversationSidebar）：給它的東西沒變就要是同一個物件。
+  const {
+    add: addDirectory,
+    pickExisting: pickExistingDirectory,
+    createNew: createNewDirectory,
+    added: addedDirectory,
+    clearAdded: clearAddedDirectory,
+  } = directoryEditor;
+  const folderPanel = useMemo(
+    () => ({
+      directories,
+      onAdd: addDirectory,
+      onPickExisting: pickExistingDirectory,
+      onCreateNew: createNewDirectory,
+      added: addedDirectory,
+      onAddedShown: clearAddedDirectory,
+      onLaunch: launchIntoDirectory,
+    }),
+    [
+      directories,
+      addDirectory,
+      pickExistingDirectory,
+      createNewDirectory,
+      addedDirectory,
+      clearAddedDirectory,
+      launchIntoDirectory,
+    ],
+  );
 
   const handleToggleDebugMode = useCallback(() => setIsDebugMode((prev) => !prev), []);
   const handleToggleAlwaysShowOverlay = useCallback(() => {
@@ -401,6 +441,7 @@ function App() {
         resume: resumeAndFocus,
         closeAgent: handleCloseAgent,
         selectAgent: handleCardSelect,
+        showFolders,
       },
       { officeState: getOfficeState(), zoom, panRef },
     );
@@ -422,6 +463,7 @@ function App() {
     resumeAndFocus,
     handleCloseAgent,
     handleCardSelect,
+    showFolders,
   ]);
 
   // The conversation search: open (and where it looks) or null.
@@ -711,7 +753,7 @@ function App() {
           isEditMode={editor.isEditMode}
           onToggleEditMode={editor.handleToggleEditMode}
           isSettingsOpen={isSettingsOpen}
-          onToggleSettings={() => setIsSettingsOpen((v) => !v)}
+          onToggleSettings={toggleSettings}
           // Where there is a conversation sidebar, Settings lives only at its
           // foot (shut, it is one click away), never also in the toolbar.
           showSettings={!hasSidebar}
@@ -787,8 +829,9 @@ function App() {
               onOpenAgent={openAgentFromSidebar}
               statusFor={terminalDrawer.statusFor}
               isSettingsOpen={isSettingsOpen}
-              onToggleSettings={() => setIsSettingsOpen((v) => !v)}
+              onToggleSettings={toggleSettings}
               onSearch={setConversationSearch}
+              folders={folderPanel}
             />
           )}
 
@@ -929,6 +972,7 @@ function App() {
           setBypassPermissions(newVal);
           transport.send({ type: 'setBypassPermissions', enabled: newVal });
         }}
+        projectRoots={projectRoots}
         showHostDirectories={showHostDirectories}
         onToggleShowHostDirectories={() => {
           const newVal = !showHostDirectories;

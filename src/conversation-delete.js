@@ -1,7 +1,7 @@
 // 左側對話清單（最近、依資料夾）右鍵 →「刪除對話」：確認後把對話紀錄移到資源回收筒（見 conversations.rs）。
 // 正在跑的 agent 的對話不給刪。刪完請前端馬上從清單拿掉那一列（不等 server 下一次重讀）。
 // 「依資料夾」裡 💬 開頭的是「💬 新對話」的資料夾（見 chat-tools.js）：右鍵整段刪掉（資料夾和紀錄一起，見 chats.rs 的 chat_delete）。
-// 一般專案資料夾右鍵：「重新命名」（只改清單裡顯示的名稱）、「從清單移除」（取消 pixel-agents 的登記，檔案和對話紀錄都不動，之後可以再用「+」加回來）。
+// 一般專案資料夾右鍵：「開新 agent」「在獨立分支開」「在檔案總管顯示」「編輯標籤」（清單依標籤分組）、「重新命名」（只改清單裡顯示的名稱）、「從清單移除」（取消 pixel-agents 的登記，檔案和對話紀錄都不動，之後可以再加回來）。
 (() => {
   if (location.hostname !== '127.0.0.1') return;
   const invoke = window.__TAURI_INTERNALS__?.invoke;
@@ -181,6 +181,51 @@
     });
   };
 
+  // 標籤：同一個小輸入框，用逗號或頓號分開；清單依標籤分組（frontend 的 folderGroups.ts）
+  const TAGS_MAX_LENGTH = 100;
+  const listedDirectories = () => window.__pixelAgents?.getState()?.directories ?? [];
+  const parseTags = (text) => [...new Set(text.split(/[,，、]/).map((tag) => tag.trim()).filter(Boolean))];
+  const editTags = ({ path, anchor }) => {
+    closeMenu();
+    const directories = listedDirectories();
+    const value = (directories.find((directory) => folderKey(directory.path) === folderKey(path))?.tags ?? []).join('、');
+    const known = [...new Set(directories.flatMap((directory) => directory.tags ?? []))];
+    app().openNamePopover?.({
+      anchor,
+      value,
+      placeholder: '例如：工作、個人',
+      maxLength: TAGS_MAX_LENGTH,
+      hints: [...(known.length > 0 ? [`用過的標籤：${known.join('、')}`] : []), '用逗號或頓號分開；Enter 儲存、Esc 取消；清空就是拿掉標籤'],
+      onSave: (text) => {
+        if (text.trim() === value) return;
+        app()
+          .updateDirectory({ path, changes: { tags: parseTags(text) } })
+          .catch((error) => window.__paUi.notice({ title: '改不了標籤', lines: [window.__paUi.friendlyError(error)] }));
+      },
+    });
+  };
+
+  const revealFolder = (path) => {
+    closeMenu();
+    invoke('files_reveal', { dir: path, path: '' }).catch((error) => window.__paUi.notice({ title: '打不開這個資料夾', lines: [window.__paUi.friendlyError(error)] }));
+  };
+
+  // 開 agent 要用清單裡的那一筆（帶預設角色）
+  const launchItems = (path) => {
+    const directory = listedDirectories().find((entry) => folderKey(entry.path) === folderKey(path));
+    // 已經不在硬碟上：沒有地方可以開
+    if (!directory || app().isFolderMissing(path)) return [];
+    const run = (launch) => () => {
+      closeMenu();
+      launch();
+    };
+    return [
+      menuItem({ text: '＋ 開新 agent', onClick: run(() => app().launchClaude({ directory, name: directory.name }).catch((error) => window.__paUi.notice({ title: '開不了 agent', lines: [window.__paUi.friendlyError(error)] }))) }),
+      ...(window.__paLaunchShell ? [menuItem({ text: '⌨ 在這裡開終端機', onClick: run(() => window.__paLaunchShell({ directory })) })] : []),
+      ...(window.__paWorktree ? [menuItem({ text: '⎇ 在獨立分支開 Claude…', onClick: run(() => window.__paWorktree.launch({ directory })) })] : []),
+    ];
+  };
+
   const openFolderMenu = ({ path, title, x, y, anchor }) => {
     closeMenu();
     const menu = document.createElement('div');
@@ -191,10 +236,13 @@
     heading.textContent = title;
     menu.append(
       heading,
+      ...launchItems(path),
+      ...(app().isFolderMissing(path) ? [] : [menuItem({ text: '📂 在檔案總管顯示', onClick: () => revealFolder(path) })]),
+      menuItem({ text: '🏷 編輯標籤…', onClick: () => editTags({ path, anchor }) }),
       menuItem({ text: '✏️ 重新命名…', onClick: () => renameFolder({ path, title, anchor }) }),
       // 有 agent 開著也能移除：只是不列出來，開著的 agent 照常工作（以前會擋，「＋」剛開完就移不掉）
       menuItem({ text: '從清單移除', onClick: () => unlistFolder(path) }),
-      note('只是不列在這裡，資料夾裡的檔案、對話紀錄和開著的 agent 都不會動；之後可以用「+」加回來。'),
+      note('只是不列在這裡，資料夾裡的檔案、對話紀錄和開著的 agent 都不會動；之後可以用上面的存檔圖示加回來。'),
     );
     document.body.append(menu);
     menu.style.left = `${Math.min(x, window.innerWidth - menu.offsetWidth - 8)}px`;

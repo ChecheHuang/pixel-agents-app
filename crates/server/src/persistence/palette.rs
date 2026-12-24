@@ -239,6 +239,8 @@ mod tests {
 
     fn directory(characters: &[u32], order: DirectoryCharacterOrder) -> Directory {
         Directory {
+            tags: Vec::new(),
+            last_used: None,
             name: "D".into(),
             path: "/d".into(),
             source: DirectorySource::User,

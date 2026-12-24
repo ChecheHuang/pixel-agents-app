@@ -25,8 +25,15 @@ export interface GpuRenderer {
 export function gpuRenderer(term: Terminal): GpuRenderer {
   let addon: WebglAddon | null = null;
   const detach = () => {
-    addon?.dispose();
+    if (!addon) return;
+    // The addon (0.18) forgets its cursor-blink timer when disposed: it kept firing every 600 ms and
+    // held on to the terminal, one more for every switch to another terminal. Turning blinking off
+    // first makes it stop the timer itself.
+    const { cursorBlink } = term.options;
+    term.options.cursorBlink = false;
+    addon.dispose();
     addon = null;
+    term.options.cursorBlink = cursorBlink;
   };
   return {
     attach: () => {

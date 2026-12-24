@@ -150,6 +150,7 @@ pub fn launch_standalone_agent(world: &mut World, request: LaunchAgent<'_>) -> O
         directory_name: Some(
             directory.as_ref().map_or_else(|| directories::directory_name_for(&cwd), |found| found.name.clone()),
         ),
+        launch_path: Some(cwd.to_string_lossy().into_owned()),
         provider_id: Some(provider.id().to_owned()),
         seat_id: options.resume.as_ref().and_then(|resume| resume.seat_id.clone()),
         ..base

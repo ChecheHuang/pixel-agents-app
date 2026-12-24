@@ -341,8 +341,6 @@
   };
 
   const start = () => {
-    // 給 shell-terminal.js「+」選單裡的「💬 以前的對話…」：打開以前的對話清單
-    window.__paChatHistory = showRecent;
     // 給 shell-terminal.js 頭像欄的「+」：資料夾選單不列對話資料夾
     window.__paIsChatFolder = chatsRootOf;
     // 給 session-restore.js：重開工坊時接回上次開著的對話

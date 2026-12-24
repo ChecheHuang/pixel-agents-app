@@ -67,6 +67,8 @@ export interface ExtensionActions {
   closeAgent(agentId: number): void;
   /** Show an agent (as pressing its card does): its terminal, or focus. */
   selectAgent(agentId: number): void;
+  /** Show the sidebar's folder panel, closing the terminal that folds it away. */
+  showFolders(): void;
 }
 
 /** What a list row stands for: a conversation row, or a Directory row. */

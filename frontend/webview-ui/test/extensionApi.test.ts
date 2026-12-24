@@ -24,6 +24,7 @@ const actions: ExtensionActions = {
   resume: () => {},
   closeAgent: () => {},
   selectAgent: () => {},
+  showFolders: () => {},
 };
 
 const office = {

@@ -15,6 +15,7 @@ use crate::core::constants::{CONVERSATIONS_LIMIT_MAX, CONVERSATION_QUERY_MAX_CHA
 use crate::core::messages::{client_message_type, AgentId, ClientMessage};
 use crate::core::schemas::PersistedSeat;
 use crate::core::store::{Access, Agents};
+use crate::persistence::projects::RootEdit;
 
 /// JS 的 `Number.isInteger` 能精確表示的最大整數（2^53 - 1）。超過的浮點數已經失去精度，不當成整數。
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
@@ -43,6 +44,8 @@ pub(crate) enum Command {
     DirectorySuggestions,
     Conversations { limits: Value },
     Search { message: Map<String, Value>, echo: SearchEcho },
+    ChangeProjectRoots(RootEdit),
+    RescanProjects,
 }
 
 /// 在 World 執行緒上一次做完、需要的外部資料只有主機資料夾的工作。
@@ -143,6 +146,9 @@ fn command_for(message: ClientMessage) -> Command {
         M::ResumeConversation(message) => Command::Resume(message),
         M::CloseAgent { id } => Command::Close(id),
         M::WakeAgent { id } => Command::Wake(id),
+        M::AddProjectRoot { path } => Command::ChangeProjectRoots(RootEdit::Add(path)),
+        M::RemoveProjectRoot { path } => Command::ChangeProjectRoots(RootEdit::Remove(path)),
+        M::RescanProjects => Command::RescanProjects,
         M::SleepIdleAgents { viewing, idle_ms } => Command::SleepIdle { viewing, idle_ms },
         M::RequestDiagnostics => Command::OnWorld(WorldStep::Diagnostics),
         // TS：`if (msg.layout)`。

@@ -110,6 +110,18 @@ pub struct SpawnRequest<'a> {
     pub env: &'a BTreeMap<String, String>,
 }
 
+/// 終端機固定用 Windows 內建的 ConPTY。程式一啟動、開任何終端機之前呼叫一次。
+///
+/// portable-pty 會先用檔名找 `conpty.dll`，找得到就用它：電腦裝了 Warp（它的資料夾在 PATH 上）用到的就是 Warp 附的版本，
+/// 終端機的行為變成看使用者裝了什麼。這裡把整個程式用檔名載入 DLL 的範圍縮成系統資料夾，順便避免 PATH 或程式旁邊
+/// （免安裝版常放在下載資料夾）被放進來的 DLL 被載入。只影響自己，不影響開出去的程式。
+pub fn use_system_conpty() {
+    #[cfg(windows)]
+    if let Err(error) = windows::search_system_dlls_only() {
+        eprintln!("[Pixel Agents] 限制不了 DLL 的載入位置，終端機可能用到別的軟體附的 ConPTY：{error}");
+    }
+}
+
 /// 這台機器開不了 PTY 的原因；能開時回 None。
 pub fn pty_unavailable_reason() -> Option<String> {
     #[cfg(windows)]
@@ -187,7 +199,9 @@ mod windows {
         AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
         TerminateJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
-    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    use windows_sys::Win32::System::LibraryLoader::{
+        GetModuleHandleW, GetProcAddress, SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_SYSTEM32, LOAD_LIBRARY_SEARCH_USER_DIRS,
+    };
 
     /// 強制結束時給的結束碼（跟 libuv 的 TerminateProcess 一樣）。
     const FORCED_EXIT_CODE: u32 = 1;
@@ -240,6 +254,16 @@ mod windows {
                 CloseHandle(self.0);
             }
         }
+    }
+
+    /// 用檔名載入 DLL 時只找系統資料夾（與程式自己明確加的資料夾），不找 PATH、目前資料夾、執行檔旁邊。
+    pub fn search_system_dlls_only() -> std::io::Result<()> {
+        // SAFETY：只改這個程序的設定，參數是合法的旗標組合。
+        let is_set = unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_USER_DIRS) };
+        if is_set == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
     }
 
     /// kernel32 沒有 CreatePseudoConsole（Windows 10 1809 以前）時 portable-pty 會 panic，先檢查。

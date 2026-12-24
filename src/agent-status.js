@@ -44,6 +44,9 @@
   const HINT_MS = 3500;
   // 泡泡每秒約 30 次
   const BUBBLE_FRAME_MS = 1000 / 30;
+  // 泡泡的迴圈停下來之後多久看一次要不要重新開始：畫面有變動訊號時最快這麼久一次，沒訊號時的保底（見 ticker.js 的 __paOnUiChange）
+  const LOOP_WAKE_MS = 250;
+  const LOOP_WAKE_IDLE_MS = 1000;
   // 提示被用量條擋到、往下移時，跟用量條之間留的距離
   const HINT_GAP = 8;
 
@@ -136,8 +139,11 @@
   const app = () => window.__pixelAgentsApp;
 
   // 辦公室畫面真的看得到：視窗在前景、畫布有大小，而且沒被終端機、🗂 工作區等蓋住（中央或左上四分之一點打到的是辦公室自己的元素）
-  const isOfficeVisible = (container) => {
-    if (document.hidden || !container) return false;
+  // 泡泡與小怪獸（pets.js）每格畫面各問一次，每次都要量版面、查那一點打到誰：答案沿用一小段時間。
+  // 辦公室剛被蓋住時會多畫這麼久（在底下，看不到）；被蓋住的期間沒有人每格來問，回來時問到的一定是新的
+  const VISIBILITY_REUSE_MS = 100;
+  const lastVisibility = { container: null, at: -Infinity, isVisible: false };
+  const isOfficeHit = (container) => {
     const rect = container.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return false;
     const isOwnAt = ({ x, y }) => container.contains(document.elementFromPoint(x, y));
@@ -145,6 +151,13 @@
       { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 },
       { x: rect.left + rect.width / 4, y: rect.top + rect.height / 4 },
     ].some(isOwnAt);
+  };
+  const isOfficeVisible = (container) => {
+    if (document.hidden || !container) return false;
+    const now = performance.now();
+    if (lastVisibility.container === container && now - lastVisibility.at < VISIBILITY_REUSE_MS) return lastVisibility.isVisible;
+    Object.assign(lastVisibility, { container, at: now, isVisible: isOfficeHit(container) });
+    return lastVisibility.isVisible;
   };
   const terminalAgentIds = () => app().terminalState().agentIds;
 
@@ -336,11 +349,13 @@
     const container = officeContainer();
     const props = container && overlayPropsOf(container);
     if (!props) return;
-    const layer = layerOf(container);
-    const map = screenMapper({ container, props });
     const shown = [...props.officeState.characters.values()]
       .map((character) => ({ character, kind: statusOf({ character, tools: props.agentTools?.[character.id] ?? [] }) }))
       .filter(({ kind }) => kind);
+    // 沒有人在等、畫面上也沒有泡泡要收（平常都是這樣）：不必找疊加層、量版面
+    if (shown.length === 0 && bubbles.size === 0) return;
+    const layer = layerOf(container);
+    const map = screenMapper({ container, props });
 
     const shownIds = new Set(shown.map(({ character }) => character.id));
     [...bubbles.keys()].filter((id) => !shownIds.has(id) || !layer.contains(bubbles.get(id))).forEach((id) => {
@@ -533,15 +548,27 @@
     app().refreshDisplayNames = scheduleDisplayNames;
     startDisplayNames();
     app().isOfficeVisible = isOfficeVisible;
-    // 泡泡跟著走動的角色：每秒約 30 次就跟得上（原本每個 frame 都查詢、改頁面，還會叫醒其他整頁監聽）；辦公室被蓋住或視窗不在前景就先停
-    const bubbleFrame = { last: 0 };
+    // 泡泡跟著走動的角色：每秒約 30 次就跟得上（原本每個 frame 都查詢、改頁面，還會叫醒其他整頁監聽）。
+    // 辦公室被蓋住或視窗不在前景時整個迴圈停下來（不是每一格醒來查一次看不看得到）；畫面有變動訊號時再看要不要重新開始
+    const bubbleLoop = { last: 0, isRunning: false };
     const loop = (now) => {
+      if (now - bubbleLoop.last >= BUBBLE_FRAME_MS) {
+        bubbleLoop.last = now;
+        if (!isOfficeVisible(officeContainer())) {
+          bubbleLoop.isRunning = false;
+          return;
+        }
+        renderBubbles();
+      }
       requestAnimationFrame(loop);
-      if (now - bubbleFrame.last < BUBBLE_FRAME_MS) return;
-      bubbleFrame.last = now;
-      if (isOfficeVisible(officeContainer())) renderBubbles();
     };
-    requestAnimationFrame(loop);
+    const wakeBubbleLoop = () => {
+      if (bubbleLoop.isRunning || !isOfficeVisible(officeContainer())) return;
+      bubbleLoop.isRunning = true;
+      requestAnimationFrame(loop);
+    };
+    wakeBubbleLoop();
+    window.__paOnUiChange({ task: wakeBubbleLoop, pollMs: LOOP_WAKE_MS, idleMs: LOOP_WAKE_IDLE_MS });
   };
 
   if (document.body) start();

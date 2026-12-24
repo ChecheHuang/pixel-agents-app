@@ -1,4 +1,5 @@
 import type { CSSProperties } from 'react';
+import { memo } from 'react';
 
 import { PIXEL_ICON_SCALE } from '../../constants.js';
 import { useDevicePixelRatio } from '../../hooks/useDevicePixelRatio.js';
@@ -10,8 +11,10 @@ import { PixelSvg } from './PixelSvg.js';
  * Text whose numbers are drawn in the 3×5 pixel font (pixelFont.ts) and whose
  * words stay in the UI font at the inherited size, all in the text colour.
  * Each glyph pixel covers a whole number of device pixels, like PixelIcon.
+ *
+ * memo：理由同 PixelIcon（側欄每一列的「多久以前」都是一個）。
  */
-export function PixelText({
+export const PixelText = memo(function PixelText({
   text,
   scale = PIXEL_ICON_SCALE,
   smaller = false,
@@ -54,4 +57,4 @@ export function PixelText({
       <span className="sr-only">{text}</span>
     </span>
   );
-}
+});

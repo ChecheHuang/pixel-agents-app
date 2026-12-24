@@ -50,6 +50,7 @@ pub mod display_names;
 pub mod json_file;
 pub mod layout;
 pub mod palette;
+pub mod projects;
 pub mod recent;
 pub mod remap;
 pub mod state_adapter;

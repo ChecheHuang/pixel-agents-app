@@ -63,6 +63,20 @@ export interface TerminalDrawerController {
   onStatusChange: (agentId: number, status: TerminalConnectionStatus | null) => void;
 }
 
+type StatusByAgent = Readonly<Record<number, TabStatus | null>>;
+
+function sameStatuses(a: StatusByAgent, b: StatusByAgent): boolean {
+  const ids = Object.keys(a).map(Number);
+  return ids.length === Object.keys(b).length && ids.every((id) => id in b && a[id] === b[id]);
+}
+
+/** `value`, or the one from the last render while `isSame` says nothing changed. */
+function useUnchanged<T>(value: T, isSame: (a: T, b: T) => boolean): T {
+  const ref = useRef(value);
+  if (!isSame(ref.current, value)) ref.current = value;
+  return ref.current;
+}
+
 /**
  * All state and derivations behind the standalone terminal panes, on both
  * shells: which tab is active (and which pane that resolves to), whether the
@@ -210,16 +224,24 @@ export function useTerminalDrawer({
   }, []);
 
   // Broken connection (red) wins over activity, for agents that have a pane.
-  const statusFor = useCallback(
-    (id: number): TabStatus | null => {
-      const conn = connStatuses[id];
-      if (terminalAgentIds.includes(id) && (conn === 'closed' || conn === 'reconnecting')) {
-        return 'disconnected';
-      }
-      return getActivity(id);
-    },
-    [connStatuses, terminalAgentIds, getActivity],
+  const currentStatus = (id: number): TabStatus | null => {
+    const conn = connStatuses[id];
+    if (terminalAgentIds.includes(id) && (conn === 'closed' || conn === 'reconnecting')) {
+      return 'disconnected';
+    }
+    return getActivity(id);
+  };
+  // agent 工作時工具的開始、結束訊息一直來，燈號卻多半沒變：把每個 agent 的燈號算成一張表，
+  // 表的內容沒變就沿用同一個 statusFor，靠它重畫的清單（側欄的幾百個資料夾）才跳得過。
+  // 不在表裡的 agent 沒有活動也沒有終端機，本來就是 null。
+  const agentsWithStatus = [
+    ...new Set([...Object.keys(agentSeenActivity).map(Number), ...terminalAgentIds]),
+  ];
+  const statuses = useUnchanged(
+    Object.fromEntries(agentsWithStatus.map((id) => [id, currentStatus(id)])),
+    sameStatuses,
   );
+  const statusFor = useCallback((id: number): TabStatus | null => statuses[id] ?? null, [statuses]);
 
   return {
     activeAgentId,

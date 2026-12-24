@@ -37,6 +37,9 @@ pub enum ServerMessage {
         id: AgentId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         directory_name: Option<String>,
+        /// 工坊專用：工作資料夾的完整路徑（只有我們開的 agent）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        directory_path: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         is_external: Option<bool>,
         /// messages.ts 沒列；agentMessages.ts 會送。
@@ -71,6 +74,9 @@ pub enum ServerMessage {
         agents: Vec<AgentId>,
         agent_meta: BTreeMap<AgentId, AgentSeatMeta>,
         directory_names: BTreeMap<AgentId, String>,
+        /// 工坊專用：跟 `agentCreated` 的 `directoryPath` 一樣。
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        directory_paths: BTreeMap<AgentId, String>,
         external_agents: BTreeMap<AgentId, bool>,
     },
     AgentStatus {
@@ -236,6 +242,12 @@ pub enum ServerMessage {
     DirectorySuggestions {
         paths: Vec<String>,
     },
+    /// 工坊專用：自動偵測 git repo 的上層資料夾；`error` 是這次修改被拒絕的原因。
+    ProjectRootsLoaded {
+        roots: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
     ConversationsLoaded {
         directories: Vec<DirectoryConversations>,
     },
@@ -320,6 +332,7 @@ impl ServerMessage {
             Self::DirectorySaved { .. } => "directorySaved",
             Self::DirectoryRejected { .. } => "directoryRejected",
             Self::DirectorySuggestions { .. } => "directorySuggestions",
+            Self::ProjectRootsLoaded { .. } => "projectRootsLoaded",
             Self::ConversationsLoaded { .. } => "conversationsLoaded",
             Self::ConversationSearchResults { .. } => "conversationSearchResults",
             Self::TerminalAvailability { .. } => "terminalAvailability",
@@ -333,7 +346,36 @@ impl ServerMessage {
 
     /// 只給有權限（帶對 token）的連線的廣播：操作者帳號的用量不給唯讀的旁觀者看（usageLimits.ts 的 PRIVILEGED_BROADCAST_TYPES）。
     pub fn is_privileged_only(&self) -> bool {
-        matches!(self, Self::UsageLimits { .. } | Self::UsageBridgeStatus { .. })
+        matches!(self, Self::UsageLimits { .. } | Self::UsageBridgeStatus { .. } | Self::ProjectRootsLoaded { .. })
+    }
+
+    /// 唯讀連線（沒帶 token，例如分享出去的連結）看到的版本；跟原本一樣就回 None。
+    /// 自動偵測會列出上層資料夾底下所有 repo，旁觀者不需要知道這台電腦有哪些專案、最近在做哪個。
+    pub fn read_only_version(&self) -> Option<Self> {
+        match self {
+            Self::DirectoriesLoaded { directories } => Some(Self::DirectoriesLoaded {
+                directories: directories
+                    .iter()
+                    .filter(|directory| directory.source != DirectorySource::Detected)
+                    .map(|directory| Directory { last_used: None, ..directory.clone() })
+                    .collect(),
+            }),
+            Self::AgentCreated { directory_path: Some(_), .. } => {
+                let mut message = self.clone();
+                if let Self::AgentCreated { directory_path, .. } = &mut message {
+                    *directory_path = None;
+                }
+                Some(message)
+            }
+            Self::ExistingAgents { directory_paths, .. } if !directory_paths.is_empty() => {
+                let mut message = self.clone();
+                if let Self::ExistingAgents { directory_paths, .. } = &mut message {
+                    directory_paths.clear();
+                }
+                Some(message)
+            }
+            _ => None,
+        }
     }
 
     /// 序列化成要送上 WebSocket 的文字。
@@ -536,6 +578,12 @@ pub struct Directory {
     pub characters: Option<Vec<u32>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub character_order: Option<DirectoryCharacterOrder>,
+    /// 工坊的資料夾面板：分組用的標籤。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    /// 最後一次在這裡開 agent 的時間（毫秒）；沒開過就沒有。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_used: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -543,6 +591,8 @@ pub struct Directory {
 pub enum DirectorySource {
     User,
     Host,
+    /// 在使用者設定的上層資料夾底下自動找到的 git repo（工坊專用）。
+    Detected,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -560,6 +610,9 @@ pub struct DirectoryConversations {
     pub conversations: Vec<Conversation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub more: Option<bool>,
+    /// 資料夾已經不在硬碟上（被刪掉或改名）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -765,6 +818,14 @@ pub enum ClientMessage {
         viewing: Vec<AgentId>,
         idle_ms: u64,
     },
+    /// 工坊專用：自動偵測 git repo 的上層資料夾（見 `persistence::projects`）。
+    AddProjectRoot {
+        path: String,
+    },
+    RemoveProjectRoot {
+        path: String,
+    },
+    RescanProjects,
     /// 工坊專用：叫醒睡著的 agent（使用者點進它的終端機）。
     WakeAgent {
         id: AgentId,
@@ -789,10 +850,30 @@ mod tests {
     }
 
     #[test]
+    fn read_only_viewers_do_not_learn_which_projects_this_computer_has() {
+        let directory = |name: &str, source| Directory {
+            name: name.into(),
+            path: format!("/{name}"),
+            source,
+            characters: None,
+            character_order: None,
+            tags: vec![],
+            last_used: Some(5),
+        };
+        let listed = ServerMessage::DirectoriesLoaded {
+            directories: vec![directory("mine", DirectorySource::User), directory("found", DirectorySource::Detected)],
+        };
+        let mine = Directory { last_used: None, ..directory("mine", DirectorySource::User) };
+        assert_eq!(listed.read_only_version(), Some(ServerMessage::DirectoriesLoaded { directories: vec![mine] }));
+        assert_eq!(ServerMessage::AgentClosed { id: 1 }.read_only_version(), None);
+    }
+
+    #[test]
     fn agent_created_omits_absent_fields_and_carries_the_extra_ones() {
         let message = ServerMessage::AgentCreated {
             id: 3,
             directory_name: Some("repo".into()),
+            directory_path: None,
             is_external: None,
             is_teammate: Some(true),
             teammate_name: Some("alice".into()),
@@ -821,6 +902,7 @@ mod tests {
     #[test]
     fn agent_keyed_maps_serialize_with_numeric_order_like_js_objects() {
         let message = ServerMessage::ExistingAgents {
+            directory_paths: BTreeMap::new(),
             agents: vec![10, 2],
             agent_meta: BTreeMap::from([(10, AgentSeatMeta::default()), (2, AgentSeatMeta::default())]),
             directory_names: BTreeMap::new(),

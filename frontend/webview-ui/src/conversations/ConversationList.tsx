@@ -1,7 +1,11 @@
 import type { ReactNode } from 'react';
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
-import type { Conversation, DirectoryConversations } from '../../../core/src/messages.js';
+import type {
+  Conversation,
+  Directory,
+  DirectoryConversations,
+} from '../../../core/src/messages.js';
 import type { TabStatus } from '../components/AgentCard.js';
 import { CharacterMugShot } from '../components/CharacterMugShot.js';
 import { STATUS_DOT } from '../components/statusDot.js';
@@ -12,6 +16,7 @@ import {
   CONVERSATION_UNFOLD_MS,
   CONVERSATIONS_PER_DIRECTORY,
   CONVERSATIONS_SHOW_MORE_STEP,
+  FOLDER_LIT_MS,
   MUGSHOT_CROP_SIDE_PX,
   RECENT_CONVERSATIONS_COUNT,
 } from '../constants.js';
@@ -19,6 +24,17 @@ import { rowTitle, rowWhere } from '../displayNames.js';
 import { extensionStore } from '../extensionStore.js';
 import { useDisplayNames } from '../hooks/useDisplayNames.js';
 import { prefersReducedMotion } from '../hooks/usePresence.js';
+import { isChatFolder } from '../workshopHost.js';
+import { filterDirectories, groupByTag, sortDirectories, tagsOf } from './folderGroups.js';
+import {
+  groupKey,
+  setCollapsedGroups,
+  setFolderSort,
+  unfoldGroupsOf,
+  useFolderPrefs,
+} from './folderPrefs.js';
+import { FolderToolbar } from './FolderToolbar.js';
+import { folderKey, getForgotten, subscribeForgotten } from './forgottenConversations.js';
 import { recentAcross } from './recent.js';
 import { timeAgo } from './timeAgo.js';
 import { type ConversationLimits, useConversations } from './useConversations.js';
@@ -36,6 +52,21 @@ interface ConversationListProps {
   roomy?: boolean;
   /** Open the search over every conversation (or one Directory's). */
   onSearch?: (scope: ConversationSearchScope) => void;
+  /** Manage the Directories here too (the desktop sidebar); without it they are only headers. */
+  folders?: FolderPanel;
+}
+
+export interface FolderPanel {
+  directories: Directory[];
+  /** Add one by typing its path; the two below replace it where they exist. */
+  onAdd: () => void;
+  onPickExisting: (() => void) | null;
+  onCreateNew: (() => void) | null;
+  /** The folder just added (or added again): shown and lit up for a moment. */
+  added: { path: string } | null;
+  /** `added` has been shown: do not show it again when the sidebar reopens. */
+  onAddedShown: () => void;
+  onLaunch: (directory: Directory) => void;
 }
 
 /** Where a search looks: every Directory, or the one named. */
@@ -61,6 +92,7 @@ export function ConversationList({
   statusFor,
   roomy = false,
   onSearch,
+  folders,
 }: ConversationListProps) {
   /** What pressing a row does: a running one opens its agent, a past one resumes. */
   const press = (conversation: Conversation, directory: DirectoryConversations) => () =>
@@ -86,7 +118,7 @@ export function ConversationList({
     }));
 
   // flex-1 even while empty: whatever sits below the list stays at the bottom.
-  if (list === null || list.directories.length === 0) {
+  if (list === null || (list.directories.length === 0 && !folders)) {
     return (
       <p className="flex-1 m-0 px-10 py-8 text-sm text-text-muted">
         {list === null ? 'Loading…' : '還沒有資料夾。'}
@@ -95,6 +127,23 @@ export function ConversationList({
   }
   const recent = recentAcross(list.directories, RECENT_CONVERSATIONS_COUNT);
   const now = list.receivedAt;
+  const section = (directory: DirectoryConversations, folder?: FolderRowExtras) => (
+    <DirectorySection
+      directory={directory}
+      expanded={openPath === directory.path}
+      onToggle={() => toggle(directory.path)}
+      now={now}
+      press={press}
+      statusFor={statusFor}
+      roomy={roomy}
+      onShowMore={() => showMore(directory.path)}
+      onSearch={
+        onSearch &&
+        (() => onSearch({ directoryPath: directory.path, directoryName: directory.name }))
+      }
+      folder={folder}
+    />
+  );
   return (
     <div className="flex-1 min-h-0 quiet-scrollbar">
       {onSearch && <SearchField onPress={() => onSearch({})} roomy={roomy} />}
@@ -126,27 +175,190 @@ export function ConversationList({
           ))
         )}
       </section>
-      <SectionHeading>依資料夾</SectionHeading>
-      {list.directories.map((directory) => (
-        <DirectorySection
-          key={directory.path}
-          directory={directory}
-          expanded={openPath === directory.path}
-          onToggle={() => toggle(directory.path)}
-          now={now}
-          press={press}
-          statusFor={statusFor}
-          roomy={roomy}
-          onShowMore={() => showMore(directory.path)}
-          onSearch={
-            onSearch &&
-            (() => onSearch({ directoryPath: directory.path, directoryName: directory.name }))
-          }
+      {folders ? (
+        <FolderSections
+          folders={folders}
+          listings={list.directories}
+          section={section}
+          onShutAll={() => openPath !== null && toggle(openPath)}
         />
-      ))}
+      ) : (
+        <>
+          <SectionHeading>依資料夾</SectionHeading>
+          {list.directories.map((directory) => (
+            <Fragment key={directory.path}>{section(directory)}</Fragment>
+          ))}
+        </>
+      )}
     </div>
   );
 }
+
+/**
+ * The Directories as a list to manage: a toolbar (add, filter, sort, fold), then a section each,
+ * grouped by tag once any has one. Everything is a direct child of the scroller, group headings
+ * included: the workshop's chat-tools script lines up the chat folders among these siblings.
+ */
+function FolderSections({
+  folders,
+  listings,
+  section,
+  onShutAll,
+}: {
+  folders: FolderPanel;
+  listings: DirectoryConversations[];
+  section: (directory: DirectoryConversations, folder?: FolderRowExtras) => ReactNode;
+  onShutAll: () => void;
+}) {
+  const { sort, collapsed } = useFolderPrefs();
+  const [query, setQuery] = useState<string | null>(null);
+  const [chosenTag, setChosenTag] = useState<string | null>(null);
+  const [isTagRowOpen, setIsTagRowOpen] = useState(false);
+  const [isAddOpen, setIsAddOpen] = useState(false);
+  const [litPath, setLitPath] = useState<string | null>(null);
+  const forgotten = useSyncExternalStore(subscribeForgotten, getForgotten);
+
+  // Nothing may hide the folder that was just added: not a filter, not a folded group.
+  const { added, onAddedShown } = folders;
+  useEffect(() => {
+    if (added === null) return;
+    setQuery(null);
+    setChosenTag(null);
+    unfoldGroupsOf(folders.directories.find((directory) => directory.path === added.path));
+    setLitPath(added.path);
+    onAddedShown();
+    // Read once, when the folder arrives: the list itself changing is no reason to show it again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [added, onAddedShown]);
+  useEffect(() => {
+    if (litPath === null) return;
+    const timer = setTimeout(() => setLitPath(null), FOLDER_LIT_MS);
+    return () => clearTimeout(timer);
+  }, [litPath]);
+
+  const listingOf = new Map(listings.map((listing) => [listing.path, listing]));
+  // Launches are only recorded since 0.10.20: before that, its newest conversation tells.
+  const lastUsedOf = ({ path, lastUsed }: Directory) =>
+    lastUsed ?? listingOf.get(path)?.conversations[0]?.updatedAt;
+  const listed = folders.directories
+    .filter((d) => !forgotten.folders.has(folderKey(d.path)))
+    .map((directory) => ({ ...directory, lastUsed: lastUsedOf(directory) }));
+  const chats = listed.filter((directory) => isChatFolder(directory.path));
+  const projects = listed.filter((directory) => !isChatFolder(directory.path));
+  const tags = tagsOf(projects);
+  // The chosen tag may have just been taken off its last folder.
+  const tag = chosenTag !== null && tags.includes(chosenTag) ? chosenTag : null;
+  const isNarrowed = tag !== null || Boolean(query?.trim());
+  const shown = sortDirectories({
+    directories: filterDirectories({ directories: projects, query: query ?? '', tag }),
+    sort,
+  });
+  const allGroups = groupByTag(shown);
+  const groups = tag === null ? allGroups : allGroups.filter((group) => group.tag === tag);
+  const toListing = (directory: Directory): DirectoryConversations => ({
+    // A folder added a moment ago is not in the listing yet.
+    ...(listingOf.get(directory.path) ?? { conversations: [] }),
+    name: directory.name,
+    path: directory.path,
+  });
+  const addOption = (label: string, add: (() => void) | null) =>
+    add
+      ? [
+          {
+            label,
+            onPress: () => {
+              setIsAddOpen(false);
+              add();
+            },
+          },
+        ]
+      : [];
+  const addOptions = [
+    ...addOption('選電腦裡的資料夾…', folders.onPickExisting),
+    ...addOption('建立新專案資料夾…', folders.onCreateNew),
+  ];
+  const toggleGroup = (key: string) =>
+    setCollapsedGroups(
+      collapsed.includes(key) ? collapsed.filter((other) => other !== key) : [...collapsed, key],
+    );
+
+  return (
+    <>
+      <FolderToolbar
+        count={projects.length}
+        sort={sort}
+        onSort={setFolderSort}
+        tags={tags}
+        tag={tag}
+        onTag={setChosenTag}
+        isTagRowOpen={isTagRowOpen}
+        onToggleTagRow={() => {
+          setIsTagRowOpen(!isTagRowOpen);
+          setChosenTag(null);
+        }}
+        query={query}
+        onQuery={setQuery}
+        isAddOpen={isAddOpen}
+        onAdd={() => (addOptions.length > 0 ? setIsAddOpen(!isAddOpen) : folders.onAdd())}
+        addOptions={addOptions}
+        onCollapseAll={() => {
+          onShutAll();
+          if (tags.length > 0) setCollapsedGroups([...tags, null].map(groupKey));
+        }}
+      />
+      {shown.length === 0 && (
+        <p className="m-0 px-10 py-4 text-xs text-text-muted">
+          {isNarrowed ? '沒有符合的資料夾' : '還沒有資料夾，按上面的存檔圖示加一個。'}
+        </p>
+      )}
+      {groups.map((group) => {
+        const key = groupKey(group.tag);
+        // A search looks inside folded groups too.
+        const isFolded = tags.length > 0 && !isNarrowed && collapsed.includes(key);
+        return (
+          <Fragment key={key}>
+            {tags.length > 0 && (
+              <button
+                type="button"
+                data-testid="folder-group"
+                aria-expanded={!isFolded}
+                onClick={() => toggleGroup(key)}
+                className="w-full flex items-center gap-6 px-10 py-3 bg-transparent border-none rounded-none cursor-pointer text-left text-xs text-text-muted hover:text-text"
+              >
+                <PixelIcon name={isFolded ? 'next' : 'down'} scale={1} />
+                <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">
+                  {group.tag ?? '其他'}（{group.directories.length}）
+                </span>
+              </button>
+            )}
+            {!isFolded &&
+              group.directories.map((directory) => (
+                <Fragment key={directory.path}>
+                  {section(toListing(directory), {
+                    badge: SOURCE_BADGE[directory.source],
+                    onLaunch: () => folders.onLaunch(directory),
+                    isGrouped: tags.length > 0,
+                    isLit: directory.path === litPath,
+                  })}
+                </Fragment>
+              ))}
+          </Fragment>
+        );
+      })}
+      {!isNarrowed &&
+        chats.map((directory) => (
+          <Fragment key={directory.path}>{section(toListing(directory))}</Fragment>
+        ))}
+    </>
+  );
+}
+
+/** Where a folder the user did not add comes from. */
+const SOURCE_BADGE: Record<Directory['source'], string | undefined> = {
+  user: undefined,
+  host: '啟動',
+  detected: 'git',
+};
 
 /** Looks like a search field; pressing it opens the search (ConversationSearch). */
 function SearchField({ onPress, roomy }: { onPress: () => void; roomy: boolean }) {
@@ -231,6 +443,17 @@ interface SectionProps {
   onShowMore: () => void;
   /** Opens the search on this Directory's conversations. */
   onSearch?: () => void;
+  folder?: FolderRowExtras;
+}
+
+/** What the folder panel adds to a Directory's header. */
+interface FolderRowExtras {
+  badge?: string;
+  onLaunch: () => void;
+  /** Under a tag's heading: indented. */
+  isGrouped: boolean;
+  /** Just added: scrolled to and lit up. */
+  isLit: boolean;
 }
 
 function DirectorySection({
@@ -243,27 +466,56 @@ function DirectorySection({
   roomy,
   onShowMore,
   onSearch,
+  folder,
 }: SectionProps) {
   const { conversations } = directory;
+  const sectionRef = useRef<HTMLElement>(null);
+  const isLit = folder?.isLit ?? false;
+  useEffect(() => {
+    if (isLit) sectionRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [isLit]);
   const empty = conversations.length === 0;
   const runningIds = conversations.flatMap((c) => (c.agentId !== undefined ? [c.agentId] : []));
   const running = runningIds.length > 0;
   const runningStatus = mostUrgent(runningIds.map(statusFor));
   const latest = empty ? undefined : Math.max(...conversations.map((c) => c.updatedAt));
   return (
-    <section className="mx-6 mb-2">
+    <section
+      ref={sectionRef}
+      className={`relative mb-2 mr-6 ${folder?.isGrouped ? 'ml-18' : 'ml-6'} ${folder?.isLit ? 'bg-active-bg' : ''}`}
+    >
       <button
         type="button"
         onClick={onToggle}
         aria-expanded={expanded}
         title={directory.path}
-        className={`group w-full flex items-center gap-6 px-6 ${roomy ? 'py-6' : 'py-3'} border-2 rounded-none cursor-pointer text-left text-sm leading-tight ${
+        className={`peer group w-full flex items-center gap-6 px-6 ${roomy ? 'py-6' : 'py-3'} border-2 rounded-none cursor-pointer text-left text-sm leading-tight ${
           expanded ? 'bg-btn-bg border-border' : 'bg-transparent border-transparent hover:bg-btn-bg'
         } ${empty ? 'text-text-muted' : 'text-text'}`}
       >
-        <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">
+        <span
+          className={`min-w-0 overflow-hidden text-ellipsis whitespace-nowrap ${
+            directory.missing ? 'line-through text-text-muted' : ''
+          }`}
+        >
           {directory.name}
         </span>
+        {directory.missing && (
+          <span
+            title="這個資料夾已經不在硬碟上（被刪掉或改名），可以按右鍵從清單移除"
+            className="shrink-0 text-2xs text-status-error"
+          >
+            找不到
+          </span>
+        )}
+        {folder?.badge && !directory.missing && (
+          <span
+            aria-hidden="true"
+            className="shrink-0 px-2 text-2xs leading-none text-text-muted border border-border"
+          >
+            {folder.badge}
+          </span>
+        )}
         <span
           className={`shrink-0 flex ${expanded ? 'text-accent' : 'text-text-muted group-hover:text-text'}`}
         >
@@ -272,6 +524,20 @@ function DirectorySection({
         {/* Like a row: a running agent's status dot, else how long ago the last one was. */}
         <RowTrail running={running} status={runningStatus} at={latest} now={now} push />
       </button>
+      {folder && !directory.missing && (
+        // Beside the header, not in it (a button cannot hold another); left of the "⋯" the
+        // workshop hangs at the header's right end.
+        <button
+          type="button"
+          data-testid="folder-launch"
+          title={`在「${directory.name}」開新 agent`}
+          aria-label={`在「${directory.name}」開新 agent`}
+          onClick={folder.onLaunch}
+          className="absolute top-3 right-44 flex items-center justify-center w-28 h-28 p-0 bg-btn-bg border border-border rounded-none cursor-pointer text-text opacity-0 peer-hover:opacity-100 hover:opacity-100 focus-visible:opacity-100 hover:bg-btn-hover"
+        >
+          <PixelIcon name="plus" scale={1} />
+        </button>
+      )}
       <Unfold open={expanded}>
         {/* A rule along the bottom: where its drawer ends. */}
         {directory.conversations.length === 0 ? (

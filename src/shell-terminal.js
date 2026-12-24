@@ -8,7 +8,7 @@
   const invoke = window.__TAURI_INTERNALS__?.invoke;
   if (!invoke) return;
 
-  // 頭像欄最後一張卡片下面的「+」：開 agent（選資料夾）、終端機、以前的對話都從這裡
+  // 頭像欄最後一張卡片下面的「+」：在最近用的資料夾開 agent 或終端機
   const AVATAR_ADD_ID = 'pa-avatar-add';
   // 「+」下面的「💬」：一按就開新對話（不用打開選單再選）
   const AVATAR_CHAT_ID = 'pa-avatar-chat';
@@ -55,16 +55,10 @@
       overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     }
     #${POPOVER_ID} .pa-shell-item:hover { background: var(--color-panel-hover, #ffffff14); }
-    /* 資料夾那一列：滑鼠移上去（或鍵盤走到）右邊才出現「✎ 改名」「✕ 從清單移除」 */
-    #${POPOVER_ID} .pa-shell-row { display: flex; align-items: stretch; }
-    #${POPOVER_ID} .pa-shell-row > .pa-shell-item, #${POPOVER_ID} .pa-shell-row > input { flex: 1; min-width: 0; }
-    #${POPOVER_ID} .pa-shell-act {
-      flex: none; width: 26px; padding: 0; border: 0; background: transparent; cursor: pointer; font: inherit;
-      color: var(--color-text-muted, #ffffff80); visibility: hidden;
-    }
-    #${POPOVER_ID} .pa-shell-row:hover .pa-shell-act, #${POPOVER_ID} .pa-shell-row:focus-within .pa-shell-act { visibility: visible; }
-    #${POPOVER_ID} .pa-shell-act:hover { color: var(--color-text, #ffffffe6); background: var(--color-panel-hover, #ffffff14); }
-    /* 每一組的第一項上面畫分隔線：資料夾／開啟與建立／其他動作 */
+    /* 資料夾那一列：左邊名稱，右邊上次開 agent 是多久以前 */
+    #${POPOVER_ID} .pa-shell-folder { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
+    #${POPOVER_ID} .pa-shell-folder small { flex: none; color: var(--color-text-muted, #ffffff80); }
+    /* 每一組的第一項上面畫分隔線：最近的資料夾／所有資料夾／其他動作 */
     #${POPOVER_ID} .pa-shell-group-start { border-top: 1px solid var(--color-border, #4a4a6a); margin-top: 4px; padding-top: 6px; }
     #${POPOVER_ID} .pa-shell-error { color: var(--color-status-error, #ff6b6b); font-size: 12px; padding: 4px 10px; }
   `;
@@ -105,6 +99,10 @@
       const props = toolbarProps();
       if (!props) return reject(new Error('找不到啟動按鈕'));
       const before = new Set(app().terminalState().agentIds);
+      const refusal = { reason: null };
+      const stopListening = app().onServerMessage((message) => {
+        if (message.type === 'directoryRejected' && message.path === directory.path) refusal.reason = message.reason;
+      });
       props.onLaunch(directory);
       const deadline = Date.now() + NAME_WAIT_MS;
       const poll = () => {
@@ -112,9 +110,13 @@
         if (agentId != null) {
           app().setAgentName?.({ agentId, name: app().reserveAgentName?.(name) ?? name });
           launchedDirectories.set(agentId, directory.path);
+          stopListening();
           return resolve(agentId);
         }
-        if (Date.now() > deadline) return reject(new Error('等不到新的 agent 出現'));
+        if (refusal.reason || Date.now() > deadline) {
+          stopListening();
+          return reject(new Error(refusal.reason ?? '等不到新的 agent 出現'));
+        }
         setTimeout(poll, NAME_POLL_MS);
       };
       poll();
@@ -127,6 +129,8 @@
       // 已經有「終端機」就接著編號：終端機 2、終端機 3…
       await launchSpecial({ name: app().reserveAgentName?.(SHELL_NAME) ?? SHELL_NAME, directory });
     } catch (error) {
+      // 從資料夾面板的右鍵選單開的沒有這個選單可以寫
+      if (!popover) return window.__paUi.notice({ title: '開不了終端機', lines: [String(error?.message ?? error)] });
       const message = document.createElement('div');
       message.className = 'pa-shell-error';
       message.textContent = `無法開終端機：${error}`;
@@ -145,7 +149,6 @@
   // ---- 資料夾名稱：跟左邊「依資料夾」同一個名字（pixel-agents 存的資料夾名稱，改名走 agent-info.js 的 renameDirectory） ----
   // 以前「+」選單右鍵改的是另一份只存在這裡的別名，兩邊會對不起來；舊別名在啟動時搬成資料夾名稱，搬成功就刪掉
   const LEGACY_ALIASES_KEY = 'pa-folder-aliases';
-  const NAME_MAX_LENGTH = 40;
   const MIGRATE_RETRY_MS = 2000;
   const MIGRATE_MAX_TRIES = 30;
   const readLegacyAliases = () => {
@@ -181,43 +184,24 @@
     else localStorage.removeItem(LEGACY_ALIASES_KEY);
   };
 
-  // 把選單項目換成輸入框：Enter 或點別處儲存、Esc 取消、清空＝還原成資料夾原本的名字
-  const startRename = ({ item, directory }) => {
-    const input = document.createElement('input');
-    input.value = nameOf(directory);
-    input.maxLength = NAME_MAX_LENGTH;
-    input.placeholder = `${app().folderNameOf(directory.path)}（清空還原）`;
-    input.title = '跟左邊「依資料夾」是同一個名字；只改顯示名稱，硬碟上的資料夾不動';
-    input.style.cssText = 'display:block;width:100%;box-sizing:border-box;padding:6px 10px;font:inherit;color:inherit;background:var(--color-bg-dark,#181828);border:2px solid var(--color-accent-bright,#8060ff);outline:none;';
-    const state = { isDone: false };
-    const finish = async ({ isSave }) => {
-      if (state.isDone) return;
-      state.isDone = true;
-      input.replaceWith(item);
-      if (!isSave || input.value.trim() === nameOf(directory)) return;
-      try {
-        item.textContent = await app().renameDirectory({ path: directory.path, name: input.value.trim().slice(0, NAME_MAX_LENGTH) });
-      } catch (error) {
-        window.__paUi.notice({ title: '改名失敗', lines: [String(error?.message ?? error)] });
-      }
-    };
-    input.addEventListener('keydown', (event) => {
-      event.stopPropagation();
-      if (event.key === 'Enter') finish({ isSave: true });
-      if (event.key === 'Escape') finish({ isSave: false });
-    });
-    input.addEventListener('blur', () => finish({ isSave: true }));
-    input.addEventListener('contextmenu', (event) => event.stopPropagation());
-    item.replaceWith(input);
-    input.focus();
-    input.select();
-  };
-
   const EDGE_PX = 8;
   const POPOVER_GAP_PX = 6;
+  // 這個選單只負責「快開」：列最近開過 agent 的幾個資料夾。新增、改名、分組、移除都在左邊的資料夾面板（frontend 的 ConversationList.tsx）
+  const QUICK_FOLDER_COUNT = 5;
+  const MINUTE_MS = 60000;
+  const HOUR_MS = 60 * MINUTE_MS;
+  const DAY_MS = 24 * HOUR_MS;
+  const agoText = ({ at, now }) => {
+    if (!at) return '';
+    const ago = now - at;
+    if (ago < MINUTE_MS) return '剛剛';
+    if (ago < HOUR_MS) return `${Math.floor(ago / MINUTE_MS)} 分前`;
+    return ago < DAY_MS ? `${Math.floor(ago / HOUR_MS)} 小時前` : `${Math.floor(ago / DAY_MS)} 天前`;
+  };
+  const quickFolders = (directories) => [...directories].sort((a, b) => app().folderUsedAt(b) - app().folderUsedAt(a)).slice(0, QUICK_FOLDER_COUNT);
   // 資料夾選單。anchor：按鈕；placement：'above' 開在按鈕上方（工具列在畫面底部）、'beside' 開在按鈕右邊（頭像欄在畫面左邊）；
   // launch：選好資料夾後做什麼；isListed：哪些資料夾要列出來；extras：排在最下面的其他動作（{ text, title, onClick }）。
-  // 最常用的「選資料夾」排最上面，清單是空的時候第一項就是「開啟其他資料夾」
+  // 其他資料夾從「所有資料夾」去左邊的面板找
   const openPopover = ({ anchor, heading, placement, launch, isListed, extras = [] }) => {
     const props = toolbarProps();
     if (!props) return;
@@ -241,70 +225,30 @@
       });
       return item;
     });
-    const items = props.directories.filter(isListed).map((directory) => {
+    const items = quickFolders(props.directories.filter((directory) => isListed(directory) && !app().isFolderMissing?.(directory.path))).map((directory) => {
       const item = document.createElement('button');
       item.type = 'button';
-      item.className = 'pa-shell-item';
+      item.className = 'pa-shell-item pa-shell-folder';
       item.setAttribute('role', 'menuitem');
-      item.textContent = nameOf(directory);
       item.title = directory.path;
+      item.append(
+        Object.assign(document.createElement('span'), { textContent: nameOf(directory) }),
+        Object.assign(document.createElement('small'), { textContent: agoText({ at: app().folderUsedAt(directory), now: Date.now() }) }),
+      );
       item.addEventListener('click', () => launch({ directory, popover }));
-      // 右鍵改名：跟左邊「依資料夾」的重新命名是同一個名字，磁碟上的資料夾不動
-      item.addEventListener('contextmenu', (event) => {
-        event.preventDefault();
-        startRename({ item, directory });
-      });
-      const act = ({ text, tip, onClick }) => {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'pa-shell-act';
-        button.textContent = text;
-        button.title = tip;
-        button.setAttribute('aria-label', tip);
-        button.addEventListener('click', onClick);
-        return button;
-      };
-      const row = document.createElement('div');
-      row.className = 'pa-shell-row';
-      const rename = act({ text: '✎', tip: `改「${nameOf(directory)}」顯示的名稱`, onClick: () => row.contains(item) && startRename({ item, directory }) });
-      // 家目錄那一項是設定「顯示啟動目錄」帶出來的（source 是 host），不在使用者的清單裡，沒有東西可移除
-      const remove = act({
-        text: '✕',
-        tip: `把「${nameOf(directory)}」從清單移除（資料夾、對話紀錄、開著的 agent 都不會動）`,
-        onClick: () => {
-          app().sendToServer?.({ type: 'removeDirectory', path: directory.path });
-          row.remove();
-        },
-      });
-      row.append(item, rename, ...(directory.source === 'host' ? [] : [remove]));
-      return row;
+      return item;
     });
-    // 選到、建好的資料夾會記進清單（file-drop.js 的 directoryFor）：下次在這個選單和左邊「依資料夾」都找得到。
-    // 以前只開不記，新電腦上選了資料夾卻哪裡都看不到；不要的在左邊清單右鍵「從清單移除」
-    const listed = ({ name, path }) => window.__paEnsureDirectoryListed?.({ name, path }) ?? { name, path };
-    const browse = document.createElement('button');
-    browse.type = 'button';
-    browse.className = items.length > 0 ? 'pa-shell-item pa-shell-group-start' : 'pa-shell-item';
-    browse.setAttribute('role', 'menuitem');
-    browse.textContent = '📂 開啟其他資料夾…';
-    browse.title = '選一個資料夾來開，之後會留在這個清單裡';
-    browse.addEventListener('click', async () => {
-      const path = await app().pickFolder?.();
-      if (path) launch({ directory: await listed({ name: app().folderNameOf(path), path }), popover });
+    const showAll = document.createElement('button');
+    showAll.type = 'button';
+    showAll.className = items.length > 0 ? 'pa-shell-item pa-shell-group-start' : 'pa-shell-item';
+    showAll.setAttribute('role', 'menuitem');
+    showAll.textContent = '📁 所有資料夾…';
+    showAll.title = '到左邊的資料夾面板：找其他資料夾、新增、分組、改名、移除';
+    showAll.addEventListener('click', () => {
+      closePopover();
+      window.__pixelAgents?.getActions()?.showFolders();
     });
-    const create = document.createElement('button');
-    create.type = 'button';
-    create.className = 'pa-shell-item';
-    create.setAttribute('role', 'menuitem');
-    create.textContent = '➕ 建立新專案資料夾…';
-    create.addEventListener('click', async () => {
-      const directory = await app().createFolder?.().catch((error) => {
-        window.__paUi.notice({ title: '建立資料夾失敗', lines: [String(error?.message ?? error)] });
-        return null;
-      });
-      if (directory) launch({ directory: await listed(directory), popover });
-    });
-    popover.append(title, ...items, browse, create, ...extraItems);
+    popover.append(title, ...items, showAll, ...extraItems);
     document.body.append(popover);
     const rect = anchor.getBoundingClientRect();
     if (placement === 'above') {
@@ -449,8 +393,7 @@
       title: '開一個普通的終端機，可以打 git、npm',
       onClick: () => openPopover(shellMenu(button)),
     };
-    const historyItem = { text: '💬 以前的對話…', title: '接著聊以前用「💬」開的對話、搬到專案', onClick: () => window.__paChatHistory?.(button) };
-    togglePopover({ anchor: button, heading: '在哪個資料夾開 agent？', placement: 'beside', launch: launchAgent, isListed: (directory) => !window.__paIsChatFolder?.(directory.path), extras: [shellItem, historyItem] });
+    togglePopover({ anchor: button, heading: '在哪個資料夾開 agent？', placement: 'beside', launch: launchAgent, isListed: (directory) => !window.__paIsChatFolder?.(directory.path), extras: [shellItem] });
   };
   const BUTTON_ACTIONS = {
     [AVATAR_ADD_ID]: openAgentMenu,
@@ -476,6 +419,8 @@
     style.textContent = css;
     document.head.append(style);
     document.addEventListener('click', onButtonClick);
+    // 左邊資料夾面板右鍵的「在這裡開終端機」（conversation-delete.js）
+    window.__paLaunchShell = launchShell;
     // 指令面板的「開終端機」：選單貼著頭像欄的「+」開
     window.__paOpenShellMenu = () => {
       const button = document.getElementById(AVATAR_ADD_ID);

@@ -93,9 +93,11 @@ pub(crate) fn initial_burst(parts: BurstParts) -> Vec<Outgoing> {
         .into_iter()
         .filter(|_| privileged)
         .map(|agent_id| ServerMessage::TerminalSessionOpened { agent_id });
+    // 跟廣播一樣，唯讀連線拿到的是拿掉一部分的版本
+    let for_viewer = |message: ServerMessage| if privileged { message } else { message.read_only_version().unwrap_or(message) };
     head.into_iter()
         .chain(assets)
-        .chain(settings.chain(usage).chain(middle).chain(parts.activity).chain(terminals).map(Outgoing::Message))
+        .chain(settings.chain(usage).chain(middle).chain(parts.activity).chain(terminals).map(for_viewer).map(Outgoing::Message))
         .collect()
 }
 
@@ -225,7 +227,7 @@ mod tests {
 
     const BURST_GOLDEN: &str = include_str!("../../../../scripts/server-conformance/golden/ws-initial-burst.json");
 
-    /// golden 裡的訊息 type 順序，去掉最後非同步的 hook 狀態（那兩則由 send_hooks_status 接著送）。
+    /// golden 裡的訊息 type 順序，去掉開場之後才接著送的：hook 狀態（send_hooks_status）與上層資料夾（projects::greet）。
     fn golden_types(key: &str) -> Vec<String> {
         let result = serde_json::from_str::<Value>(BURST_GOLDEN).expect("golden 是合法 JSON")["result"].clone();
         result[key]
@@ -233,7 +235,7 @@ mod tests {
             .expect("是陣列")
             .iter()
             .map(|m| m["type"].as_str().expect("有 type").to_owned())
-            .filter(|t| t != "hooksStatus" && t != "hooksConsentRequest")
+            .filter(|t| t != "hooksStatus" && t != "hooksConsentRequest" && t != "projectRootsLoaded")
             .collect()
     }
 
@@ -280,6 +282,7 @@ mod tests {
             directories: ServerMessage::DirectoriesLoaded { directories: vec![] },
             card_order: ServerMessage::CardOrderLoaded { order: vec![] },
             existing_agents: ServerMessage::ExistingAgents {
+                directory_paths: Default::default(),
                 agents: vec![],
                 agent_meta: Default::default(),
                 directory_names: Default::default(),

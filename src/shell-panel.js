@@ -351,7 +351,8 @@
     if (shown.hidden && shown.hidden !== target) shown.hidden.style.visibility = '';
     if (target) target.style.visibility = isHidden ? 'hidden' : '';
     shown.hidden = isHidden ? target : null;
-    document.body.dataset.paShellActive = String(isHidden);
+    // 每次同步都會到這裡：值沒變就不寫，寫了會叫醒整頁的監看器
+    if (document.body.dataset.paShellActive !== String(isHidden)) document.body.dataset.paShellActive = String(isHidden);
   };
 
   const hideAllHosts = () => sessions.forEach((session) => panesOf(session).forEach((pane) => (pane.host.style.display = 'none')));

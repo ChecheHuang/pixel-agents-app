@@ -43,6 +43,8 @@
   const LATE_RESYNC_DELAYS_MS = [1500, 4000];
   // 尺寸跟 pty 現有的一樣時 pty 不會通知 Claude，所以先少一欄再恢復，讓它收到兩次真的變化
   const resyncPtySize = (container) => {
+    // 延後的那幾次同步輪到時終端機可能已經關掉（開了馬上關）：元素已經離開畫面，沒有容器可以動
+    if (!container) return;
     container.style.paddingRight = `${ONE_COLUMN_NUDGE_PX}px`;
     setTimeout(() => {
       container.style.paddingRight = '';
@@ -130,6 +132,21 @@
   const logoMarkers = new WeakMap();
   const lastLogoScans = new WeakMap();
   const LOGO_SCAN_MS = 100;
+  // 終端機內容的版本：有新輸出、改了大小就加一（每個終端機只掛一次）
+  const contentVersions = new WeakMap();
+  const contentVersionOf = (terminal) => {
+    if (!contentVersions.has(terminal)) {
+      contentVersions.set(terminal, 0);
+      const bump = () => contentVersions.set(terminal, contentVersions.get(terminal) + 1);
+      terminal.onWriteParsed(bump);
+      terminal.onResize(bump);
+    }
+    return contentVersions.get(terminal);
+  };
+  // 上次掃過、沒找到吉祥物時的畫面（內容版本＋哪個緩衝區＋捲到哪裡＋幾列）：畫面沒變就不必重掃。
+  // 普通終端機、吉祥物早就捲走的 Claude 都是這種，以前每半秒（輸出中每 100ms）整個畫面重掃一次
+  const logoMisses = new WeakMap();
+  const screenKeyOf = (terminal) => `${contentVersionOf(terminal)}:${terminal.buffer.active.type}:${terminal.buffer.active.viewportY}:${terminal.rows}`;
   const scanLogoLine = (terminal) => {
     const buffer = terminal.buffer.active;
     const index = Array.from({ length: terminal.rows }, (_, y) => buffer.viewportY + y).find((line) => lineHasLogo({ terminal, line }));
@@ -143,20 +160,31 @@
   const logoLineOf = (terminal) => {
     const marker = logoMarkers.get(terminal);
     if (marker && !marker.isDisposed && lineHasLogo({ terminal, line: marker.line })) return marker.line;
+    const screenKey = screenKeyOf(terminal);
+    if (logoMisses.get(terminal) === screenKey) return -1;
     const now = performance.now();
     if (now - (lastLogoScans.get(terminal) ?? -LOGO_SCAN_MS) < LOGO_SCAN_MS) return -1;
     lastLogoScans.set(terminal, now);
-    return scanLogoLine(terminal);
+    const index = scanLogoLine(terminal);
+    if (index < 0) logoMisses.set(terminal, screenKey);
+    else logoMisses.delete(terminal);
+    return index;
   };
   const setClip = ({ canvases, clip }) => canvases.filter((canvas) => canvas.style.clipPath !== clip).forEach((canvas) => (canvas.style.clipPath = clip));
+  // 畫面上可能留著頭像（或畫布上的洞）的終端機：不在這裡面、又沒有吉祥物的，每格畫面都不必查 DOM（見 watchRenders）
+  const avatarPlaced = new WeakSet();
   const placeAvatarOnCanvas = ({ xtermEl, screen, canvases, terminal }) => {
-    const source = avatarSource();
     const buffer = terminal.buffer.active;
-    const index = source && isShownWide(xtermEl) ? logoLineOf(terminal) - buffer.viewportY : -1;
+    // 先看有沒有吉祥物（只讀緩衝區）；有才去找卡片、量寬度（量寬度會逼瀏覽器先排版）
+    const line = logoLineOf(terminal);
+    const source = line < 0 ? null : avatarSource();
+    const index = source && isShownWide(xtermEl) ? line - buffer.viewportY : -1;
     if (index < 0 || index >= terminal.rows) {
       screen.querySelector(`.${AVATAR_CLASS}`)?.remove();
+      avatarPlaced.delete(terminal);
       return setClip({ canvases, clip: '' });
     }
+    avatarPlaced.add(terminal);
     const cellHeight = screen.clientHeight / terminal.rows;
     const cellWidth = screen.clientWidth / terminal.cols;
     const canvas = avatarCanvasOf(screen);
@@ -177,6 +205,8 @@
     if (renderWatched.has(terminal)) return;
     renderWatched.add(terminal);
     terminal.onRender(() => {
+      // 輸出中每格畫面都會到這裡：沒有吉祥物、畫面上也沒留著頭像的（普通終端機、吉祥物捲走的 Claude）什麼都不必做
+      if (!avatarPlaced.has(terminal) && logoLineOf(terminal) < 0) return;
       const xtermEl = terminal.element;
       const screen = xtermEl?.querySelector('.xterm-screen');
       const canvases = screen ? gridCanvasesOf(screen) : [];
@@ -202,8 +232,11 @@
     const terminal = findTerminal(xtermEl);
     if (index < 0 || !source || !terminal || !isShownWide(xtermEl)) {
       screen.querySelector(`.${AVATAR_CLASS}`)?.remove();
+      if (terminal) avatarPlaced.delete(terminal);
       return;
     }
+    // 之後這個終端機改用畫布繪製時，留下來的頭像要靠這個記號才會被收掉
+    avatarPlaced.add(terminal);
     const cellHeight = rows[index].getBoundingClientRect().height;
     const cellWidth = screen.getBoundingClientRect().width / terminal.cols;
     const canvas = avatarCanvasOf(screen);
@@ -235,14 +268,12 @@
 
   // xterm 重畫列時吉祥物會重新出現；在同一輪 microtask 就藏掉，不等下一個 frame，避免閃一下
   // 有角色圖的才處理（placeAvatar 已經判斷過顯示中、夠寬），這裡不量版面
-  const hideMascotNow = () =>
-    [...document.querySelectorAll('.xterm')]
-      .filter((xtermEl) => xtermEl.querySelector(`.${AVATAR_CLASS}`))
-      .forEach((xtermEl) => {
-        const rows = [...(xtermEl.querySelector('.xterm-rows')?.children ?? [])];
-        const index = logoRowIndex(rows);
-        if (index >= 0) hideMascotGlyphs(rows.slice(index, index + LOGO_ROWS));
-      });
+  const hideMascotNow = (xtermEl) => {
+    if (!xtermEl.querySelector(`.${AVATAR_CLASS}`)) return;
+    const rows = [...(xtermEl.querySelector('.xterm-rows')?.children ?? [])];
+    const index = logoRowIndex(rows);
+    if (index >= 0) hideMascotGlyphs(rows.slice(index, index + LOGO_ROWS));
+  };
 
   // 只有顯示中的終端機需要頭像；其他的藏在後面，切過去時會重新觸發
   const shownTerminals = () => [...document.querySelectorAll('.xterm')].filter(isShownWide);
@@ -271,26 +302,63 @@
     window.addEventListener('contextmenu', pasteTerminalRightClick, true);
     let isFontScheduled = false;
     let isAvatarScheduled = false;
-    const scheduleUpdate = () => {
-      hideMascotNow();
-      if (!isAvatarScheduled) {
-        isAvatarScheduled = true;
-        // 捲動時頭像要跟上，下一個 frame 就重新定位
-        requestAnimationFrame(() => {
-          isAvatarScheduled = false;
-          shownTerminals().forEach(placeAvatar);
-        });
-      }
+    // 還有沒換字型的終端機（太窄、還拿不到實例）：有的話任何變動都再試一次
+    let hasUnpatchedFont = true;
+    const scheduleAvatars = () => {
+      if (isAvatarScheduled) return;
+      isAvatarScheduled = true;
+      // 捲動時頭像要跟上，下一個 frame 就重新定位
+      requestAnimationFrame(() => {
+        isAvatarScheduled = false;
+        shownTerminals().forEach(placeAvatar);
+      });
+    };
+    const scheduleFonts = () => {
       if (isFontScheduled) return;
       isFontScheduled = true;
       // 越早換字型，Claude 啟動時讀到的欄寬越可能就是對的；展開動畫中太窄的會在下次變動再試
       requestAnimationFrame(() => {
         isFontScheduled = false;
-        document.querySelectorAll('.xterm').forEach(enlargeFont);
+        const xterms = [...document.querySelectorAll('.xterm')];
+        xterms.forEach(enlargeFont);
+        hasUnpatchedFont = xterms.some((xtermEl) => !fontPatched.has(xtermEl));
       });
     };
+    // 介面變了（面板開關、切換 agent、改視窗大小）：可能多了終端機、位置也可能變了
+    const scheduleUpdate = () => {
+      hasUnpatchedFont = true;
+      scheduleAvatars();
+      scheduleFonts();
+    };
+    // 這個節點在哪個終端機裡、是不是在它的列裡（不在任何終端機裡：xtermEl 是 null）。查過就記著：節點不會搬進別的終端機，
+    // 而輸出中同一批節點（列、xterm 量字寬用的元素）每秒被改上萬次，每次都沿著上層找一遍就是最大的一筆開銷
+    const OUTSIDE = { xtermEl: null, isRow: false };
+    const places = new WeakMap();
+    const placeOf = (node) => {
+      const known = places.get(node);
+      if (known) return known;
+      const element = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+      const xtermEl = element?.closest('.xterm') ?? null;
+      const place = xtermEl ? { xtermEl, isRow: Boolean(element.closest('.xterm-rows')) } : OUTSIDE;
+      places.set(node, place);
+      return place;
+    };
+    // 藏在後面的終端機（它的容器被設成 display: none）：看不到，吉祥物與頭像都不必管。只讀行內樣式，不量版面。
+    // 藏著的終端機是一列一列畫的，背景的 agent 一直輸出時 xterm 照樣整個重畫，變動量比顯示中的那個還大
+    const isPaneHidden = (xtermEl) => xtermEl.parentElement?.style.display === 'none';
+    // 終端機裡面的變動分開看：輸出中每秒幾十批、上萬筆，不能每次都整頁重查
+    // - 列被重畫（一列一列畫的終端機才有）：吉祥物會重新出現，只處理那一個終端機
+    // - 其他（xterm 跟著游標搬輸入框、量字寬、畫布改大小、這裡自己改頭像的位置）：頭像由 onRender 與定時檢查負責，這裡只補還沒換的字型
+    const onMutations = (records) => {
+      const touched = records.map((record) => placeOf(record.target));
+      if (touched.includes(OUTSIDE)) return scheduleUpdate();
+      const redrawn = [...new Set(touched.filter(({ isRow }) => isRow).map(({ xtermEl }) => xtermEl))].filter((xtermEl) => !isPaneHidden(xtermEl));
+      redrawn.forEach(hideMascotNow);
+      if (redrawn.length > 0) scheduleAvatars();
+      if (hasUnpatchedFont) scheduleFonts();
+    };
     // 面板開關、切換 agent 是改 style／class，終端機輸出是改文字，三種都要看
-    new MutationObserver(scheduleUpdate).observe(document.body, {
+    new MutationObserver(onMutations).observe(document.body, {
       subtree: true,
       childList: true,
       characterData: true,

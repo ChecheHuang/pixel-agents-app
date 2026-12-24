@@ -1,10 +1,12 @@
 import { useRef, useState } from 'react';
 
+import type { ProjectRoots } from '../hooks/useProjectRoots.js';
 import { officeRadio } from '../music/musicEngine.js';
 import { useOfficeRadio } from '../music/useOfficeRadio.js';
 import { isSoundEnabled, setSoundEnabled } from '../notificationSound.js';
 import { transport } from '../transport/index.js';
 import { useUsageBridge } from '../usage/useUsageBridge.js';
+import { ProjectRootsField } from './ProjectRootsField.js';
 import { Button } from './ui/Button.js';
 import { Checkbox } from './ui/Checkbox.js';
 import { MenuItem } from './ui/MenuItem.js';
@@ -39,6 +41,8 @@ interface SettingsModalProps {
   /** Whether the launch drawer lists the host's own Directories. */
   showHostDirectories: boolean;
   onToggleShowHostDirectories: () => void;
+  /** Folders whose git repositories are listed automatically. */
+  projectRoots: ProjectRoots;
   /** Browser-native layout export (standalone only; VS Code uses the host save dialog). */
   onExportLayout: () => void;
   /** Browser-native layout import from a chosen file (standalone only). */
@@ -64,6 +68,7 @@ export function SettingsModal({
   onToggleBypassPermissions,
   showHostDirectories,
   onToggleShowHostDirectories,
+  projectRoots,
   onExportLayout,
   onImportLayout,
 }: SettingsModalProps) {
@@ -226,6 +231,7 @@ export function SettingsModal({
           checked={showHostDirectories}
           onChange={onToggleShowHostDirectories}
         />
+        <ProjectRootsField {...projectRoots} />
         <Checkbox label="除錯檢視" checked={isDebugMode} onChange={onToggleDebugMode} />
       </Modal>
       {usageBridge && (
