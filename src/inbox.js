@@ -58,7 +58,7 @@
   const LATE_MS = 5 * 60 * 1000;
   const EDGE_PX = 12;
   const KIND_TEXT = { question: '在問你問題', permission: '在等你核准權限' };
-  const STATUS_TEXT = { ...KIND_TEXT, working: '工作中', idle: '閒置' };
+  const STATUS_TEXT = { ...KIND_TEXT, limited: '等額度重置', working: '工作中', idle: '閒置' };
   // 最後一則回覆在清單裡最多顯示這麼多字（點進去看完整的）
   const REPLY_PREVIEW_CHARS = 140;
   // 「最近做了什麼」「用量」的資料超過這麼久才重問（Rust 那邊沒變的檔不重讀，但還是要列一次資料夾）
@@ -107,7 +107,7 @@ const lineItems = () => window.__paLine?.inboxItems?.() ?? [];
     #${PANEL_ID} .pa-ib-dispatch select { flex: 1; min-width: 0; min-height: 28px; box-sizing: border-box; color: inherit; background: var(--color-bg-dark, #00000040); border: 1px solid var(--color-border, #4a4a6a); }
     #${PANEL_ID} .pa-ib-status { flex: none; padding: 0 6px; font-size: 12px; color: #fff; background: #4a4a6a; }
     #${PANEL_ID} .pa-ib-status[data-status="working"] { background: #3a6a9a; }
-    #${PANEL_ID} .pa-ib-status[data-status="question"], #${PANEL_ID} .pa-ib-status[data-status="permission"] { background: #a8701a; }
+    #${PANEL_ID} .pa-ib-status[data-status="question"], #${PANEL_ID} .pa-ib-status[data-status="permission"], #${PANEL_ID} .pa-ib-status[data-status="limited"] { background: #a8701a; }
     #${PANEL_ID} .pa-ib-reply { font-size: var(--pa-font-size-small); color: var(--color-text-muted, #ffffffb0); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
     #${PANEL_ID}[data-tab="agents"], #${PANEL_ID}[data-tab="recent"], #${PANEL_ID}[data-tab="usage"] { width: min(520px, calc(100vw - 24px)); max-height: min(72vh, 640px); }
     #${PANEL_ID} .pa-ib-heading { padding: 8px 12px 2px; font-size: var(--pa-font-size-small); font-weight: 700; color: var(--color-accent-bright, #8b7bff); }
@@ -179,7 +179,7 @@ const lineItems = () => window.__paLine?.inboxItems?.() ?? [];
     const ids = new Set(agents.map(({ agentId }) => agentId));
     [...statusSince.keys()].filter((agentId) => !ids.has(agentId)).forEach((agentId) => statusSince.delete(agentId));
     // 等你的排最前面，其次工作中，閒置的最後；同一組依名字
-    const ORDER = { question: 0, permission: 0, working: 1, idle: 2 };
+    const ORDER = { question: 0, permission: 0, limited: 1, working: 2, idle: 3 };
     return agents.sort((a, b) => ORDER[a.status] - ORDER[b.status] || a.name.localeCompare(b.name, 'zh-Hant'));
   };
 

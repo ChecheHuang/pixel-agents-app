@@ -149,6 +149,7 @@ pub fn clear_agent_activity(world: &mut World, target: TimerTarget) {
     let Some(agent) = agents.get_mut(agent_id) else { return };
     clear_foreground_tools(agent);
     agent.is_waiting = false;
+    agent.usage_limit = None;
     agent.turn_active = true;
     agent.permission_sent = false;
     bus.broadcast(ServerMessage::AgentToolsClear { id: agent_id });

@@ -16,6 +16,17 @@ describe('card badges', () => {
     expect(cardBadges({ badges: { pages: 0 }, isExternal: false, names })).toEqual([]);
   });
 
+  it('says first that the usage limit stopped it', () => {
+    const shown = cardBadges({
+      badges: { pages: 1 },
+      isExternal: false,
+      names,
+      usageLimit: '等額度重置 15:05',
+    });
+    expect(texts(shown)).toEqual(['等額度重置 15:05', '📄1']);
+    expect(shown[0].tone).toBe('limit');
+  });
+
   it('lists the tags in order: outside, pages, browser, linked, handed from, handed to', () => {
     const badges = {
       pages: 3,

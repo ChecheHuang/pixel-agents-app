@@ -47,6 +47,7 @@ export function overlayInputs({
       ch.isActive,
       ch.bubbleType,
       ch.waitingAwaitingInput,
+      ch.usageLimit,
       isFading ? ch.bubbleTimer : null,
       ch.isTeamLead,
       ch.agentName,

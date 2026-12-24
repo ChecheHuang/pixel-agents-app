@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { AgentActivityInputs } from '../src/office/agentActivity.js';
-import { activityTextOf } from '../src/office/agentActivity.js';
+import { activityTextOf, usageLimitText } from '../src/office/agentActivity.js';
 import type { ToolActivity } from '../src/office/types.js';
 
 const tool = (status: string, over: Partial<ToolActivity> = {}): ToolActivity => ({
@@ -12,6 +12,20 @@ const tool = (status: string, over: Partial<ToolActivity> = {}): ToolActivity =>
 });
 const label = (over: Partial<AgentActivityInputs>) =>
   activityTextOf({ tools: [], bubbleType: null, isActive: false, ...over });
+
+describe('usageLimitText', () => {
+  const now = new Date(2026, 11, 24, 9, 0);
+  const at = (...parts: [number, number, number, number, number]) =>
+    new Date(...parts).getTime() / 1000;
+
+  it('今天重置只寫時間，別天帶日期，不知道就不寫', () => {
+    expect(usageLimitText({ resetsAt: at(2026, 11, 24, 15, 5), now })).toBe('等額度重置 15:05');
+    expect(usageLimitText({ resetsAt: at(2026, 11, 26, 8, 0), now })).toBe(
+      '等額度重置 12/26 08:00',
+    );
+    expect(usageLimitText({ now })).toBe('等額度重置');
+  });
+});
 
 describe('activityTextOf', () => {
   it('沒事做是閒置，這一輪還沒結束是思考中', () => {

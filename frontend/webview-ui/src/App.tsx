@@ -81,6 +81,7 @@ function App() {
     selectedAgent,
     agentTools,
     agentStatuses,
+    usageLimited,
     agentSeenActivity,
     subagentTools,
     subagentCharacters,
@@ -848,6 +849,7 @@ function App() {
               activeAgentId={terminalAvailable ? terminalDrawer.shownAgentId : null}
               focusedAgentId={focusedAgentId}
               terminalAgentIds={terminalAvailable ? terminalAgentIds : null}
+              usageLimited={usageLimited}
               getAppearance={terminalDrawer.getAppearance}
               statusFor={terminalDrawer.statusFor}
               onSelect={handleCardSelect}

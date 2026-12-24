@@ -781,6 +781,12 @@
   color: #d6e8ff;
   white-space: nowrap;
 }
+.agent-card-badge-limit {
+  font-family: var(--pa-font);
+  background: #7a3b00;
+  border-color: #ffb347;
+  color: #ffe2a8;
+}
 .agent-card-badge-external {
   background: #7a5200;
   border-color: #e0a030;

@@ -5,6 +5,7 @@ import { TERMINAL_SIDEBAR_WIDTH_PX } from '../constants.js';
 import { cardLabel } from '../displayNames.js';
 import { useCardBadges } from '../hooks/useCardBadges.js';
 import { useDisplayNames } from '../hooks/useDisplayNames.js';
+import { usageLimitText } from '../office/agentActivity.js';
 import { isWorkshop } from '../workshopHost.js';
 import type { AgentAppearance, TabStatus } from './AgentCard.js';
 import { AgentCardList } from './AgentCardList.js';
@@ -22,6 +23,8 @@ interface AgentCardBarProps {
   /** Agents whose terminal opens here; null where there are no terminals
    *  (VS Code). The others run outside this app and their cards say so. */
   terminalAgentIds: readonly number[] | null;
+  /** Agents the plan's usage limit stopped. */
+  usageLimited: Readonly<Record<number, { resetsAt?: number }>>;
   getAppearance: (agentId: number) => AgentAppearance;
   statusFor: (agentId: number) => TabStatus | null;
   onSelect: (agentId: number) => void;
@@ -52,6 +55,7 @@ export function AgentCardBar({
   activeAgentId = null,
   focusedAgentId = null,
   terminalAgentIds,
+  usageLimited,
   getAppearance,
   statusFor,
   onSelect,
@@ -79,7 +83,14 @@ export function AgentCardBar({
       statusFor={statusFor}
       labelFor={(agentId) => cardLabel({ agentId, names })}
       badgesFor={(agentId) =>
-        cardBadges({ badges: hostBadges[agentId], isExternal: isExternal(agentId), names })
+        cardBadges({
+          badges: hostBadges[agentId],
+          isExternal: isExternal(agentId),
+          names,
+          usageLimit: usageLimited[agentId]
+            ? usageLimitText({ resetsAt: usageLimited[agentId].resetsAt, now: new Date() })
+            : null,
+        })
       }
       isExternal={isExternal}
       onSelect={onSelect}

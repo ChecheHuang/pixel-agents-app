@@ -218,6 +218,8 @@ export interface Character extends Blinker {
    *  false/undefined when the agent simply finished its turn (checkmark only,
    *  label falls through to idle). */
   waitingAwaitingInput?: boolean;
+  /** Stopped by the plan's usage limit, waiting for the reset (`resetsAt`: epoch seconds). */
+  usageLimit?: { resetsAt?: number };
   /** Countdown timer for bubble (waiting: 2→0, permission: unused) */
   bubbleTimer: number;
   /** Timer to stay seated while inactive after seat reassignment (counts down to 0) */

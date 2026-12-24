@@ -9,7 +9,7 @@
 
 use serde_json::{Map, Value};
 
-use crate::core::agent::AgentState;
+use crate::core::agent::{AgentState, UsageLimitHit};
 use crate::core::constants::{TEXT_IDLE_DELAY_MS, TOOL_DONE_DELAY_MS};
 use crate::core::messages::{AgentActivityStatus, AgentId, ServerMessage};
 use crate::core::provider::{HookProvider, SpawnNotices, ToolCallQuery, ToolResultQuery};
@@ -107,6 +107,10 @@ pub fn process_transcript_line(world: &mut World, line: TranscriptLine<'_>) {
     let record_type = record.get("type").and_then(Value::as_str).unwrap_or("");
     let content = non_null(record.get("message").and_then(|m| m.get("content"))).or_else(|| non_null(record.get("content")));
 
+    if let Some(limit) = usage_limit_of(&record).filter(|limit| limit.resets_at.is_none_or(|at| at * MS_PER_SEC > now)) {
+        return mark_usage_limited(world, ctx, limit);
+    }
+
     match (record_type, content) {
         ("assistant", Some(Value::Array(blocks))) => process_assistant_blocks(world, ctx, blocks, provider),
         ("assistant", Some(Value::String(_))) => {
@@ -131,6 +135,38 @@ pub fn process_transcript_line(world: &mut World, line: TranscriptLine<'_>) {
         }
         (record_type, _) => note_unknown_type(world, ctx, record_type, &record),
     }
+}
+
+const MS_PER_SEC: u64 = 1000;
+
+/// 這筆紀錄是不是「撞到方案的用量上限」（Claude Code 自己寫的一則錯誤回覆，帶結構化的重置時間）。純計算。
+/// 只認這個代碼：同樣是 429 的短暫限流不是用量用完。
+fn usage_limit_of(record: &Map<String, Value>) -> Option<UsageLimitHit> {
+    (record.get("apiError").and_then(Value::as_str) == Some("usage_limit_reached"))
+        .then(|| UsageLimitHit { resets_at: record.get("quotaLimits").and_then(|quota| quota.get("resetsAt")).and_then(Value::as_u64) })
+}
+
+/// 標成「等額度重置」。送 idle 而不是 waiting：waiting 會觸發完成的提示音、手機通知與 agent 接力。
+/// 時間到了 Claude Code 會自己接續（新的一輪會清掉這個狀態）；使用者取消等待的話沒有人會說，所以自己排計時器清掉。
+fn mark_usage_limited(world: &mut World, ctx: Ctx, limit: UsageLimitHit) {
+    cancel_waiting_timer(world, ctx.target());
+    ctx.with(world, |agent, bus| {
+        agent.usage_limit = Some(limit);
+        agent.turn_active = false;
+        bus.broadcast(ServerMessage::AgentStatus { id: ctx.agent_id, status: AgentActivityStatus::Idle, awaiting_input: None });
+        bus.broadcast(ServerMessage::AgentUsageLimited { id: ctx.agent_id, resets_at: limit.resets_at });
+    });
+    let Some(resets_at) = limit.resets_at else { return };
+    let wait_ms = (resets_at * MS_PER_SEC).saturating_sub(world.scheduler.now_ms());
+    world.scheduler.after(wait_ms, move |world: &mut World| {
+        ctx.with(world, |agent, bus| {
+            if agent.usage_limit != Some(limit) {
+                return;
+            }
+            agent.usage_limit = None;
+            bus.broadcast(ServerMessage::AgentStatus { id: ctx.agent_id, status: AgentActivityStatus::Idle, awaiting_input: None });
+        });
+    });
 }
 
 /// TS 的 `a ?? b`：null 與不存在都算沒有。
@@ -234,6 +270,7 @@ fn process_assistant_blocks(world: &mut World, ctx: Ctx, blocks: &[Value], provi
     let start_permission = ctx.with_all(world, |agents, bus| {
         let Some(agent) = agents.get_mut(ctx.agent_id) else { return false };
         agent.is_waiting = false;
+        agent.usage_limit = None;
         agent.turn_active = true;
         agent.had_tools_in_turn = true;
         bus.broadcast(ServerMessage::AgentStatus { id: ctx.agent_id, status: AgentActivityStatus::Active, awaiting_input: None });
@@ -584,7 +621,7 @@ fn process_turn_end(world: &mut World, end: TurnEnd<'_>) {
         if is_interrupted {
             agent.current_hook_tool_id = None;
             bus.broadcast(ServerMessage::AgentStatus { id: ctx.agent_id, status: AgentActivityStatus::Idle, awaiting_input: None });
-        } else if !agent.hook_delivered {
+        } else if !agent.hook_delivered && agent.usage_limit.is_none() {
             // turn_duration＝這一輪做完了，所以是「完成」不是「等你輸入」。
             bus.broadcast(ServerMessage::AgentStatus {
                 id: ctx.agent_id,
@@ -1009,6 +1046,52 @@ mod tests {
         // 自訂指令會讓 Claude 做事
         feed(&mut world, 1, &json!({"type": "user", "message": {"content": "<command-message>release</command-message>"}}).to_string());
         assert!(world.store.get(1).expect("在").turn_active);
+    }
+
+    fn limit_record(resets_at: u64) -> String {
+        json!({
+            "type": "assistant", "error": "rate_limit", "apiError": "usage_limit_reached",
+            "quotaLimits": { "status": "rejected", "resetsAt": resets_at, "rateLimitType": "five_hour" },
+            "message": { "model": "<synthetic>", "content": [{ "type": "text", "text": "You've hit your session limit" }] }
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn a_usage_limit_is_shown_until_the_next_turn_and_is_not_done() {
+        let (mut world, mut sent) = world();
+        let resets_at = world.scheduler.now_ms() / MS_PER_SEC + 600;
+        feed(&mut world, 1, &json!({"type": "user", "message": {"content": "做事"}}).to_string());
+        sent.take();
+        feed(&mut world, 1, &limit_record(resets_at));
+        feed(&mut world, 1, &json!({"type": "system", "subtype": "turn_duration"}).to_string());
+        assert_eq!(
+            sent.take(),
+            vec![json!({ "type": "agentStatus", "id": 1, "status": "idle" }), json!({ "type": "agentUsageLimited", "id": 1, "resetsAt": resets_at })],
+            "回合結束不能再送 waiting，不然會當成做完了"
+        );
+        feed(&mut world, 1, &json!({"type": "user", "message": {"content": "接續"}}).to_string());
+        assert_eq!(world.store.get(1).unwrap().usage_limit, None);
+    }
+
+    #[test]
+    fn a_cancelled_wait_ends_at_the_reset() {
+        let (mut world, mut sent) = world();
+        let resets_at = world.scheduler.now_ms() / MS_PER_SEC + 600;
+        feed(&mut world, 1, &limit_record(resets_at));
+        sent.take();
+        world.advance_time(601 * MS_PER_SEC);
+        assert_eq!(sent.take(), vec![json!({ "type": "agentStatus", "id": 1, "status": "idle" })]);
+        assert_eq!(world.store.get(1).unwrap().usage_limit, None);
+    }
+
+    #[test]
+    fn a_limit_that_already_reset_or_a_short_throttle_is_not_a_wait() {
+        let (mut world, _sent) = world();
+        let now = world.scheduler.now_ms() / MS_PER_SEC;
+        feed(&mut world, 1, &limit_record(now));
+        feed(&mut world, 1, &json!({"type": "assistant", "error": "rate_limit", "message": {"content": [{"type": "text", "text": "API Error"}]}}).to_string());
+        assert_eq!(world.store.get(1).unwrap().usage_limit, None);
     }
 
     #[test]

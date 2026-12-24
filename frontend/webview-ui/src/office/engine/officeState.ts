@@ -837,6 +837,12 @@ export class OfficeState {
     }
   }
 
+  /** Stopped by the plan's usage limit; undefined = not (any more). */
+  setUsageLimit(id: number, usageLimit: { resetsAt?: number } | undefined): void {
+    const ch = this.characters.get(id);
+    if (ch) ch.usageLimit = usageLimit;
+  }
+
   /** Start an agent at rest: not working, and seated for a usual rest when it has a chair
    *  (then it gets up and wanders); without one it stands at once. */
   restAgent(id: number): void {

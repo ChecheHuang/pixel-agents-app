@@ -177,6 +177,19 @@ fn idle_prompt_means_waiting_for_input_and_stop_means_done() {
 }
 
 #[test]
+fn an_agent_waiting_for_its_usage_limit_is_not_waiting_for_the_user() {
+    let mut h = harness();
+    let limited = AgentState { usage_limit: Some(crate::core::agent::UsageLimitHit { resets_at: Some(5) }), ..test_agent(1, "") };
+    h.add(limited);
+    h.register("sess-1", 1);
+    h.send(json!({ "hook_event_name": "Notification", "session_id": "sess-1", "notification_type": "idle_prompt" }));
+    assert!(of_type(&h.messages(), "agentStatus").is_empty());
+    // 接續後開始用工具：不再是等額度
+    h.send(json!({ "hook_event_name": "PreToolUse", "session_id": "sess-1", "tool_name": "Read", "tool_input": {} }));
+    assert_eq!(h.agent(1).usage_limit, None);
+}
+
+#[test]
 fn stop_clears_foreground_tools_but_keeps_background_agents() {
     let mut h = harness();
     let mut agent = test_agent(1, "");

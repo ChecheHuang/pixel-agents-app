@@ -672,6 +672,7 @@ fn adopt_teammate(world: &mut World, adopt: AdoptTeammate<'_>) {
             agent.last_data_at = now;
             agent.lines_processed = 0;
             agent.is_waiting = false;
+            agent.usage_limit = None;
             agent.team_uses_tmux = parent.and_then(|p| p.team_uses_tmux);
             let changed = own_session.as_ref().filter(|own| **own != agent.session_id)?;
             agent.session_id = changed.clone();

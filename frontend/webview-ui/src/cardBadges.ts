@@ -30,7 +30,7 @@ export interface AgentBadges {
 export type CardBadgesByAgent = Readonly<Record<number, AgentBadges>>;
 
 /** How a badge looks (index.css `.agent-card-badge-*`). */
-export type BadgeTone = 'info' | 'busy' | 'link' | 'external';
+export type BadgeTone = 'limit' | 'info' | 'busy' | 'link' | 'external';
 
 /** One tag on the card. */
 export interface CardBadge {
@@ -77,10 +77,13 @@ export function cardBadges({
   badges,
   isExternal,
   names,
+  usageLimit = null,
 }: {
   badges: AgentBadges | undefined;
   isExternal: boolean;
   names: NamesSnapshot;
+  /** What to say about the usage limit that stopped it (usageLimitText); null = none did. */
+  usageLimit?: string | null;
 }): CardBadge[] {
   const facts = badges ?? {};
   const external: CardBadge[] = isExternal
@@ -129,7 +132,18 @@ export function cardBadges({
       title: `${linkName({ agentId: id, names })} ${verb}${LINK_EXPIRY_HINT}`,
       tone: 'link',
     }));
+  const limit: CardBadge[] =
+    usageLimit === null
+      ? []
+      : [
+          {
+            text: usageLimit,
+            title: '方案的用量用完了。留著這個 agent，重置後 Claude Code 通常會自己接著做',
+            tone: 'limit',
+          },
+        ];
   return [
+    ...limit,
     ...external,
     ...pages,
     ...browser,

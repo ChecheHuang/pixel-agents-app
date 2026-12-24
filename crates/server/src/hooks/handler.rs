@@ -194,6 +194,8 @@ pub fn handle_event(world: &mut World, incoming: IncomingHookEvent) {
             handle_subagent_stop(world, agent_id, agent_transcript_path.as_deref());
         }
         AgentEvent::PermissionRequest => handle_permission_request(world, agent_id),
+        // 等額度重置的 agent 閒置一分鐘也會收到 idle_prompt：它不是在等使用者
+        AgentEvent::TurnEnd { awaiting_input: Some(true) } if world.store.get(agent_id).is_some_and(|agent| agent.usage_limit.is_some()) => {}
         AgentEvent::TurnEnd { awaiting_input } => {
             mark_agent_waiting(world, WaitingMark { agent_id, awaiting_input: awaiting_input == Some(true) });
         }
@@ -400,6 +402,7 @@ fn handle_pre_tool_use(world: &mut World, request: PreToolUse) {
     cancel_waiting_timer(world, TimerTarget { agent_id, locate: main_store });
     if let Some(agent) = world.store.get_mut(agent_id) {
         agent.is_waiting = false;
+        agent.usage_limit = None;
         agent.turn_active = true;
         agent.permission_sent = false;
         agent.had_tools_in_turn = true;
@@ -586,6 +589,7 @@ fn mark_agent_waiting(world: &mut World, mark: WaitingMark) {
     resend_background_tools(world, agent_id);
     let Some(agent) = world.store.get_mut(agent_id) else { return };
     agent.is_waiting = true;
+    agent.usage_limit = None;
     agent.turn_active = false;
     agent.permission_sent = false;
     agent.had_tools_in_turn = false;

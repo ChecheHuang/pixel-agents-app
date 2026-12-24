@@ -327,7 +327,7 @@
       .map(({ agentId, kind }) => ({ agentId, kind, name: displayNameOf(agentId) }));
   };
 
-  // 辦公室裡每個 agent（不含 subagent）的狀態：'question'／'permission'（在等你）、'working'、'idle'。
+  // 辦公室裡每個 agent（不含 subagent）的狀態：'question'／'permission'（在等你）、'limited'（等額度重置）、'working'、'idle'。
   // 收件匣「全部 agent」與手機連線（lan.js）共用
   const PERCENT = 100;
   const agentSummaries = () => {
@@ -338,7 +338,7 @@
       .filter((character) => !character.isSubagent)
       .map((character) => ({
         agentId: character.id,
-        status: statusOf({ character, tools: props.agentTools?.[character.id] ?? [] }) ?? (character.isActive ? 'working' : 'idle'),
+        status: statusOf({ character, tools: props.agentTools?.[character.id] ?? [] }) ?? (character.usageLimit ? 'limited' : character.isActive ? 'working' : 'idle'),
         name: displayNameOf(character.id),
         isExternal: isExternalAgent(character.id),
         context: character.maxContextTokens ? Math.round((character.contextTokens / character.maxContextTokens) * PERCENT) : null,

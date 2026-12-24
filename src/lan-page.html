@@ -20,7 +20,7 @@
   .name { font-weight: 700; overflow-wrap: anywhere; }
   .badge { flex: none; padding: 1px 8px; font-size: 13px; color: #fff; background: #4a4a6a; border-radius: 999px; }
   .badge[data-status="working"] { background: var(--work); }
-  .badge[data-status="question"], .badge[data-status="permission"] { background: var(--warn); }
+  .badge[data-status="question"], .badge[data-status="permission"], .badge[data-status="limited"] { background: var(--warn); }
   .sub { font-size: 13px; color: var(--muted); }
   pre { margin: 8px 0; padding: 8px; max-height: 40vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.45 ui-monospace, Consolas, monospace; background: #00000050; border-radius: 6px; }
   .keys { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
@@ -131,7 +131,7 @@
   // ❓ 問我（跟電腦上 voice-input.js 的同一組）
   const ASK_SKILL_COMMAND = '/pixel-agents-app:ask-me';
   const ASK_DEFAULT_REQUEST = '針對剛剛的內容，有不確定的地方都拿出來問我';
-  const STATUS_TEXT = { question: '在問你問題', permission: '在等你核准', working: '工作中', idle: '閒置' };
+  const STATUS_TEXT = { question: '在問你問題', permission: '在等你核准', limited: '等額度重置', working: '工作中', idle: '閒置' };
   const list = document.getElementById('list');
   const errorBox = document.getElementById('error');
   const updated = document.getElementById('updated');

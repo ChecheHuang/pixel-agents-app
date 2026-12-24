@@ -86,6 +86,8 @@ interface ExtensionMessageState {
   selectedAgent: number | null;
   agentTools: Record<number, ToolActivity[]>;
   agentStatuses: Record<number, string>;
+  /** Agents the plan's usage limit stopped, until their next `agentStatus`. */
+  usageLimited: Record<number, { resetsAt?: number }>;
   /** Latch: true once an agent has had any activity (first tool or status). */
   agentSeenActivity: Record<number, boolean>;
   subagentTools: Record<number, Record<string, ToolActivity[]>>;
@@ -179,6 +181,7 @@ export function useExtensionMessages(
   const [selectedAgent, setSelectedAgent] = useState<number | null>(null);
   const [agentTools, setAgentTools] = useState<Record<number, ToolActivity[]>>({});
   const [agentStatuses, setAgentStatuses] = useState<Record<number, string>>({});
+  const [usageLimited, setUsageLimited] = useState<Record<number, { resetsAt?: number }>>({});
   const [agentSeenActivity, setAgentSeenActivity] = useState<Record<number, boolean>>({});
   const markSeenActivity = (id: number) =>
     setAgentSeenActivity((prev) => (prev[id] ? prev : { ...prev, [id]: true }));
@@ -281,6 +284,7 @@ export function useExtensionMessages(
       unmarkTeammate(id);
       setAgentTools((prev) => omitKey(prev, id));
       setAgentStatuses((prev) => omitKey(prev, id));
+      setUsageLimited((prev) => omitKey(prev, id));
       setAgentSeenActivity((prev) => omitKey(prev, id));
       setSubagentTools((prev) => omitKey(prev, id));
       // Remove all sub-agent characters belonging to this agent
@@ -614,10 +618,17 @@ export function useExtensionMessages(
           return prev[id] === status ? prev : { ...prev, [id]: status };
         });
         os.setAgentActive(id, status === 'active');
+        os.setUsageLimit(id, undefined);
+        setUsageLimited((prev) => omitKey(prev, id));
         if (status === 'waiting') {
           os.showWaitingBubble(id, msg.awaitingInput === true);
           playDoneSound();
         }
+      } else if (msg.type === 'agentUsageLimited') {
+        const id = msg.id as number;
+        const limit = { resetsAt: msg.resetsAt as number | undefined };
+        os.setUsageLimit(id, limit);
+        setUsageLimited((prev) => ({ ...prev, [id]: limit }));
       } else if (msg.type === 'agentToolPermission') {
         const id = msg.id as number;
         setAgentTools((prev) => {
@@ -929,6 +940,7 @@ export function useExtensionMessages(
     selectedAgent,
     agentTools,
     agentStatuses,
+    usageLimited,
     agentSeenActivity,
     subagentTools,
     subagentCharacters,

@@ -23,7 +23,7 @@ import {
 import { officeTag } from '../../displayNames.js';
 import { useDisplayNames } from '../../hooks/useDisplayNames.js';
 import type { SubagentCharacter } from '../../hooks/useExtensionMessages.js';
-import { activityTextOf, waitingKindOf } from '../agentActivity.js';
+import { activityTextOf, usageLimitText, waitingKindOf } from '../agentActivity.js';
 import { ContextBar } from '../ContextBar.js';
 import { contextLeft } from '../contextGauge.js';
 import type { OfficeState } from '../engine/officeState.js';
@@ -211,8 +211,9 @@ export function ToolOverlay({
         }
 
         // Only show the label for hovered or selected agents (unless
-        // always-show is on) — the bubble renders regardless.
-        if (!alwaysShowOverlay && !isSelected && !isHovered) {
+        // always-show is on) — the bubble renders regardless. One stopped by the
+        // usage limit keeps its label: at rest it would look finished.
+        if (!alwaysShowOverlay && !isSelected && !isHovered && !ch.usageLimit) {
           return (
             (bubbleNode || tagNode) && (
               <Fragment key={id}>
@@ -261,7 +262,9 @@ export function ToolOverlay({
         const hasWaitingBubble = ch.bubbleType === 'waiting';
         const subHasPermission = isSub && ch.bubbleType === 'permission';
         let activityText: string;
-        if (hasWaitingBubble && ch.waitingAwaitingInput) {
+        if (ch.usageLimit) {
+          activityText = usageLimitText({ resetsAt: ch.usageLimit.resetsAt, now: new Date() });
+        } else if (hasWaitingBubble && ch.waitingAwaitingInput) {
           // Idle, waiting on the user -> dedicated label. A finished turn (Stop)
           // shows only the checkmark and falls through to the normal idle text.
           activityText = WAITING_INPUT_ACTIVITY_TEXT;
@@ -295,7 +298,7 @@ export function ToolOverlay({
         const hasWaiting = ch.bubbleType === 'waiting';
 
         let dotColor: string | null = null;
-        if (hasPermission || hasWaiting) {
+        if (hasPermission || hasWaiting || ch.usageLimit) {
           dotColor = 'var(--color-status-permission)';
         } else if (isActive && (hasActiveTools || !isSub)) {
           dotColor = 'var(--color-status-active)';

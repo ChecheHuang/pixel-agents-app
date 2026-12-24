@@ -32,6 +32,17 @@ export function waitingKindOf({
   return bubbleType === 'permission' && !isStaleBubble ? 'permission' : null;
 }
 
+const MS_PER_SEC = 1000;
+
+/** 「等額度重置 15:45」；不是今天就帶日期。跟 `src/agent-status.js` 沒有共用：那邊只顯示狀態，不顯示時間。 */
+export function usageLimitText({ resetsAt, now }: { resetsAt?: number; now: Date }): string {
+  if (resetsAt === undefined) return '等額度重置';
+  const at = new Date(resetsAt * MS_PER_SEC);
+  const time = `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`;
+  const isToday = at.toDateString() === now.toDateString();
+  return `等額度重置 ${isToday ? '' : `${at.getMonth() + 1}/${at.getDate()} `}${time}`;
+}
+
 /** The label over an agent's head. */
 export function activityTextOf({ tools, bubbleType, isActive }: AgentActivityInputs): string {
   const latestFirst = [...tools].reverse();

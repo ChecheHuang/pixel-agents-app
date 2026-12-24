@@ -146,6 +146,15 @@ export interface AgentStatus {
   awaitingInput?: boolean;
 }
 
+/** The plan's usage limit stopped this agent; it waits for the reset. Sent right after an
+ *  `agentStatus` idle; any later `agentStatus` for the agent ends it. */
+export interface AgentUsageLimited {
+  type: 'agentUsageLimited';
+  id: number;
+  /** Epoch seconds; absent when the CLI did not say. */
+  resetsAt?: number;
+}
+
 /** 'idle': the user interrupted the turn — at rest, but not "done" (no chime, no checkmark). */
 export type AgentActivityStatus = 'active' | 'waiting' | 'idle';
 

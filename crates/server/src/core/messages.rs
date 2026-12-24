@@ -85,6 +85,13 @@ pub enum ServerMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         awaiting_input: Option<bool>,
     },
+    /// 被方案的用量上限擋下來，在等重置（緊接在 agentStatus idle 後面送）。之後任何一則 agentStatus 都代表不是了。
+    AgentUsageLimited {
+        id: AgentId,
+        /// epoch 秒；CLI 沒說就不帶。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resets_at: Option<u64>,
+    },
     AgentToolStart {
         id: AgentId,
         tool_id: String,
@@ -316,6 +323,7 @@ impl ServerMessage {
             Self::AgentSelected { .. } => "agentSelected",
             Self::ExistingAgents { .. } => "existingAgents",
             Self::AgentStatus { .. } => "agentStatus",
+            Self::AgentUsageLimited { .. } => "agentUsageLimited",
             Self::AgentToolStart { .. } => "agentToolStart",
             Self::AgentToolDone { .. } => "agentToolDone",
             Self::AgentToolsClear { .. } => "agentToolsClear",
@@ -967,6 +975,7 @@ mod tests {
             ServerMessage::TerminalSessionOpened { agent_id: 1 },
             ServerMessage::UsageLimits { provider_id: "claude".into(), five_hour: None, seven_day: None, updated_at: None },
             ServerMessage::AgentStatus { id: 1, status: AgentActivityStatus::Waiting, awaiting_input: Some(false) },
+            ServerMessage::AgentUsageLimited { id: 1, resets_at: Some(5) },
         ];
         for message in samples {
             assert_eq!(to_value(&message)["type"], message.type_name());

@@ -60,7 +60,11 @@ pub fn agent_activity_messages(agents: &Agents) -> Vec<ServerMessage> {
                     })
                 });
 
-            let status = if agent.is_waiting {
+            // 等額度重置：回合結束時也會標成 waiting，但那不是「做完了」
+            let limited = agent.usage_limit.map(|limit| ServerMessage::AgentUsageLimited { id, resets_at: limit.resets_at });
+            let status = if limited.is_some() {
+                Some(ServerMessage::AgentStatus { id, status: AgentActivityStatus::Idle, awaiting_input: None })
+            } else if agent.is_waiting {
                 Some(ServerMessage::AgentStatus { id, status: AgentActivityStatus::Waiting, awaiting_input: None })
             } else if agent.turn_active {
                 Some(ServerMessage::AgentStatus { id, status: AgentActivityStatus::Active, awaiting_input: None })
@@ -74,7 +78,7 @@ pub fn agent_activity_messages(agents: &Agents) -> Vec<ServerMessage> {
                 max_context_tokens: agent.max_context_tokens,
             });
 
-            team_info.into_iter().chain(regular_tools).chain(background_tools).chain(status).chain(context).collect::<Vec<_>>()
+            team_info.into_iter().chain(regular_tools).chain(background_tools).chain(status).chain(limited).chain(context).collect::<Vec<_>>()
         })
         .collect()
 }
@@ -82,7 +86,7 @@ pub fn agent_activity_messages(agents: &Agents) -> Vec<ServerMessage> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::agent::{test_support::agent, AgentState, BackgroundSpawn};
+    use crate::core::agent::{test_support::agent, AgentState, BackgroundSpawn, UsageLimitHit};
     use crate::core::store::AgentStateStore;
     use serde_json::{json, Value};
 
@@ -98,6 +102,16 @@ mod tests {
         a.active_tool_statuses.insert(tool_id.into(), "Running".into());
         a.active_tool_names.insert(tool_id.into(), name.into());
         a
+    }
+
+    #[test]
+    fn a_limited_agent_is_resent_as_limited_not_done() {
+        let mut store = AgentStateStore::new();
+        store.insert(AgentState { is_waiting: true, usage_limit: Some(UsageLimitHit { resets_at: Some(5) }), ..agent(1) });
+        assert_eq!(
+            values(&store),
+            vec![json!({ "type": "agentStatus", "id": 1, "status": "idle" }), json!({ "type": "agentUsageLimited", "id": 1, "resetsAt": 5 })]
+        );
     }
 
     #[test]

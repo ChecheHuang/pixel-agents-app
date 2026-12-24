@@ -27,6 +27,13 @@ pub struct BackgroundSpawn {
 
 pub type BackgroundSpawns = IndexMap<String, BackgroundSpawn>;
 
+/// 撞到方案的用量上限。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UsageLimitHit {
+    /// 什麼時候重置（epoch 秒）；CLI 沒說就是 None。
+    pub resets_at: Option<u64>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct AgentState {
     pub id: AgentId,
@@ -51,6 +58,8 @@ pub struct AgentState {
     /// 上次告訴前端這個 agent 在工作（active，還沒 waiting）。新連上的前端也要被告知：兩個工具之間沒有進行中的工具可以表示它在忙。
     pub turn_active: bool,
     pub permission_sent: bool,
+    /// 被方案的用量上限擋下來，在等重置。開始新的一輪、或重置時間到了就清掉。不存檔。
+    pub usage_limit: Option<UsageLimitHit>,
     pub had_tools_in_turn: bool,
     /// 角色的來源標籤（啟動時所在資料夾的名字）。
     pub directory_name: Option<String>,
@@ -132,6 +141,7 @@ impl AgentState {
             is_waiting: false,
             turn_active: false,
             permission_sent: false,
+            usage_limit: None,
             had_tools_in_turn: false,
             directory_name: None,
             launch_path: None,
