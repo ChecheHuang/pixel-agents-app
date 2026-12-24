@@ -332,6 +332,7 @@ fn a_binary_that_does_not_run_is_rejected_before_settings_change() {
 
 /// 正在執行（例如一個慢的狀態列）的舊版 hook 程式要能被換掉：Windows 上靠改名。
 #[test]
+#[cfg_attr(not(windows), ignore = "unix 執行中的檔案本來就能直接換；Mac 改過內容的執行檔簽章不對，開不起來")]
 fn a_running_hook_program_is_replaced() {
     let (_dir, paths) = temp_home();
     let source = Path::new(HOOK_EXE);

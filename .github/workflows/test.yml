@@ -45,7 +45,9 @@ jobs:
       - name: Server
         run: cargo test -p pixel-agents-server
 
+      # 前面沒過也照跑：一次看到所有問題
       - name: App
+        if: ${{ !cancelled() }}
         run: cargo test --bins
 
   # Mac 版沒有人手上隨時有機器可以試：至少每次都編過、跑過測試（含真的掛載 dmg 換掉 app）
@@ -62,5 +64,7 @@ jobs:
       - name: Server
         run: cargo test -p pixel-agents-server
 
+      # 前面沒過也照跑：一次看到所有問題
       - name: App
+        if: ${{ !cancelled() }}
         run: cargo test --bins
