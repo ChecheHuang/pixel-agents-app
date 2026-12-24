@@ -1,0 +1,46 @@
+name: test
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  # 主要給 Windows 用，終端機（ConPTY）與轉接程式的測試也只有 Windows 跑得到
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Frontend build, test, lint
+        working-directory: frontend
+        shell: bash
+        run: |
+          npm ci
+          npm run build
+          npm test
+          npm run lint
+          npm run format:check
+
+      - name: Injected scripts
+        shell: bash
+        run: node --test src/*.test.js
+
+      - name: Server
+        run: cargo test -p pixel-agents-server
+
+      - name: App
+        run: cargo test --bins

@@ -3,7 +3,7 @@
 //! pixel-agents 1.6 在 Windows 用 node-pty 啟動 `claude` 時只找完全同名的檔案、不套 PATHEXT
 //! （官方修正 PR #441／#454 尚未合併）。npm 全域安裝會在 nodejs 資料夾留一個沒副檔名的 bash 腳本
 //! `claude`，被找到後執行失敗（exit code 2）。小程式把本程式以 `claude.exe` 放進排在 PATH 最前面的
-//! 資料夾，這裡再依 PATH × PATHEXT 找出真正的 claude 執行。
+//! 資料夾，這裡再依 PATH × PATHEXT 找出真正的 claude 執行（都沒有就看原生安裝的位置，見 src/find_claude.rs）。
 //!
 //! 另外替「+」開的 Claude 帶上小程式寫在上一層資料夾的 `--settings claude-settings.json`（正體中文回覆）
 //! 與 `--plugin-dir plugin`（思考語言 hook、ask-me、connect-browser）。Mac 由 main.rs 產生的腳本做同一件事。
@@ -22,6 +22,10 @@
 mod shell_choice;
 
 #[cfg(windows)]
+#[path = "../find_claude.rs"]
+mod find_claude;
+
+#[cfg(windows)]
 fn main() {
     std::process::exit(windows_shim::run());
 }
@@ -37,12 +41,10 @@ mod windows_shim {
     use std::{
         env,
         os::windows::process::CommandExt,
-        path::{Path, PathBuf},
+        path::Path,
         process::Command,
     };
 
-    const COMMAND_NAME: &str = "claude";
-    const DEFAULT_PATHEXT: &str = ".COM;.EXE;.BAT;.CMD";
     const EXIT_NOT_FOUND: i32 = 127;
 
     #[link(name = "kernel32")]
@@ -57,32 +59,6 @@ mod windows_shim {
     /// 用 handler（不會被子程序繼承）而不是 SetConsoleCtrlHandler(NULL) 的忽略旗標（會被繼承）
     unsafe extern "system" fn swallow_ctrl_event(_event: u32) -> i32 {
         1
-    }
-
-    fn is_same_dir(a: &Path, b: &Path) -> bool {
-        match (a.canonicalize(), b.canonicalize()) {
-            (Ok(a), Ok(b)) => a == b,
-            _ => false,
-        }
-    }
-
-    /// 依 PATH 順序找，同一個資料夾內依 PATHEXT 順序；跳過自己所在的資料夾避免無限遞迴
-    fn find_real_claude(own_dir: &Path) -> Option<PathBuf> {
-        let path = env::var_os("PATH")?;
-        let pathext = env::var("PATHEXT").unwrap_or_else(|_| DEFAULT_PATHEXT.into());
-        let exts: Vec<String> = pathext
-            .split(';')
-            .filter(|e| !e.is_empty())
-            .map(str::to_ascii_lowercase)
-            .collect();
-
-        env::split_paths(&path)
-            .filter(|dir| !is_same_dir(dir, own_dir))
-            .find_map(|dir| {
-                exts.iter()
-                    .map(|ext| dir.join(format!("{COMMAND_NAME}{ext}")))
-                    .find(|candidate| candidate.is_file())
-            })
     }
 
     fn is_batch_file(path: &Path) -> bool {
@@ -238,8 +214,9 @@ mod windows_shim {
             Launch::Claude => {}
         }
 
-        let Some(real) = find_real_claude(&own_dir) else {
-            eprintln!("找不到 claude：請確認已安裝 Claude Code，且 claude 在 PATH 上");
+        let Some(real) = crate::find_claude::find_claude(Some(&own_dir)) else {
+            let native = crate::find_claude::native_install_dir().unwrap_or_default();
+            eprintln!("找不到 claude：PATH 和 {} 都沒有。請先安裝 Claude Code，再重開工坊", native.display());
             return EXIT_NOT_FOUND;
         };
 

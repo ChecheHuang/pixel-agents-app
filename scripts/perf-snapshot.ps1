@@ -11,7 +11,9 @@ if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'Run with pwsh (PowerShell 7)
 #   終端機持續輸出    另外用隔離的家目錄再開一次，開一個普通終端機每 30 毫秒印一列 → 量。
 #                     最貴的情境是 agent 一直輸出，只量閒置看不到；隔離是因為要開終端機，不能動到使用者真正的 session 紀錄。
 # （以前還量「主視窗＋工作區首頁」，首頁工作區 2026-12-16 拿掉了。）
-# 比的是「只算工坊＋WebView2」的數字（見 measure-perf.ps1 -Json），CPU 或記憶體比上一次多超過 15% 就在結果裡提醒。
+# 每個狀態量 $samples 次取中位數（單次會差到上百 MB）：主視窗、終端機持續輸出每次都重開，背景在同一次裡連量（降記憶體要等近兩分鐘）。
+# 比的是「只算工坊＋WebView2」的數字（見 measure-perf.ps1 -Json），CPU 或記憶體比上一次多超過 15% 就在結果裡提醒；
+# 記憶體另外跟固定的基準版本比：每版只多一點時，只跟上一次比永遠不會提醒。
 # 最後一行印 RESULT {json}：rows（這次各狀態的數字）、warnings（變重的項目）、skipped（沒量到的狀態與原因）、history（紀錄檔路徑）
 
 $ErrorActionPreference = 'Stop'
@@ -23,6 +25,9 @@ $cdpPort = 9333
 $readyTimeoutSec = 90
 $settleSec = 20
 $warnRatio = 1.15
+$samples = 3
+# 記憶體的固定基準。確定要接受新的用量時才改成那個版本，並在 commit 說明原因
+$baselineVersion = '0.10.16'
 # webview_memory.rs 的 BACKGROUND_DELAY 是 60 秒，之後記憶體還要一段時間才降完（實測 75 秒 379 MB、100 秒 165 MB）
 $backgroundWaitSec = 110
 $minimizeCommand = 6
@@ -57,18 +62,35 @@ function Stop-DevBuild($process) {
 }
 function Measure-DevBuild { pwsh -NoProfile -File (Join-Path $PSScriptRoot 'measure-perf.ps1') -Seconds $Seconds -Json | ConvertFrom-Json }
 
+function Get-Median([double[]]$values) { ($values | Sort-Object)[[math]::Floor($values.Count / 2)] }
+# 幾次量測合成一次：每個數字各取中位數
+function Merge-Samples($data) {
+  $merge = { param($part) [pscustomobject]@{
+      count  = Get-Median @($data | ForEach-Object { $_.$part.count })
+      cores  = Get-Median @($data | ForEach-Object { $_.$part.cores })
+      memory = Get-Median @($data | ForEach-Object { $_.$part.memory })
+    } }
+  [pscustomobject]@{ app = & $merge 'app'; total = & $merge 'total' }
+}
+
 $rows = @()
 $skipped = @()
 
+$mainSamples = @()
+1..($samples - 1) | ForEach-Object {
+  $process = Start-DevBuild ''
+  try { $mainSamples += Measure-DevBuild } finally { Stop-DevBuild $process }
+}
 $process = Start-DevBuild ''
 try {
-  $rows += [pscustomobject]@{ state = '主視窗'; data = Measure-DevBuild }
+  $mainSamples += Measure-DevBuild
+  $rows += [pscustomobject]@{ state = '主視窗'; data = Merge-Samples $mainSamples }
   $window = (Get-Process -Id $process.Id).MainWindowHandle
   if ($window -eq [IntPtr]::Zero) { $skipped += '背景：找不到開發版的視窗' }
   else {
     [PerfSnapshot.Native]::ShowWindow($window, $minimizeCommand) | Out-Null
     Start-Sleep -Seconds $backgroundWaitSec
-    $rows += [pscustomobject]@{ state = '背景'; data = Measure-DevBuild }
+    $rows += [pscustomobject]@{ state = '背景'; data = Merge-Samples @(1..$samples | ForEach-Object { Measure-DevBuild }) }
   }
 } finally {
   Stop-DevBuild $process
@@ -87,17 +109,24 @@ $original = @{}
 $isolated.Keys | ForEach-Object { $original[$_] = [Environment]::GetEnvironmentVariable($_) }
 try {
   $isolated.Keys | ForEach-Object { [Environment]::SetEnvironmentVariable($_, $isolated[$_]) }
-  $process = Start-DevBuild $alwaysVisibleArgs
-  try {
-    $script = (Get-Content (Join-Path $PSScriptRoot 'perf-stream.js') -Raw -Encoding utf8).Replace('__DIR__', $streamFolder.Replace('\', '/'))
-    $stream = try { node $cdpEval eval $script | ConvertFrom-Json } catch { [pscustomobject]@{ error = "$_" } }
-    if ($stream.error) { $skipped += "終端機持續輸出：$($stream.error)" }
-    elseif (-not $stream.isStreaming) { $skipped += '終端機持續輸出：終端機沒有在輸出（要有 node）' }
-    elseif ($stream.visibility -ne 'visible') { $skipped += '終端機持續輸出：頁面看不到，畫面沒有在重畫' }
-    else { $rows += [pscustomobject]@{ state = '終端機持續輸出'; data = Measure-DevBuild } }
-  } finally {
-    Stop-DevBuild $process
+  $streamSamples = @()
+  $streamProblem = $null
+  foreach ($sample in 1..$samples) {
+    $process = Start-DevBuild $alwaysVisibleArgs
+    try {
+      $script = (Get-Content (Join-Path $PSScriptRoot 'perf-stream.js') -Raw -Encoding utf8).Replace('__DIR__', $streamFolder.Replace('\', '/'))
+      $stream = try { node $cdpEval eval $script | ConvertFrom-Json } catch { [pscustomobject]@{ error = "$_" } }
+      $streamProblem = if ($stream.error) { $stream.error }
+      elseif (-not $stream.isStreaming) { '終端機沒有在輸出（要有 node）' }
+      elseif ($stream.visibility -ne 'visible') { '頁面看不到，畫面沒有在重畫' }
+      if ($streamProblem) { break }
+      $streamSamples += Measure-DevBuild
+    } finally {
+      Stop-DevBuild $process
+    }
   }
+  if ($streamProblem) { $skipped += "終端機持續輸出：$streamProblem" }
+  else { $rows += [pscustomobject]@{ state = '終端機持續輸出'; data = Merge-Samples $streamSamples } }
 } finally {
   $original.Keys | ForEach-Object { [Environment]::SetEnvironmentVariable($_, $original[$_]) }
 }
@@ -118,17 +147,21 @@ $header = @(
   '| --- | --- | --- | --- | --- | --- | --- | --- |'
 )
 $existing = if (Test-Path $history) { Get-Content $history -Encoding utf8 } else { $header }
-function Get-Previous([string]$state) {
-  $line = $existing | Where-Object { $_ -match "^\| [0-9-]+ \|.*\| $([regex]::Escape($state)) \|" } | Select-Object -Last 1
+# 這個狀態最後一次的數字；給了版本就只看那個版本
+function Get-Recorded([string]$state, [string]$ofVersion) {
+  $versionPattern = if ($ofVersion) { [regex]::Escape($ofVersion) } else { '[^|]+' }
+  $line = $existing | Where-Object { $_ -match "^\| [0-9-]+ \| $versionPattern \|.*\| $([regex]::Escape($state)) \|" } | Select-Object -Last 1
   if (-not $line) { return $null }
   $cells = $line.Trim('|').Split('|') | ForEach-Object { $_.Trim() }
   [pscustomobject]@{ cores = [double]$cells[5]; memory = [double]$cells[6] }
 }
 
 $warnings = @($rows | ForEach-Object {
-    $previous = Get-Previous $_.state
-    if (-not $previous) { return }
     $now = $_.data.app
+    $baseline = Get-Recorded $_.state $baselineVersion
+    if ($baseline -and $now.memory -gt $baseline.memory * $warnRatio) { "$($_.state) 記憶體比基準 $baselineVersion 多：$($baseline.memory) → $($now.memory) MB" }
+    $previous = Get-Recorded $_.state
+    if (-not $previous) { return }
     if ($previous.memory -gt 0 -and $now.memory -gt $previous.memory * $warnRatio) { "$($_.state) 記憶體 $($previous.memory) → $($now.memory) MB" }
     if ($previous.cores -gt 0 -and $now.cores -gt $previous.cores * $warnRatio) { "$($_.state) CPU $($previous.cores) → $($now.cores) 核" }
   })

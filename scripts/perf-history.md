@@ -1,6 +1,6 @@
 # 常駐成本紀錄
 
-每次發布前由 `scripts/perf-snapshot.ps1` 量開發版（debug build）10 秒。
+每次發布前由 `scripts/perf-snapshot.ps1` 量開發版（debug build）10 秒；0.10.24 起每個狀態量三次取中位數，之前是單次。
 「主視窗」沒有開任何 agent；「背景」是把視窗縮到最小、降記憶體之後；「終端機持續輸出」是在隔離的家目錄開一個終端機每 30 毫秒印一列（後兩個 2026-12-23 起）。
 「app」只算工坊與 WebView2；「全部」含它開的 node server 等子程序（server 已經由別的實例開著時不含）。
 

@@ -43,7 +43,7 @@ Tauri 2 桌面程式：Rust 在 `src/*.rs`，畫面是 pixel-agents 的網頁（
    pwsh -NoProfile -File scripts/measure-perf.ps1 -Seconds 10
    ```
 3. 參考數字（2026-12-13，20 核）：只有主視窗約 0.3～0.4 核、700～800 MB；每多開一個視窗約 +0.3 核、+230 MB。
-4. 發布前的紀錄：`scripts/perf-snapshot.ps1` 自己開開發版量「主視窗」「背景」（縮到最小、降記憶體之後）「終端機持續輸出」（另開一個隔離的家目錄），寫進 `scripts/perf-history.md` 跟上一次比（release skill 會跑，約 4 分鐘）。
+4. 發布前的紀錄：`scripts/perf-snapshot.ps1` 自己開開發版量「主視窗」「背景」（縮到最小、降記憶體之後）「終端機持續輸出」（另開一個隔離的家目錄），各量三次取中位數，寫進 `scripts/perf-history.md` 跟上一次比，記憶體另外跟固定的基準版本比（release skill 會跑，約 8 分鐘）。
 
 ## 前端（`frontend/`）：跟辦公室畫面互動走接口
 
@@ -80,6 +80,10 @@ Tauri 2 桌面程式：Rust 在 `src/*.rs`，畫面是 pixel-agents 的網頁（
 - 用 CDP 的 `Performance.getMetrics`（`ScriptDuration`、`LayoutCount`、`RecalcStyleCount`）量一段時間的差，再用 `Profiler` 看是哪個進入點；要開 `Emulation.setFocusEmulationEnabled`，不然視窗在背景時定時工作根本不跑。
 - 前後要用**同一個情境**（幾個 agent、顯示哪個終端機、辦公室有沒有被蓋住）；機器忙的時候時間會整體變大，這時改成數「執行了幾次」。
 - 正式版開著時，帶除錯埠的開發版起不來（共用瀏覽器資料夾）：給開發版獨立的 `USERPROFILE`／`LOCALAPPDATA`／`APPDATA` 。開發版預設用 3199 開自己的 server；設 `PIXEL_AGENTS_APP_PORT=3100` 才會當客戶端連進正式版的 server（swap-version 的驗收用，不是在測自己的後端）。
+
+## 使用者那邊出問題時
+
+正式版的 `eprintln!` 寫進 `%LOCALAPPDATA%\pixel-agents-app\workshop.log`（Mac 在 `~/Library/Application Support/pixel-agents-app/`；滿 1 MB 換檔，`src/app_log.rs`）。請使用者按設定 → 進階 →「複製診斷資訊」貼過來。錯誤都要印到 stderr 才查得到；不要印 token、金鑰或對話內容。開發版照舊印在主控台，要試寫檔就設 `PIXEL_AGENTS_APP_LOG=1`。
 
 ## 其他 agent 回報的問題
 

@@ -458,7 +458,7 @@
     },
     { title: '工具與整合', keys: ['data-pa-new-window', 'data-pa-ide-bridge', 'data-pa-install-mcp', 'data-pa-combo-record', 'data-pa-update', 'data-pa-node'] },
     // 會讓 Claude 不問就動手的開關放最底下，避免夾在外觀選項裡被誤點
-    { title: '進階', keys: ['除錯檢視', '略過權限確認', 'data-pa-desktop-send-toast', 'data-pa-settings-backup'] },
+    { title: '進階', keys: ['除錯檢視', '略過權限確認', 'data-pa-desktop-send-toast', 'data-pa-settings-backup', 'data-pa-diagnostics'] },
   ];
   const DEFAULT_GROUP_INDEX = 3;
   const readActiveTab = () => {
@@ -695,6 +695,23 @@
     return row;
   };
 
+  // 出問題時給開發者看的資料（app_log.rs）：版本、系統、claude 在哪裡、最近的 log
+  const createDiagnosticsRow = (template) => {
+    const row = template.cloneNode(false);
+    row.setAttribute('data-pa-diagnostics', 'true');
+    row.append(Object.assign(document.createElement('span'), { textContent: '複製診斷資訊' }));
+    row.title = '出問題時用：把版本、系統、claude 的位置與最近的紀錄放進剪貼簿，貼給幫你查問題的人';
+    row.addEventListener('click', async () => {
+      try {
+        await invoke('clipboard_set_text', { text: await invoke('diagnostics_report') });
+        window.__paUi.notice({ title: '診斷資訊已複製', lines: ['貼給幫你查問題的人就可以。token 與家目錄已經遮掉，但紀錄裡可能有專案名稱，貼到公開的地方前先看一下。'] });
+      } catch (error) {
+        window.__paUi.notice({ title: '複製不了診斷資訊', lines: [window.__paUi.friendlyError(error)] });
+      }
+    });
+    return row;
+  };
+
   // ---- 工具列按鈕：五列收成一列摘要（顯示開著的按鈕圖示），點了展開各列調開關與順序 ----
   const TOOLBAR_SUMMARY_ATTRIBUTE = 'data-pa-toolbar-summary';
   const iconOf = (label) => label.split(' ')[0];
@@ -728,7 +745,7 @@
     // 放在面板所有列的最後面
     template.parentElement.append(createNewWindowRow(template), createRow(template), ...(window.__paLine ? [window.__paLine.settingsRow(template)] : []), ...(window.__paLan ? [window.__paLan.settingsRow(template)] : []), ...(window.__paPhonePush ? [window.__paPhonePush.settingsRow(template)] : []), ...(window.__paUpdate ? [window.__paUpdate.settingsRow(template)] : []), ...(window.__paNode ? [window.__paNode.settingsRow(template)] : []), createHtmlRow(template), createAdvisorRow(template), createCodingStyleRow(template), createIdeBridgeRow(template), createTemplateRow(template), createClearTemplateRow(template), createVoiceKeyRow(template), ...(window.__paToolbar ? createToolbarRows(template) : []), createPowerRow(template), createSmoothRow(template), createDockBackgroundRow(template), createDesktopNotifyRow(template), createDesktopElicitRow(template), ...(IS_WINDOWS ? [createDesktopSendToastRow(template), createAttentionBadgeRow(template)] : []), createAttentionBubbleRow(template), ...(IS_WINDOWS ? [createRecordSystemRow(template), createRecordMicRow(template)] : []));
     const panel = template.parentElement;
-    panel.append(...COMBOS.map((combo) => createComboRow({ template, panel, combo })), ...(window.__paToolbar ? [createToolbarSummaryRow({ template, panel })] : []), ...(window.__paSettingsBackup ? [createBackupRow(template)] : []));
+    panel.append(...COMBOS.map((combo) => createComboRow({ template, panel, combo })), ...(window.__paToolbar ? [createToolbarSummaryRow({ template, panel })] : []), ...(window.__paSettingsBackup ? [createBackupRow(template)] : []), createDiagnosticsRow(template));
     if (window.__paToolbar) arrangeToolbarRows(panel);
     applyGroups(panel);
   };

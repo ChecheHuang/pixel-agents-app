@@ -63,7 +63,8 @@ roxmltree = "0.21.3"
 calamine = { version = "0.40.0", default-features = false, features = ["dates"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rcgen = { version = "0.13", default-features = false, features = ["crypto", "ring", "pem"] }
-time = "0.3"
+# local-offset：log 檔用當地時間（app_log.rs）
+time = { version = "0.3", features = ["local-offset"] }
 # 後端從 Node 搬到 Rust（docs/takeover-plan.md 第二階段）：在工坊自己的程序裡跑 server（src/backend.rs）
 pixel-agents-server = { path = "crates/server" }
 
@@ -72,7 +73,7 @@ pixel-agents-server = { path = "crates/server" }
 webview2-com = "0.39"
 windows-core = "0.62"
 # 瀏覽器框選截圖：WebView2 原生截圖要用的記憶體串流（版本跟 webview2-com 用的一致）
-windows = { version = "0.62", features = ["Devices_Geolocation", "Foundation", "Foundation_Collections", "Globalization", "Graphics_Imaging", "Media_Ocr", "Storage_Streams", "Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Diagnostics_ToolHelp", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Accessibility", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62", features = ["Devices_Geolocation", "Foundation", "Foundation_Collections", "Globalization", "Graphics_Imaging", "Media_Ocr", "Storage_Streams", "Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Accessibility", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 win32job = "2"
 # 系統通知：要能收到點擊（tauri-plugin-notification 桌面版沒有點擊回呼）
 tauri-winrt-notification = "0.8"

@@ -1,6 +1,7 @@
 // release 版不跳黑色主控台視窗
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod app_log;
 mod app_port;
 // pixel-agents 的後端：程序內的 Rust server（crates/server）
 mod backend;
@@ -24,6 +25,7 @@ mod conversations;
 #[cfg(windows)]
 mod embedded_helpers;
 mod file_drop;
+mod find_claude;
 mod files;
 #[cfg(windows)]
 mod first_show;
@@ -790,8 +792,10 @@ if [ "$(cat "$app_dir/ide-bridge" 2>/dev/null)" != "0" ] && mkdir -p "$ide_dir" 
     rm -f "$ide_dir/request-$$.json"
   fi
 fi
+# PATH 都沒有才看 Claude Code 原生安裝的位置（跟 src/find_claude.rs 同一個順序）
+search_path="$PATH:$HOME/.local/bin"
 IFS=:
-for dir in $PATH; do
+for dir in $search_path; do
   { [ -z "$dir" ] || [ "$dir" = "$self_dir" ]; } && continue
   if [ -f "$dir/claude" ] && [ -x "$dir/claude" ]; then
     unset IFS
@@ -808,7 +812,7 @@ for dir in $PATH; do
     exec "${SHELL:-/bin/zsh}" -l
   fi
 done
-echo "找不到 claude：請確認已安裝 Claude Code，且 claude 在 PATH 上" >&2
+echo "找不到 claude：PATH 和 $HOME/.local/bin 都沒有。請先安裝 Claude Code，再重開工坊" >&2
 exit 127
 "#;
 
@@ -1124,17 +1128,23 @@ fn set_page_zoom(webview: tauri::Webview, factor: f64) -> Result<(), String> {
 }
 
 fn main() {
+    // 正式版沒有主控台：先把 stderr 接起來，之後的錯誤才留得下來
+    let captured = app_log::capture_stderr();
     // 在載入任何 DLL、開任何終端機之前
     pixel_agents_server::terminal::process::use_system_conpty();
     // 更新後重開：等舊的結束再開始（同樣會改環境變數，要在任何執行緒開起來之前）
     self_update::wait_for_previous();
     // 要在任何執行緒開起來之前改環境變數（見 prepare_env_for_server）
     prepare_env_for_server();
+    if let Some(captured) = captured {
+        app_log::start(captured);
+    }
     tauri::Builder::default()
         // 自己開的 server 放這裡（當客戶端連別人的 server 時一直是空的）
         .manage(backend::EmbeddedServer::default())
         .invoke_handler(tauri::generate_handler![
             set_page_zoom,
+            app_log::diagnostics_report,
             open_new_window,
             dev_quick_swap,
             recording_audio::recording_audio_settings,
