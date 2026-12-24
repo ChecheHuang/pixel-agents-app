@@ -5,6 +5,7 @@
 //! - projects：目前「+」選單裡的專案資料夾（開新 agent 要選哪一個）
 //! - name_agent：新開的 agent 取名
 //! - phone_camera_snapshot：從主畫面正在顯示的手機即時取景擷取一張，存成圖片（沒有取景就回說明）
+//! - phone_camera_clip：取景中的一段（剛剛過去或從現在起幾秒）排成連拍拼圖
 //! - desktop_windows／desktop_screenshot：桌面視窗清單與截圖（desktop_capture.rs，只讀）
 //! - desktop_input：帶到前景、點擊、打字、按鍵（desktop_input.rs）；desktop_watch：等畫面變化或文字出現（desktop_watch.rs）
 //! - link_agents：agent 之間送了訊息或交接，記一筆讓卡片顯示來源與去向（頁面的名字只存在頁面裡）
@@ -145,6 +146,7 @@ pub fn handle(app: &AppHandle, op: &str, args: &Value) -> Result<String, String>
         "projects" => run_in_main(app, "return window.__paDesktop.projects();", QUERY_TIMEOUT),
         "show_images" => show_images(app, args),
         "phone_camera_snapshot" => crate::lan::camera_snapshot(app),
+        "phone_camera_clip" => crate::lan::camera_clip(app, args),
         // 桌面視窗清單與截圖（只讀）：視窗清單 MCP 那邊已經請使用者確認過；截圖不先倒數，截完在右上角顯示縮圖
         "desktop_windows" => crate::desktop_capture::windows_list(),
         "desktop_screenshot" => crate::desktop_capture::screenshot(args).inspect(|result| show_preview(app, result)),

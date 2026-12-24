@@ -51,7 +51,8 @@ pub fn request(op: &str, args: Value) -> Result<String, String> {
     stream
         .set_read_timeout(Some(match op {
             "record_stop" => RECORD_STOP_TIMEOUT,
-            "eval" => EVAL_RESPONSE_TIMEOUT,
+            // phone_camera_clip 最多要等 30 秒才拍完，再加上排版
+            "eval" | "phone_camera_clip" => EVAL_RESPONSE_TIMEOUT,
             "confirm" => CONFIRM_RESPONSE_TIMEOUT,
             "desktop_watch" => WATCH_RESPONSE_TIMEOUT,
             "desktop_input" => INPUT_RESPONSE_TIMEOUT,

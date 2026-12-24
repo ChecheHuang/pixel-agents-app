@@ -89,11 +89,11 @@
 <div id="progress" role="status"></div>
 <section id="camera" class="card">
   <div class="top"><div class="name">📷 即時取景</div><span id="camera-state" class="badge">未開</span></div>
-  <div class="sub">畫面會即時顯示在電腦上工坊的右下角；Claude 要看時是向工坊要一張。只有開著「取景中」才看得到，用完請按停止（電腦上的小窗也能停止）。第一次按「開啟取景」會跳出憑證警告（連線是加密的，但憑證是這台電腦自己簽的）：Android 點「進階」→「繼續前往」；iPhone 點「顯示詳細資訊」→「瀏覽此網站」，然後允許相機。</div>
+  <div class="sub">畫面會即時顯示在電腦上工坊的右下角，工坊只留最近 30 秒、停止就丟掉；Claude 要看時是向工坊要一張或一段。只有開著「取景中」才看得到，用完請按停止（電腦上的小窗也能停止）。第一次按「開啟取景」會跳出憑證警告（連線是加密的，但憑證是這台電腦自己簽的）：Android 點「進階」→「繼續前往」；iPhone 點「顯示詳細資訊」→「瀏覽此網站」，然後允許相機。</div>
   <video id="camera-video" playsinline muted hidden></video>
-  <div id="camera-live" hidden>🔴 取景中：Claude 隨時可以看一張。手機畫面要保持亮著，不用時請按「停止取景」。</div>
+  <div id="camera-live" hidden>🔴 取景中：Claude 隨時可以看，也能回看最近 30 秒。手機畫面要保持亮著，不用時請按「停止取景」。</div>
   <div id="camera-note" hidden></div>
-  <div class="actions"><button type="button" id="camera-toggle" class="primary" disabled>開啟取景</button><button type="button" id="camera-flip" hidden>🔄 切到前鏡頭</button><button type="button" id="camera-shot" hidden>📸 截圖</button></div>
+  <div class="actions"><button type="button" id="camera-toggle" class="primary" disabled>開啟取景</button><button type="button" id="camera-flip" hidden>🔄 切到前鏡頭</button><button type="button" id="camera-shot" hidden>📸 截圖</button><button type="button" id="camera-clip" hidden>⏺ 錄一段</button></div>
   <div id="camera-shot-box" hidden>
     <img id="camera-shot-preview" alt="截圖預覽">
     <textarea id="camera-shot-note" rows="2" placeholder="備註（選填）：想讓它看什麼、問什麼"></textarea>
@@ -795,6 +795,7 @@
     toggle: document.getElementById('camera-toggle'),
     flip: document.getElementById('camera-flip'),
     shot: document.getElementById('camera-shot'),
+    clip: document.getElementById('camera-clip'),
   };
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const showCameraNote = (text) => {
@@ -810,6 +811,7 @@
     cameraEl.toggle.className = camera.isLive ? '' : 'primary';
     cameraEl.flip.hidden = !camera.isLive;
     cameraEl.shot.hidden = !camera.isLive;
+    cameraEl.clip.hidden = !camera.isLive;
     cameraEl.flip.disabled = camera.isFlipping;
     cameraEl.flip.textContent = `🔄 切到${CAMERA_FACING_LABEL[otherFacing(camera.facing)]}`;
     // 手機上的預覽前鏡頭左右鏡像（像照鏡子）；傳給電腦的是沒鏡像的真實畫面，文字才不會是反的
@@ -877,6 +879,8 @@
     camera.run += 1;
     camera.pc?.close();
     camera.pc = null;
+    // 錄到一半的就丟掉
+    stopRecorder();
     camera.stream?.getTracks().forEach((track) => track.stop());
     camera.stream = null;
     cameraEl.video.srcObject = null;
@@ -996,7 +1000,8 @@
 
   // ---- 📸 截圖送給 agent：定格一張相機當下的完整解析度畫面（不鏡像），可加備註、選 agent，確認後才上傳送出 ----
   const SHOT_JPEG_QUALITY = 0.9;
-  const shot = { file: null, url: '', lastAgentId: null };
+  // mediaNote：接在訊息裡、檔案路徑前面的說明；沒有就用檔案類型的（MEDIA_NOTE）
+  const shot = { file: null, url: '', mediaNote: null, lastAgentId: null };
   const shotEl = {
     box: document.getElementById('camera-shot-box'),
     preview: document.getElementById('camera-shot-preview'),
@@ -1022,10 +1027,20 @@
 
   const discardShot = () => {
     if (shot.url) URL.revokeObjectURL(shot.url);
-    Object.assign(shot, { file: null, url: '' });
+    Object.assign(shot, { file: null, url: '', mediaNote: null });
     shotEl.preview.removeAttribute('src');
     shotEl.note.value = '';
     shotEl.box.hidden = true;
+  };
+
+  const previewShot = ({ blob, name, mediaNote = null }) => {
+    showError('');
+    discardShot();
+    Object.assign(shot, { file: new File([blob], name, { type: blob.type }), url: URL.createObjectURL(blob), mediaNote });
+    shotEl.preview.src = shot.url;
+    shotEl.box.hidden = false;
+    drawShotAgents();
+    shotEl.box.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   };
 
   const takeShot = async () => {
@@ -1036,14 +1051,66 @@
     canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
     const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', SHOT_JPEG_QUALITY));
     if (!blob) return showError('截圖失敗');
-    showError('');
-    discardShot();
-    shot.file = new File([blob], `camera-${Date.now()}.jpg`, { type: 'image/jpeg' });
-    shot.url = URL.createObjectURL(blob);
-    shotEl.preview.src = shot.url;
-    shotEl.box.hidden = false;
-    drawShotAgents();
-    shotEl.box.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    previewShot({ blob, name: `camera-${Date.now()}.jpg` });
+  };
+
+  // ---- ⏺ 錄一段：再按一下（或滿 30 秒）停止，排成連拍拼圖，之後跟截圖同一套（預覽、備註、選 agent、送出）。
+  // 不附影片檔：Claude 看不了影片，只會多傳好幾 MB ----
+  const clip = { load: null, stopper: null, frames: [] };
+  // 跟電腦主視窗共用的 phone-clip.js；第一次錄才載入
+  const loadClipTools = () =>
+    (clip.load ??= new Promise((resolve, reject) => {
+      const script = make('script', { src: `/vendor/phone-clip.js?t=${encodeURIComponent(token)}` });
+      script.onload = () => resolve(window.__paPhoneClip);
+      script.onerror = () => {
+        clip.load = null;
+        reject(new Error('載不到錄影元件'));
+      };
+      document.head.append(script);
+    }));
+  const drawClip = (text) => {
+    if (cameraEl.clip.textContent !== text) cameraEl.clip.textContent = text;
+  };
+  // 停止錄影，回傳錄到的畫面（沒在錄就是空的）
+  const stopRecorder = () => {
+    const { stopper, frames } = clip;
+    Object.assign(clip, { stopper: null, frames: [] });
+    stopper?.abort();
+    drawClip('⏺ 錄一段');
+    return frames;
+  };
+  const finishClip = async () => {
+    const frames = stopRecorder();
+    if (!frames.length) return showError('還沒有錄到畫面，等相機亮起來再按');
+    try {
+      const { cellsForRecording, pickFrames, composeSheet, secondsLabel } = await loadClipTools();
+      const durationMs = frames.at(-1).at - frames[0].at;
+      const picked = pickFrames({ frames, count: cellsForRecording(durationMs) });
+      const { blob } = await composeSheet(picked);
+      const mediaNote = `[手機錄的一段 ${secondsLabel(durationMs)}：${picked.length} 格連拍，由左到右、由上到下，每格左上是從開始起算的秒數]`;
+      previewShot({ blob, name: `camera-clip-${Date.now()}.png`, mediaNote });
+    } catch (error) {
+      showError(`錄影整理失敗：${error.message}`);
+    }
+  };
+  const startClip = async () => {
+    const stopper = new AbortController();
+    Object.assign(clip, { stopper, frames: [] });
+    drawClip('⏹ 停止（0 秒）');
+    try {
+      const { record, KEEP_MS } = await loadClipTools();
+      const onFrame = (frame) => {
+        clip.frames.push(frame);
+        const elapsedMs = frame.at - clip.frames[0].at;
+        drawClip(`⏹ 停止（${Math.floor(elapsedMs / 1000)} 秒）`);
+        if (elapsedMs >= KEEP_MS) finishClip();
+      };
+      await record({ video: cameraEl.video, signal: stopper.signal, onFrame });
+    } catch (error) {
+      if (clip.stopper !== stopper) return;
+      stopRecorder();
+      showError(`錄不了：${error.message}`);
+    }
   };
 
   const sendShot = async () => {
@@ -1053,12 +1120,12 @@
     state.isUploading = true;
     shotEl.send.disabled = true;
     try {
-      const { kind, path } = await upload({ file: shot.file, onProgress: (ratio) => showProgress(`上傳截圖 ${Math.round(ratio * 100)}%`) });
-      const message = [shotEl.note.value.trim(), `${MEDIA_NOTE[kind]} ${path}`].filter(Boolean).join('\n');
+      const { kind, path } = await upload({ file: shot.file, onProgress: (ratio) => showProgress(`上傳 ${Math.round(ratio * 100)}%`) });
+      const message = [shotEl.note.value.trim(), `${shot.mediaNote ?? MEDIA_NOTE[kind]} ${path}`].filter(Boolean).join('\n');
       await api({ path: `/api/agents/${agentId}/text`, body: { text: message } });
       shot.lastAgentId = agentId;
       showError('');
-      showCameraNote(`✅ 截圖已送給「${agent?.name ?? agentId}」`);
+      showCameraNote(`✅ 已送給「${agent?.name ?? agentId}」`);
       discardShot();
     } catch (error) {
       showError(error.message);
@@ -1071,6 +1138,7 @@
   };
 
   cameraEl.shot.addEventListener('click', takeShot);
+  cameraEl.clip.addEventListener('click', () => (clip.stopper ? finishClip() : startClip()));
   shotEl.send.addEventListener('click', sendShot);
   shotEl.cancel.addEventListener('click', discardShot);
   shotEl.agent.addEventListener('change', () => (shot.lastAgentId = Number(shotEl.agent.value) || shot.lastAgentId));

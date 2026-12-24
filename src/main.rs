@@ -1417,6 +1417,7 @@ fn main() {
                     .initialization_script(include_str!("update-check.js"))
                     .initialization_script(include_str!("node-runtime.js"))
                     .initialization_script(include_str!("phone-push.js"))
+                    .initialization_script(include_str!("phone-clip.js"))
                     .initialization_script(include_str!("phone-camera.js"))
                     .initialization_script(include_str!("window-title.js"))
                     .initialization_script(include_str!("command-palette.js"));

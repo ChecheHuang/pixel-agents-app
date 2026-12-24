@@ -44,7 +44,7 @@ const INSTRUCTIONS: &str = "這個 server 連到使用者電腦上的 Pixel Agen
 送出前請先跟使用者確認內容。只有小程式開的 agent（openedByApp 為 true）有終端機可讀寫。\
 要同時交代好幾個 agent 用 send_to_agents（使用者只要確認一次）；交代完用 wait_for_agent 等它做完或需要人回答，不要一直重複讀畫面；\
 要把一個 agent 的成果交給另一個 agent 接手用 handoff_agent；使用工坊本身（這些工具、卡片、交接）遇到問題或缺功能，用 report_issue 回報，不用問使用者。\nshow_images 在工坊中間叫出圖片面板給使用者看圖（可切換上下張）。
-phone_camera_snapshot 從使用者手機的相機拍一張畫面（手機要先開「取景中」），拍到的存成圖片用 Read 看。\nbrowser_* 操作小程式的內建瀏覽器（共用使用者的登入狀態，可以有好幾個）：先 browser_list，已經有瀏覽器就問使用者要開新的還是用哪一個，再 browser_open；browser_read 看內容與元素編號，用編號 browser_click／browser_type。";
+phone_camera_snapshot 從使用者手機的相機拍一張畫面（手機要先開「取景中」），拍到的存成圖片用 Read 看；會動的、有先後的（按下去的反應、動畫、一閃而過的畫面）改用 phone_camera_clip 拿一段連拍。\nbrowser_* 操作小程式的內建瀏覽器（共用使用者的登入狀態，可以有好幾個）：先 browser_list，已經有瀏覽器就問使用者要開新的還是用哪一個，再 browser_open；browser_read 看內容與元素編號，用編號 browser_click／browser_type。";
 
 struct RpcError {
     code: i64,

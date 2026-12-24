@@ -13,7 +13,7 @@
 //! - 區網走 http 不加密：同一個 Wi‑Fi 上的人看得到傳輸內容，設定裡會提醒只在信任的網路開
 //! - 即時取景（相機）：瀏覽器只在 https 開相機，所以同一個埠也收 https（每次現做自簽憑證，見 lan_tls.rs）；
 //!   手機按「開啟取景」後用 WebRTC 把畫面直接傳給主視窗右下角的小窗即時顯示（這裡只轉送連線資訊，見 lan_camera.rs、phone-camera.js）；
-//!   Claude 用 MCP 工具 phone_camera_snapshot 向工坊要畫面，由主視窗從正在播的影片擷取一張
+//!   Claude 用 MCP 工具 phone_camera_snapshot 向工坊要畫面，由主視窗從正在播的影片擷取一張；phone_camera_clip 要的是一段（連拍拼圖）
 //! 一條連線一條執行緒、一次一個請求（Connection: close），跟 tunnels.rs 的小伺服器同一種寫法。
 
 use serde_json::{json, Value};
@@ -117,7 +117,7 @@ pub(crate) enum Route {
     // 即時終端機：一直開著的回應，逐行送終端機輸出；直接打字（原樣送進終端機）
     Stream(u64),
     Input(u64),
-    // 即時終端機用的 xterm.js（靜態檔，不含資料；<script> 帶不了標頭，跟頁面一樣不驗裝置碼）
+    // 即時終端機用的 xterm.js、「錄一段」用的 phone-clip.js（靜態檔，不含資料；<script> 帶不了標頭，跟頁面一樣不驗裝置碼）
     Vendor(&'static str),
     Conversation(u64),
     Control(u64),
@@ -151,6 +151,7 @@ pub(crate) fn route_of(method: &str, path_and_query: &str) -> Route {
         ("POST", ["api", "agents", id, "input"]) => id.parse().map_or(Route::NotFound, Route::Input),
         ("GET", ["vendor", "xterm.js"]) => Route::Vendor("xterm.js"),
         ("GET", ["vendor", "xterm.css"]) => Route::Vendor("xterm.css"),
+        ("GET", ["vendor", "phone-clip.js"]) => Route::Vendor("phone-clip.js"),
         ("GET", ["api", "agents", id, "conversation"]) => id.parse().map_or(Route::NotFound, Route::Conversation),
         ("POST", ["api", "agents", id, "control"]) => id.parse().map_or(Route::NotFound, Route::Control),
         ("POST", ["api", "agents", id, "close"]) => id.parse().map_or(Route::NotFound, Route::Close),
@@ -577,11 +578,12 @@ fn screen(app: &AppHandle, agent_id: u64) -> Result<Value, String> {
     terminal::read_output(agent_id, SCREEN_LINES).map(|screen| json!({ "screen": screen }))
 }
 
-/// 即時終端機的 xterm.js（repo 的 src/vendor/xterm，MIT 授權）
+/// 即時終端機的 xterm.js（repo 的 src/vendor/xterm，MIT 授權），與跟主視窗共用的 phone-clip.js
 fn vendor_file(name: &str) -> Response {
     match name {
         "xterm.js" => Response { status: "200 OK", content_type: "text/javascript; charset=utf-8", body: include_str!("vendor/xterm/xterm.js").to_string() },
         "xterm.css" => Response { status: "200 OK", content_type: "text/css; charset=utf-8", body: include_str!("vendor/xterm/xterm.css").to_string() },
+        "phone-clip.js" => Response { status: "200 OK", content_type: "text/javascript; charset=utf-8", body: include_str!("phone-clip.js").to_string() },
         _ => error_response("404 Not Found", "沒有這個檔案"),
     }
 }
@@ -776,16 +778,77 @@ fn tell_app_to_stop_camera(app: &AppHandle) {
 pub(crate) fn camera_snapshot(app: &AppHandle) -> Result<String, String> {
     let reply = run_in_main(app, "if (!window.__paPhoneCam) throw new Error('工坊的畫面還沒準備好，稍等再試'); return await window.__paPhoneCam.snapshot();", LAUNCH_TIMEOUT)?;
     let encoded: String = serde_json::from_str(&reply).map_err(|e| format!("看不懂主畫面回的畫面：{e}"))?;
-    let jpeg = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, encoded).map_err(|e| format!("畫面格式不對：{e}"))?;
-    if !matches!(media_type(&jpeg), Some((MediaKind::Image, "jpg"))) {
-        return Err("主畫面回的不是 JPEG".into());
-    }
+    let path = save_picture(&encoded)?;
+    Ok(format!("已從使用者手機的即時取景擷取一張畫面，存在：{}\n用 Read 工具打開這個檔案就能看到。", path.to_string_lossy()))
+}
+
+/// 主畫面回的圖（base64）存成檔案，跟手機上傳的同一個資料夾，7 天後清
+fn save_picture(encoded: &str) -> Result<std::path::PathBuf, String> {
+    let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, encoded).map_err(|e| format!("畫面格式不對：{e}"))?;
+    let Some((MediaKind::Image, extension)) = media_type(&bytes) else {
+        return Err("主畫面回的不是圖片".into());
+    };
     let mut random = [0u8; 8];
     getrandom::fill(&mut random).map_err(|e| e.to_string())?;
     let number = u64::from_le_bytes(random) % 1_000_000_000;
-    let (path, mut file) = crate::line::images::create_upload(crate::line::images::Upload { number, extension: "jpg" })?;
-    file.write_all(&jpeg).map_err(|e| format!("存不了畫面：{e}"))?;
-    Ok(format!("已從使用者手機的即時取景擷取一張畫面，存在：{}\n用 Read 工具打開這個檔案就能看到。", path.to_string_lossy()))
+    let (path, mut file) = crate::line::images::create_upload(crate::line::images::Upload { number, extension })?;
+    file.write_all(&bytes).map_err(|e| format!("存不了畫面：{e}"))?;
+    Ok(path)
+}
+
+const MIN_CLIP_SECONDS: f64 = 0.2;
+// 跟主畫面留著的長度一樣（phone-clip.js 的 KEEP_MS）
+const MAX_CLIP_SECONDS: f64 = 30.0;
+const MIN_CLIP_FRAMES: u64 = 2;
+const MAX_CLIP_FRAMES: u64 = 24;
+
+#[derive(Debug, PartialEq)]
+struct ClipRequest {
+    is_next: bool,
+    seconds: f64,
+    // 沒說就由主畫面用預設格數
+    frames: Option<u64>,
+    start_at: Option<String>,
+}
+
+fn clip_frames(args: &Value) -> Result<Option<u64>, String> {
+    let Some(frames) = args.get("frames") else { return Ok(None) };
+    match frames.as_u64() {
+        Some(count) if (MIN_CLIP_FRAMES..=MAX_CLIP_FRAMES).contains(&count) => Ok(Some(count)),
+        _ => Err(format!("frames 要是 {MIN_CLIP_FRAMES}～{MAX_CLIP_FRAMES} 的整數")),
+    }
+}
+
+/// phone_camera_clip 的參數（純計算）。超出範圍直接回錯誤，免得 Claude 以為拿到的是它要的那段
+fn clip_request(args: &Value) -> Result<ClipRequest, String> {
+    let seconds = args["seconds"].as_f64().ok_or("缺少 seconds（要看幾秒）")?;
+    if !(MIN_CLIP_SECONDS..=MAX_CLIP_SECONDS).contains(&seconds) {
+        return Err(format!("seconds 要在 {MIN_CLIP_SECONDS}～{MAX_CLIP_SECONDS} 之間"));
+    }
+    let start_at = args["start_at"].as_str().map(str::to_string);
+    let is_next = match args["when"].as_str() {
+        None | Some("past") => false,
+        Some("next") if start_at.is_some() => return Err("start_at 是細看已經拍到的畫面，不能跟 when=next 一起用".into()),
+        Some("next") => true,
+        Some(_) => return Err("when 只能是 past（剛剛過去）或 next（從現在起）".into()),
+    };
+    Ok(ClipRequest { is_next, seconds, frames: clip_frames(args)?, start_at })
+}
+
+/// Claude 要一段畫面（MCP 工具 phone_camera_clip）：主畫面從留著的最近 30 秒（或接下來幾秒）挑幾格排成一張拼圖，這裡存成檔案
+pub(crate) fn camera_clip(app: &AppHandle, args: &Value) -> Result<String, String> {
+    let ClipRequest { is_next, seconds, frames, start_at } = clip_request(args)?;
+    let mut request = json!({ "when": if is_next { "next" } else { "past" }, "seconds": seconds, "startAt": start_at });
+    if let Some(count) = frames {
+        request["frames"] = count.into();
+    }
+    let script = format!("if (!window.__paPhoneCam) throw new Error('工坊的畫面還沒準備好，稍等再試'); return await window.__paPhoneCam.clip({request});");
+    let recording = if is_next { Duration::from_secs_f64(seconds) } else { Duration::ZERO };
+    let reply = run_in_main(app, &script, LAUNCH_TIMEOUT + recording)?;
+    let clip: Value = serde_json::from_str(&reply).map_err(|e| format!("看不懂主畫面回的畫面：{e}"))?;
+    let path = save_picture(clip["png"].as_str().ok_or("主畫面沒有回畫面")?)?;
+    let summary = clip["summary"].as_str().unwrap_or_default();
+    Ok(format!("已把手機取景的一段排成連拍拼圖，存在：{}\n{summary}\n用 Read 工具打開這個檔案就能看到。", path.to_string_lossy()))
 }
 
 /// 主畫面剛載入時補問：有沒有手機送來、還沒回的取景連線
@@ -977,6 +1040,7 @@ mod tests {
         assert_eq!(route_of("GET", "/api/agents/4/stream"), Route::Stream(4));
         assert_eq!(route_of("POST", "/api/agents/4/input"), Route::Input(4));
         assert_eq!(route_of("GET", "/vendor/xterm.js?t=abc"), Route::Vendor("xterm.js"));
+        assert_eq!(route_of("GET", "/vendor/phone-clip.js?t=abc"), Route::Vendor("phone-clip.js"));
         assert_eq!(route_of("GET", "/vendor/other.js"), Route::NotFound);
         assert_eq!(route_of("POST", "/api/agents/4/control"), Route::Control(4));
         assert_eq!(route_of("POST", "/api/agents/4/close"), Route::Close(4));
@@ -1006,6 +1070,25 @@ mod tests {
         assert_eq!(query_token("/?t=abc&x=1"), Some("abc"));
         assert_eq!(query_token("/?x=1"), None);
         assert_eq!(query_token("/"), None);
+    }
+
+    #[test]
+    fn clip_requests_are_checked_before_reaching_the_page() {
+        let past = clip_request(&json!({ "seconds": 10 })).unwrap();
+        assert_eq!(past, ClipRequest { is_next: false, seconds: 10.0, frames: None, start_at: None });
+        let next = clip_request(&json!({ "when": "next", "seconds": 1.5, "frames": 24 })).unwrap();
+        assert_eq!(next, ClipRequest { is_next: true, seconds: 1.5, frames: Some(24), start_at: None });
+        assert_eq!(clip_request(&json!({ "seconds": 1, "start_at": "14:03:22.4" })).unwrap().start_at.as_deref(), Some("14:03:22.4"));
+        let bad = [
+            json!({}),
+            json!({ "seconds": 0 }),
+            json!({ "seconds": 31 }),
+            json!({ "seconds": 5, "frames": 25 }),
+            json!({ "seconds": 5, "frames": 1 }),
+            json!({ "seconds": 5, "when": "later" }),
+            json!({ "seconds": 5, "when": "next", "start_at": "14:03:22" }),
+        ];
+        bad.iter().for_each(|args| assert!(clip_request(args).is_err(), "{args}"));
     }
 
     #[test]
