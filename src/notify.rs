@@ -1,8 +1,9 @@
 //! agent 在等使用者回應時的系統通知（前端 src/notify.js 判斷何時通知，這裡負責真的發出去）。
 //! - Windows：直接用 tauri-winrt-notification，才拿得到「點通知」的回呼，點了把視窗帶到最前面並叫頁面切到該 agent
-//! - macOS：notify-rust 只能發送，點通知的回呼要卡住執行緒等主迴圈，不可靠，所以不接；
-//!   回傳「不支援點擊」，由前端改成「視窗取得焦點時切到最近一則通知的 agent」（點通知本身就會啟用 app）
+//! - macOS：mac_notice.rs，一樣點了就切到該 agent；沒有按鈕，Claude Desktop 的確認點了只帶出視窗
+//! - 其他平台回傳「不支援點擊」，由前端改成「視窗取得焦點時切到最近一則通知的 agent」
 
+#[cfg(windows)]
 use std::sync::OnceLock;
 
 use tauri::{AppHandle, Manager, UserAttentionType};
@@ -160,23 +161,20 @@ mod platform {
 #[cfg(target_os = "macos")]
 mod platform {
     use super::*;
+    use crate::mac_notice::{self, MacNotice};
 
-    pub const IS_CLICK_SUPPORTED: bool = false;
+    pub const IS_CLICK_SUPPORTED: bool = true;
 
     pub fn show(app: &AppHandle, notice: &Notice) -> Result<(), String> {
-        // 通知要掛在 app 的 bundle id 底下才會顯示 app 的名稱與圖示；只能設一次
-        static BUNDLE_SET: OnceLock<()> = OnceLock::new();
-        BUNDLE_SET.get_or_init(|| {
-            if let Err(e) = notify_rust::set_application(&app.config().identifier) {
-                eprintln!("設定通知所屬 app 失敗（通知會掛在預設的名稱下）：{e}");
+        let request = MacNotice { target: notice.agent_id, title: notice.title.to_owned(), body: notice.body.to_owned() };
+        let for_click = app.clone();
+        // 不等主執行緒做完：呼叫端可能就在主執行緒上，等它會卡死
+        app.run_on_main_thread(move || {
+            if let Err(error) = mac_notice::show(&request, move |agent_id| open_agent(&for_click, agent_id)) {
+                eprintln!("顯示通知失敗：{error}");
             }
-        });
-        notify_rust::Notification::new()
-            .summary(notice.title)
-            .body(notice.body)
-            .show()
-            .map(|_| ())
-            .map_err(|e| format!("顯示通知失敗：{e}"))
+        })
+        .map_err(|e| format!("顯示通知失敗：{e}"))
     }
 
     /// macOS 的通知沒辦法加按鈕回應，只提醒使用者回工坊確認

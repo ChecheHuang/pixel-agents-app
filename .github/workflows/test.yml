@@ -47,3 +47,20 @@ jobs:
 
       - name: App
         run: cargo test --bins
+
+  # Mac 版沒有人手上隨時有機器可以試：至少每次都編過、跑過測試（含真的掛載 dmg 換掉 app）
+  test-mac:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Server
+        run: cargo test -p pixel-agents-server
+
+      - name: App
+        run: cargo test --bins

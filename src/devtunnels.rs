@@ -30,7 +30,12 @@ const DOWNLOAD: Option<PinnedDownload> = Some(PinnedDownload {
     url: "https://tunnelsassetsprod.blob.core.windows.net/cli/1.0.2214+1f0bfebb14/devtunnel.exe",
     sha256: "bbe17882bed44487a9404d04fa12ae46ddaebe5f51b634d6b57b8be98cc2842a",
 });
-#[cfg(not(windows))]
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+const DOWNLOAD: Option<PinnedDownload> = Some(PinnedDownload {
+    url: "https://tunnelsassetsprod.blob.core.windows.net/cli/1.0.2214+1f0bfebb14/osx-arm64-devtunnel",
+    sha256: "0de64bba4c7b420e6f3d6873da8d786c60c20f3879f62265243f9739fa05eb53",
+});
+#[cfg(not(any(windows, all(target_os = "macos", target_arch = "aarch64"))))]
 const DOWNLOAD: Option<PinnedDownload> = None;
 const URL_MARKER: &str = ".devtunnels.ms";
 const URL_TIMEOUT: Duration = Duration::from_secs(40);
@@ -111,6 +116,9 @@ fn install() -> Result<PathBuf, String> {
     std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
     let download = folder.join("devtunnel.download");
     verified_download::download(DownloadTo { pinned, destination: &download }).map_err(|e| format!("devtunnel：{e}"))?;
+    // 下載回來的檔案沒有執行權限
+    #[cfg(unix)]
+    std::fs::set_permissions(&download, std::os::unix::fs::PermissionsExt::from_mode(0o755)).map_err(|e| format!("devtunnel 設不了執行權限：{e}"))?;
     std::fs::rename(&download, &target).map_err(|e| format!("放不進小程式資料夾：{e}"))?;
     Ok(target)
 }

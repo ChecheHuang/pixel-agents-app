@@ -1,5 +1,5 @@
 //! 檢查有沒有新版：問 GitHub 的最新 Release，比對版本號，回給前端（update-check.js）。
-//! 下載與換檔在 self_update.rs（只有 Windows 免安裝版）；其他版本開下載頁，固定是 RELEASES_PAGE，網址不由前端傳進來。
+//! 下載與換檔在 self_update.rs（Windows 免安裝版與 Mac）；其他版本開下載頁，固定是 RELEASES_PAGE，網址不由前端傳進來。
 //! 自動檢查的排程也在這裡（update_watch）：啟動後稍等一下查一次，之後每 24 小時一次；同一個新版只提示一次（記在檔案）。
 //! 有要提示的新版才通知頁面（__paUpdateChanged），頁面來拿（拿走就算提示過），所以頁面當下沒在聽也不會漏。
 

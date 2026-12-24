@@ -2,7 +2,7 @@
 // - 設定面板一列「檢查更新…」（settings-integration.js 呼叫 __paUpdate.settingsRow）：馬上查；有新版問要不要開下載頁
 // - 自動查：排程在 Rust（update_watch）：啟動後稍等一下查一次，之後每 24 小時一次；同一個新版只跳一次提示（Rust 記在檔案）。
 //   有要提示的新版 Rust 才通知（__paUpdateChanged），這裡來拿並跳對話框；頁面載入時也拿一次，當下沒在聽也不會漏
-// - Windows 免安裝版可以一鍵更新（canInstall，Rust 在 src/self_update.rs）：下載、驗證、換檔，再問要不要現在重開；其他版本開下載頁
+// - Windows 免安裝版與 Mac 可以一鍵更新（canInstall，Rust 在 src/self_update.rs）：下載、驗證、換檔，再問要不要現在重開；其他版本開下載頁
 (() => {
   if (location.hostname !== '127.0.0.1') return;
   const invoke = window.__TAURI_INTERNALS__?.invoke;

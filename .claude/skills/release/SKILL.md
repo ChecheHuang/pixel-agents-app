@@ -58,17 +58,18 @@ timeout 給 600000（打包要幾分鐘）。腳本依序：
 
 1. `git push`（1b 推過就不用）
 2. GitHub 會把檔名裡的中文拿掉（`工坊_0.3.0_x64-setup.exe` 會變成 `_0.3.0_x64-setup.exe`），先複製成英文檔名再上傳：`Gongfang_<版本>_x64-setup.exe`、`Gongfang_<版本>_x64-portable.exe`、`Gongfang_<版本>_aarch64.dmg`（放在 `dist-windows/`）。檔名結尾不能改：`INSTALL.html` 靠 `*_x64-setup.exe`、`*_x64-portable.exe`、`*aarch64.dmg` 找檔案。
-3. 幫免安裝版簽章（一鍵更新要靠它，沒附的話使用者的工坊會說「這個版本沒有附簽章」）：
+3. 幫免安裝版簽章，有放 Mac 版時 dmg 也要簽（一鍵更新要靠它，沒附的話使用者的工坊會說「這個版本沒有附簽章」）：
 
    ```powershell
    node scripts/sign-update.mjs dist-windows/Gongfang_<版本>_x64-portable.exe <版本>
+   node scripts/sign-update.mjs dist-windows/Gongfang_<版本>_aarch64.dmg <版本>
    ```
 
-   產生 `Gongfang_<版本>_x64-portable.exe.sig`。私鑰在 `%USERPROFILE%\.gongfang\update-signing-key.pem`（不進 repo；GitHub Secrets 的 `GONGFANG_UPDATE_KEY` 有同一份）。找不到私鑰就停下來問使用者，**不要重新產生**：換了金鑰，已經發出去的版本就收不到更新。
+   各產生一個 `.sig`。這一版沒放 Mac 版的話，Mac 使用者按更新會看到「沒有可以自動更新的檔案」。私鑰在 `%USERPROFILE%\.gongfang\update-signing-key.pem`（不進 repo；GitHub Secrets 的 `GONGFANG_UPDATE_KEY` 有同一份）。找不到私鑰就停下來問使用者，**不要重新產生**：換了金鑰，已經發出去的版本就收不到更新。
 4. 建 Release，tag 用 `v<版本>`，指向剛才的版本 commit：
 
    ```powershell
-   gh release create v<版本> <英文檔名的 setup> <英文檔名的 portable> <portable 的 .sig> [dmg] --target main --title "工坊 <版本>" --generate-notes --latest
+   gh release create v<版本> <英文檔名的 setup> <英文檔名的 portable> <portable 的 .sig> [dmg 與它的 .sig] --target main --title "工坊 <版本>" --generate-notes --latest
    ```
 
    `--generate-notes` 會依上一個 tag 自動列出這次的 commit。

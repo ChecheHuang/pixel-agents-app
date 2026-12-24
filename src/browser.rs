@@ -884,37 +884,22 @@ pub fn browser_selection(app: AppHandle, webview: Webview<Wry>, id: u64, payload
     eval_pop_bars(&app, "window.__paPopModeReset?.()");
 }
 
-/// 這個瀏覽器目前畫面的 PNG（WebView2 原生截圖，Windows 才有）；框選的範圍由主畫面自己裁
+/// 這個瀏覽器目前畫面的 PNG；框選的範圍由主畫面自己裁
 #[tauri::command]
 pub async fn browser_capture(app: AppHandle, id: u64) -> Result<tauri::ipc::Response, String> {
     let webview = active_webview(&app, id).ok_or("找不到這個瀏覽器")?;
-    #[cfg(windows)]
-    return capture_png(&webview).map(tauri::ipc::Response::new);
-    #[cfg(not(windows))]
-    {
-        let _ = webview;
-        Err("這個平台還不支援瀏覽器截圖".to_string())
-    }
+    capture_png(&webview).map(tauri::ipc::Response::new)
 }
 
 /// 框選用：截這個瀏覽器的畫面並只裁出選到的那一塊（x、y、width、height 是網頁座標，viewport_width 用來換算成截圖的像素），回 PNG
 #[tauri::command]
 pub async fn browser_capture_region(app: AppHandle, id: u64, x: f64, y: f64, width: f64, height: f64, viewport_width: f64) -> Result<tauri::ipc::Response, String> {
     let webview = active_webview(&app, id).ok_or("找不到這個瀏覽器")?;
-    #[cfg(windows)]
-    {
-        let png = capture_png(&webview)?;
-        return crop_png(&png, CropArea { x, y, width, height }, viewport_width).map(tauri::ipc::Response::new);
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = (webview, x, y, width, height, viewport_width);
-        Err("這個平台還不支援瀏覽器截圖".to_string())
-    }
+    let png = capture_png(&webview)?;
+    crop_png(&png, CropArea { x, y, width, height }, viewport_width).map(tauri::ipc::Response::new)
 }
 
 /// 要裁的範圍（網頁座標）
-#[cfg_attr(not(windows), allow(dead_code))]
 struct CropArea {
     x: f64,
     y: f64,
@@ -923,7 +908,6 @@ struct CropArea {
 }
 
 /// 把整張截圖裁成選到的那一塊。截圖的像素 = 網頁座標 × (截圖寬 ÷ 網頁寬)；範圍超出就夾在圖片內，至少留 1 像素
-#[cfg_attr(not(windows), allow(dead_code))]
 fn crop_png(png: &[u8], area: CropArea, viewport_width: f64) -> Result<Vec<u8>, String> {
     let image = image::load_from_memory_with_format(png, image::ImageFormat::Png).map_err(|e| format!("截圖解不開：{e}"))?;
     let (full_width, full_height) = (image.width(), image.height());
@@ -994,9 +978,7 @@ fn capture_png(webview: &Webview<Wry>) -> Result<Vec<u8>, String> {
 }
 
 // 整頁截圖：最高截到這個高度（網頁座標），超過的部分不截，免得無限捲動的頁面產生巨大圖片
-#[cfg_attr(not(windows), allow(dead_code))]
 const FULL_PAGE_MAX_HEIGHT: f64 = 16_000.0;
-#[cfg_attr(not(windows), allow(dead_code))]
 const PAGE_SIZE_BODY: &str = "const d = document.documentElement; return { width: d.clientWidth, height: Math.max(d.scrollHeight, document.body?.scrollHeight ?? 0) };";
 
 /// 整頁截圖：用 DevTools 的 Page.captureScreenshot（captureBeyondViewport），回 PNG bytes
@@ -1030,6 +1012,83 @@ fn capture_full_page_png(webview: &Webview<Wry>, width: f64, height: f64) -> Res
         })
         .map_err(|e| e.to_string())?;
     receiver.recv_timeout(Duration::from_secs(20)).map_err(|_| "整頁截圖逾時".to_string())?
+}
+
+/// macOS：WKWebView 的 takeSnapshot（mac_snapshot.rs）
+#[cfg(target_os = "macos")]
+fn capture_png(webview: &Webview<Wry>) -> Result<Vec<u8>, String> {
+    let (sender, receiver) = mpsc::channel::<Result<Vec<u8>, String>>();
+    webview
+        .with_webview(move |platform| {
+            let done = move |outcome| {
+                let _ = sender.send(outcome);
+            };
+            // SAFETY：with_webview 的回呼在主執行緒，inner 是這個還活著的 WKWebView
+            unsafe { crate::mac_snapshot::take(platform.inner(), done) };
+        })
+        .map_err(|e| e.to_string())?;
+    receiver.recv_timeout(Duration::from_secs(10)).map_err(|_| "截圖逾時".to_string())?
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn capture_png(_webview: &Webview<Wry>) -> Result<Vec<u8>, String> {
+    Err("這個平台還不支援瀏覽器截圖".to_string())
+}
+
+/// 整頁截圖的一段：`top` 是這段在頁面上的位置（網頁座標）
+#[cfg(any(target_os = "macos", test))]
+struct PagePiece {
+    top: f64,
+    png: Vec<u8>,
+}
+
+/// 把一段一段的截圖接成整頁（純計算）。每段先縮成網頁座標的大小（Retina 截到的是兩倍，整頁會大到幾百 MB）；
+/// 最後一段會跟前一段重疊，照位置蓋上去就對
+#[cfg(any(target_os = "macos", test))]
+fn stitch_page(pieces: &[PagePiece], width: f64, height: f64) -> Result<Vec<u8>, String> {
+    let (width, height) = (width.round().max(1.0) as u32, height.round().max(1.0) as u32);
+    let mut page = image::RgbaImage::new(width, height);
+    for PagePiece { top, png } in pieces {
+        let piece = image::load_from_memory_with_format(png, image::ImageFormat::Png).map_err(|e| format!("截圖解不開：{e}"))?;
+        let piece_height = (f64::from(piece.height()) * f64::from(width) / f64::from(piece.width().max(1))).round().max(1.0) as u32;
+        let piece = image::imageops::resize(&piece.to_rgba8(), width, piece_height, image::imageops::FilterType::Triangle);
+        image::imageops::replace(&mut page, &piece, 0, top.round() as i64);
+    }
+    let mut out = Vec::new();
+    page.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).map_err(|e| format!("整頁截圖存不了：{e}"))?;
+    Ok(out)
+}
+
+/// 整頁截圖：WKWebView 只截得到看得見的範圍，所以一段一段捲、截完接起來，再捲回原本的位置
+#[cfg(target_os = "macos")]
+fn capture_full_page_png(webview: &Webview<Wry>, width: f64, height: f64) -> Result<Vec<u8>, String> {
+    const SCROLL_TIMEOUT: Duration = Duration::from_secs(5);
+    // 回傳實際捲到的位置：到底了會比要求的少
+    let scroll_to = |top: f64| -> Result<Value, String> {
+        let body = format!(
+            "const before = window.scrollY; window.scrollTo({{ top: {top}, behavior: 'instant' }}); \
+             await new Promise((resolve) => setTimeout(resolve, 150)); return {{ before, top: window.scrollY, view: window.innerHeight }};"
+        );
+        serde_json::from_str(&run_in(webview, &body, SCROLL_TIMEOUT)?).map_err(|e| e.to_string())
+    };
+    let first = scroll_to(0.0)?;
+    let view = first["view"].as_f64().unwrap_or(0.0).max(1.0);
+    let capture_from = |offset: f64| -> Result<PagePiece, String> {
+        let top = scroll_to(offset)?["top"].as_f64().unwrap_or(offset);
+        Ok(PagePiece { top, png: capture_png(webview)? })
+    };
+    let count = (height / view).ceil().max(1.0) as u32;
+    let pieces: Result<Vec<PagePiece>, String> = (0..count).map(|index| capture_from(f64::from(index) * view)).collect();
+    // 截失敗也要捲回去
+    let restored = scroll_to(first["before"].as_f64().unwrap_or(0.0));
+    let page = stitch_page(&pieces?, width, height)?;
+    restored?;
+    Ok(page)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn capture_full_page_png(_webview: &Webview<Wry>, _width: f64, _height: f64) -> Result<Vec<u8>, String> {
+    Err("這個平台還不支援瀏覽器截圖".to_string())
 }
 
 /// 網址列打的字：像網址就開，不像就拿去搜尋
@@ -2175,7 +2234,6 @@ fn screenshot_name(unix_millis: u128) -> String {
 
 /// browser_screenshot：截目前分頁的可視範圍（有給 selector 就只截那個元素），存成 PNG 檔並回傳完整路徑，讓 agent 用 Read 看圖。
 /// 背景操作的瀏覽器放在螢幕外照樣截得到（wake 已經處理），不會搶使用者的焦點
-#[cfg(windows)]
 fn screenshot(app: &AppHandle, id: u64, args: &Value) -> Result<String, String> {
     let webview = active_webview(app, id).ok_or("找不到這個瀏覽器")?;
     let selector = args.get("selector").and_then(Value::as_str).filter(|s| !s.trim().is_empty());
@@ -2221,13 +2279,7 @@ fn screenshot(app: &AppHandle, id: u64, args: &Value) -> Result<String, String> 
     Ok(format!("已截圖（{what}，瀏覽器 {id}）：{}\n用 Read 工具讀這個檔案就能看到畫面。{cut}", path.to_string_lossy()))
 }
 
-#[cfg(not(windows))]
-fn screenshot(_app: &AppHandle, _id: u64, _args: &Value) -> Result<String, String> {
-    Err("截圖目前只有 Windows 版支援".to_string())
-}
-
 /// 清掉資料夾裡超過 SCREENSHOT_KEEP 的舊截圖；清不掉不影響這次截圖，所以不回報錯誤
-#[cfg(windows)]
 fn remove_old_screenshots(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     entries
@@ -3039,6 +3091,21 @@ mod tests {
         assert_eq!(size_of(&cropped), (20, 10));
         let pixel = image::load_from_memory(&cropped).unwrap().to_rgba8().get_pixel(0, 0).0;
         assert_eq!((pixel[0], pixel[1]), (20, 10));
+    }
+
+    #[test]
+    fn page_pieces_are_scaled_down_and_later_ones_cover_the_overlap() {
+        // 頁面 4×6、一次看得到 4 高；Retina 截到兩倍大（8×8）。第二段捲到底是從 2 開始
+        let solid = |color: [u8; 4]| {
+            let mut png = Vec::new();
+            image::RgbaImage::from_pixel(8, 8, image::Rgba(color)).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+            png
+        };
+        let (red, blue) = ([255, 0, 0, 255], [0, 0, 255, 255]);
+        let page = stitch_page(&[PagePiece { top: 0.0, png: solid(red) }, PagePiece { top: 2.0, png: solid(blue) }], 4.0, 6.0).unwrap();
+        let page = image::load_from_memory(&page).unwrap().to_rgba8();
+        assert_eq!(page.dimensions(), (4, 6));
+        assert_eq!([page.get_pixel(0, 1).0, page.get_pixel(0, 2).0, page.get_pixel(3, 5).0], [red, blue, blue]);
     }
 
     #[test]

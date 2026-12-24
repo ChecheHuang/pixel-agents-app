@@ -34,6 +34,10 @@ mod git;
 #[allow(dead_code)]
 mod handoff;
 mod ide;
+#[cfg(target_os = "macos")]
+mod mac_notice;
+#[cfg(target_os = "macos")]
+mod mac_snapshot;
 mod mcp_bridge;
 mod notify;
 mod page_notice;

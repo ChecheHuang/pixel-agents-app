@@ -83,8 +83,12 @@ cpal = "0.18"
 hound = "3.5"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-# 預設 feature 會拉進 Linux 用的 zbus
-notify-rust = { version = "4", default-features = false }
+# 系統通知（收得到點擊，mac_notice.rs）與內建瀏覽器截圖（mac_snapshot.rs）；版本跟 tauri、wry 用的一致
+block2 = "0.6"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData", "NSDictionary", "NSError", "NSString", "NSUserNotification"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSBitmapImageRep", "NSImage", "NSImageRep"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "WKSnapshotConfiguration", "WKWebView"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

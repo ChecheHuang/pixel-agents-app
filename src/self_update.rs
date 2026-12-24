@@ -1,5 +1,5 @@
-//! 一鍵更新（Windows 免安裝版）：下載新版 → 驗證 → 換掉自己這個檔 → 問使用者要不要現在重開。
-//! 安裝版、Mac、開發版不能自己換檔，仍然是打開下載頁（update_check.rs）。
+//! 一鍵更新（Windows 免安裝版、Mac）：下載新版 → 驗證 → 換掉自己 → 問使用者要不要現在重開。
+//! Windows 安裝版、開發版不能自己換，仍然是打開下載頁（update_check.rs）。
 //!
 //! 安全：GitHub Release 旁邊附一個 `.sig`（scripts/sign-update.mjs 產生），裡面是版本號、檔案的 SHA-256 與 Ed25519 簽章；
 //! 公鑰編在程式裡，私鑰只在發布的人手上。能改 Release 內容的人沒有私鑰，就做不出工坊願意裝的更新。
@@ -7,6 +7,8 @@
 //!
 //! 換檔：執行中的 exe 不能覆蓋但可以改名，所以先把自己改名成 `.old-<時間>.exe`，新檔再放到原本的路徑（檔名不變，捷徑與
 //! 工作列釘選才不會掉）。舊檔要等程式結束才刪得掉，下次啟動時清。
+//! Mac 換的是整個 `工坊.app`：先掛載下載的 dmg、把新的 app 複製到旁邊，再改名換上，換的那一刻才不會缺檔。
+//! 自己下載的檔案沒有「從網路下載」的標記（quarantine），不會被 Gatekeeper 再擋一次。
 
 use crate::verified_download::{self, DownloadTo, PinnedDownload};
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -20,7 +22,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 const PUBLIC_KEY: &str = include_str!("update-key.pub");
 /// 簽章內容的第一行：同一把鑰匙以後簽別的東西時不會混用
 const SIGNED_PURPOSE: &str = "gongfang-update-v1";
+#[cfg(not(target_os = "macos"))]
 const ASSET_SUFFIX: &str = "_x64-portable.exe";
+#[cfg(target_os = "macos")]
+const ASSET_SUFFIX: &str = "_aarch64.dmg";
 const SIGNATURE_SUFFIX: &str = ".sig";
 const DOWNLOAD_PREFIX: &str = "https://github.com/ChecheHuang/pixel-agents-app/releases/download/";
 /// NSIS 安裝版的資料夾裡有解除安裝程式；免安裝版旁邊不會有
@@ -39,7 +44,34 @@ fn is_update_test() -> bool {
     cfg!(debug_assertions) && std::env::var_os("PA_UPDATE_TEST").is_some()
 }
 
+/// 執行檔所在的 `.app`（純計算）。直接從 dmg 開、或被系統搬到唯讀的隨機位置執行（App Translocation）時換不了，回 None
+#[cfg(any(target_os = "macos", test))]
+fn bundle_of(exe: &Path) -> Option<&Path> {
+    let bundle = exe.ancestors().nth(3).filter(|path| path.extension().is_some_and(|extension| extension == "app"))?;
+    let is_read_only = bundle.starts_with("/Volumes") || bundle.components().any(|part| part.as_os_str() == "AppTranslocation");
+    (!is_read_only).then_some(bundle)
+}
+
+/// 要換掉的東西：Windows 是執行檔自己，Mac 是整個 .app
+#[cfg(not(target_os = "macos"))]
+fn install_target() -> Result<PathBuf, String> {
+    std::env::current_exe().map_err(|e| format!("找不到自己的位置：{e}"))
+}
+
+#[cfg(target_os = "macos")]
+fn install_target() -> Result<PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|e| format!("找不到自己的位置：{e}"))?;
+    bundle_of(&exe).map(Path::to_path_buf).ok_or_else(|| "要先把工坊拖進「應用程式」資料夾，才能自動更新".to_owned())
+}
+
+/// 能不能自己換：Mac 是放在可以寫入位置的發布版 .app
+#[cfg(target_os = "macos")]
+pub fn can_install() -> bool {
+    (is_update_test() || cfg!(pa_server_bundle)) && install_target().is_ok()
+}
+
 /// 能不能自己換檔：Windows、輔助程式內嵌的發布版、而且不是裝在安裝版的資料夾
+#[cfg(not(target_os = "macos"))]
 pub fn can_install() -> bool {
     if !cfg!(windows) {
         return false;
@@ -62,7 +94,7 @@ fn release_files(release: &Value) -> Result<ReleaseFiles, String> {
             asset["browser_download_url"].as_str().map(str::to_owned)
         })
     };
-    let exe_url = url_of(ASSET_SUFFIX).ok_or("這個版本沒有免安裝版的檔案")?;
+    let exe_url = url_of(ASSET_SUFFIX).ok_or("這個版本沒有可以自動更新的檔案")?;
     let signature_url = url_of(&format!("{ASSET_SUFFIX}{SIGNATURE_SUFFIX}")).ok_or("這個版本沒有附簽章，不能自動更新")?;
     Ok(ReleaseFiles { exe_url, signature_url })
 }
@@ -102,10 +134,86 @@ fn epoch_ms() -> u128 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_millis())
 }
 
-/// `工坊.exe` → `工坊.old-<時間>.exe`
+fn extension_of(path: &Path) -> String {
+    path.extension().map(|extension| extension.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// `工坊.exe` → `工坊.old-<時間>.exe`（Mac 是 `.app`）
 fn retired_path(exe: &Path, stamp: u128) -> PathBuf {
     let stem = exe.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
-    exe.with_file_name(format!("{stem}{OLD_MARK}{stamp}.exe"))
+    exe.with_file_name(format!("{stem}{OLD_MARK}{stamp}.{}", extension_of(exe)))
+}
+
+/// 新的放到定位。Windows 的下載資料夾可能在別的磁碟，不能用 rename；Mac 已經先複製到旁邊（stage_app）
+fn place(swap: &Swap<'_>) -> std::io::Result<()> {
+    if cfg!(target_os = "macos") {
+        return std::fs::rename(swap.downloaded, swap.exe);
+    }
+    std::fs::copy(swap.downloaded, swap.exe).map(drop)
+}
+
+#[cfg(target_os = "macos")]
+fn run_tool(command: &mut std::process::Command) -> Result<(), String> {
+    let name = command.get_program().to_string_lossy().into_owned();
+    let output = command.output().map_err(|e| format!("無法執行 {name}：{e}"))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(format!("{name} 失敗：{}", String::from_utf8_lossy(&output.stderr).trim()))
+}
+
+#[cfg(target_os = "macos")]
+struct StageApp<'a> {
+    dmg: &'a Path,
+    bundle: &'a Path,
+}
+
+/// 掛載 dmg，把裡面的 app 複製到現在這個 app 的旁邊（同一個磁碟，之後改名就換好）；回傳複製到哪裡
+#[cfg(target_os = "macos")]
+fn stage_app(StageApp { dmg, bundle }: StageApp<'_>) -> Result<PathBuf, String> {
+    use std::process::Command;
+    let mount = dmg.with_extension("mount");
+    std::fs::create_dir_all(&mount).map_err(|e| format!("建不了掛載資料夾：{e}"))?;
+    run_tool(Command::new("/usr/bin/hdiutil").args(["attach", "-nobrowse", "-readonly", "-mountpoint"]).arg(&mount).arg(dmg))?;
+    let copied = (|| {
+        let app = std::fs::read_dir(&mount)
+            .map_err(|e| format!("讀不到更新檔：{e}"))?
+            .flatten()
+            .map(|entry| entry.path())
+            .find(|path| extension_of(path) == "app")
+            .ok_or("更新檔裡找不到工坊")?;
+        let staged = bundle.with_file_name(format!(".gongfang-update-{}.app", epoch_ms()));
+        let result = run_tool(Command::new("/usr/bin/ditto").arg(&app).arg(&staged));
+        if result.is_err() {
+            let _ = std::fs::remove_dir_all(&staged);
+        }
+        result.map(|()| staged).map_err(|e| format!("放不進新版（{} 可能不能寫入）：{e}", bundle.display()))
+    })();
+    if let Err(error) = run_tool(Command::new("/usr/bin/hdiutil").args(["detach", "-force"]).arg(&mount)) {
+        eprintln!("[update] 更新檔卸載不了，重開機後會消失：{error}");
+    }
+    let _ = std::fs::remove_dir(&mount);
+    copied
+}
+
+struct Install<'a> {
+    downloaded: &'a Path,
+    target: &'a Path,
+}
+
+#[cfg(not(target_os = "macos"))]
+fn install_download(Install { downloaded, target }: Install<'_>) -> Result<(), String> {
+    swap_files(Swap { downloaded, exe: target })
+}
+
+#[cfg(target_os = "macos")]
+fn install_download(Install { downloaded, target }: Install<'_>) -> Result<(), String> {
+    let staged = stage_app(StageApp { dmg: downloaded, bundle: target })?;
+    let swapped = swap_files(Swap { downloaded: &staged, exe: target });
+    if swapped.is_err() {
+        let _ = std::fs::remove_dir_all(&staged);
+    }
+    swapped
 }
 
 struct Swap<'a> {
@@ -115,11 +223,10 @@ struct Swap<'a> {
 
 /// 把下載好的檔放到 exe 的位置；放不進去就把原本的改名回來
 fn swap_files(swap: Swap<'_>) -> Result<(), String> {
-    let Swap { downloaded, exe } = swap;
+    let exe = swap.exe;
     let retired = retired_path(exe, epoch_ms());
     std::fs::rename(exe, &retired).map_err(|e| format!("換不掉 {}（這個資料夾可能不能寫入）：{e}", exe.display()))?;
-    // 下載資料夾可能在別的磁碟，不能用 rename
-    if let Err(error) = std::fs::copy(downloaded, exe) {
+    if let Err(error) = place(&swap) {
         let _ = std::fs::remove_file(exe);
         return Err(match std::fs::rename(&retired, exe) {
             Ok(()) => format!("放不進新版，已還原成原本的版本：{error}"),
@@ -148,10 +255,11 @@ fn install_blocking() -> Result<String, String> {
 
     let folder = crate::platform::app_dir().ok_or("找不到工坊的資料夾")?.join("updates");
     std::fs::create_dir_all(&folder).map_err(|e| format!("建不了下載資料夾：{e}"))?;
-    let downloaded = folder.join(format!("{}.exe", release.version));
+    let target = install_target()?;
+    let extension = if cfg!(target_os = "macos") { "dmg" } else { "exe" };
+    let downloaded = folder.join(format!("{}.{extension}", release.version));
     verified_download::download(DownloadTo { pinned: &PinnedDownload { url: &files.exe_url, sha256 }, destination: &downloaded })?;
-    let exe = std::env::current_exe().map_err(|e| format!("找不到自己的位置：{e}"))?;
-    let swapped = swap_files(Swap { downloaded: &downloaded, exe: &exe });
+    let swapped = install_download(Install { downloaded: &downloaded, target: &target });
     let _ = std::fs::remove_file(&downloaded);
     swapped?;
     *installed = Some(release.version.clone());
@@ -205,19 +313,21 @@ pub fn wait_for_previous() {
 
 /// 啟動時清掉換下來的舊檔；還在跑的刪不掉，留到下次
 pub fn remove_retired() {
-    let Ok(exe) = std::env::current_exe() else { return };
-    let (Some(folder), Some(stem)) = (exe.parent(), exe.file_stem()) else { return };
+    let Ok(target) = install_target() else { return };
+    let (Some(folder), Some(stem)) = (target.parent(), target.file_stem()) else { return };
     let prefix = format!("{}{OLD_MARK}", stem.to_string_lossy());
+    let suffix = format!(".{}", extension_of(&target));
     std::fs::read_dir(folder)
         .into_iter()
         .flatten()
         .flatten()
         .filter(|entry| {
             let name = entry.file_name().to_string_lossy().into_owned();
-            name.starts_with(&prefix) && name.ends_with(".exe")
+            name.starts_with(&prefix) && name.ends_with(&suffix)
         })
         .for_each(|entry| {
-            let _ = std::fs::remove_file(entry.path());
+            let path = entry.path();
+            let _ = if path.is_dir() { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
         });
 }
 
@@ -256,12 +366,48 @@ mod tests {
     #[test]
     fn a_release_without_a_signature_is_not_installable() {
         let asset = |name: &str| json!({ "name": name, "browser_download_url": format!("https://x/{name}") });
-        let exe = "Gongfang_1.2.3_x64-portable.exe";
+        let exe = &format!("Gongfang_1.2.3{ASSET_SUFFIX}");
         let release = json!({ "assets": [asset("Gongfang_1.2.3_x64-setup.exe"), asset(&format!("{exe}.sig")), asset(exe)] });
         let files = release_files(&release).expect("兩個都在");
         assert_eq!(files, ReleaseFiles { exe_url: format!("https://x/{exe}"), signature_url: format!("https://x/{exe}.sig") });
         assert!(release_files(&json!({ "assets": [asset(exe)] })).is_err());
         assert!(release_files(&json!({})).is_err());
+    }
+
+    #[test]
+    fn only_a_writable_app_bundle_can_be_replaced() {
+        let bundle = |exe: &str| bundle_of(Path::new(exe)).map(|path| path.to_string_lossy().into_owned());
+        assert_eq!(bundle("/Applications/工坊.app/Contents/MacOS/pixel-agents-app").as_deref(), Some("/Applications/工坊.app"));
+        assert_eq!(bundle("/Volumes/工坊/工坊.app/Contents/MacOS/pixel-agents-app"), None);
+        assert_eq!(bundle("/private/var/folders/x/AppTranslocation/ABC/d/工坊.app/Contents/MacOS/pixel-agents-app"), None);
+        assert_eq!(bundle("/Users/me/repo/target/debug/pixel-agents-app"), None);
+    }
+
+    /// 真的做一個 dmg、掛載、換掉 app（GitHub 的 Mac 會跑）
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_dmg_replaces_the_whole_app_and_leaves_the_old_one_aside() {
+        let root = std::env::temp_dir().join(format!("pa-dmg-{}", std::process::id()));
+        let write_app = |app: &Path, content: &str| {
+            let folder = app.join("Contents/MacOS");
+            std::fs::create_dir_all(&folder).expect("建得了 app");
+            std::fs::write(folder.join("pixel-agents-app"), content).expect("寫得進去");
+        };
+        let read_app = |app: &Path| std::fs::read_to_string(app.join("Contents/MacOS/pixel-agents-app")).expect("讀得到");
+        let (installed, source, dmg) = (root.join("Applications/工坊.app"), root.join("source"), root.join("1.2.3.dmg"));
+        write_app(&installed, "old");
+        write_app(&source.join("工坊.app"), "new");
+        run_tool(std::process::Command::new("/usr/bin/hdiutil").args(["create", "-quiet", "-volname", "test", "-srcfolder"]).arg(&source).arg(&dmg))
+            .expect("做得出 dmg");
+        install_download(Install { downloaded: &dmg, target: &installed }).expect("換得掉");
+        assert_eq!(read_app(&installed), "new");
+        let others: Vec<PathBuf> =
+            std::fs::read_dir(root.join("Applications")).expect("讀得到").flatten().map(|entry| entry.path()).filter(|path| *path != installed).collect();
+        assert_eq!(others.len(), 1, "只留下換下來的那一個：{others:?}");
+        assert!(others[0].to_string_lossy().contains(OLD_MARK));
+        assert_eq!(read_app(&others[0]), "old");
+        assert!(!root.join("1.2.3.mount").exists(), "已經卸載");
+        std::fs::remove_dir_all(&root).expect("清得掉");
     }
 
     #[test]

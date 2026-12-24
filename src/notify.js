@@ -1,7 +1,7 @@
 // agent 從「沒在等」變成「在等你」（問問題、等權限核准）時發系統通知，並讓工作列／Dock 圖示提醒：
 // - 同一次等待只通知一次；視窗在前景、而且正在看那個 agent 的終端機時不通知
-// - 點通知切到該 agent：Windows 由 Rust 端收到點擊後呼叫 activateAgent；
-//   macOS 收不到點擊，改成視窗取得焦點時切到最近一則通知的 agent（點通知會啟用 app，所以等於點通知）
+// - 點通知切到該 agent：Rust 端收到點擊後呼叫 activateAgent；
+//   收不到點擊的平台，改成視窗取得焦點時切到最近一則通知的 agent（點通知會啟用 app，所以等於點通知）
 // 啟動時已經在等的 agent 只記下來不通知，避免重開程式就被舊的等待洗版
 (() => {
   if (location.hostname !== '127.0.0.1') return;
@@ -9,7 +9,7 @@
   const POLL_MS = 1000;
   // 偵測偶爾會有一兩個 frame 讀不到（切頁、React 重畫），離開等待狀態超過這段時間才當作「這次等待結束」
   const GRACE_MS = 3000;
-  // macOS 備援：超過這段時間才回到視窗，就不再自動切換，避免多久以前的通知把人拉走
+  // 收不到點擊時的備援：超過這段時間才回到視窗，就不再自動切換，避免多久以前的通知把人拉走
   const PENDING_TTL_MS = 5 * 60 * 1000;
   const NAME_MAX_LENGTH = 30;
 
@@ -21,7 +21,7 @@
 
   // 還在等的 agent → 最後一次看到的時間；超過 GRACE_MS 沒看到才移除
   const lastSeenAt = new Map();
-  // macOS 備援用：最近一則通知 { agentId, at }；只有原生端回報「不支援點擊」時才會設
+  // 備援用：最近一則通知 { agentId, at }；只有原生端回報「不支援點擊」時才會設
   const pending = { value: null };
   const isFirstScan = { value: true };
 

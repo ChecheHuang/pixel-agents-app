@@ -1,6 +1,6 @@
 // 一鍵更新的簽章（驗證端是 src/self_update.rs）。
 //   node scripts/sign-update.mjs --generate              產生金鑰：私鑰放使用者資料夾（不進 repo），公鑰寫進 src/update-key.pub
-//   node scripts/sign-update.mjs <免安裝版.exe> <版本號>  產生 <檔案>.sig，發布時跟 exe 一起上傳
+//   node scripts/sign-update.mjs <免安裝版.exe 或 .dmg> <版本號>  產生 <檔案>.sig，發布時一起上傳
 // 私鑰來源：環境變數 GONGFANG_UPDATE_KEY（PEM 內容，給 GitHub Actions 用），沒有就讀 KEY_FILE。
 // 私鑰弄丟就不能再推更新給已經發出去的版本；外流的話別人能發出工坊願意裝的更新。
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify } from 'node:crypto';
@@ -42,4 +42,4 @@ const signFile = ({ file, version }) => {
 const [first, version] = process.argv.slice(2);
 if (first === '--generate') generate();
 else if (first) signFile({ file: first, version });
-else throw new Error('用法：node scripts/sign-update.mjs --generate ｜ <免安裝版.exe> <版本號>');
+else throw new Error('用法：node scripts/sign-update.mjs --generate ｜ <免安裝版.exe 或 .dmg> <版本號>');
