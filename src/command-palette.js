@@ -106,6 +106,7 @@
     { id: 'pure', group: '這個 session', title: '只看 Claude（終端機滿版）', keywords: 'pure claude ✦', ...clickOf('#pa-pure-toggle') },
     { id: 'files', group: '這個 session', title: '檔案', keywords: 'files 檔案樹 📁', ...clickOf('#pa-files-toggle') },
     { id: 'git', group: '這個 session', title: 'Git（變更、提交、分支圖）', keywords: 'git diff commit graph ⎇', ...clickOf('#pa-git-toggle') },
+    { id: 'security', group: '這個 session', title: '🛡 資安檢查…（這次的改動、找 XSS、整個專案健檢）', keywords: 'security audit xss 安全 漏洞 弱點 健檢 review 🛡', isAvailable: () => terminalShown() && Boolean(window.__paSecurity?.canRun()), run: () => window.__paSecurity.pick(projectDir()) },
     { id: 'toggle-view', group: '這個 session', title: '收合／展開檢視（檔案內容、diff，終端機往上拉滿）', keywords: 'view 檢視 收合 展開 內容 diff 預覽', ...clickOf('.pa-git-viewtoggle') },
     { id: 'toggle-terminal', group: '這個 session', title: '顯示／隱藏終端機（檔案、Git 模式）', keywords: 'terminal 終端機', shortcut: 'Ctrl+`（滑鼠最後點在檔案／Git 面板或終端機時）', ...clickOf('.pa-git-btn[title^="顯示／隱藏終端機"]') },
     { id: 'session-shell', group: '這個 session', title: '在這個專案開 shell 分頁', keywords: 'shell 終端機 分頁', ...clickOf('#pa-shell-toggle') },

@@ -70,6 +70,7 @@ Claude 產生的互動頁面開在終端機旁邊。在頁面上選一塊區域�
 - 檔案／Git 模式：左邊全高側欄（頁籤「檔案｜頁面｜技能｜變更」；「變更」裡每個 git repo 各一段，各有自己的提交框與 Git Graph），右上是檢視，終端機縮到右下照常使用；兩條分隔線都能拖曳，大小會記住。
 - 檔案：唯讀檔案樹（git 忽略的項目變灰、顯示變更狀態）、語法上色、Markdown 與 HTML 預設顯示成排好版的樣子並即時更新、圖片預覽、依檔名搜尋；Word（.docx）與 Excel（.xlsx）直接預覽（Excel 每張表前 1000 列 × 50 欄、公式只顯示結果）；檔案樹會自己更新、右鍵可刪除（移到資源回收筒）。
 - Git：變更清單（暫存／取消暫存／捨棄／復原捨棄）、並排 diff（折疊沒改的行；點行號逐行留言，攢好一次貼給 Claude；選取的內容 Claude 也看得到）、提交（可請 Claude 產生提交訊息）、分支圖與 commit 詳細。
+- 資安檢查：「變更」每個 repo 的「🛡 資安檢查」（指令面板也有）請正在看的 Claude 檢查這次的改動、找 XSS，或做整個專案健檢（可能一兩個小時，會先確認）。只檢查不改檔案，報告寫在那個 repo 的 `.security-reports/`，git 會忽略它，不會被 commit。
 - 檔案樹、變更清單、圖譜的檔案都能用滑鼠拉到終端機上放開，貼上路徑（Claude agent 貼 `@相對路徑`，普通終端機貼相對路徑，按住 Alt 放開改貼絕對路徑）。
 - 檔案／Git 模式下按 <kbd>Ctrl</kbd>+<kbd>`</kbd> 隱藏或顯示終端機。
 
@@ -176,6 +177,8 @@ $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9223'
 - answer-me-with-html 為 MIT 授權（plugin/skills/answer-me-with-html/LICENSE，字型 Bangers 為 OFL）。
 - humanizer 為 MIT 授權（https://github.com/blader/humanizer，plugin/skills/humanizer/LICENSE）。
 - deslop 為 Apache-2.0 授權（https://github.com/getsentry/skills，plugin/skills/deslop/LICENSE），原檔未修改。
+- security-audit 為 MIT 授權（https://github.com/cloudflare/security-audit-skill，plugin/skills/security-audit/LICENSE），釘在 commit `ff8913c`。只帶 diff review 與 unit review 會用到的檔案；`SKILL.md` 加了 `disable-model-invocation: true` 與一段「少了哪些」的說明。
+- xss-audit 為 MIT 授權（https://github.com/songjianyang/xss-audit，plugin/skills/xss-audit/LICENSE），釘在 commit `1cd6fc2`；`SKILL.md` 只加了 `disable-model-invocation: true`。
 - 頁面框選截圖使用 html-to-image（MIT，https://github.com/bubkoo/html-to-image），放在 src/vendor/（授權全文見 src/vendor/html-to-image.LICENSE）。
 - BMAD 角色技能為 MIT 授權（plugin/bmad/LICENSE-BMAD.txt）。
 - `frontend/` 的辦公室畫面源自 pixel-agents（https://github.com/pixel-agents-hq/pixel-agents，MIT；見 `frontend/LICENSE` 與 `frontend/README.md`）。
