@@ -22,6 +22,8 @@ interface TerminalPaneStackProps {
    *  pane that mounts gets its screen and scrollback back from the server's
    *  replay anyway. */
   keepHidden: boolean;
+  /** See TerminalPane: the drawer is closed, so its panes stay the size they are. */
+  keepsSize?: boolean;
   /** Input into whichever pane is showing — how the mobile key bar types.
    *  Resolved at call time, so it follows tab switches. */
   inputRef?: Ref<TerminalInputHandle>;
@@ -40,6 +42,7 @@ export function TerminalPaneStack({
   fontSizePx,
   autoFocus,
   keepHidden,
+  keepsSize,
   inputRef,
 }: TerminalPaneStackProps) {
   const inputs = useRef(new Map<number, TerminalInputHandle>());
@@ -76,6 +79,7 @@ export function TerminalPaneStack({
       <TerminalPane
         agentId={agentId}
         isActive={agentId === shownAgentId}
+        keepsSize={keepsSize}
         onStatusChange={onStatusChange}
         fontSizePx={fontSizePx}
         autoFocus={autoFocus}

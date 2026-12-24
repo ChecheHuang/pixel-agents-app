@@ -169,7 +169,11 @@ function notify(listeners: ReadonlySet<() => void>): void {
 }
 
 /** Where GPU drawing is not wired in (tests: xterm's WebGL addon needs a browser). */
-const NO_GPU_RENDERER: GpuRenderer = { attach: () => {}, detach: () => {} };
+const NO_GPU_RENDERER: GpuRenderer = {
+  attach: () => {},
+  detach: () => {},
+  detachOnceHidden: () => {},
+};
 
 export function createExtensionStore(
   transport: Pick<MessageTransport, 'send' | 'onMessage'>,
