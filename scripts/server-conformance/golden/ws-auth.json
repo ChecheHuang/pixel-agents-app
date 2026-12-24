@@ -106,15 +106,15 @@
             "soundEnabled": true,
             "lastSeenVersion": "",
             "extensionVersion": "<version>",
-            "watchAllSessions": false,
-            "alwaysShowLabels": false,
+            "watchAllSessions": true,
+            "alwaysShowLabels": true,
             "ghostHeadlessAgents": false,
             "hooksEnabled": true,
             "hooksInfoShown": false,
             "externalAssetDirectories": [],
-            "showAreas": false,
+            "showAreas": true,
             "bypassPermissions": false,
-            "showHostDirectories": false
+            "showHostDirectories": true
           }
         ],
         "observerSaw": []
@@ -130,15 +130,15 @@
             "soundEnabled": true,
             "lastSeenVersion": "",
             "extensionVersion": "<version>",
-            "watchAllSessions": false,
-            "alwaysShowLabels": false,
+            "watchAllSessions": true,
+            "alwaysShowLabels": true,
             "ghostHeadlessAgents": false,
             "hooksEnabled": true,
             "hooksInfoShown": false,
             "externalAssetDirectories": [],
-            "showAreas": false,
+            "showAreas": true,
             "bypassPermissions": false,
-            "showHostDirectories": false
+            "showHostDirectories": true
           }
         ],
         "observerSaw": []
@@ -154,15 +154,15 @@
             "soundEnabled": true,
             "lastSeenVersion": "",
             "extensionVersion": "<version>",
-            "watchAllSessions": false,
-            "alwaysShowLabels": false,
+            "watchAllSessions": true,
+            "alwaysShowLabels": true,
             "ghostHeadlessAgents": false,
             "hooksEnabled": true,
             "hooksInfoShown": false,
             "externalAssetDirectories": [],
-            "showAreas": false,
+            "showAreas": true,
             "bypassPermissions": false,
-            "showHostDirectories": false
+            "showHostDirectories": true
           }
         ],
         "observerSaw": []
@@ -178,15 +178,15 @@
             "soundEnabled": true,
             "lastSeenVersion": "",
             "extensionVersion": "<version>",
-            "watchAllSessions": false,
-            "alwaysShowLabels": false,
+            "watchAllSessions": true,
+            "alwaysShowLabels": true,
             "ghostHeadlessAgents": false,
             "hooksEnabled": true,
             "hooksInfoShown": false,
             "externalAssetDirectories": [],
-            "showAreas": false,
+            "showAreas": true,
             "bypassPermissions": false,
-            "showHostDirectories": false
+            "showHostDirectories": true
           }
         ],
         "observerSaw": []
@@ -202,15 +202,15 @@
             "soundEnabled": true,
             "lastSeenVersion": "",
             "extensionVersion": "<version>",
-            "watchAllSessions": false,
-            "alwaysShowLabels": false,
+            "watchAllSessions": true,
+            "alwaysShowLabels": true,
             "ghostHeadlessAgents": false,
             "hooksEnabled": true,
             "hooksInfoShown": false,
             "externalAssetDirectories": [],
-            "showAreas": false,
+            "showAreas": true,
             "bypassPermissions": false,
-            "showHostDirectories": false
+            "showHostDirectories": true
           }
         ],
         "observerSaw": []
@@ -226,15 +226,15 @@
             "soundEnabled": true,
             "lastSeenVersion": "",
             "extensionVersion": "<version>",
-            "watchAllSessions": false,
-            "alwaysShowLabels": false,
+            "watchAllSessions": true,
+            "alwaysShowLabels": true,
             "ghostHeadlessAgents": false,
             "hooksEnabled": true,
             "hooksInfoShown": false,
             "externalAssetDirectories": [],
-            "showAreas": false,
+            "showAreas": true,
             "bypassPermissions": false,
-            "showHostDirectories": false
+            "showHostDirectories": true
           }
         ],
         "observerSaw": []
@@ -250,15 +250,15 @@
             "soundEnabled": true,
             "lastSeenVersion": "",
             "extensionVersion": "<version>",
-            "watchAllSessions": false,
-            "alwaysShowLabels": false,
+            "watchAllSessions": true,
+            "alwaysShowLabels": true,
             "ghostHeadlessAgents": false,
             "hooksEnabled": true,
             "hooksInfoShown": false,
             "externalAssetDirectories": [],
-            "showAreas": false,
+            "showAreas": true,
             "bypassPermissions": false,
-            "showHostDirectories": false
+            "showHostDirectories": true
           }
         ],
         "observerSaw": []

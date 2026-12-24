@@ -5,7 +5,7 @@ import path from 'node:path';
 
 import { postJson, rawRequest } from '../lib/http.mjs';
 
-/** hook 端點的 body 上限（server/src/constants.ts 的 MAX_HOOK_BODY_SIZE） */
+/** hook 端點的 body 上限（crates/server/src/core/constants.rs 的 MAX_HOOK_BODY_SIZE） */
 const MAX_HOOK_BODY_BYTES = 65_536;
 /** 放在家目錄裡的「秘密」：路徑穿越如果讀得到它就是漏洞 */
 const SECRET_MARKER = 'conformance-secret-marker-7f3a';

@@ -1,0 +1,2264 @@
+{
+  "scenario": "directory-panel",
+  "description": "資料夾面板：addProjectRoot／removeProjectRoot／rescanProjects（掃出哪些 repo、被拒絕的路徑、重複加、沒變不廣播）、saveDirectory 帶與不帶 tags、移除偵測到的 repo 後重掃不會跑回來、自己加回來就不再藏、在不存在的資料夾 launchAgent 被拒絕（directoryRejected）、開 agent 後的 lastUsed 與 directoryPath；唯讀連線收到的清單不含偵測到的與 lastUsed、agentCreated／existingAgents 不含路徑、收不到 projectRootsLoaded、送這些訊息一律被擋下；~/.pixel-agents 留下的檔案與重開後的狀態",
+  "result": {
+    "initial": {
+      "privileged": [
+        {
+          "type": "directoriesLoaded",
+          "directories": [
+            {
+              "name": "home",
+              "path": "<HOME>",
+              "source": "host"
+            }
+          ]
+        },
+        {
+          "type": "existingAgents",
+          "agents": [],
+          "agentMeta": {},
+          "directoryNames": {},
+          "externalAgents": {}
+        },
+        {
+          "type": "projectRootsLoaded",
+          "roots": []
+        }
+      ],
+      "readOnly": [
+        {
+          "type": "directoriesLoaded",
+          "directories": [
+            {
+              "name": "home",
+              "path": "<HOME>",
+              "source": "host"
+            }
+          ]
+        },
+        {
+          "type": "existingAgents",
+          "agents": [],
+          "agentMeta": {},
+          "directoryNames": {},
+          "externalAgents": {}
+        }
+      ]
+    },
+    "steps": [
+      {
+        "label": "addProjectRoot 不存在的資料夾（拒絕，只回發訊者）",
+        "send": {
+          "type": "addProjectRoot",
+          "path": "<HOME>\\gone"
+        },
+        "sender": [
+          {
+            "type": "projectRootsLoaded",
+            "roots": [],
+            "error": "找不到這個資料夾：<HOME>\\gone"
+          }
+        ],
+        "observer": [],
+        "readOnly": []
+      },
+      {
+        "label": "addProjectRoot 空字串（拒絕）",
+        "send": {
+          "type": "addProjectRoot",
+          "path": "  "
+        },
+        "sender": [
+          {
+            "type": "projectRootsLoaded",
+            "roots": [],
+            "error": "要填資料夾的路徑。"
+          }
+        ],
+        "observer": [],
+        "readOnly": []
+      },
+      {
+        "label": "addProjectRoot 是檔案（拒絕）",
+        "send": {
+          "type": "addProjectRoot",
+          "path": "<HOME>\\notes.txt"
+        },
+        "sender": [
+          {
+            "type": "projectRootsLoaded",
+            "roots": [],
+            "error": "這是檔案，不是資料夾：<HOME>\\notes.txt"
+          }
+        ],
+        "observer": [],
+        "readOnly": []
+      },
+      {
+        "label": "addProjectRoot（掃出底下的 repo）",
+        "send": {
+          "type": "addProjectRoot",
+          "path": "<HOME>\\code"
+        },
+        "sender": [
+          {
+            "type": "projectRootsLoaded",
+            "roots": [
+              "<HOME>\\code"
+            ]
+          },
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "home",
+                "path": "<HOME>",
+                "source": "host"
+              },
+              {
+                "name": "alpha",
+                "path": "<HOME>\\code\\alpha",
+                "source": "detected"
+              },
+              {
+                "name": "beta",
+                "path": "<HOME>\\code\\beta",
+                "source": "detected"
+              },
+              {
+                "name": "depth4",
+                "path": "<HOME>\\code\\nest\\l2\\l3\\depth4",
+                "source": "detected"
+              },
+              {
+                "name": "gamma",
+                "path": "<HOME>\\code\\group\\gamma",
+                "source": "detected"
+              }
+            ]
+          }
+        ],
+        "observer": [
+          {
+            "type": "projectRootsLoaded",
+            "roots": [
+              "<HOME>\\code"
+            ]
+          },
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "home",
+                "path": "<HOME>",
+                "source": "host"
+              },
+              {
+                "name": "alpha",
+                "path": "<HOME>\\code\\alpha",
+                "source": "detected"
+              },
+              {
+                "name": "beta",
+                "path": "<HOME>\\code\\beta",
+                "source": "detected"
+              },
+              {
+                "name": "depth4",
+                "path": "<HOME>\\code\\nest\\l2\\l3\\depth4",
+                "source": "detected"
+              },
+              {
+                "name": "gamma",
+                "path": "<HOME>\\code\\group\\gamma",
+                "source": "detected"
+              }
+            ]
+          }
+        ],
+        "readOnly": [
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "home",
+                "path": "<HOME>",
+                "source": "host"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "label": "addProjectRoot 同一個資料夾（換一種寫法：斜線、結尾多一個分隔符號。不重複加，重掃沒變不廣播清單）",
+        "send": {
+          "type": "addProjectRoot",
+          "path": "<HOME>/code/"
+        },
+        "sender": [
+          {
+            "type": "projectRootsLoaded",
+            "roots": [
+              "<HOME>\\code"
+            ]
+          }
+        ],
+        "observer": [
+          {
+            "type": "projectRootsLoaded",
+            "roots": [
+              "<HOME>\\code"
+            ]
+          }
+        ],
+        "readOnly": []
+      },
+      {
+        "label": "rescanProjects（沒有變：不廣播）",
+        "send": {
+          "type": "rescanProjects"
+        },
+        "sender": [],
+        "observer": [],
+        "readOnly": []
+      },
+      {
+        "label": "saveDirectory 帶 tags（前後空白、空的、重複的會整理掉）",
+        "send": {
+          "type": "saveDirectory",
+          "name": "Proj",
+          "path": "<HOME>\\work\\proj",
+          "tags": [
+            " work ",
+            "work",
+            "",
+            "client-a",
+            7
+          ]
+        },
+        "sender": [
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "home",
+                "path": "<HOME>",
+                "source": "host"
+              },
+              {
+                "name": "alpha",
+                "path": "<HOME>\\code\\alpha",
+                "source": "detected"
+              },
+              {
+                "name": "beta",
+                "path": "<HOME>\\code\\beta",
+                "source": "detected"
+              },
+              {
+                "name": "depth4",
+                "path": "<HOME>\\code\\nest\\l2\\l3\\depth4",
+                "source": "detected"
+              },
+              {
+                "name": "gamma",
+                "path": "<HOME>\\code\\group\\gamma",
+                "source": "detected"
+              },
+              {
+                "name": "Proj",
+                "path": "<HOME>\\work\\proj",
+                "source": "user",
+                "tags": [
+                  "work",
+                  "client-a"
+                ]
+              }
+            ]
+          },
+          {
+            "type": "directorySaved",
+            "directory": {
+              "name": "Proj",
+              "path": "<HOME>\\work\\proj",
+              "source": "user",
+              "tags": [
+                "work",
+                "client-a"
+              ]
+            }
+          }
+        ],
+        "observer": [
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "home",
+                "path": "<HOME>",
+                "source": "host"
+              },
+              {
+                "name": "alpha",
+                "path": "<HOME>\\code\\alpha",
+                "source": "detected"
+              },
+              {
+                "name": "beta",
+                "path": "<HOME>\\code\\beta",
+                "source": "detected"
+              },
+              {
+                "name": "depth4",
+                "path": "<HOME>\\code\\nest\\l2\\l3\\depth4",
+                "source": "detected"
+              },
+              {
+                "name": "gamma",
+                "path": "<HOME>\\code\\group\\gamma",
+                "source": "detected"
+              },
+              {
+                "name": "Proj",
+                "path": "<HOME>\\work\\proj",
+                "source": "user",
+                "tags": [
+                  "work",
+                  "client-a"
+                ]
+              }
+            ]
+          }
+        ],
+        "readOnly": [
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "home",
+                "path": "<HOME>",
+                "source": "host"
+              },
+              {
+                "name": "Proj",
+                "path": "<HOME>\\work\\proj",
+                "source": "user",
+                "tags": [
+                  "work",
+                  "client-a"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "label": "saveDirectory 不帶 tags（改名：沿用原本的標籤）",
+        "send": {
+          "type": "saveDirectory",
+          "name": "Proj renamed",
+          "path": "<HOME>\\work\\proj",
+          "previousPath": "<HOME>\\work\\proj"
+        },
+        "sender": [
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "home",
+                "path": "<HOME>",
+                "source": "host"
+              },
+              {
+                "name": "alpha",
+                "path": "<HOME>\\code\\alpha",
+                "source": "detected"
+              },
+              {
+                "name": "beta",
+                "path": "<HOME>\\code\\beta",
+                "source": "detected"
+              },
+              {
+                "name": "depth4",
+                "path": "<HOME>\\code\\nest\\l2\\l3\\depth4",
+                "source": "detected"
+              },
+              {
+                "name": "gamma",
+                "path": "<HOME>\\code\\group\\gamma",
+                "source": "detected"
+              },
+              {
+                "name": "Proj renamed",
+                "path": "<HOME>\\work\\proj",
+                "source": "user",
+                "tags": [
+                  "work",
+                  "client-a"
+                ]
+              }
+            ]
+          },
+          {
+            "type": "directorySaved",
+            "directory": {
+              "name": "Proj renamed",
+              "path": "<HOME>\\work\\proj",
+              "source": "user",
+              "tags": [
+                "work",
+                "client-a"
+              ]
+            }
+          }
+        ],
+        "observer": [
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "home",
+                "path": "<HOME>",
+                "source": "host"
+              },
+              {
+                "name": "alpha",
+                "path": "<HOME>\\code\\alpha",
+                "source": "detected"
+              },
+              {
+                "name": "beta",
+                "path": "<HOME>\\code\\beta",
+                "source": "detected"
+              },
+              {
+                "name": "depth4",
+                "path": "<HOME>\\code\\nest\\l2\\l3\\depth4",
+                "source": "detected"
+              },
+              {
+                "name": "gamma",
+                "path": "<HOME>\\code\\group\\gamma",
+                "source": "detected"
+              },
+              {
+                "name": "Proj renamed",
+                "path": "<HOME>\\work\\proj",
+                "source": "user",
+                "tags": [
+                  "work",
+                  "client-a"
+                ]
+              }
+            ]
+          }
+        ],
+        "readOnly": [
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "home",
+                "path": "<HOME>",
+                "source": "host"
+              },
+              {
+                "name": "Proj renamed",
+                "path": "<HOME>\\work\\proj",
+                "source": "user",
+                "tags": [
+                  "work",
+                  "client-a"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "label": "saveDirectory 不帶 tags 也不帶 previousPath（同一個路徑再存一次：沿用）",
+        "send": {
+          "type": "saveDirectory",
+          "name": "Proj",
+          "path": "<HOME>\\work\\proj"
+        },
+        "sender": [
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "home",
+                "path": "<HOME>",
+                "source": "host"
+              },
+              {
+                "name": "alpha",
+                "path": "<HOME>\\code\\alpha",
+                "source": "detected"
+              },
+              {
+                "name": "beta",
+                "path": "<HOME>\\code\\beta",
+                "source": "detected"
+              },
+              {
+                "name": "depth4",
+                "path": "<HOME>\\code\\nest\\l2\\l3\\depth4",
+                "source": "detected"
+              },
+              {
+                "name": "gamma",
+                "path": "<HOME>\\code\\group\\gamma",
+                "source": "detected"
+              },
+              {
+                "name": "Proj",
+                "path": "<HOME>\\work\\proj",
+                "source": "user",
+                "tags": [
+                  "work",
+                  "client-a"
+                ]
+              }
+            ]
+          },
+          {
+            "type": "directorySaved",
+            "directory": {
+              "name": "Proj",
+              "path": "<HOME>\\work\\proj",
+              "source": "user",
+              "tags": [
+                "work",
+                "client-a"
+              ]
+            }
+          }
+        ],
+        "observer": [
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "home",
+                "path": "<HOME>",
+                "source": "host"
+              },
+              {
+                "name": "alpha",
+                "path": "<HOME>\\code\\alpha",
+                "source": "detected"
+              },
+              {
+                "name": "beta",
+                "path": "<HOME>\\code\\beta",
+                "source": "detected"
+              },
+              {
+                "name": "depth4",
+                "path": "<HOME>\\code\\nest\\l2\\l3\\depth4",
+                "source": "detected"
+              },
+              {
+                "name": "gamma",
+                "path": "<HOME>\\code\\group\\gamma",
+                "source": "detected"
+              },
+              {
+                "name": "Proj",
+                "path": "<HOME>\\work\\proj",
+                "source": "user",
+                "tags": [
+                  "work",
+                  "client-a"
+                ]
+              }
+            ]
+          }
+        ],
+        "readOnly": [
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "home",
+                "path": "<HOME>",
+                "source": "host"
+              },
+              {
+                "name": "Proj",
+                "path": "<HOME>\\work\\proj",
+                "source": "user",
+                "tags": [
+                  "work",
+                  "client-a"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "label": "saveDirectory 帶太多 tags（只留上限以內的）",
+        "send": {
+          "type": "saveDirectory",
+          "name": "Proj",
+          "path": "<HOME>\\work\\proj",
+          "previousPath": "<HOME>\\work\\proj",
+          "tags": [
+            "t1",
+            "t2",
+            "t3",
+            "t4",
+            "t5",
+            "t6",
+            "t7",
+            "t8",
+            "t9",
+            "t10",
+            "t11",
+            "t12",
+            "t13",
+            "t14",
+            "t15",
+            "t16",
+            "t17",
+            "t18",
+            "t19",
+            "t20",
+            "t21",
+            "t22",
+            "t23",
+            "t24",
+            "t25",
+            "t26",
+            "t27",
+            "t28",
+            "t29",
+            "t30",
+            "t31",
+            "t32",
+            "t33",
+            "t34",
+            "t35",
+            "t36",
+            "t37",
+            "t38",
+            "t39",
+            "t40"
+          ]
+        },
+        "sender": [
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "home",
+                "path": "<HOME>",
+                "source": "host"
+              },
+              {
+                "name": "alpha",
+                "path": "<HOME>\\code\\alpha",
+                "source": "detected"
+              },
+              {
+                "name": "beta",
+                "path": "<HOME>\\code\\beta",
+                "source": "detected"
+              },
+              {
+                "name": "depth4",
+                "path": "<HOME>\\code\\nest\\l2\\l3\\depth4",
+                "source": "detected"
+              },
+              {
+                "name": "gamma",
+                "path": "<HOME>\\code\\group\\gamma",
+                "source": "detected"
+              },
+              {
+                "name": "Proj",
+                "path": "<HOME>\\work\\proj",
+                "source": "user",
+                "tags": [
+                  "t1",
+                  "t2",
+                  "t3",
+                  "t4",
+                  "t5",
+                  "t6",
+                  "t7",
+                  "t8",
+                  "t9",
+                  "t10"
+                ]
+              }
+            ]
+          },
+          {
+            "type": "directorySaved",
+            "directory": {
+              "name": "Proj",
+              "path": "<HOME>\\work\\proj",
+              "source": "user",
+              "tags": [
+                "t1",
+                "t2",
+                "t3",
+                "t4",
+                "t5",
+                "t6",
+                "t7",
+                "t8",
+                "t9",
+                "t10"
+              ]
+            }
+          }
+        ],
+        "observer": [
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "home",
+                "path": "<HOME>",
+                "source": "host"
+              },
+              {
+                "name": "alpha",
+                "path": "<HOME>\\code\\alpha",
+                "source": "detected"
+              },
+              {
+                "name": "beta",
+                "path": "<HOME>\\code\\beta",
+                "source": "detected"
+              },
+              {
+                "name": "depth4",
+                "path": "<HOME>\\code\\nest\\l2\\l3\\depth4",
+                "source": "detected"
+              },
+              {
+                "name": "gamma",
+                "path": "<HOME>\\code\\group\\gamma",
+                "source": "detected"
+              },
+              {
+                "name": "Proj",
+                "path": "<HOME>\\work\\proj",
+                "source": "user",
+                "tags": [
+                  "t1",
+                  "t2",
+                  "t3",
+                  "t4",
+                  "t5",
+                  "t6",
+                  "t7",
+                  "t8",
+                  "t9",
+                  "t10"
+                ]
+              }
+            ]
+          }
+        ],
+        "readOnly": [
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "home",
+                "path": "<HOME>",
+                "source": "host"
+              },
+              {
+                "name": "Proj",
+                "path": "<HOME>\\work\\proj",
+                "source": "user",
+                "tags": [
+                  "t1",
+                  "t2",
+                  "t3",
+                  "t4",
+                  "t5",
+                  "t6",
+                  "t7",
+                  "t8",
+                  "t9",
+                  "t10"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "label": "saveDirectory tags 是空陣列（清掉標籤）",
+        "send": {
+          "type": "saveDirectory",
+          "name": "Proj",
+          "path": "<HOME>\\work\\proj",
+          "previousPath": "<HOME>\\work\\proj",
+          "tags": []
+        },
+        "sender": [
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "home",
+                "path": "<HOME>",
+                "source": "host"
+              },
+              {
+                "name": "alpha",
+                "path": "<HOME>\\code\\alpha",
+                "source": "detected"
+              },
+              {
+                "name": "beta",
+                "path": "<HOME>\\code\\beta",
+                "source": "detected"
+              },
+              {
+                "name": "depth4",
+                "path": "<HOME>\\code\\nest\\l2\\l3\\depth4",
+                "source": "detected"
+              },
+              {
+                "name": "gamma",
+                "path": "<HOME>\\code\\group\\gamma",
+                "source": "detected"
+              },
+              {
+                "name": "Proj",
+                "path": "<HOME>\\work\\proj",
+                "source": "user"
+              }
+            ]
+          },
+          {
+            "type": "directorySaved",
+            "directory": {
+              "name": "Proj",
+              "path": "<HOME>\\work\\proj",
+              "source": "user"
+            }
+          }
+        ],
+        "observer": [
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "home",
+                "path": "<HOME>",
+                "source": "host"
+              },
+              {
+                "name": "alpha",
+                "path": "<HOME>\\code\\alpha",
+                "source": "detected"
+              },
+              {
+                "name": "beta",
+                "path": "<HOME>\\code\\beta",
+                "source": "detected"
+              },
+              {
+                "name": "depth4",
+                "path": "<HOME>\\code\\nest\\l2\\l3\\depth4",
+                "source": "detected"
+              },
+              {
+                "name": "gamma",
+                "path": "<HOME>\\code\\group\\gamma",
+                "source": "detected"
+              },
+              {
+                "name": "Proj",
+                "path": "<HOME>\\work\\proj",
+                "source": "user"
+              }
+            ]
+          }
+        ],
+        "readOnly": [
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "home",
+                "path": "<HOME>",
+                "source": "host"
+              },
+              {
+                "name": "Proj",
+                "path": "<HOME>\\work\\proj",
+                "source": "user"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "label": "saveDirectory 偵測到的 repo 加標籤（變成使用者的資料夾）",
+        "send": {
+          "type": "saveDirectory",
+          "name": "Alpha",
+          "path": "<HOME>\\code\\alpha",
+          "tags": [
+            "oss"
+          ]
+        },
+        "sender": [
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "home",
+                "path": "<HOME>",
+                "source": "host"
+              },
+              {
+                "name": "Alpha",
+                "path": "<HOME>\\code\\alpha",
+                "source": "user",
+                "tags": [
+                  "oss"
+                ]
+              },
+              {
+                "name": "beta",
+                "path": "<HOME>\\code\\beta",
+                "source": "detected"
+              },
+              {
+                "name": "depth4",
+                "path": "<HOME>\\code\\nest\\l2\\l3\\depth4",
+                "source": "detected"
+              },
+              {
+                "name": "gamma",
+                "path": "<HOME>\\code\\group\\gamma",
+                "source": "detected"
+              },
+              {
+                "name": "Proj",
+                "path": "<HOME>\\work\\proj",
+                "source": "user"
+              }
+            ]
+          },
+          {
+            "type": "directorySaved",
+            "directory": {
+              "name": "Alpha",
+              "path": "<HOME>\\code\\alpha",
+              "source": "user",
+              "tags": [
+                "oss"
+              ]
+            }
+          }
+        ],
+        "observer": [
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "home",
+                "path": "<HOME>",
+                "source": "host"
+              },
+              {
+                "name": "Alpha",
+                "path": "<HOME>\\code\\alpha",
+                "source": "user",
+                "tags": [
+                  "oss"
+                ]
+              },
+              {
+                "name": "beta",
+                "path": "<HOME>\\code\\beta",
+                "source": "detected"
+              },
+              {
+                "name": "depth4",
+                "path": "<HOME>\\code\\nest\\l2\\l3\\depth4",
+                "source": "detected"
+              },
+              {
+                "name": "gamma",
+                "path": "<HOME>\\code\\group\\gamma",
+                "source": "detected"
+              },
+              {
+                "name": "Proj",
+                "path": "<HOME>\\work\\proj",
+                "source": "user"
+              }
+            ]
+          }
+        ],
+        "readOnly": [
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "home",
+                "path": "<HOME>",
+                "source": "host"
+              },
+              {
+                "name": "Alpha",
+                "path": "<HOME>\\code\\alpha",
+                "source": "user",
+                "tags": [
+                  "oss"
+                ]
+              },
+              {
+                "name": "Proj",
+                "path": "<HOME>\\work\\proj",
+                "source": "user"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "label": "removeDirectory 偵測到的 repo（從清單藏起來）",
+        "send": {
+          "type": "removeDirectory",
+          "path": "<HOME>\\code\\beta"
+        },
+        "sender": [
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "home",
+                "path": "<HOME>",
+                "source": "host"
+              },
+              {
+                "name": "Alpha",
+                "path": "<HOME>\\code\\alpha",
+                "source": "user",
+                "tags": [
+                  "oss"
+                ]
+              },
+              {
+                "name": "depth4",
+                "path": "<HOME>\\code\\nest\\l2\\l3\\depth4",
+                "source": "detected"
+              },
+              {
+                "name": "gamma",
+                "path": "<HOME>\\code\\group\\gamma",
+                "source": "detected"
+              },
+              {
+                "name": "Proj",
+                "path": "<HOME>\\work\\proj",
+                "source": "user"
+              }
+            ]
+          }
+        ],
+        "observer": [
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "home",
+                "path": "<HOME>",
+                "source": "host"
+              },
+              {
+                "name": "Alpha",
+                "path": "<HOME>\\code\\alpha",
+                "source": "user",
+                "tags": [
+                  "oss"
+                ]
+              },
+              {
+                "name": "depth4",
+                "path": "<HOME>\\code\\nest\\l2\\l3\\depth4",
+                "source": "detected"
+              },
+              {
+                "name": "gamma",
+                "path": "<HOME>\\code\\group\\gamma",
+                "source": "detected"
+              },
+              {
+                "name": "Proj",
+                "path": "<HOME>\\work\\proj",
+                "source": "user"
+              }
+            ]
+          }
+        ],
+        "readOnly": [
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "home",
+                "path": "<HOME>",
+                "source": "host"
+              },
+              {
+                "name": "Alpha",
+                "path": "<HOME>\\code\\alpha",
+                "source": "user",
+                "tags": [
+                  "oss"
+                ]
+              },
+              {
+                "name": "Proj",
+                "path": "<HOME>\\work\\proj",
+                "source": "user"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "label": "rescanProjects（藏起來的不會跑回來；沒有變不廣播）",
+        "send": {
+          "type": "rescanProjects"
+        },
+        "sender": [],
+        "observer": [],
+        "readOnly": []
+      },
+      {
+        "label": "多了一個 repo 之後 rescanProjects（新的出現，藏起來的還是不在）",
+        "send": {
+          "type": "rescanProjects"
+        },
+        "sender": [
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "home",
+                "path": "<HOME>",
+                "source": "host"
+              },
+              {
+                "name": "Alpha",
+                "path": "<HOME>\\code\\alpha",
+                "source": "user",
+                "tags": [
+                  "oss"
+                ]
+              },
+              {
+                "name": "delta",
+                "path": "<HOME>\\code\\delta",
+                "source": "detected"
+              },
+              {
+                "name": "depth4",
+                "path": "<HOME>\\code\\nest\\l2\\l3\\depth4",
+                "source": "detected"
+              },
+              {
+                "name": "gamma",
+                "path": "<HOME>\\code\\group\\gamma",
+                "source": "detected"
+              },
+              {
+                "name": "Proj",
+                "path": "<HOME>\\work\\proj",
+                "source": "user"
+              }
+            ]
+          }
+        ],
+        "observer": [
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "home",
+                "path": "<HOME>",
+                "source": "host"
+              },
+              {
+                "name": "Alpha",
+                "path": "<HOME>\\code\\alpha",
+                "source": "user",
+                "tags": [
+                  "oss"
+                ]
+              },
+              {
+                "name": "delta",
+                "path": "<HOME>\\code\\delta",
+                "source": "detected"
+              },
+              {
+                "name": "depth4",
+                "path": "<HOME>\\code\\nest\\l2\\l3\\depth4",
+                "source": "detected"
+              },
+              {
+                "name": "gamma",
+                "path": "<HOME>\\code\\group\\gamma",
+                "source": "detected"
+              },
+              {
+                "name": "Proj",
+                "path": "<HOME>\\work\\proj",
+                "source": "user"
+              }
+            ]
+          }
+        ],
+        "readOnly": [
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "home",
+                "path": "<HOME>",
+                "source": "host"
+              },
+              {
+                "name": "Alpha",
+                "path": "<HOME>\\code\\alpha",
+                "source": "user",
+                "tags": [
+                  "oss"
+                ]
+              },
+              {
+                "name": "Proj",
+                "path": "<HOME>\\work\\proj",
+                "source": "user"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "label": "saveDirectory 藏起來的 repo（自己加回來：不再藏）",
+        "send": {
+          "type": "saveDirectory",
+          "name": "beta",
+          "path": "<HOME>\\code\\beta"
+        },
+        "sender": [
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "home",
+                "path": "<HOME>",
+                "source": "host"
+              },
+              {
+                "name": "Alpha",
+                "path": "<HOME>\\code\\alpha",
+                "source": "user",
+                "tags": [
+                  "oss"
+                ]
+              },
+              {
+                "name": "beta",
+                "path": "<HOME>\\code\\beta",
+                "source": "user"
+              },
+              {
+                "name": "delta",
+                "path": "<HOME>\\code\\delta",
+                "source": "detected"
+              },
+              {
+                "name": "depth4",
+                "path": "<HOME>\\code\\nest\\l2\\l3\\depth4",
+                "source": "detected"
+              },
+              {
+                "name": "gamma",
+                "path": "<HOME>\\code\\group\\gamma",
+                "source": "detected"
+              },
+              {
+                "name": "Proj",
+                "path": "<HOME>\\work\\proj",
+                "source": "user"
+              }
+            ]
+          },
+          {
+            "type": "directorySaved",
+            "directory": {
+              "name": "beta",
+              "path": "<HOME>\\code\\beta",
+              "source": "user"
+            }
+          }
+        ],
+        "observer": [
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "home",
+                "path": "<HOME>",
+                "source": "host"
+              },
+              {
+                "name": "Alpha",
+                "path": "<HOME>\\code\\alpha",
+                "source": "user",
+                "tags": [
+                  "oss"
+                ]
+              },
+              {
+                "name": "beta",
+                "path": "<HOME>\\code\\beta",
+                "source": "user"
+              },
+              {
+                "name": "delta",
+                "path": "<HOME>\\code\\delta",
+                "source": "detected"
+              },
+              {
+                "name": "depth4",
+                "path": "<HOME>\\code\\nest\\l2\\l3\\depth4",
+                "source": "detected"
+              },
+              {
+                "name": "gamma",
+                "path": "<HOME>\\code\\group\\gamma",
+                "source": "detected"
+              },
+              {
+                "name": "Proj",
+                "path": "<HOME>\\work\\proj",
+                "source": "user"
+              }
+            ]
+          }
+        ],
+        "readOnly": [
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "home",
+                "path": "<HOME>",
+                "source": "host"
+              },
+              {
+                "name": "Alpha",
+                "path": "<HOME>\\code\\alpha",
+                "source": "user",
+                "tags": [
+                  "oss"
+                ]
+              },
+              {
+                "name": "beta",
+                "path": "<HOME>\\code\\beta",
+                "source": "user"
+              },
+              {
+                "name": "Proj",
+                "path": "<HOME>\\work\\proj",
+                "source": "user"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "label": "removeDirectory 加了標籤的偵測 repo（使用者那一筆拿掉，也藏起來）",
+        "send": {
+          "type": "removeDirectory",
+          "path": "<HOME>\\code\\alpha"
+        },
+        "sender": [
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "home",
+                "path": "<HOME>",
+                "source": "host"
+              },
+              {
+                "name": "beta",
+                "path": "<HOME>\\code\\beta",
+                "source": "user"
+              },
+              {
+                "name": "delta",
+                "path": "<HOME>\\code\\delta",
+                "source": "detected"
+              },
+              {
+                "name": "depth4",
+                "path": "<HOME>\\code\\nest\\l2\\l3\\depth4",
+                "source": "detected"
+              },
+              {
+                "name": "gamma",
+                "path": "<HOME>\\code\\group\\gamma",
+                "source": "detected"
+              },
+              {
+                "name": "Proj",
+                "path": "<HOME>\\work\\proj",
+                "source": "user"
+              }
+            ]
+          }
+        ],
+        "observer": [
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "home",
+                "path": "<HOME>",
+                "source": "host"
+              },
+              {
+                "name": "beta",
+                "path": "<HOME>\\code\\beta",
+                "source": "user"
+              },
+              {
+                "name": "delta",
+                "path": "<HOME>\\code\\delta",
+                "source": "detected"
+              },
+              {
+                "name": "depth4",
+                "path": "<HOME>\\code\\nest\\l2\\l3\\depth4",
+                "source": "detected"
+              },
+              {
+                "name": "gamma",
+                "path": "<HOME>\\code\\group\\gamma",
+                "source": "detected"
+              },
+              {
+                "name": "Proj",
+                "path": "<HOME>\\work\\proj",
+                "source": "user"
+              }
+            ]
+          }
+        ],
+        "readOnly": [
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "home",
+                "path": "<HOME>",
+                "source": "host"
+              },
+              {
+                "name": "beta",
+                "path": "<HOME>\\code\\beta",
+                "source": "user"
+              },
+              {
+                "name": "Proj",
+                "path": "<HOME>\\work\\proj",
+                "source": "user"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "label": "launchAgent 在不存在的資料夾（拒絕：directoryRejected，不開 agent）",
+        "send": {
+          "type": "launchAgent",
+          "directoryPath": "<HOME>\\gone"
+        },
+        "sender": [
+          {
+            "type": "directoryRejected",
+            "path": "<HOME>\\gone",
+            "reason": "這個資料夾已經不在了：<HOME>\\gone"
+          }
+        ],
+        "observer": [],
+        "readOnly": []
+      },
+      {
+        "label": "launchAgent 在使用者的資料夾（agentCreated 帶 directoryPath、清單多了 lastUsed）",
+        "send": {
+          "type": "launchAgent",
+          "directoryPath": "<HOME>\\work\\proj"
+        },
+        "sender": [
+          {
+            "type": "agentCreated",
+            "id": 1,
+            "directoryName": "Proj",
+            "directoryPath": "<HOME>\\work\\proj",
+            "palette": "<palette>",
+            "repeat": "<repeat>"
+          },
+          {
+            "type": "terminalSessionOpened",
+            "agentId": 1
+          },
+          {
+            "type": "agentContextUsage",
+            "id": 1,
+            "contextTokens": 0,
+            "maxContextTokens": 200000
+          },
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "home",
+                "path": "<HOME>",
+                "source": "host"
+              },
+              {
+                "name": "beta",
+                "path": "<HOME>\\code\\beta",
+                "source": "user"
+              },
+              {
+                "name": "delta",
+                "path": "<HOME>\\code\\delta",
+                "source": "detected"
+              },
+              {
+                "name": "depth4",
+                "path": "<HOME>\\code\\nest\\l2\\l3\\depth4",
+                "source": "detected"
+              },
+              {
+                "name": "gamma",
+                "path": "<HOME>\\code\\group\\gamma",
+                "source": "detected"
+              },
+              {
+                "name": "Proj",
+                "path": "<HOME>\\work\\proj",
+                "source": "user",
+                "lastUsed": "<epoch-ms>"
+              }
+            ]
+          }
+        ],
+        "observer": [
+          {
+            "type": "agentCreated",
+            "id": 1,
+            "directoryName": "Proj",
+            "directoryPath": "<HOME>\\work\\proj",
+            "palette": "<palette>",
+            "repeat": "<repeat>"
+          },
+          {
+            "type": "terminalSessionOpened",
+            "agentId": 1
+          },
+          {
+            "type": "agentContextUsage",
+            "id": 1,
+            "contextTokens": 0,
+            "maxContextTokens": 200000
+          },
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "home",
+                "path": "<HOME>",
+                "source": "host"
+              },
+              {
+                "name": "beta",
+                "path": "<HOME>\\code\\beta",
+                "source": "user"
+              },
+              {
+                "name": "delta",
+                "path": "<HOME>\\code\\delta",
+                "source": "detected"
+              },
+              {
+                "name": "depth4",
+                "path": "<HOME>\\code\\nest\\l2\\l3\\depth4",
+                "source": "detected"
+              },
+              {
+                "name": "gamma",
+                "path": "<HOME>\\code\\group\\gamma",
+                "source": "detected"
+              },
+              {
+                "name": "Proj",
+                "path": "<HOME>\\work\\proj",
+                "source": "user",
+                "lastUsed": "<epoch-ms>"
+              }
+            ]
+          }
+        ],
+        "readOnly": [
+          {
+            "type": "agentCreated",
+            "id": 1,
+            "directoryName": "Proj",
+            "palette": "<palette>",
+            "repeat": "<repeat>"
+          },
+          {
+            "type": "terminalSessionOpened",
+            "agentId": 1
+          },
+          {
+            "type": "agentContextUsage",
+            "id": 1,
+            "contextTokens": 0,
+            "maxContextTokens": 200000
+          },
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "home",
+                "path": "<HOME>",
+                "source": "host"
+              },
+              {
+                "name": "beta",
+                "path": "<HOME>\\code\\beta",
+                "source": "user"
+              },
+              {
+                "name": "Proj",
+                "path": "<HOME>\\work\\proj",
+                "source": "user"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "label": "removeProjectRoot（偵測到的全部從清單消失）",
+        "send": {
+          "type": "removeProjectRoot",
+          "path": "<HOME>\\code"
+        },
+        "sender": [
+          {
+            "type": "projectRootsLoaded",
+            "roots": []
+          },
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "home",
+                "path": "<HOME>",
+                "source": "host"
+              },
+              {
+                "name": "beta",
+                "path": "<HOME>\\code\\beta",
+                "source": "user"
+              },
+              {
+                "name": "Proj",
+                "path": "<HOME>\\work\\proj",
+                "source": "user",
+                "lastUsed": "<epoch-ms>"
+              }
+            ]
+          }
+        ],
+        "observer": [
+          {
+            "type": "projectRootsLoaded",
+            "roots": []
+          },
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "home",
+                "path": "<HOME>",
+                "source": "host"
+              },
+              {
+                "name": "beta",
+                "path": "<HOME>\\code\\beta",
+                "source": "user"
+              },
+              {
+                "name": "Proj",
+                "path": "<HOME>\\work\\proj",
+                "source": "user",
+                "lastUsed": "<epoch-ms>"
+              }
+            ]
+          }
+        ],
+        "readOnly": [
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "home",
+                "path": "<HOME>",
+                "source": "host"
+              },
+              {
+                "name": "beta",
+                "path": "<HOME>\\code\\beta",
+                "source": "user"
+              },
+              {
+                "name": "Proj",
+                "path": "<HOME>\\work\\proj",
+                "source": "user"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "label": "removeProjectRoot 不在清單裡的（清單不變，照樣回覆）",
+        "send": {
+          "type": "removeProjectRoot",
+          "path": "<HOME>\\gone"
+        },
+        "sender": [
+          {
+            "type": "projectRootsLoaded",
+            "roots": []
+          }
+        ],
+        "observer": [
+          {
+            "type": "projectRootsLoaded",
+            "roots": []
+          }
+        ],
+        "readOnly": []
+      },
+      {
+        "label": "addProjectRoot 加回來（之前藏起來的還是藏著）",
+        "send": {
+          "type": "addProjectRoot",
+          "path": "<HOME>\\code"
+        },
+        "sender": [
+          {
+            "type": "projectRootsLoaded",
+            "roots": [
+              "<HOME>\\code"
+            ]
+          },
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "home",
+                "path": "<HOME>",
+                "source": "host"
+              },
+              {
+                "name": "beta",
+                "path": "<HOME>\\code\\beta",
+                "source": "user"
+              },
+              {
+                "name": "delta",
+                "path": "<HOME>\\code\\delta",
+                "source": "detected"
+              },
+              {
+                "name": "depth4",
+                "path": "<HOME>\\code\\nest\\l2\\l3\\depth4",
+                "source": "detected"
+              },
+              {
+                "name": "gamma",
+                "path": "<HOME>\\code\\group\\gamma",
+                "source": "detected"
+              },
+              {
+                "name": "Proj",
+                "path": "<HOME>\\work\\proj",
+                "source": "user",
+                "lastUsed": "<epoch-ms>"
+              }
+            ]
+          }
+        ],
+        "observer": [
+          {
+            "type": "projectRootsLoaded",
+            "roots": [
+              "<HOME>\\code"
+            ]
+          },
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "home",
+                "path": "<HOME>",
+                "source": "host"
+              },
+              {
+                "name": "beta",
+                "path": "<HOME>\\code\\beta",
+                "source": "user"
+              },
+              {
+                "name": "delta",
+                "path": "<HOME>\\code\\delta",
+                "source": "detected"
+              },
+              {
+                "name": "depth4",
+                "path": "<HOME>\\code\\nest\\l2\\l3\\depth4",
+                "source": "detected"
+              },
+              {
+                "name": "gamma",
+                "path": "<HOME>\\code\\group\\gamma",
+                "source": "detected"
+              },
+              {
+                "name": "Proj",
+                "path": "<HOME>\\work\\proj",
+                "source": "user",
+                "lastUsed": "<epoch-ms>"
+              }
+            ]
+          }
+        ],
+        "readOnly": [
+          {
+            "type": "directoriesLoaded",
+            "directories": [
+              {
+                "name": "home",
+                "path": "<HOME>",
+                "source": "host"
+              },
+              {
+                "name": "beta",
+                "path": "<HOME>\\code\\beta",
+                "source": "user"
+              },
+              {
+                "name": "Proj",
+                "path": "<HOME>\\work\\proj",
+                "source": "user"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "filesAfterHide": {
+      "config.json": {
+        "vscode": {
+          "soundEnabled": true,
+          "lastSeenVersion": "",
+          "alwaysShowLabels": true,
+          "ghostHeadlessAgents": false,
+          "watchAllSessions": true,
+          "hooksInfoShown": false,
+          "showAreas": true,
+          "areaMappings": {},
+          "bypassPermissions": false,
+          "showHostDirectories": true
+        },
+        "standalone": {
+          "soundEnabled": true,
+          "lastSeenVersion": "",
+          "alwaysShowLabels": true,
+          "ghostHeadlessAgents": false,
+          "watchAllSessions": true,
+          "hooksInfoShown": false,
+          "showAreas": true,
+          "areaMappings": {},
+          "bypassPermissions": false,
+          "showHostDirectories": true
+        },
+        "externalAssetDirectories": [],
+        "hooksConsent": {},
+        "hooksEnabled": {},
+        "directories": [
+          {
+            "name": "Proj",
+            "path": "<HOME>\\work\\proj"
+          },
+          {
+            "name": "Alpha",
+            "path": "<HOME>\\code\\alpha"
+          }
+        ],
+        "recentCharacters": [],
+        "projectRoots": [
+          "<HOME>\\code"
+        ],
+        "hiddenProjects": [
+          "<HOME>\\code\\beta"
+        ],
+        "directoryTags": {
+          "<HOME>\\code\\alpha": [
+            "oss"
+          ]
+        }
+      },
+      "detected-projects.json": [
+        "<HOME>\\code\\alpha",
+        "<HOME>\\code\\beta",
+        "<HOME>\\code\\group\\gamma",
+        "<HOME>\\code\\nest\\l2\\l3\\depth4"
+      ],
+      "directory-usage.json": null
+    },
+    "lateTabs": {
+      "privileged": [
+        {
+          "type": "directoriesLoaded",
+          "directories": [
+            {
+              "name": "home",
+              "path": "<HOME>",
+              "source": "host"
+            },
+            {
+              "name": "beta",
+              "path": "<HOME>\\code\\beta",
+              "source": "user"
+            },
+            {
+              "name": "delta",
+              "path": "<HOME>\\code\\delta",
+              "source": "detected"
+            },
+            {
+              "name": "depth4",
+              "path": "<HOME>\\code\\nest\\l2\\l3\\depth4",
+              "source": "detected"
+            },
+            {
+              "name": "gamma",
+              "path": "<HOME>\\code\\group\\gamma",
+              "source": "detected"
+            },
+            {
+              "name": "Proj",
+              "path": "<HOME>\\work\\proj",
+              "source": "user",
+              "lastUsed": "<epoch-ms>"
+            }
+          ]
+        },
+        {
+          "type": "existingAgents",
+          "agents": [
+            1
+          ],
+          "agentMeta": {
+            "1": {
+              "palette": "<palette>",
+              "repeat": "<repeat>"
+            }
+          },
+          "directoryNames": {
+            "1": "Proj"
+          },
+          "directoryPaths": {
+            "1": "<HOME>\\work\\proj"
+          },
+          "externalAgents": {}
+        },
+        {
+          "type": "projectRootsLoaded",
+          "roots": [
+            "<HOME>\\code"
+          ]
+        }
+      ],
+      "readOnly": [
+        {
+          "type": "directoriesLoaded",
+          "directories": [
+            {
+              "name": "home",
+              "path": "<HOME>",
+              "source": "host"
+            },
+            {
+              "name": "beta",
+              "path": "<HOME>\\code\\beta",
+              "source": "user"
+            },
+            {
+              "name": "Proj",
+              "path": "<HOME>\\work\\proj",
+              "source": "user"
+            }
+          ]
+        },
+        {
+          "type": "existingAgents",
+          "agents": [
+            1
+          ],
+          "agentMeta": {
+            "1": {
+              "palette": "<palette>",
+              "repeat": "<repeat>"
+            }
+          },
+          "directoryNames": {
+            "1": "Proj"
+          },
+          "externalAgents": {}
+        }
+      ]
+    },
+    "readOnlyRefusals": [
+      {
+        "send": {
+          "type": "addProjectRoot",
+          "path": "<HOME>\\work\\proj"
+        },
+        "reply": [],
+        "observerSaw": []
+      },
+      {
+        "send": {
+          "type": "removeProjectRoot",
+          "path": "<HOME>\\code"
+        },
+        "reply": [],
+        "observerSaw": []
+      },
+      {
+        "send": {
+          "type": "rescanProjects"
+        },
+        "reply": [],
+        "observerSaw": []
+      },
+      {
+        "send": {
+          "type": "saveDirectory",
+          "name": "Proj",
+          "path": "<HOME>\\work\\proj",
+          "previousPath": "<HOME>\\work\\proj",
+          "tags": [
+            "from-viewer"
+          ]
+        },
+        "reply": [],
+        "observerSaw": []
+      },
+      {
+        "send": {
+          "type": "removeDirectory",
+          "path": "<HOME>\\code\\delta"
+        },
+        "reply": [],
+        "observerSaw": []
+      },
+      {
+        "send": {
+          "type": "launchAgent",
+          "directoryPath": "<HOME>\\gone"
+        },
+        "reply": [],
+        "observerSaw": []
+      },
+      {
+        "send": {
+          "type": "launchAgent",
+          "directoryPath": "<HOME>\\work\\proj"
+        },
+        "reply": [],
+        "observerSaw": []
+      }
+    ],
+    "refusalsLeftNoTrace": {
+      "filesUnchanged": true,
+      "noScanTriggered": true
+    },
+    "filesAtEnd": {
+      "config.json": {
+        "vscode": {
+          "soundEnabled": true,
+          "lastSeenVersion": "",
+          "alwaysShowLabels": true,
+          "ghostHeadlessAgents": false,
+          "watchAllSessions": true,
+          "hooksInfoShown": false,
+          "showAreas": true,
+          "areaMappings": {},
+          "bypassPermissions": false,
+          "showHostDirectories": true
+        },
+        "standalone": {
+          "soundEnabled": true,
+          "lastSeenVersion": "",
+          "alwaysShowLabels": true,
+          "ghostHeadlessAgents": false,
+          "watchAllSessions": true,
+          "hooksInfoShown": false,
+          "showAreas": true,
+          "areaMappings": {},
+          "bypassPermissions": false,
+          "showHostDirectories": true
+        },
+        "externalAssetDirectories": [],
+        "hooksConsent": {},
+        "hooksEnabled": {},
+        "directories": [
+          {
+            "name": "Proj",
+            "path": "<HOME>\\work\\proj"
+          },
+          {
+            "name": "beta",
+            "path": "<HOME>\\code\\beta"
+          }
+        ],
+        "recentCharacters": [],
+        "projectRoots": [
+          "<HOME>\\code"
+        ],
+        "hiddenProjects": [
+          "<HOME>\\code\\alpha"
+        ]
+      },
+      "detected-projects.json": [
+        "<HOME>\\code\\alpha",
+        "<HOME>\\code\\beta",
+        "<HOME>\\code\\delta",
+        "<HOME>\\code\\group\\gamma",
+        "<HOME>\\code\\nest\\l2\\l3\\depth4"
+      ],
+      "directory-usage.json": {
+        "<HOME>\\work\\proj": "<epoch-ms>"
+      }
+    },
+    "afterRestart": {
+      "privileged": [
+        {
+          "type": "directoriesLoaded",
+          "directories": [
+            {
+              "name": "home",
+              "path": "<HOME>",
+              "source": "host"
+            },
+            {
+              "name": "beta",
+              "path": "<HOME>\\code\\beta",
+              "source": "user"
+            },
+            {
+              "name": "delta",
+              "path": "<HOME>\\code\\delta",
+              "source": "detected"
+            },
+            {
+              "name": "depth4",
+              "path": "<HOME>\\code\\nest\\l2\\l3\\depth4",
+              "source": "detected"
+            },
+            {
+              "name": "gamma",
+              "path": "<HOME>\\code\\group\\gamma",
+              "source": "detected"
+            },
+            {
+              "name": "Proj",
+              "path": "<HOME>\\work\\proj",
+              "source": "user",
+              "lastUsed": "<epoch-ms>"
+            }
+          ]
+        },
+        {
+          "type": "existingAgents",
+          "agents": [],
+          "agentMeta": {},
+          "directoryNames": {},
+          "externalAgents": {}
+        },
+        {
+          "type": "projectRootsLoaded",
+          "roots": [
+            "<HOME>\\code"
+          ]
+        }
+      ],
+      "readOnly": [
+        {
+          "type": "directoriesLoaded",
+          "directories": [
+            {
+              "name": "home",
+              "path": "<HOME>",
+              "source": "host"
+            },
+            {
+              "name": "beta",
+              "path": "<HOME>\\code\\beta",
+              "source": "user"
+            },
+            {
+              "name": "Proj",
+              "path": "<HOME>\\work\\proj",
+              "source": "user"
+            }
+          ]
+        },
+        {
+          "type": "existingAgents",
+          "agents": [],
+          "agentMeta": {},
+          "directoryNames": {},
+          "externalAgents": {}
+        }
+      ],
+      "noRescanWhileCacheIsFresh": true
+    }
+  }
+}

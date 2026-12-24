@@ -27,7 +27,7 @@ function escapeRegExp(text) {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/** Claude 存對話紀錄的資料夾名：路徑裡非英數字元全換成 -（core/src/normalizeProjectPath.ts） */
+/** Claude 存對話紀錄的資料夾名：路徑裡非英數字元全換成 -（crates/server/src/core/provider.rs） */
 export function claudeProjectSlug(absPath) {
   return absPath.replace(/[^a-zA-Z0-9-]/g, '-');
 }
@@ -75,7 +75,7 @@ export function createNormalizer({ runRoot, fixedIds = [] }) {
   function normalizeValue(value, key) {
     if (Object.hasOwn(VOLATILE_KEYS, key) && (typeof value === 'number' || typeof value === 'string')) return VOLATILE_KEYS[key];
     if (RANDOM_LOOK_KEYS.has(key) && typeof value === 'number') return `<${key}>`;
-    // 版本號跟著建置走（Node 版是 package.json 的版本），只比「有沒有給」
+    // 版本號跟著建置走（編譯時的 PIXEL_AGENTS_VERSION），只比「有沒有給」
     if (key === 'extensionVersion' && typeof value === 'string') return value ? '<version>' : '';
     if (typeof value === 'string') return normalizeString(value);
     if (typeof value === 'number') {

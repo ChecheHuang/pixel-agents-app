@@ -1,7 +1,6 @@
 // 最小的 WebSocket 用戶端（RFC 6455），直接走 TCP。
 // 為什麼不用 Node 內建的 WebSocket 或 ws 套件：測試要能任意指定 Host、Origin，
-// 甚至送出錯的 Host，瀏覽器式的 API 做不到；而且 Node 版 server 拆掉之後，
-// pixel-agents/node_modules 也會跟著消失，harness 不能依賴它。
+// 甚至送出錯的 Host，瀏覽器式的 API 做不到；而且 harness 不裝任何套件，只用 Node 內建模組。
 import crypto from 'node:crypto';
 import net from 'node:net';
 

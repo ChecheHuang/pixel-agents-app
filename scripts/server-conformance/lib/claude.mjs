@@ -1,5 +1,5 @@
 // 假的 Claude Code 資料：對話紀錄（JSONL）的記錄、hook 腳本會 POST 的事件內容。
-// 格式照 server 的解析程式（transcriptParser.ts、providers/hook/claude/claude.ts 的 normalizeHookEvent）
+// 格式照 server 的解析程式（crates/server/src/transcript/parser.rs、hooks/claude/mod.rs 的 normalize_hook_event）
 // 以及 Claude Code 實際寫出的欄位。
 import fs from 'node:fs';
 import path from 'node:path';
@@ -92,7 +92,7 @@ export function backdate(file, seconds) {
   fs.utimesSync(file, when, when);
 }
 
-/** hook 腳本（dist/hooks/claude-hook.js）收到什麼就原封 POST 到 /api/hooks/claude */
+/** hook 程式（pixel-agents-hook）收到什麼就原封 POST 到 /api/hooks/claude */
 export function postHook({ server, event }) {
   return postJson({ port: server.port, path: '/api/hooks/claude', token: server.token, json: event });
 }
@@ -138,4 +138,24 @@ export function hookEvents({ sessionId, transcriptPath, cwd }) {
     stop: () => ({ ...base, hook_event_name: 'Stop', stop_hook_active: false }),
     sessionEnd: (reason) => ({ ...base, hook_event_name: 'SessionEnd', reason }),
   };
+}
+
+/**
+ * requestDiagnostics 那一步的紀錄裡，fileSize／fileOffset 是對話紀錄的位元組數。紀錄的每一行都有家目錄的路徑，
+ * 所以這兩個數字跟著這台機器暫存資料夾的長短變（換一台電腦錄就不一樣）。
+ * 換成要驗證的兩件事：「跟磁碟上的檔案一樣大」「已經讀到檔尾」；對不上才留原本的數字，比對時就會跳出來。
+ */
+export function describeFileProgress(recorded) {
+  const describeAgent = (agent) => {
+    if (!agent.jsonlExists) return agent;
+    const sizeOnDisk = fs.statSync(agent.jsonlFile).size;
+    return {
+      ...agent,
+      fileSize: agent.fileSize === sizeOnDisk ? '<磁碟上的檔案大小>' : agent.fileSize,
+      fileOffset: agent.fileOffset === agent.fileSize ? '<檔尾>' : agent.fileOffset,
+    };
+  };
+  const describeMessage = (message) =>
+    message?.type === 'agentDiagnostics' ? { ...message, agents: message.agents.map(describeAgent) } : message;
+  return { ...recorded, sender: recorded.sender.map(describeMessage) };
 }

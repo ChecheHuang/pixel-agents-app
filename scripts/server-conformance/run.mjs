@@ -1,10 +1,12 @@
 #!/usr/bin/env node
-// server 一致性測試：同一組情境先對 Node 版 server 錄成 golden，之後對 Rust 版跑同樣的情境比對。
+// server 的回歸測試：同一組情境對 Rust server（crates/server）跑一遍，跟錄好的 golden 逐項比對。
 //
-//   node run.mjs record                     # 錄 golden（預設跑 Node 版）
-//   node run.mjs compare --server "<命令>"  # 對另一個 server 比對，有差異就 exit 1
+//   node run.mjs                 # 比對（預設），有差異就 exit 1
+//   node run.mjs --build         # 先編 server 與 hook 程式（沒有前端建置時也一起建）再比對
+//   node run.mjs record          # 行為是刻意改的：重錄 golden，再看 git diff 確認只變了預期的地方
 //
-// 命令樣板裡的 {port} 會換成 harness 挑的埠；詳見 README.md。
+// 詳見 README.md。
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,48 +17,90 @@ import { createHome, createRunRoot, parseCommand, startServer } from './lib/serv
 import { scenarios } from './scenarios/index.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-/** 預設的待測 server：開發機上穩定的 Node 版建置（不是別人正在重建的子模組工作目錄） */
-const DEFAULT_NODE_CLI = path.join(
-  process.env.LOCALAPPDATA ?? '',
-  'Temp',
-  'claude',
-  's',
-  '547591422858',
-  'scratchpad',
-  'devhome',
-  'AppData',
-  'Local',
-  'pixel-agents-app',
-  'server',
-  'node_modules',
-  'pixel-agents',
-  'dist',
-  'cli.js',
-);
+const REPO_ROOT = path.resolve(HERE, '..', '..');
+const EXE_SUFFIX = process.platform === 'win32' ? '.exe' : '';
+const USAGE =
+  '用法：node run.mjs [compare|record] [--build] [--server "<命令>"] [--dist <資料夾>] [--only 情境,...] [--golden-dir <資料夾>] [--keep]';
+
+/** cargo 的輸出資料夾：有設 CARGO_TARGET_DIR 就跟著它 */
+function targetDebugDir() {
+  return path.join(process.env.CARGO_TARGET_DIR ? path.resolve(process.env.CARGO_TARGET_DIR) : path.join(REPO_ROOT, 'target'), 'debug');
+}
 
 function parseArgs(argv) {
-  const [mode, ...rest] = argv;
-  const options = { mode, only: null, server: process.env.CONFORMANCE_SERVER_CMD ?? null, goldenDir: path.join(HERE, 'golden'), keep: false };
+  const hasMode = argv[0] !== undefined && !argv[0].startsWith('--');
+  const mode = hasMode ? argv[0] : 'compare';
+  const rest = hasMode ? argv.slice(1) : argv;
+  const options = {
+    mode,
+    only: null,
+    server: process.env.CONFORMANCE_SERVER_CMD ?? null,
+    dist: path.resolve(process.env.CONFORMANCE_DIST_ROOT ?? path.join(REPO_ROOT, 'frontend', 'dist')),
+    goldenDir: path.join(HERE, 'golden'),
+    keep: false,
+    build: false,
+  };
   for (let i = 0; i < rest.length; i++) {
     const flag = rest[i];
     if (flag === '--only') options.only = rest[++i].split(',').map((name) => name.trim());
     else if (flag === '--server') options.server = rest[++i];
+    else if (flag === '--dist') options.dist = path.resolve(rest[++i]);
     else if (flag === '--golden-dir') options.goldenDir = path.resolve(rest[++i]);
     else if (flag === '--keep') options.keep = true;
-    else throw new Error(`不認得的參數：${flag}`);
+    else if (flag === '--build') options.build = true;
+    else throw new Error(`不認得的參數：${flag}\n${USAGE}`);
   }
-  if (mode !== 'record' && mode !== 'compare') {
-    throw new Error('用法：node run.mjs record|compare [--server "<命令>"] [--only 情境,...] [--golden-dir <資料夾>] [--keep]');
-  }
+  if (mode !== 'record' && mode !== 'compare') throw new Error(USAGE);
   return options;
 }
 
+/** 沒指定時測這個 repo 自己編出來的 server */
 function defaultCommand() {
-  const cli = process.env.CONFORMANCE_NODE_CLI ?? DEFAULT_NODE_CLI;
-  if (!fs.existsSync(cli)) {
-    throw new Error(`找不到 Node 版 server：${cli}\n請用 --server 指定命令，或設定 CONFORMANCE_NODE_CLI。`);
-  }
-  return ['node', cli, '--port', '{port}'];
+  return [path.join(targetDebugDir(), `pixel-agents-server${EXE_SUFFIX}`), '--port', '{port}'];
+}
+
+/**
+ * 待測的命令：沒給 --dist-root 就補上。
+ * 不補的話 server 會找執行檔旁邊的 dist/（cargo 的輸出資料夾裡沒有），靜態檔全部 404、素材與預設版面都是空的。
+ */
+function resolveCommand(options) {
+  const base = options.server ? parseCommand(options.server) : defaultCommand();
+  const withDist = base.includes('--dist-root') ? base : [...base, '--dist-root', '{dist}'];
+  return withDist.map((part) => part.replaceAll('{dist}', options.dist));
+}
+
+/** command 是寫死的整行命令（沒有外來的字串）。經過 shell 跑：npm 在 Windows 上是 .cmd，不經 shell 找不到 */
+function runOrThrow({ label, command, cwd }) {
+  console.log(`▶ ${label}：${command}`);
+  const done = spawnSync(command, { cwd, stdio: 'inherit', shell: true });
+  if (done.status !== 0) throw new Error(`${label}失敗（exit ${done.status}）`);
+}
+
+/** --build：server 與 hook 程式每次都編（cargo 沒變就很快）；前端只在還沒建過時建，改了前端要自己重建 */
+function build(options) {
+  runOrThrow({ label: '編譯 server 與 hook 程式', command: 'cargo build -p pixel-agents-server --bins', cwd: REPO_ROOT });
+  if (fs.existsSync(path.join(options.dist, 'webview', 'index.html'))) return;
+  const frontend = path.join(REPO_ROOT, 'frontend');
+  if (!fs.existsSync(path.join(frontend, 'node_modules'))) runOrThrow({ label: '安裝前端套件', command: 'npm ci', cwd: frontend });
+  runOrThrow({ label: '建置前端', command: 'npm run build', cwd: frontend });
+}
+
+/** 開跑前先確認東西都在：少了任何一樣，跑出來只會是一大片看不出原因的差異 */
+function missingPieces(command) {
+  const [program] = command;
+  const distRoot = command[command.indexOf('--dist-root') + 1];
+  // 只是命令名稱（例如 cargo）就交給 PATH 去找，不檢查
+  const isPath = /[\\/]/.test(program);
+  const hookProgram = path.join(path.dirname(program), `pixel-agents-hook${EXE_SUFFIX}`);
+  return [
+    isPath && !fs.existsSync(program) && `找不到 server 執行檔：${program}`,
+    // server 把旁邊的 hook 程式複製到 ~/.pixel-agents/hooks，沒有它 hooks-installer 會裝不起來
+    isPath && fs.existsSync(program) && !fs.existsSync(hookProgram) && `找不到 hook 程式：${hookProgram}`,
+    !fs.existsSync(path.join(distRoot, 'webview', 'index.html')) && `找不到建好的前端：${path.join(distRoot, 'webview', 'index.html')}`,
+    !fs.existsSync(path.join(distRoot, 'assets')) && `找不到內建素材：${path.join(distRoot, 'assets')}`,
+  ]
+    .filter(Boolean)
+    .map((line) => `  - ${line}`);
 }
 
 /** 給情境用的工具：建家目錄、開 server，順便登記要正規化的值、記下要收的程序 */
@@ -105,7 +149,12 @@ function goldenPath(goldenDir, name) {
 
 async function main() {
   const options = parseArgs(process.argv.slice(2));
-  const command = options.server ? parseCommand(options.server) : defaultCommand();
+  if (options.build) build(options);
+  const command = resolveCommand(options);
+  const missing = missingPieces(command);
+  if (missing.length > 0) {
+    throw new Error(`${missing.join('\n')}\n加 --build 讓它自己編，或照 README 的「準備」手動建。`);
+  }
   const selected = scenarios.filter((scenario) => !options.only || options.only.includes(scenario.name));
   if (selected.length === 0) throw new Error(`沒有符合的情境：${options.only}`);
   const runRoot = createRunRoot();

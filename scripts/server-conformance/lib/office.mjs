@@ -1,9 +1,12 @@
 // /ws 主連線的錄製工具：連線、送訊息、等回應、切出「這一步收到了什麼」。
 // 等待一律以事件為準（等到某種訊息出現、或 server 對 requestDiagnostics 回覆），
 // 只有「確認什麼都沒有再來」時才用靜默時間。
+import crypto from 'node:crypto';
+
 import { connectWs } from './ws.mjs';
 
-const DEFAULT_WAIT_MS = 15_000;
+/** 等一則預期的訊息最多等多久。平常幾十毫秒就到；機器同時在編譯時，光是 server 執行一次 hook 程式就看過超過 15 秒 */
+const DEFAULT_WAIT_MS = 30_000;
 /** 「確認沒有後續訊息」時要安靜多久；server 端最慢的延遲是 TOOL_DONE_DELAY_MS 300ms */
 export const QUIET_MS = 800;
 
@@ -74,6 +77,19 @@ export async function barrier(conn) {
   barrierReplies.get(conn)?.add(replies()[nth - 1]);
 }
 
+/**
+ * 唯讀連線的柵欄：唯讀連線送 requestDiagnostics 不會有回覆，改送一則「一定會被拒絕、而且拒絕時原樣帶回 saveId」的
+ * saveCharacterProfiles。同一條連線的訊息依序處理，所以回覆一到，之前送的訊息該回的都已經收到。
+ * 光靠靜默時間不夠：機器忙的時候，上一則的回覆晚到就會被算進下一步。
+ */
+export async function readOnlyBarrier(conn) {
+  const saveId = `conformance-barrier-${crypto.randomUUID()}`;
+  const from = conn.messages.length;
+  conn.send({ type: 'saveCharacterProfiles', profiles: [], saveId });
+  const reply = await waitFor(conn, (m) => m?.type === 'characterProfilesLoaded' && m.saveId === saveId, { from, label: '唯讀柵欄的回覆' });
+  barrierReplies.get(conn)?.add(reply);
+}
+
 /** 等到連續 quietMs 都沒有新訊息 */
 export async function quiet(conn, { quietMs = QUIET_MS, maxMs = 20_000 } = {}) {
   const start = Date.now();
@@ -95,7 +111,7 @@ export async function handshake(conn, { privileged = true } = {}) {
   const from = mark(conn);
   conn.send({ type: 'webviewReady' });
   await waitForType(conn, 'hooksStatus', { from });
-  if (privileged) await barrier(conn);
+  await (privileged ? barrier(conn) : readOnlyBarrier(conn));
   await quiet(conn);
   return since(conn, from);
 }

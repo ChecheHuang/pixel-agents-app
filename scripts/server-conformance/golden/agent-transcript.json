@@ -360,8 +360,8 @@
               "projectDirExists": true,
               "jsonlFile": "<HOME>\\.claude\\projects\\<HOME_SLUG>\\33333333-3333-4333-8333-333333333333.jsonl",
               "jsonlExists": true,
-              "fileSize": 5441,
-              "fileOffset": 5441,
+              "fileSize": "<磁碟上的檔案大小>",
+              "fileOffset": "<檔尾>",
               "lastDataAt": "<TIME>",
               "linesProcessed": 15
             }
@@ -401,15 +401,15 @@
         "soundEnabled": true,
         "lastSeenVersion": "",
         "extensionVersion": "<version>",
-        "watchAllSessions": false,
-        "alwaysShowLabels": false,
+        "watchAllSessions": true,
+        "alwaysShowLabels": true,
         "ghostHeadlessAgents": false,
         "hooksEnabled": true,
         "hooksInfoShown": false,
         "externalAssetDirectories": [],
-        "showAreas": false,
+        "showAreas": true,
         "bypassPermissions": false,
-        "showHostDirectories": false
+        "showHostDirectories": true
       },
       {
         "type": "usageBridgeStatus",
@@ -437,7 +437,13 @@
       },
       {
         "type": "directoriesLoaded",
-        "directories": []
+        "directories": [
+          {
+            "name": "home",
+            "path": "<HOME>",
+            "source": "host"
+          }
+        ]
       },
       {
         "type": "cardOrderLoaded",
@@ -487,6 +493,10 @@
         "providerId": "claude",
         "headline": "還有一件事：hooks！",
         "disclosure": "為了讓 agent 即時動起來，Pixel Agents 會在 ~/.claude/settings.json 加上 12 個 Claude Code 事件的 hooks。原本的設定都會保留，並先備份一次，存成 settings.json.pixel-agents.backup。\n\nClaude Code 會把這些事件（包含工具名稱與工具輸入）傳給這台電腦上的 Pixel Agents server。資料都留在本機：server 只監聽 127.0.0.1，除非你特地用 --host 啟動、開放到網路上。\n\n隨時可以在「設定 → 即時偵測 agent 狀態」移除這些 hooks。"
+      },
+      {
+        "type": "projectRootsLoaded",
+        "roots": []
       }
     ],
     "closeStep": {

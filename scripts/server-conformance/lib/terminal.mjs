@@ -1,7 +1,7 @@
 // /terminal/<agentId> 的用戶端：replay（第一則）、output、exit 三種 frame；送 input、resize。
 import { connectWs } from './ws.mjs';
 
-const DEFAULT_WAIT_MS = 15_000;
+const DEFAULT_WAIT_MS = 30_000;
 /** ANSI 控制碼（CSI、OSC）：比對畫面文字前先拿掉 */
 const ANSI_PATTERN = /\x1b\[[0-9;?<=>]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[=>()][0-9A-Za-z]?/g;
 

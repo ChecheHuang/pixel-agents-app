@@ -123,7 +123,7 @@ let serverCount = 0;
 
 /**
  * 在隔離的家目錄下啟動 server（cwd 也是家目錄，跟工坊一樣），等到 /api/health 回 200、
- * ~/.pixel-agents/standalone-token 出現為止。
+ * ~/.pixel-agents/standalone-token 出現、而且 server 印出啟動完成的那一行為止。
  */
 export async function startServer({ command, dirs }) {
   const port = await pickFreePort();
@@ -152,7 +152,7 @@ export async function startServer({ command, dirs }) {
       throw new Error(`server ${STARTUP_TIMEOUT_MS / 1000} 秒內沒起來，log：${logFile}`);
     }
     const health = await rawRequest({ port, path: '/api/health' }).catch(() => null);
-    if (health?.status === 200 && fs.existsSync(tokenFile)) break;
+    if (health?.status === 200 && fs.existsSync(tokenFile) && hasFinishedStartup(logFile)) break;
     await sleep(HEALTH_POLL_MS);
   }
   const token = fs.readFileSync(tokenFile, 'utf8').trim();
@@ -167,6 +167,17 @@ export async function startServer({ command, dirs }) {
       await exited;
     },
   };
+}
+
+/**
+ * server 一開始聽埠就會回 /api/health，但登記檔（server.json、servers/）、hook 的同步、對話紀錄的掃描是之後才做的
+ * （crates/server/src/http/mod.rs 的啟動順序 6～8）。太早開始測，重開 server 的步驟會看到還沒寫完的檔案。
+ * 全部做完後執行檔才印這一行。
+ */
+const STARTUP_DONE_MARKER = 'server running at';
+
+function hasFinishedStartup(logFile) {
+  return fs.readFileSync(logFile, 'utf8').includes(STARTUP_DONE_MARKER);
 }
 
 /** 只關自己開的程序（連同它開出的子程序，例如終端機裡的假 claude） */

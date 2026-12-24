@@ -9,15 +9,15 @@
           "soundEnabled": true,
           "lastSeenVersion": "",
           "extensionVersion": "<version>",
-          "watchAllSessions": false,
-          "alwaysShowLabels": false,
+          "watchAllSessions": true,
+          "alwaysShowLabels": true,
           "ghostHeadlessAgents": false,
           "hooksEnabled": true,
           "hooksInfoShown": false,
           "externalAssetDirectories": [],
-          "showAreas": false,
+          "showAreas": true,
           "bypassPermissions": false,
-          "showHostDirectories": false
+          "showHostDirectories": true
         },
         {
           "type": "usageBridgeStatus",
@@ -79,7 +79,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -99,7 +99,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -111,7 +111,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -123,7 +123,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -135,7 +135,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -147,7 +147,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -159,7 +159,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -171,7 +171,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -183,7 +183,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -195,7 +195,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -207,7 +207,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -219,7 +219,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -240,26 +240,26 @@
                 "vscode": {
                   "soundEnabled": true,
                   "lastSeenVersion": "",
-                  "alwaysShowLabels": false,
+                  "alwaysShowLabels": true,
                   "ghostHeadlessAgents": false,
-                  "watchAllSessions": false,
+                  "watchAllSessions": true,
                   "hooksInfoShown": false,
-                  "showAreas": false,
+                  "showAreas": true,
                   "areaMappings": {},
                   "bypassPermissions": false,
-                  "showHostDirectories": false
+                  "showHostDirectories": true
                 },
                 "standalone": {
                   "soundEnabled": true,
                   "lastSeenVersion": "",
-                  "alwaysShowLabels": false,
+                  "alwaysShowLabels": true,
                   "ghostHeadlessAgents": false,
-                  "watchAllSessions": false,
+                  "watchAllSessions": true,
                   "hooksInfoShown": false,
-                  "showAreas": false,
+                  "showAreas": true,
                   "areaMappings": {},
                   "bypassPermissions": false,
-                  "showHostDirectories": false
+                  "showHostDirectories": true
                 },
                 "externalAssetDirectories": [],
                 "hooksConsent": {
@@ -271,7 +271,7 @@
                 "directories": [],
                 "recentCharacters": []
               },
-              "hooks/claude-hook.js": {
+              "hooks/pixel-agents-hook.exe": {
                 "$present": true
               }
             }
@@ -338,26 +338,26 @@
                 "vscode": {
                   "soundEnabled": true,
                   "lastSeenVersion": "",
-                  "alwaysShowLabels": false,
+                  "alwaysShowLabels": true,
                   "ghostHeadlessAgents": false,
-                  "watchAllSessions": false,
+                  "watchAllSessions": true,
                   "hooksInfoShown": false,
-                  "showAreas": false,
+                  "showAreas": true,
                   "areaMappings": {},
                   "bypassPermissions": false,
-                  "showHostDirectories": false
+                  "showHostDirectories": true
                 },
                 "standalone": {
                   "soundEnabled": true,
                   "lastSeenVersion": "",
-                  "alwaysShowLabels": false,
+                  "alwaysShowLabels": true,
                   "ghostHeadlessAgents": false,
-                  "watchAllSessions": false,
+                  "watchAllSessions": true,
                   "hooksInfoShown": false,
-                  "showAreas": false,
+                  "showAreas": true,
                   "areaMappings": {},
                   "bypassPermissions": false,
-                  "showHostDirectories": false
+                  "showHostDirectories": true
                 },
                 "externalAssetDirectories": [],
                 "hooksConsent": {
@@ -369,7 +369,7 @@
                 "directories": [],
                 "recentCharacters": []
               },
-              "hooks/claude-hook.js": {
+              "hooks/pixel-agents-hook.exe": {
                 "$present": true
               }
             }
@@ -415,7 +415,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -435,7 +435,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -447,7 +447,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -459,7 +459,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -471,7 +471,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -483,7 +483,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -495,7 +495,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -507,7 +507,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -519,7 +519,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -531,7 +531,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -543,7 +543,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -555,7 +555,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -576,26 +576,26 @@
                 "vscode": {
                   "soundEnabled": true,
                   "lastSeenVersion": "",
-                  "alwaysShowLabels": false,
+                  "alwaysShowLabels": true,
                   "ghostHeadlessAgents": false,
-                  "watchAllSessions": false,
+                  "watchAllSessions": true,
                   "hooksInfoShown": false,
-                  "showAreas": false,
+                  "showAreas": true,
                   "areaMappings": {},
                   "bypassPermissions": false,
-                  "showHostDirectories": false
+                  "showHostDirectories": true
                 },
                 "standalone": {
                   "soundEnabled": true,
                   "lastSeenVersion": "",
-                  "alwaysShowLabels": false,
+                  "alwaysShowLabels": true,
                   "ghostHeadlessAgents": false,
-                  "watchAllSessions": false,
+                  "watchAllSessions": true,
                   "hooksInfoShown": false,
-                  "showAreas": false,
+                  "showAreas": true,
                   "areaMappings": {},
                   "bypassPermissions": false,
-                  "showHostDirectories": false
+                  "showHostDirectories": true
                 },
                 "externalAssetDirectories": [],
                 "hooksConsent": {
@@ -607,7 +607,7 @@
                 "directories": [],
                 "recentCharacters": []
               },
-              "hooks/claude-hook.js": {
+              "hooks/pixel-agents-hook.exe": {
                 "$present": true
               }
             }
@@ -647,7 +647,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -667,7 +667,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -679,7 +679,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -691,7 +691,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -703,7 +703,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -715,7 +715,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -727,7 +727,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -739,7 +739,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -751,7 +751,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -763,7 +763,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -775,7 +775,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -787,7 +787,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -808,26 +808,26 @@
                 "vscode": {
                   "soundEnabled": true,
                   "lastSeenVersion": "",
-                  "alwaysShowLabels": false,
+                  "alwaysShowLabels": true,
                   "ghostHeadlessAgents": false,
-                  "watchAllSessions": false,
+                  "watchAllSessions": true,
                   "hooksInfoShown": false,
-                  "showAreas": false,
+                  "showAreas": true,
                   "areaMappings": {},
                   "bypassPermissions": false,
-                  "showHostDirectories": false
+                  "showHostDirectories": true
                 },
                 "standalone": {
                   "soundEnabled": true,
                   "lastSeenVersion": "",
-                  "alwaysShowLabels": false,
+                  "alwaysShowLabels": true,
                   "ghostHeadlessAgents": false,
-                  "watchAllSessions": false,
+                  "watchAllSessions": true,
                   "hooksInfoShown": false,
-                  "showAreas": false,
+                  "showAreas": true,
                   "areaMappings": {},
                   "bypassPermissions": false,
-                  "showHostDirectories": false
+                  "showHostDirectories": true
                 },
                 "externalAssetDirectories": [],
                 "hooksConsent": {
@@ -839,7 +839,7 @@
                 "directories": [],
                 "recentCharacters": []
               },
-              "hooks/claude-hook.js": {
+              "hooks/pixel-agents-hook.exe": {
                 "$present": true
               }
             }
@@ -888,7 +888,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -908,7 +908,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -920,7 +920,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -932,7 +932,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -944,7 +944,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -956,7 +956,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -968,7 +968,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -980,7 +980,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -992,7 +992,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -1004,7 +1004,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -1016,7 +1016,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -1028,7 +1028,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -1049,26 +1049,26 @@
                 "vscode": {
                   "soundEnabled": true,
                   "lastSeenVersion": "",
-                  "alwaysShowLabels": false,
+                  "alwaysShowLabels": true,
                   "ghostHeadlessAgents": false,
-                  "watchAllSessions": false,
+                  "watchAllSessions": true,
                   "hooksInfoShown": false,
-                  "showAreas": false,
+                  "showAreas": true,
                   "areaMappings": {},
                   "bypassPermissions": false,
-                  "showHostDirectories": false
+                  "showHostDirectories": true
                 },
                 "standalone": {
                   "soundEnabled": true,
                   "lastSeenVersion": "",
-                  "alwaysShowLabels": false,
+                  "alwaysShowLabels": true,
                   "ghostHeadlessAgents": false,
-                  "watchAllSessions": false,
+                  "watchAllSessions": true,
                   "hooksInfoShown": false,
-                  "showAreas": false,
+                  "showAreas": true,
                   "areaMappings": {},
                   "bypassPermissions": false,
-                  "showHostDirectories": false
+                  "showHostDirectories": true
                 },
                 "externalAssetDirectories": [],
                 "hooksConsent": {
@@ -1080,10 +1080,7 @@
                 "directories": [],
                 "recentCharacters": []
               },
-              "hooks/claude-hook.js": {
-                "$present": true
-              },
-              "hooks/claude-statusline.js": {
+              "hooks/pixel-agents-hook.exe": {
                 "$present": true
               }
             }
@@ -1139,7 +1136,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -1159,7 +1156,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -1171,7 +1168,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -1183,7 +1180,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -1195,7 +1192,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -1207,7 +1204,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -1219,7 +1216,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -1231,7 +1228,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -1243,7 +1240,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -1255,7 +1252,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -1267,7 +1264,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -1279,7 +1276,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -1300,26 +1297,26 @@
                 "vscode": {
                   "soundEnabled": true,
                   "lastSeenVersion": "",
-                  "alwaysShowLabels": false,
+                  "alwaysShowLabels": true,
                   "ghostHeadlessAgents": false,
-                  "watchAllSessions": false,
+                  "watchAllSessions": true,
                   "hooksInfoShown": false,
-                  "showAreas": false,
+                  "showAreas": true,
                   "areaMappings": {},
                   "bypassPermissions": false,
-                  "showHostDirectories": false
+                  "showHostDirectories": true
                 },
                 "standalone": {
                   "soundEnabled": true,
                   "lastSeenVersion": "",
-                  "alwaysShowLabels": false,
+                  "alwaysShowLabels": true,
                   "ghostHeadlessAgents": false,
-                  "watchAllSessions": false,
+                  "watchAllSessions": true,
                   "hooksInfoShown": false,
-                  "showAreas": false,
+                  "showAreas": true,
                   "areaMappings": {},
                   "bypassPermissions": false,
-                  "showHostDirectories": false
+                  "showHostDirectories": true
                 },
                 "externalAssetDirectories": [],
                 "hooksConsent": {
@@ -1331,10 +1328,7 @@
                 "directories": [],
                 "recentCharacters": []
               },
-              "hooks/claude-hook.js": {
-                "$present": true
-              },
-              "hooks/claude-statusline.js": {
+              "hooks/pixel-agents-hook.exe": {
                 "$present": true
               }
             }
@@ -1383,7 +1377,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -1403,7 +1397,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -1415,7 +1409,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -1427,7 +1421,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -1439,7 +1433,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -1451,7 +1445,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -1463,7 +1457,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -1475,7 +1469,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -1487,7 +1481,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -1499,7 +1493,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -1511,7 +1505,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -1523,7 +1517,7 @@
                       "hooks": [
                         {
                           "type": "command",
-                          "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                          "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                           "timeout": 5
                         }
                       ]
@@ -1544,26 +1538,26 @@
                 "vscode": {
                   "soundEnabled": true,
                   "lastSeenVersion": "",
-                  "alwaysShowLabels": false,
+                  "alwaysShowLabels": true,
                   "ghostHeadlessAgents": false,
-                  "watchAllSessions": false,
+                  "watchAllSessions": true,
                   "hooksInfoShown": false,
-                  "showAreas": false,
+                  "showAreas": true,
                   "areaMappings": {},
                   "bypassPermissions": false,
-                  "showHostDirectories": false
+                  "showHostDirectories": true
                 },
                 "standalone": {
                   "soundEnabled": true,
                   "lastSeenVersion": "",
-                  "alwaysShowLabels": false,
+                  "alwaysShowLabels": true,
                   "ghostHeadlessAgents": false,
-                  "watchAllSessions": false,
+                  "watchAllSessions": true,
                   "hooksInfoShown": false,
-                  "showAreas": false,
+                  "showAreas": true,
                   "areaMappings": {},
                   "bypassPermissions": false,
-                  "showHostDirectories": false
+                  "showHostDirectories": true
                 },
                 "externalAssetDirectories": [],
                 "hooksConsent": {
@@ -1575,10 +1569,7 @@
                 "directories": [],
                 "recentCharacters": []
               },
-              "hooks/claude-hook.js": {
-                "$present": true
-              },
-              "hooks/claude-statusline.js": {
+              "hooks/pixel-agents-hook.exe": {
                 "$present": true
               }
             }
@@ -1591,15 +1582,15 @@
           "soundEnabled": true,
           "lastSeenVersion": "",
           "extensionVersion": "<version>",
-          "watchAllSessions": false,
-          "alwaysShowLabels": false,
+          "watchAllSessions": true,
+          "alwaysShowLabels": true,
           "ghostHeadlessAgents": false,
           "hooksEnabled": true,
           "hooksInfoShown": false,
           "externalAssetDirectories": [],
-          "showAreas": false,
+          "showAreas": true,
           "bypassPermissions": false,
-          "showHostDirectories": false
+          "showHostDirectories": true
         },
         {
           "type": "usageBridgeStatus",
@@ -1620,15 +1611,15 @@
           "soundEnabled": true,
           "lastSeenVersion": "",
           "extensionVersion": "<version>",
-          "watchAllSessions": false,
-          "alwaysShowLabels": false,
+          "watchAllSessions": true,
+          "alwaysShowLabels": true,
           "ghostHeadlessAgents": false,
           "hooksEnabled": true,
           "hooksInfoShown": false,
           "externalAssetDirectories": [],
-          "showAreas": false,
+          "showAreas": true,
           "bypassPermissions": false,
-          "showHostDirectories": false
+          "showHostDirectories": true
         },
         {
           "type": "usageBridgeStatus",
@@ -1668,7 +1659,7 @@
                   "hooks": [
                     {
                       "type": "command",
-                      "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                      "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                       "timeout": 5
                     }
                   ]
@@ -1688,7 +1679,7 @@
                   "hooks": [
                     {
                       "type": "command",
-                      "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                      "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                       "timeout": 5
                     }
                   ]
@@ -1700,7 +1691,7 @@
                   "hooks": [
                     {
                       "type": "command",
-                      "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                      "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                       "timeout": 5
                     }
                   ]
@@ -1712,7 +1703,7 @@
                   "hooks": [
                     {
                       "type": "command",
-                      "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                      "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                       "timeout": 5
                     }
                   ]
@@ -1724,7 +1715,7 @@
                   "hooks": [
                     {
                       "type": "command",
-                      "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                      "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                       "timeout": 5
                     }
                   ]
@@ -1736,7 +1727,7 @@
                   "hooks": [
                     {
                       "type": "command",
-                      "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                      "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                       "timeout": 5
                     }
                   ]
@@ -1748,7 +1739,7 @@
                   "hooks": [
                     {
                       "type": "command",
-                      "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                      "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                       "timeout": 5
                     }
                   ]
@@ -1760,7 +1751,7 @@
                   "hooks": [
                     {
                       "type": "command",
-                      "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                      "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                       "timeout": 5
                     }
                   ]
@@ -1772,7 +1763,7 @@
                   "hooks": [
                     {
                       "type": "command",
-                      "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                      "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                       "timeout": 5
                     }
                   ]
@@ -1784,7 +1775,7 @@
                   "hooks": [
                     {
                       "type": "command",
-                      "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                      "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                       "timeout": 5
                     }
                   ]
@@ -1796,7 +1787,7 @@
                   "hooks": [
                     {
                       "type": "command",
-                      "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                      "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                       "timeout": 5
                     }
                   ]
@@ -1808,7 +1799,7 @@
                   "hooks": [
                     {
                       "type": "command",
-                      "command": "node \"<HOME>\\.pixel-agents\\hooks\\claude-hook.js\"",
+                      "command": "\"<HOME>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" hook",
                       "timeout": 5
                     }
                   ]
@@ -1829,26 +1820,26 @@
             "vscode": {
               "soundEnabled": true,
               "lastSeenVersion": "",
-              "alwaysShowLabels": false,
+              "alwaysShowLabels": true,
               "ghostHeadlessAgents": false,
-              "watchAllSessions": false,
+              "watchAllSessions": true,
               "hooksInfoShown": false,
-              "showAreas": false,
+              "showAreas": true,
               "areaMappings": {},
               "bypassPermissions": false,
-              "showHostDirectories": false
+              "showHostDirectories": true
             },
             "standalone": {
               "soundEnabled": true,
               "lastSeenVersion": "",
-              "alwaysShowLabels": false,
+              "alwaysShowLabels": true,
               "ghostHeadlessAgents": false,
-              "watchAllSessions": false,
+              "watchAllSessions": true,
               "hooksInfoShown": false,
-              "showAreas": false,
+              "showAreas": true,
               "areaMappings": {},
               "bypassPermissions": false,
-              "showHostDirectories": false
+              "showHostDirectories": true
             },
             "externalAssetDirectories": [],
             "hooksConsent": {
@@ -1860,10 +1851,7 @@
             "directories": [],
             "recentCharacters": []
           },
-          "hooks/claude-hook.js": {
-            "$present": true
-          },
-          "hooks/claude-statusline.js": {
+          "hooks/pixel-agents-hook.exe": {
             "$present": true
           }
         }
@@ -1946,15 +1934,15 @@
             "soundEnabled": true,
             "lastSeenVersion": "",
             "extensionVersion": "<version>",
-            "watchAllSessions": false,
-            "alwaysShowLabels": false,
+            "watchAllSessions": true,
+            "alwaysShowLabels": true,
             "ghostHeadlessAgents": false,
             "hooksEnabled": true,
             "hooksInfoShown": false,
             "externalAssetDirectories": [],
-            "showAreas": false,
+            "showAreas": true,
             "bypassPermissions": false,
-            "showHostDirectories": false
+            "showHostDirectories": true
           },
           {
             "type": "usageBridgeStatus",
@@ -1996,15 +1984,15 @@
             "soundEnabled": true,
             "lastSeenVersion": "",
             "extensionVersion": "<version>",
-            "watchAllSessions": false,
-            "alwaysShowLabels": false,
+            "watchAllSessions": true,
+            "alwaysShowLabels": true,
             "ghostHeadlessAgents": false,
             "hooksEnabled": true,
             "hooksInfoShown": false,
             "externalAssetDirectories": [],
-            "showAreas": false,
+            "showAreas": true,
             "bypassPermissions": false,
-            "showHostDirectories": false
+            "showHostDirectories": true
           },
           {
             "type": "usageBridgeStatus",
@@ -2046,26 +2034,26 @@
               "vscode": {
                 "soundEnabled": true,
                 "lastSeenVersion": "",
-                "alwaysShowLabels": false,
+                "alwaysShowLabels": true,
                 "ghostHeadlessAgents": false,
-                "watchAllSessions": false,
+                "watchAllSessions": true,
                 "hooksInfoShown": false,
-                "showAreas": false,
+                "showAreas": true,
                 "areaMappings": {},
                 "bypassPermissions": false,
-                "showHostDirectories": false
+                "showHostDirectories": true
               },
               "standalone": {
                 "soundEnabled": true,
                 "lastSeenVersion": "",
-                "alwaysShowLabels": false,
+                "alwaysShowLabels": true,
                 "ghostHeadlessAgents": false,
-                "watchAllSessions": false,
+                "watchAllSessions": true,
                 "hooksInfoShown": false,
-                "showAreas": false,
+                "showAreas": true,
                 "areaMappings": {},
                 "bypassPermissions": false,
-                "showHostDirectories": false
+                "showHostDirectories": true
               },
               "externalAssetDirectories": [],
               "hooksConsent": {
@@ -2088,15 +2076,15 @@
             "soundEnabled": true,
             "lastSeenVersion": "",
             "extensionVersion": "<version>",
-            "watchAllSessions": false,
-            "alwaysShowLabels": false,
+            "watchAllSessions": true,
+            "alwaysShowLabels": true,
             "ghostHeadlessAgents": false,
             "hooksEnabled": false,
             "hooksInfoShown": false,
             "externalAssetDirectories": [],
-            "showAreas": false,
+            "showAreas": true,
             "bypassPermissions": false,
-            "showHostDirectories": false
+            "showHostDirectories": true
           },
           {
             "type": "usageBridgeStatus",
@@ -2134,7 +2122,7 @@
             "settings.json": {
               "statusLine": {
                 "type": "command",
-                "command": "node \"<HOME2>\\.pixel-agents\\hooks\\claude-statusline.js\""
+                "command": "\"<HOME2>\\.pixel-agents\\hooks\\pixel-agents-hook.exe\" statusline"
               }
             }
           },
@@ -2143,26 +2131,26 @@
               "vscode": {
                 "soundEnabled": true,
                 "lastSeenVersion": "",
-                "alwaysShowLabels": false,
+                "alwaysShowLabels": true,
                 "ghostHeadlessAgents": false,
-                "watchAllSessions": false,
+                "watchAllSessions": true,
                 "hooksInfoShown": false,
-                "showAreas": false,
+                "showAreas": true,
                 "areaMappings": {},
                 "bypassPermissions": false,
-                "showHostDirectories": false
+                "showHostDirectories": true
               },
               "standalone": {
                 "soundEnabled": true,
                 "lastSeenVersion": "",
-                "alwaysShowLabels": false,
+                "alwaysShowLabels": true,
                 "ghostHeadlessAgents": false,
-                "watchAllSessions": false,
+                "watchAllSessions": true,
                 "hooksInfoShown": false,
-                "showAreas": false,
+                "showAreas": true,
                 "areaMappings": {},
                 "bypassPermissions": false,
-                "showHostDirectories": false
+                "showHostDirectories": true
               },
               "externalAssetDirectories": [],
               "hooksConsent": {
@@ -2174,7 +2162,7 @@
               "directories": [],
               "recentCharacters": []
             },
-            "hooks/claude-statusline.js": {
+            "hooks/pixel-agents-hook.exe": {
               "$present": true
             }
           }
@@ -2204,26 +2192,26 @@
               "vscode": {
                 "soundEnabled": true,
                 "lastSeenVersion": "",
-                "alwaysShowLabels": false,
+                "alwaysShowLabels": true,
                 "ghostHeadlessAgents": false,
-                "watchAllSessions": false,
+                "watchAllSessions": true,
                 "hooksInfoShown": false,
-                "showAreas": false,
+                "showAreas": true,
                 "areaMappings": {},
                 "bypassPermissions": false,
-                "showHostDirectories": false
+                "showHostDirectories": true
               },
               "standalone": {
                 "soundEnabled": true,
                 "lastSeenVersion": "",
-                "alwaysShowLabels": false,
+                "alwaysShowLabels": true,
                 "ghostHeadlessAgents": false,
-                "watchAllSessions": false,
+                "watchAllSessions": true,
                 "hooksInfoShown": false,
-                "showAreas": false,
+                "showAreas": true,
                 "areaMappings": {},
                 "bypassPermissions": false,
-                "showHostDirectories": false
+                "showHostDirectories": true
               },
               "externalAssetDirectories": [],
               "hooksConsent": {
@@ -2235,7 +2223,7 @@
               "directories": [],
               "recentCharacters": []
             },
-            "hooks/claude-statusline.js": {
+            "hooks/pixel-agents-hook.exe": {
               "$present": true
             }
           }
@@ -2249,15 +2237,15 @@
           "soundEnabled": true,
           "lastSeenVersion": "",
           "extensionVersion": "<version>",
-          "watchAllSessions": false,
-          "alwaysShowLabels": false,
+          "watchAllSessions": true,
+          "alwaysShowLabels": true,
           "ghostHeadlessAgents": false,
           "hooksEnabled": true,
           "hooksInfoShown": false,
           "externalAssetDirectories": [],
-          "showAreas": false,
+          "showAreas": true,
           "bypassPermissions": false,
-          "showHostDirectories": false
+          "showHostDirectories": true
         },
         {
           "type": "usageBridgeStatus",
@@ -2321,26 +2309,26 @@
             "vscode": {
               "soundEnabled": true,
               "lastSeenVersion": "",
-              "alwaysShowLabels": false,
+              "alwaysShowLabels": true,
               "ghostHeadlessAgents": false,
-              "watchAllSessions": false,
+              "watchAllSessions": true,
               "hooksInfoShown": false,
-              "showAreas": false,
+              "showAreas": true,
               "areaMappings": {},
               "bypassPermissions": false,
-              "showHostDirectories": false
+              "showHostDirectories": true
             },
             "standalone": {
               "soundEnabled": true,
               "lastSeenVersion": "",
-              "alwaysShowLabels": false,
+              "alwaysShowLabels": true,
               "ghostHeadlessAgents": false,
-              "watchAllSessions": false,
+              "watchAllSessions": true,
               "hooksInfoShown": false,
-              "showAreas": false,
+              "showAreas": true,
               "areaMappings": {},
               "bypassPermissions": false,
-              "showHostDirectories": false
+              "showHostDirectories": true
             },
             "externalAssetDirectories": [],
             "hooksConsent": {
@@ -2350,10 +2338,7 @@
             "directories": [],
             "recentCharacters": []
           },
-          "hooks/claude-hook.js": {
-            "$present": true
-          },
-          "hooks/claude-statusline.js": {
+          "hooks/pixel-agents-hook.exe": {
             "$present": true
           }
         }

@@ -2,7 +2,7 @@
 import path from 'node:path';
 
 import { snapshotTree } from '../lib/files.mjs';
-import { barrier, handshake, mark, openOffice, quiet, since, waitForType } from '../lib/office.mjs';
+import { barrier, handshake, mark, openOffice, readOnlyBarrier, since, waitForType } from '../lib/office.mjs';
 import { connectWs } from '../lib/ws.mjs';
 
 const VERDICT_TIMEOUT_MS = 5_000;
@@ -99,7 +99,7 @@ export default {
       const from = mark(readOnly);
       const observerFrom = mark(observer);
       readOnly.send(message);
-      await quiet(readOnly);
+      await readOnlyBarrier(readOnly);
       await barrier(observer);
       refusals.push({ send: message, reply: since(readOnly, from), observerSaw: since(observer, observerFrom) });
     }

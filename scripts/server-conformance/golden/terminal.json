@@ -13,6 +13,11 @@
           "type": "directoriesLoaded",
           "directories": [
             {
+              "name": "home",
+              "path": "<HOME>",
+              "source": "host"
+            },
+            {
               "name": "Proj",
               "path": "<HOME>\\work\\proj",
               "source": "user"
@@ -33,6 +38,11 @@
           "type": "directoriesLoaded",
           "directories": [
             {
+              "name": "home",
+              "path": "<HOME>",
+              "source": "host"
+            },
+            {
               "name": "Proj",
               "path": "<HOME>\\work\\proj",
               "source": "user"
@@ -52,6 +62,7 @@
           "type": "agentCreated",
           "id": 1,
           "directoryName": "Proj",
+          "directoryPath": "<HOME>\\work\\proj",
           "palette": "<palette>",
           "repeat": "<repeat>"
         },
@@ -70,6 +81,22 @@
           "recent": [
             3
           ]
+        },
+        {
+          "type": "directoriesLoaded",
+          "directories": [
+            {
+              "name": "home",
+              "path": "<HOME>",
+              "source": "host"
+            },
+            {
+              "name": "Proj",
+              "path": "<HOME>\\work\\proj",
+              "source": "user",
+              "lastUsed": "<epoch-ms>"
+            }
+          ]
         }
       ],
       "observer": [
@@ -77,6 +104,7 @@
           "type": "agentCreated",
           "id": 1,
           "directoryName": "Proj",
+          "directoryPath": "<HOME>\\work\\proj",
           "palette": "<palette>",
           "repeat": "<repeat>"
         },
@@ -94,6 +122,22 @@
           "type": "recentCharactersLoaded",
           "recent": [
             3
+          ]
+        },
+        {
+          "type": "directoriesLoaded",
+          "directories": [
+            {
+              "name": "home",
+              "path": "<HOME>",
+              "source": "host"
+            },
+            {
+              "name": "Proj",
+              "path": "<HOME>\\work\\proj",
+              "source": "user",
+              "lastUsed": "<epoch-ms>"
+            }
           ]
         }
       ],
@@ -141,7 +185,7 @@
       "rows": 24
     },
     "launchProbe": {
-      "commandLine": "claude --session-id <uuid-1>",
+      "commandLine": "<HOME_PARENT>\\fakebin\\claude.exe --session-id <uuid-1>",
       "pwd": "<HOME>\\work\\proj",
       "term": "xterm-256color",
       "colorTerm": "truecolor",
@@ -173,6 +217,11 @@
         {
           "type": "conversationsLoaded",
           "directories": [
+            {
+              "name": "home",
+              "path": "<HOME>",
+              "conversations": []
+            },
             {
               "name": "Proj",
               "path": "<HOME>\\work\\proj",
@@ -234,6 +283,9 @@
         },
         "directoryNames": {
           "1": "Proj"
+        },
+        "directoryPaths": {
+          "1": "<HOME>\\work\\proj"
         },
         "externalAgents": {}
       },
@@ -300,12 +352,29 @@
           "type": "agentCreated",
           "id": 2,
           "directoryName": "Proj",
+          "directoryPath": "<HOME>\\work\\proj",
           "palette": "<palette>",
           "repeat": "<repeat>"
         },
         {
           "type": "terminalSessionOpened",
           "agentId": 2
+        },
+        {
+          "type": "directoriesLoaded",
+          "directories": [
+            {
+              "name": "home",
+              "path": "<HOME>",
+              "source": "host"
+            },
+            {
+              "name": "Proj",
+              "path": "<HOME>\\work\\proj",
+              "source": "user",
+              "lastUsed": "<epoch-ms>"
+            }
+          ]
         }
       ],
       "observer": [
@@ -313,16 +382,33 @@
           "type": "agentCreated",
           "id": 2,
           "directoryName": "Proj",
+          "directoryPath": "<HOME>\\work\\proj",
           "palette": "<palette>",
           "repeat": "<repeat>"
         },
         {
           "type": "terminalSessionOpened",
           "agentId": 2
+        },
+        {
+          "type": "directoriesLoaded",
+          "directories": [
+            {
+              "name": "home",
+              "path": "<HOME>",
+              "source": "host"
+            },
+            {
+              "name": "Proj",
+              "path": "<HOME>\\work\\proj",
+              "source": "user",
+              "lastUsed": "<epoch-ms>"
+            }
+          ]
         }
       ],
       "probe": {
-        "commandLine": "claude --resume aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "commandLine": "<HOME_PARENT>\\fakebin\\claude.exe --resume aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
         "pwd": "<HOME>\\work\\proj",
         "term": "xterm-256color",
         "colorTerm": "truecolor",
@@ -371,6 +457,7 @@
           "type": "agentCreated",
           "id": 3,
           "directoryName": "home",
+          "directoryPath": "<HOME>",
           "palette": "<palette>",
           "repeat": "<repeat>"
         },
@@ -383,6 +470,23 @@
           "id": 3,
           "contextTokens": 0,
           "maxContextTokens": 200000
+        },
+        {
+          "type": "directoriesLoaded",
+          "directories": [
+            {
+              "name": "home",
+              "path": "<HOME>",
+              "source": "host",
+              "lastUsed": "<epoch-ms>"
+            },
+            {
+              "name": "Proj",
+              "path": "<HOME>\\work\\proj",
+              "source": "user",
+              "lastUsed": "<epoch-ms>"
+            }
+          ]
         }
       ],
       "observer": [
@@ -390,6 +494,7 @@
           "type": "agentCreated",
           "id": 3,
           "directoryName": "home",
+          "directoryPath": "<HOME>",
           "palette": "<palette>",
           "repeat": "<repeat>"
         },
@@ -402,10 +507,27 @@
           "id": 3,
           "contextTokens": 0,
           "maxContextTokens": 200000
+        },
+        {
+          "type": "directoriesLoaded",
+          "directories": [
+            {
+              "name": "home",
+              "path": "<HOME>",
+              "source": "host",
+              "lastUsed": "<epoch-ms>"
+            },
+            {
+              "name": "Proj",
+              "path": "<HOME>\\work\\proj",
+              "source": "user",
+              "lastUsed": "<epoch-ms>"
+            }
+          ]
         }
       ],
       "probe": {
-        "commandLine": "claude --session-id <uuid-2> --dangerously-skip-permissions",
+        "commandLine": "<HOME_PARENT>\\fakebin\\claude.exe --session-id <uuid-2> --dangerously-skip-permissions",
         "pwd": "<HOME>",
         "term": "xterm-256color",
         "colorTerm": "truecolor",

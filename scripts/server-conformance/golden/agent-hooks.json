@@ -1,6 +1,6 @@
 {
   "scenario": "agent-hooks",
-  "description": "hook 驅動的外部 agent：SessionStart（暫存）→ UserPromptSubmit（忽略）→ PreToolUse 確認並建立 → PermissionRequest → PostToolUse → Task 子 agent（紀錄＋SubagentStart／SubagentStop）→ Stop → Notification(idle_prompt／permission_prompt) → /clear 換 session → SessionEnd(exit)；短命 session、未監看資料夾的 session 不建立；clear 後沒等到 SessionStart 的寬限逾時",
+  "description": "hook 驅動的外部 agent：SessionStart（暫存）→ UserPromptSubmit（忽略）→ PreToolUse 確認並建立 → PermissionRequest → PostToolUse → Task 子 agent（紀錄＋SubagentStart／SubagentStop）→ Stop → Notification(idle_prompt／permission_prompt) → /clear 換 session → SessionEnd(exit)；短命 session、「監看工坊外的 session」關著時別的資料夾的 session 不建立、開著（預設）會建立；clear 後沒等到 SessionStart 的寬限逾時",
   "result": {
     "timeline": [
       {
@@ -304,6 +304,10 @@
         "messages": []
       },
       {
+        "label": "setWatchAllSessions false",
+        "messages": []
+      },
+      {
         "label": "未監看資料夾：SessionStart",
         "messages": []
       },
@@ -312,16 +316,20 @@
         "messages": []
       },
       {
-        "label": "另一個 session：SessionStart",
+        "label": "setWatchAllSessions true",
         "messages": []
       },
       {
-        "label": "另一個 session：Stop（確認並建立）",
+        "label": "監看全部：別的資料夾 SessionStart",
+        "messages": []
+      },
+      {
+        "label": "監看全部：別的資料夾 PreToolUse（建立）",
         "messages": [
           {
             "type": "agentCreated",
             "id": 2,
-            "directoryName": "home",
+            "directoryName": "proj",
             "isExternal": true,
             "palette": "<palette>",
             "repeat": "<repeat>"
@@ -336,19 +344,21 @@
             "status": "active"
           },
           {
-            "type": "agentToolsClear",
-            "id": 2
+            "type": "agentToolStart",
+            "id": 2,
+            "toolId": "hook-<t5>",
+            "status": "執行：npm run build",
+            "toolName": "Bash"
           },
           {
             "type": "agentStatus",
             "id": 2,
-            "status": "waiting",
-            "awaitingInput": false
+            "status": "active"
           }
         ]
       },
       {
-        "label": "另一個 session：SessionEnd reason=clear，之後沒有 SessionStart",
+        "label": "監看全部：別的資料夾 SessionEnd reason=exit",
         "messages": [
           {
             "type": "agentToolsClear",
@@ -363,6 +373,61 @@
           {
             "type": "agentClosed",
             "id": 2
+          }
+        ]
+      },
+      {
+        "label": "另一個 session：SessionStart",
+        "messages": []
+      },
+      {
+        "label": "另一個 session：Stop（確認並建立）",
+        "messages": [
+          {
+            "type": "agentCreated",
+            "id": 3,
+            "directoryName": "home",
+            "isExternal": true,
+            "palette": "<palette>",
+            "repeat": "<repeat>"
+          },
+          {
+            "type": "agentToolsClear",
+            "id": 3
+          },
+          {
+            "type": "agentStatus",
+            "id": 3,
+            "status": "active"
+          },
+          {
+            "type": "agentToolsClear",
+            "id": 3
+          },
+          {
+            "type": "agentStatus",
+            "id": 3,
+            "status": "waiting",
+            "awaitingInput": false
+          }
+        ]
+      },
+      {
+        "label": "另一個 session：SessionEnd reason=clear，之後沒有 SessionStart",
+        "messages": [
+          {
+            "type": "agentToolsClear",
+            "id": 3
+          },
+          {
+            "type": "agentStatus",
+            "id": 3,
+            "status": "waiting",
+            "awaitingInput": false
+          },
+          {
+            "type": "agentClosed",
+            "id": 3
           }
         ]
       }
@@ -381,8 +446,8 @@
               "projectDirExists": true,
               "jsonlFile": "<HOME>\\.claude\\projects\\<HOME_SLUG>\\66666666-6666-4666-8666-666666666666.jsonl",
               "jsonlExists": true,
-              "fileSize": 263,
-              "fileOffset": 263,
+              "fileSize": "<磁碟上的檔案大小>",
+              "fileOffset": "<檔尾>",
               "lastDataAt": "<TIME>",
               "linesProcessed": 7
             }

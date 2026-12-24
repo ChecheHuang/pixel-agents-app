@@ -8,7 +8,7 @@ import { appendRecords, records, transcriptPathFor } from '../lib/claude.mjs';
 import { snapshotTree } from '../lib/files.mjs';
 import { handshake, openOffice, quiet, step } from '../lib/office.mjs';
 
-/** 存角色設定後 server 會監看 characters.json（每 2 秒輪詢一次）；要等夠久才知道會不會多送一次 */
+/** 存角色設定後 server 監看 characters.json 的通知可能晚一點才到；要等夠久才知道會不會多送一次 */
 const PROFILE_WATCH_QUIET_MS = 3_000;
 const SUGGESTION_SESSION_ID = '22222222-2222-4222-8222-222222222222';
 

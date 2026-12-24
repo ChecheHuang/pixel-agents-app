@@ -203,7 +203,7 @@
           {
             "type": "directoryRejected",
             "path": "<HOME>\\does-not-exist",
-            "reason": "No such directory: <HOME>\\does-not-exist"
+            "reason": "找不到這個資料夾：<HOME>\\does-not-exist"
           }
         ],
         "observer": []
@@ -219,7 +219,7 @@
           {
             "type": "directoryRejected",
             "path": "",
-            "reason": "Enter a directory path."
+            "reason": "要填資料夾的路徑。"
           }
         ],
         "observer": []
@@ -244,11 +244,11 @@
               {
                 "name": "Project X",
                 "path": "<HOME>\\work\\proj",
+                "source": "user",
                 "characters": [
                   2,
                   0
-                ],
-                "source": "user"
+                ]
               }
             ]
           },
@@ -257,11 +257,11 @@
             "directory": {
               "name": "Project X",
               "path": "<HOME>\\work\\proj",
+              "source": "user",
               "characters": [
                 2,
                 0
-              ],
-              "source": "user"
+              ]
             }
           }
         ],
@@ -272,11 +272,11 @@
               {
                 "name": "Project X",
                 "path": "<HOME>\\work\\proj",
+                "source": "user",
                 "characters": [
                   2,
                   0
-                ],
-                "source": "user"
+                ]
               }
             ]
           }
@@ -301,11 +301,11 @@
               {
                 "name": "Project X",
                 "path": "<HOME>\\work\\proj",
+                "source": "user",
                 "characters": [
                   2,
                   0
-                ],
-                "source": "user"
+                ]
               }
             ]
           },
@@ -330,11 +330,11 @@
               {
                 "name": "Project X",
                 "path": "<HOME>\\work\\proj",
+                "source": "user",
                 "characters": [
                   2,
                   0
-                ],
-                "source": "user"
+                ]
               }
             ]
           }
@@ -366,11 +366,11 @@
               {
                 "name": "Project X",
                 "path": "<HOME>\\work\\proj",
+                "source": "user",
                 "characters": [
                   2,
                   0
-                ],
-                "source": "user"
+                ]
               }
             ]
           }
@@ -382,11 +382,11 @@
               {
                 "name": "Project X",
                 "path": "<HOME>\\work\\proj",
+                "source": "user",
                 "characters": [
                   2,
                   0
-                ],
-                "source": "user"
+                ]
               }
             ]
           }
@@ -405,11 +405,11 @@
               {
                 "name": "Project X",
                 "path": "<HOME>\\work\\proj",
+                "source": "user",
                 "characters": [
                   2,
                   0
-                ],
-                "source": "user"
+                ]
               }
             ]
           }
@@ -421,11 +421,11 @@
               {
                 "name": "Project X",
                 "path": "<HOME>\\work\\proj",
+                "source": "user",
                 "characters": [
                   2,
                   0
-                ],
-                "source": "user"
+                ]
               }
             ]
           }
@@ -1048,14 +1048,14 @@
         "vscode": {
           "soundEnabled": true,
           "lastSeenVersion": "",
-          "alwaysShowLabels": false,
+          "alwaysShowLabels": true,
           "ghostHeadlessAgents": false,
-          "watchAllSessions": false,
+          "watchAllSessions": true,
           "hooksInfoShown": false,
-          "showAreas": false,
+          "showAreas": true,
           "areaMappings": {},
           "bypassPermissions": false,
-          "showHostDirectories": false
+          "showHostDirectories": true
         },
         "standalone": {
           "soundEnabled": false,
@@ -3211,11 +3211,11 @@
           {
             "name": "Project X",
             "path": "<HOME>\\work\\proj",
+            "source": "user",
             "characters": [
               2,
               0
-            ],
-            "source": "user"
+            ]
           }
         ]
       },

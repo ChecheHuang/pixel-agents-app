@@ -8,5 +8,6 @@ import hooksInstaller from './hooks-installer.mjs';
 import agentTranscript from './agent-transcript.mjs';
 import agentHooks from './agent-hooks.mjs';
 import terminal from './terminal.mjs';
+import directoryPanel from './directory-panel.mjs';
 
-export const scenarios = [http, startupFiles, wsAuth, wsInitialBurst, wsMessages, hooksInstaller, agentTranscript, agentHooks, terminal];
+export const scenarios = [http, startupFiles, wsAuth, wsInitialBurst, wsMessages, hooksInstaller, agentTranscript, agentHooks, terminal, directoryPanel];

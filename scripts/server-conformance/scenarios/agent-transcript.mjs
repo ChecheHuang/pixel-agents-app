@@ -4,9 +4,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { appendRecords, postStatusLine, records, transcriptPathFor, usage } from '../lib/claude.mjs';
+import { appendRecords, describeFileProgress, postStatusLine, records, transcriptPathFor, usage } from '../lib/claude.mjs';
 import { snapshotFile } from '../lib/files.mjs';
-import { act, barrier, handshake, mark, openOffice, quiet, since, step } from '../lib/office.mjs';
+import { act, barrier, handshake, mark, openOffice, quiet, readOnlyBarrier, since, step, waitForType } from '../lib/office.mjs';
 
 const SESSION_A = '33333333-3333-4333-8333-333333333333';
 const SESSION_B = '44444444-4444-4444-8444-444444444444';
@@ -104,12 +104,16 @@ export default {
       },
     };
     const usageSteps = [];
-    for (const label of ['狀態列第一次回報', '同樣內容再回報一次（不重送用量）']) {
+    for (const [label, expected] of [
+      ['狀態列第一次回報', ['usageLimits', 'agentContextUsage']],
+      ['同樣內容再回報一次（不重送用量）', []],
+    ]) {
       const from = mark(observer);
       const readOnlyFrom = mark(readOnly);
       const response = await postStatusLine({ server, body: statusLineBody });
+      for (const type of expected) await waitForType(observer, type, { from });
       await quiet(observer);
-      await quiet(readOnly, { quietMs: 200 });
+      await readOnlyBarrier(readOnly);
       usageSteps.push({ label, status: response.status, privileged: since(observer, from), readOnly: since(readOnly, readOnlyFrom) });
     }
     {
@@ -117,13 +121,14 @@ export default {
       const readOnlyFrom = mark(readOnly);
       const changed = { ...statusLineBody, rate_limits: { ...statusLineBody.rate_limits, five_hour: { used_percentage: 99, resets_at: RESETS_AT_FIVE_HOUR } } };
       await postStatusLine({ server, body: changed });
+      await waitForType(observer, 'usageLimits', { from });
       await quiet(observer);
-      await quiet(readOnly, { quietMs: 200 });
+      await readOnlyBarrier(readOnly);
       usageSteps.push({ label: '用量變了', privileged: since(observer, from), readOnly: since(readOnly, readOnlyFrom) });
     }
     const usageFile = snapshotFile(path.join(dirs.home, '.pixel-agents', 'usage-limits.json'));
 
-    const diagnostics = await step({ sender: observer, send: { type: 'requestDiagnostics' } });
+    const diagnostics = describeFileProgress(await step({ sender: observer, send: { type: 'requestDiagnostics' } }));
 
     // 新分頁：existingAgents 之後補送每個 agent 目前的狀態
     const lateTab = await openOffice({ server });
@@ -145,7 +150,7 @@ export default {
           b.toolResult({ id: 'toolu_B1' }),
           b.turnDuration(),
         ]),
-      { until: ['agentCreated', isWaiting(2)], timeoutMs: SCAN_TIMEOUT_MS },
+      { until: ['agentCreated', isWaiting(2), 'agentToolDone'], timeoutMs: SCAN_TIMEOUT_MS },
     );
 
     // 關掉第一個（外部 agent：從辦公室移除，並在冷卻時間內不再收回）
