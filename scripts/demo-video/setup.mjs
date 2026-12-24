@@ -1,6 +1,6 @@
 // 建假專案與示範用家目錄（可重跑；只動 C:/demo 底下）
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 const ROOT = 'C:/demo';
@@ -107,7 +107,10 @@ for (const [name, text] of [['blog', '# blog\n\nA small static blog.\n'], ['note
 const folders = ['shop', 'shop/web', 'shop/api', 'blog', 'notes', 'weather', 'home'].map((path) => `${ROOT}/${path}`);
 const trusted = { hasTrustDialogAccepted: true, hasCompletedProjectOnboarding: true, projectOnboardingSeenCount: 9 };
 write(`${HOME}/.claude.json`, JSON.stringify({ hasCompletedOnboarding: true, lastOnboardingVersion: '2.1.333', theme: 'dark', numStartups: 20, projects: Object.fromEntries(folders.map((path) => [path, trusted])) }, null, 2));
-if (!existsSync(`${HOME}/.claude/settings.json`)) write(`${HOME}/.claude/settings.json`, JSON.stringify({ theme: 'dark', spinnerTipsEnabled: false }, null, 2));
+// Claude 要能讀工坊存的截圖（電腦操作、手機取景），不要錄到一半停下來問
+const claudeSettings = `${HOME}/.claude/settings.json`;
+const saved = existsSync(claudeSettings) ? JSON.parse(readFileSync(claudeSettings, 'utf8')) : { theme: 'dark', spinnerTipsEnabled: false };
+write(claudeSettings, JSON.stringify({ ...saved, permissions: { ...saved.permissions, additionalDirectories: [`${HOME}/AppData/Local/pixel-agents-app`] } }, null, 2));
 const directories = [['shop', 'shop', '工作'], ['web', 'shop/web', '工作'], ['api', 'shop/api', '工作'], ['blog', 'blog', '個人'], ['notes', 'notes', '個人'], ['weather', 'weather', '個人']];
 const path = (name) => join('C:\\demo', ...name.split('/'));
 write(`${HOME}/.pixel-agents/config.json`, JSON.stringify({ standalone: { showHostDirectories: false, watchAllSessions: false }, directories: directories.map(([name, dir]) => ({ name, path: path(dir) })), directoryTags: Object.fromEntries(directories.map(([, dir, tag]) => [path(dir), [tag]])) }, null, 2));

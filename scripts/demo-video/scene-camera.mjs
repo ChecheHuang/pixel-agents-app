@@ -1,6 +1,6 @@
 // 手機取景：手機對著紙上的草圖 → 電腦同步看到 → Claude 看一眼就做成網頁
 // 鏡頭拍到的東西是畫出來的（示意，影片上有註明），連線與 Claude 拿畫面都走真的流程
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { makeStage, sleep, connect } from './lib.mjs';
@@ -47,6 +47,9 @@ await sleep(2500);
 for (const group of await prep.page.run(`window.__TAURI_INTERNALS__.invoke('browser_groups')`)) await prep.page.run(`window.__TAURI_INTERNALS__.invoke('browser_close', { id: ${group.id} }).catch(() => {})`);
 execFileSync('node', [join(import.meta.dirname, 'setup.mjs')], { stdio: 'inherit' });
 rmSync(RESULT, { force: true });
+// 看成品用的測試網頁。用 --directory 而不是切過去，才不會佔住資料夾
+const server = spawn('python', ['-m', 'http.server', '4173', '--bind', '127.0.0.1', '--directory', 'C:/demo/shop/web'], { stdio: 'ignore' });
+process.on('exit', () => server.kill());
 await prep.page.run(`localStorage.setItem('pixel-agents-app:browser-placement', 'dock'); localStorage.setItem('pixel-agents-app:browser-dock-width', '${DOCK}')`);
 await prep.page.send('Page.reload');
 await sleep(6000);
@@ -59,10 +62,10 @@ await invoke('lan_stop').catch(() => {});
 const lan = await invoke('lan_start');
 const id = await launch(page, 'web');
 await page.run(`${titled('隱藏對話')}?.click()`);
-const tab = await invoke('browser_tab_new_for', { owner: id, url: 'about:blank' });
+const tab = await invoke('browser_tab_new_for', { owner: id, url: 'http://127.0.0.1:4173/README.md' });
 await invoke('browser_popout', { id: tab.id, dock: true });
 await sleep(2500);
-const phone = await connect((t) => t.type === 'page' && t.url === 'about:blank');
+const phone = await connect((t) => t.type === 'page' && t.url.endsWith('/README.md'));
 await phone.send('Page.enable');
 await phone.send('Security.enable');
 await phone.send('Security.setIgnoreCertificateErrors', { ignore: true });
@@ -81,6 +84,8 @@ await sleep(1500);
 await phone.run(`document.getElementById('camera-toggle').click()`);
 s.cut();
 await s.until(`document.querySelector('#pa-phonecam video')?.videoWidth > 100 && 1`, 40000);
+// 小窗預設在視窗右下角，會被右欄蓋住：移到左邊看得到的地方
+await page.run(`Object.assign(document.getElementById('pa-phonecam').style, { left: '640px', top: '330px', right: 'auto', bottom: 'auto' })`);
 await phone.run(`document.getElementById('camera').scrollIntoView({ block: 'start' })`);
 await sleep(1500);
 s.speed(1);
@@ -88,7 +93,7 @@ s.cam({ x: 1100, y: 480, zoom: 1.25, ms: 800 });
 await sleep(1900);
 s.say('電腦同步看得到，Claude 也看得到', 'Your computer sees it live, and so can Claude');
 const pip = await s.centerOf(`document.getElementById('pa-phonecam')`);
-s.cam({ x: pip.x - 60, y: pip.y, zoom: 1.6, ms: 800 });
+s.cam({ x: pip.x + 220, y: pip.y, zoom: 1.45, ms: 800 });
 await sleep(2300);
 s.say('「照這張草圖做成網頁」', '“Turn this sketch into a web page”', 'top');
 s.cam({ x: 470, y: 720, zoom: 1.6, ms: 700 });
@@ -116,6 +121,9 @@ await invoke('browser_popout', { id: result.id, dock: true });
 await page.run(`(() => { const panel = document.getElementById('pa-phonecam'); Object.assign(panel.style, { left: '330px', top: '90px', right: 'auto', bottom: 'auto', width: '560px' }); panel.querySelector('video').style.maxHeight = '760px'; })()`);
 await sleep(1500);
 await s.alsoRecord({ label: 'made', connection: made, rect: [1600 - DOCK, 0, DOCK, 1000] });
+// 靜止的頁面不會吐畫面：重新整理一次逼它畫
+await made.send('Page.reload');
+await sleep(1500);
 await sleep(800);
 s.speed(1);
 s.cam({ zoom: 1, ms: 10 });
@@ -126,3 +134,4 @@ await s.stop();
 const last = await makeStage('camera');
 await last.page.run(`window.__TAURI_INTERNALS__.invoke('lan_stop')`);
 last.page.close();
+server.kill();

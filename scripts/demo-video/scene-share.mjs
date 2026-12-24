@@ -2,7 +2,7 @@
 // 會真的開一條公開網址（只有假的示範頁面），錄完就關掉
 import { rmSync } from 'node:fs';
 import { makeStage, sleep, targets, connect } from './lib.mjs';
-import { button, closeAll, launch, tell, waitTurn } from './crew.mjs';
+import { button, closeAll, launch, screenOf, tell, waitTurn } from './crew.mjs';
 
 const DOCK = 640;
 const prep = await makeStage('share');
@@ -93,14 +93,20 @@ await s.click(button('送給 Claude'), { ms: 600 });
 await sleep(900);
 s.cut();
 await page.run(`window.__paShare.closeFloating()`);
-await waitTurn(page, id, { turns: 2 });
-// 訪客的留言只當意見，Claude 可能先問要不要改：由使用者同意
+// 訪客的留言只當意見，Claude 可能先問要不要改：跳選單就選第一個，用講的就回答好
 const hasStep = async () => /gift/i.test(await visitor.run(`fetch(location.href).then((r) => r.text())`));
-if (!(await hasStep())) await tell(page, id, 'Yes, apply that comment to the page.');
+let hasAgreed = false;
 for (let i = 0; !(await hasStep()); i++) {
-  if (i > 100) throw new Error('頁面沒更新');
+  if (i > 150) throw new Error('頁面沒更新');
+  const screen = await screenOf(page, id);
+  if (screen.includes('Enter to select')) await page.run(`window.__pixelAgents.getTerminal(${id}).input(String.fromCharCode(13), true)`);
+  else if (!hasAgreed && (screen.match(/ for (\d+m )?\d+s · done/g) ?? []).length >= 2) {
+    hasAgreed = true;
+    await tell(page, id, 'Yes, apply that comment to the page.');
+  }
   await sleep(1000);
 }
+await sleep(2500);
 await visitor.send('Page.reload');
 await sleep(4000);
 // 畫面靜止時不會吐新的一格：動一下游標，才錄得到更新後的頁面
@@ -108,10 +114,9 @@ await s.moveTo({ x: 700, y: 720, ms: 400 });
 await sleep(500);
 s.showOverlays();
 s.speed(1);
-s.cam({ zoom: 1, ms: 10 });
+// 左邊工坊裡的頁面更新後錄不到新的一格（別的程序畫的），鏡頭只看對方那邊
+s.cam({ x: 1280, y: 330, zoom: 2.45, ms: 10 });
 s.say('改好了，同一個網址就是最新的', 'Done, and the same link shows the update');
-await sleep(600);
-s.cam({ x: 1100, y: 450, zoom: 1.25, ms: 700 });
 await sleep(3000);
 await s.stop();
 
