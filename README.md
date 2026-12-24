@@ -75,7 +75,7 @@ On the same Wi-Fi, scan a QR code to see every agent on your phone. When one ask
 
   <img src="docs/media/phone.png" alt="The phone remote page: one card per agent with a terminal button and a message box" width="260">
 
-- **Phone camera**: let Claude grab a frame from your phone camera over WebRTC, peer to peer on your LAN.
+- **Phone camera**: let Claude grab a frame from your phone camera over WebRTC, peer to peer on your LAN. While it is on, the app keeps the last 30 seconds in memory, so Claude can also get a few seconds as one time-stamped contact sheet (`phone_camera_clip`) and catch things that flash by. You can also record a clip on the phone and send it to an agent.
 - **Computer use** (top-right 🖥 switch): agents can list windows, take screenshots, read on-screen text, and click or type through `desktop_*` tools. Every action except screenshots shows a countdown toast first and you can reject it; one switch turns the whole thing off.
 
   <img src="docs/media/computer-use.png" alt="The Computer use panel: a master switch, a countdown note, and a box to hand a task to an agent" width="320">
