@@ -108,7 +108,7 @@
 <p>要是 <code>arm64</code>。不是的話停下來，告訴使用者這個版本不支援 Intel Mac。</p>
 
 <h3>A1. 檢查 Claude Code</h3>
-<p>工坊<strong>內附 Node.js，不用另外安裝</strong>。只要確認 Claude Code 已經裝好：</p>
+<p>工坊<strong>不需要 Node.js</strong>（後端是內建的）。只要確認 Claude Code 已經裝好：</p>
 <pre><code>claude --version</code></pre>
 <p><code>command not found</code>：停下來告訴使用者要先安裝 Claude Code，工坊的「+」是在開 Claude Code。</p>
 
@@ -142,7 +142,7 @@ hdiutil detach "$MOUNT"</code></pre>
 <h2 class="part"><span class="os">B</span>Windows</h2>
 
 <h3>B1. 檢查 Claude Code</h3>
-<p>工坊<strong>內附 Node.js，不用另外安裝</strong>。在 PowerShell 確認 Claude Code 已經裝好：</p>
+<p>工坊<strong>不需要 Node.js</strong>（後端是內建的）。在 PowerShell 確認 Claude Code 已經裝好：</p>
 <pre><code>claude --version</code></pre>
 <ul>
   <li><code>claude</code> 找不到：停下來告訴使用者要先安裝 Claude Code（例如 <code>npm install -g @anthropic-ai/claude-code</code>，這一行需要 Node.js；工坊本身不需要），工坊的「+」是在開 Claude Code</li>
@@ -185,16 +185,16 @@ Start-Process "$dir\工坊.exe"</code></pre>
 
 <h3>C1. 第一次啟動與 hooks</h3>
 <ul>
-  <li>第一次開啟會多花約 5～10 秒：先把內附的 Node.js 與 pixel-agents 解壓縮到使用者資料夾（不需要網路），畫面會先顯示「啟動 pixel-agents 中…」</li>
+  <li>第一次開啟會多花約 5～10 秒：先把內附的 pixel-agents 後端與 hook 程式解壓縮到使用者資料夾（不需要網路），畫面會先顯示「啟動 pixel-agents 中…」</li>
   <li>辦公室出現後，App 會詢問要不要安裝 hooks：請使用者按<strong>「安裝 Hooks」</strong>（原本的設定會保留，並自動另存 <code>settings.json.pixel-agents.backup</code>）</li>
   <li>如果畫面停在錯誤訊息，把訊息內容回報給使用者；可以先關掉工坊，刪掉解壓縮資料夾後重開（Windows：<code>%LOCALAPPDATA%\pixel-agents-app\runtime</code>；Mac：<code>~/Library/Application Support/pixel-agents-app/runtime</code>），會自動重新解壓縮</li>
 </ul>
 
 <h3>C2. 確認可以用</h3>
 <p>macOS：</p>
-<pre><code>grep -c "pixel-agents/hooks/claude-hook.js" ~/.claude/settings.json</code></pre>
+<pre><code>grep -c "pixel-agents-hook" ~/.claude/settings.json</code></pre>
 <p>Windows（PowerShell）：</p>
-<pre><code>(Select-String -Path "$HOME\.claude\settings.json" -Pattern "pixel-agents/hooks/claude-hook.js").Count</code></pre>
+<pre><code>(Select-String -Path "$HOME\.claude\settings.json" -Pattern "pixel-agents-hook").Count</code></pre>
 <p>數字大於 0 代表 hooks 已安裝。接著請使用者：</p>
 <ol>
   <li>在 <strong>Claude Desktop 的 Code 分頁（<code>&lt;/&gt;</code>）</strong>或終端機的 <code>claude</code> 問一句會讀檔的話</li>
@@ -210,7 +210,7 @@ Start-Process "$dir\工坊.exe"</code></pre>
 </div>
 <ul>
   <li><strong>設定都會保留</strong>：配色、背景、agent 名字、對話紀錄、已安裝的 hooks 都不會不見，也不用再按一次「安裝 Hooks」（用 C2 的指令確認數字大於 0 即可）</li>
-  <li><strong>換版本後第一次開會多等約 5～10 秒</strong>：內附的 Node.js 與 pixel-agents 要重新解壓縮，舊版本的解壓縮資料夾會自動清掉，不需要網路</li>
+  <li><strong>換版本後第一次開會多等約 5～10 秒</strong>：內附的後端與 hook 程式要重新解壓縮，舊版本的解壓縮資料夾會自動清掉，不需要網路</li>
   <li><strong>手機連線要重新掃</strong>：工坊重開後手機連線是關的，每次打開都會換新的連線碼，舊的 QR Code 失效。到「設定」或指令面板重新打開、掃新的 QR Code</li>
   <li><strong>已經開著的 agent 要重開才套用新設定</strong>：例如「用 HTML 回答」的頁面改放在工作資料夾的 <code>.answers\</code>（開著的 agent 還是舊行為），結束該 agent 再開一個就好（對話可以從「以前的對話」接回來）</li>
   <li>想知道新增了什麼，看 GitHub Release 的說明，或翻下面「使用方式」</li>
