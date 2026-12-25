@@ -22,6 +22,8 @@ const CONFIRM_RESPONSE_TIMEOUT: Duration = Duration::from_secs(190);
 const WATCH_RESPONSE_TIMEOUT: Duration = Duration::from_secs(630);
 // desktop_input：先等使用者放開滑鼠鍵盤（最久 30 秒，desktop_guard.rs 的 IDLE_MAX_WAIT），再執行一批（原本的 45 秒）
 const INPUT_RESPONSE_TIMEOUT: Duration = Duration::from_secs(90);
+// 使用者自己的 Chrome：等「允許」最久 60 秒＋網頁載入 30 秒（src/chrome.rs）
+const CHROME_RESPONSE_TIMEOUT: Duration = Duration::from_secs(100);
 // 停止錄影要等影片合成（第一次還可能在等 ffmpeg 下載完）
 const RECORD_STOP_TIMEOUT: Duration = Duration::from_secs(600);
 
@@ -54,6 +56,8 @@ pub fn request(op: &str, args: Value) -> Result<String, String> {
             // phone_camera_clip 最多要等 30 秒才拍完，再加上排版
             "eval" | "phone_camera_clip" => EVAL_RESPONSE_TIMEOUT,
             "confirm" => CONFIRM_RESPONSE_TIMEOUT,
+            // 第一次連 Chrome 要等使用者按「允許」（最久 60 秒），再加上載入網頁
+            _ if op.starts_with("chrome_") => CHROME_RESPONSE_TIMEOUT,
             "desktop_watch" => WATCH_RESPONSE_TIMEOUT,
             "desktop_input" => INPUT_RESPONSE_TIMEOUT,
             _ => RESPONSE_TIMEOUT,

@@ -1917,7 +1917,7 @@ const scan = (root, limit) => {
 "#;
 
 // browser_read：mode＝full（頁面文字＋元素）｜elements（只要元素）｜content（只要主要內容，去掉導覽列、頁首頁尾）；selector 只讀那個區塊；max_chars 文字上限
-const READ_BODY: &str = r#"
+pub(crate) const READ_BODY: &str = r#"
 const OPTIONS = __OPTIONS__;
 const root = OPTIONS.selector ? document.querySelector(OPTIONS.selector) : document;
 if (!root) throw new Error('找不到符合 selector 的區塊：' + OPTIONS.selector);
@@ -1948,7 +1948,7 @@ return {
 "#;
 
 // 操作完回「變化」：跟上一次掃描比，列出新增與消失的元素；沒變的元素編號不變，agent 可以直接接著用
-const DIFF_BODY: &str = r#"
+pub(crate) const DIFF_BODY: &str = r#"
 const MAX_DIFF = 40;
 const before = store.last;
 const scanned = scan(document, MAX_ELEMENTS);
@@ -2081,7 +2081,7 @@ return { what: el.tagName.toLowerCase() + ' ' + clean(textOf(el)), matched };
 "#;
 
 // 找到元素後不直接 el.click()，只回中心點，讓 Rust 送真實滑鼠事件
-const CLICK_BY_POINT_TAIL: &str = r#"
+pub(crate) const CLICK_BY_POINT_TAIL: &str = r#"
 el.scrollIntoView({ block: 'center' }); el.focus?.();
 await new Promise((resolve) => setTimeout(resolve, 120));
 const r = el.getBoundingClientRect();
@@ -2134,7 +2134,7 @@ fn click(app: &AppHandle, id: u64, reference: u64) -> Result<String, String> {
 }
 
 // 依 option 的 value、顯示文字（先全等、再包含）找出要選的項目，回它的 value；找不到就丟錯並列出可選項，不要默默沒選到
-const PICK_OPTION: &str = "const pickOption = (select, wanted) => { \
+pub(crate) const PICK_OPTION: &str = "const pickOption = (select, wanted) => { \
   const text = wanted.trim(); const options = [...select.options]; \
   const found = options.find((o) => o.value === wanted) ?? options.find((o) => o.text.trim() === text) ?? (text ? options.find((o) => o.text.includes(text)) : undefined); \
   if (!found) throw new Error('下拉選單沒有「' + wanted + '」這個選項。可選：' + options.map((o) => o.text.trim()).filter(Boolean).slice(0, 60).join('、')); \
@@ -2231,7 +2231,7 @@ fn scroll(app: &AppHandle, id: u64, args: &Value) -> Result<String, String> {
 
 /// browser_find：用文字找元素與頁面文字片段，只回符合的
 // browser_screenshot：量指定元素的位置（先捲到畫面中間，等一下讓版面穩定）。找不到元素回 { error: "none" }
-const ELEMENT_RECT_BODY: &str = r#"
+pub(crate) const ELEMENT_RECT_BODY: &str = r#"
 const el = document.querySelector(__SELECTOR__);
 if (!el) return { error: 'none' };
 el.scrollIntoView({ block: 'center', inline: 'center' });
@@ -2240,7 +2240,7 @@ const r = el.getBoundingClientRect();
 return { x: r.left, y: r.top, width: r.width, height: r.height, viewportWidth: window.innerWidth };
 "#;
 // 截圖放這個資料夾（小程式資料夾底下），超過這個時間的下次截圖時順手清掉
-const SCREENSHOT_DIR: &str = "screenshots";
+pub(crate) const SCREENSHOT_DIR: &str = "screenshots";
 const SCREENSHOT_KEEP: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// 截圖檔名：用毫秒時間戳記，同一毫秒內不會有兩張
@@ -2296,7 +2296,7 @@ fn screenshot(app: &AppHandle, id: u64, args: &Value) -> Result<String, String> 
 }
 
 /// 清掉資料夾裡超過 SCREENSHOT_KEEP 的舊截圖；清不掉不影響這次截圖，所以不回報錯誤
-fn remove_old_screenshots(dir: &Path) {
+pub(crate) fn remove_old_screenshots(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     entries
         .filter_map(Result::ok)
@@ -2861,6 +2861,8 @@ fn dispatch(app: &AppHandle, op: &str, args: &Value) -> Result<String, String> {
             wait_for_load(id, before);
             Ok("已回上一頁。".to_string())
         }
+        // 使用者自己的 Chrome（chrome.rs）
+        other if other.starts_with("chrome_") => crate::chrome::handle(other, args),
         // LINE 遙控的引導設定（只接受引導對話那個 session，見 line::handle_control）
         other if other.starts_with("line_setup_") => crate::line::handle_control(app, other, args),
         other => crate::desktop_ops::handle(app, other, args),

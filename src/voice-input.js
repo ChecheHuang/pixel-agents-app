@@ -24,10 +24,14 @@
   const DEFAULT_ASK_REQUEST = '針對剛剛的內容，有不確定的地方都拿出來問我';
   const HTML_POPOVER_ID = 'pa-html-ask-pop';
   const BROWSER_ID = 'pa-browser-ask';
+  const CHROME_ID = 'pa-chrome-ask';
+  const CHROME_POPOVER_ID = 'pa-chrome-ask-pop';
   const BROWSER_POPOVER_ID = 'pa-browser-ask-pop';
   const BROWSER_SKILL_COMMAND = '/pixel-agents-app:app-browser';
   const CHROME_SKILL_COMMAND = '/pixel-agents-app:connect-browser';
   const DEFAULT_CHROME_REQUEST = '針對剛剛的內容，用我的 Chrome 幫我查';
+  // 狀態重新檢查的間隔：只是讀個檔、連一下本機埠，很便宜；視窗看不到時 __paEvery 不會跑
+  const CHROME_STATUS_MS = 15000;
   // 輸入框留白時，請 Claude 做的事
   const DEFAULT_BROWSER_REQUEST = '針對剛剛的內容，用內建瀏覽器幫我查';
   // 小程式內建的 skill 完整名稱（plugin 名稱：skill 名稱），用斜線指令叫它一定會載入
@@ -67,7 +71,8 @@
     { name: 'send', label: '⏎ 送出', isClaudeOnly: false },
     { name: 'html', label: '📄 HTML 頁面', isClaudeOnly: true },
     { name: 'ask', label: '❓ 問我', isClaudeOnly: true },
-    { name: 'browser', label: '🔍 用瀏覽器查', isClaudeOnly: true },
+    { name: 'browser', label: '🔍 用內建瀏覽器查', isClaudeOnly: true },
+    { name: 'chrome', label: '我的 Chrome（用你登入的瀏覽器）', isClaudeOnly: true },
   ];
   const HIDDEN_BUTTONS_KEY = 'pixel-agents-app:toolbar-hidden';
   const readHiddenButtons = () => {
@@ -343,14 +348,92 @@
 
   // 叫 Claude 接上使用者自己開著的 Chrome（登入狀態、擴充功能都在）。按這顆就是同意用 Chrome，skill 不必再問一次
   const askForChrome = (request) => {
-    submitToShownClaude(`${CHROME_SKILL_COMMAND} 我按了「用我的 Chrome」，就是同意這次對話用我自己開著的 Chrome（chrome-devtools 工具），不用再問要不要用、也不要改用內建瀏覽器。只在你自己新開的分頁操作，不要動我開著的分頁：${request.trim() || DEFAULT_CHROME_REQUEST}`);
-    closeBrowserPopover();
+    submitToShownClaude(`${CHROME_SKILL_COMMAND} 我按了「我的 Chrome」，就是同意這次對話用我自己開著的 Chrome，不用再問要不要用、也不要改用內建瀏覽器。請用 pixel-agents 的 chrome_* 工具（chrome_open、chrome_read、chrome_click、chrome_type、chrome_screenshot、chrome_close_tab），不要用 browser_* 和 chrome-devtools。只在你自己開的分頁操作、不要動我開著的分頁，做完把自己開的分頁關掉：${request.trim() || DEFAULT_CHROME_REQUEST}`);
+    closeChromePopover();
+  };
+
+  // ---- 我的 Chrome（獨立按鈕，跟內建瀏覽器的 🔍 分開）----
+  const invoke = window.__TAURI_INTERNALS__?.invoke;
+  // off＝Chrome 沒開或沒開遠端除錯；ready＝可以連（第一次要在 Chrome 按允許）；connected＝已連上
+  const chromeStatus = { state: 'off', isInstalled: true };
+  const CHROME_TITLES = {
+    off: '我的 Chrome（還沒連上）：點一下看怎麼開啟',
+    ready: '我的 Chrome（可以連線）：請 Claude 用你自己登入的 Chrome 做事',
+    connected: '我的 Chrome（已連上）：請 Claude 用你自己登入的 Chrome 做事',
+  };
+  const applyChromeStatus = () => {
+    const button = document.getElementById(CHROME_ID);
+    if (!button) return;
+    if (button.dataset.state !== chromeStatus.state) button.dataset.state = chromeStatus.state;
+    const title = CHROME_TITLES[chromeStatus.state];
+    if (button.title !== title) button.title = title;
+  };
+  // 值變了才更新畫面；彈窗開著就跟著重畫
+  const refreshChromeStatus = async () => {
+    if (!invoke) return;
+    const next = await invoke('chrome_status').catch(() => null);
+    if (!next || (next.state === chromeStatus.state && next.isInstalled === chromeStatus.isInstalled)) return;
+    Object.assign(chromeStatus, next);
+    applyChromeStatus();
+    const popover = document.getElementById(CHROME_POPOVER_ID);
+    if (popover) renderChromePopover(popover);
+  };
+
+  const closeChromePopover = () => {
+    document.getElementById(CHROME_POPOVER_ID)?.remove();
+    markCollapsed(CHROME_ID);
+  };
+
+  const chromeNote = (text) => Object.assign(document.createElement('div'), { className: 'pa-chrome-note', textContent: text });
+  const chromeButton = ({ text, secondary = false, onClick }) => {
+    const button = Object.assign(document.createElement('button'), { type: 'button', className: secondary ? 'pa-secondary' : '', textContent: text });
+    button.addEventListener('click', onClick);
+    return button;
+  };
+
+  const renderChromePopover = (popover) => {
+    if (!chromeStatus.isInstalled) return popover.replaceChildren(chromeNote('找不到 Google Chrome，請先安裝（要 144 以上的版本）。'));
+    if (chromeStatus.state === 'off') {
+      return popover.replaceChildren(
+        chromeNote('要先讓 Chrome 開放遠端除錯（Chrome 144 以上）：\n① 按下面的按鈕，會在你的 Chrome 開啟設定頁\n② 把「Allow remote debugging」打開\n③ 回來按「重新檢查」'),
+        chromeButton({ text: '在 Chrome 開啟設定頁', onClick: () => invoke?.('chrome_open_setup').catch((error) => say({ text: String(error) })) }),
+        chromeButton({ text: '重新檢查', secondary: true, onClick: refreshChromeStatus }),
+      );
+    }
+    const input = Object.assign(document.createElement('textarea'), { rows: 3, spellcheck: false, placeholder: '要用你的 Chrome 查什麼、做什麼？（留白＝針對剛剛的內容）　Enter 送出、Esc 取消' });
+    input.addEventListener('keydown', (event) => {
+      event.stopPropagation();
+      if (event.key === 'Escape') {
+        closeChromePopover();
+        visibleXterm() && app().terminalOf(visibleXterm())?.focus();
+      } else if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+        event.preventDefault();
+        askForChrome(input.value);
+      }
+    });
+    const note = chromeStatus.state === 'ready' ? '第一次使用時，Chrome 會跳出「允許遠端除錯連線」的提示，請按「允許」。' : '已連上你的 Chrome。Claude 只會操作它自己開的分頁，不會碰你開著的分頁。';
+    popover.replaceChildren(window.__paVoiceField?.withMic(input) ?? input, chromeButton({ text: '交給我的 Chrome', onClick: () => askForChrome(input.value) }), chromeNote(note));
+    input.focus();
+  };
+
+  const openChromePopover = (anchor) => {
+    if (document.getElementById(CHROME_POPOVER_ID)) return closeChromePopover();
+    const popover = Object.assign(document.createElement('div'), { id: CHROME_POPOVER_ID });
+    document.body.append(popover);
+    renderChromePopover(popover);
+    const rect = anchor.getBoundingClientRect();
+    // 從按鈕左緣往右展開；超出視窗右邊就往左收
+    const left = Math.max(GAP_PX, Math.min(rect.left, window.innerWidth - popover.offsetWidth - GAP_PX));
+    Object.assign(popover.style, { left: `${left}px`, bottom: `${window.innerHeight - rect.top + GAP_PX}px` });
+    anchor.setAttribute('aria-expanded', 'true');
+    // 打開時馬上重新檢查：使用者可能剛在 Chrome 開好
+    refreshChromeStatus();
   };
 
   const openBrowserPopover = (anchor) => {
     if (document.getElementById(BROWSER_POPOVER_ID)) return closeBrowserPopover();
     const popover = Object.assign(document.createElement('div'), { id: BROWSER_POPOVER_ID });
-    const input = Object.assign(document.createElement('textarea'), { rows: 3, spellcheck: false, placeholder: '要用瀏覽器查什麼、做什麼？（留白＝針對剛剛的內容查）　Enter 用內建瀏覽器、Esc 取消' });
+    const input = Object.assign(document.createElement('textarea'), { rows: 3, spellcheck: false, placeholder: '要用內建瀏覽器查什麼、做什麼？（留白＝針對剛剛的內容查）　Enter 送出、Esc 取消' });
     input.addEventListener('keydown', (event) => {
       event.stopPropagation();
       if (event.key === 'Escape') {
@@ -363,9 +446,7 @@
     });
     const go = Object.assign(document.createElement('button'), { type: 'button', textContent: '用內建瀏覽器' });
     go.addEventListener('click', () => askForBrowser(input.value));
-    const chrome = Object.assign(document.createElement('button'), { type: 'button', className: 'pa-secondary', textContent: '用我的 Chrome', title: '接上你自己開著的 Chrome：已登入的網站、擴充功能都能用。Chrome 要 144 以上，第一次要在 chrome://inspect/#remote-debugging 開啟遠端除錯；Chrome 跳出允許連線的提示時要按「允許」' });
-    chrome.addEventListener('click', () => askForChrome(input.value));
-    popover.append(window.__paVoiceField?.withMic(input) ?? input, go, chrome);
+    popover.append(window.__paVoiceField?.withMic(input) ?? input, go);
     document.body.append(popover);
     const rect = anchor.getBoundingClientRect();
     // 從按鈕左緣往右展開；超出視窗右邊就往左收
@@ -473,12 +554,20 @@
     }
     let browserButton = document.getElementById(BROWSER_ID);
     if (!browserButton) {
-      browserButton = Object.assign(document.createElement('button'), { id: BROWSER_ID, type: 'button', textContent: '🔍', title: '請 Claude 用內建瀏覽器或你的 Chrome 查（可以先寫要查什麼）' });
+      browserButton = Object.assign(document.createElement('button'), { id: BROWSER_ID, type: 'button', textContent: '🔍', title: '請 Claude 用工坊的內建瀏覽器查（可以先寫要查什麼）。要用你自己登入的 Chrome 請按旁邊的 Chrome 按鈕' });
       browserButton.addEventListener('mousedown', (event) => event.preventDefault());
       browserButton.addEventListener('click', () => openBrowserPopover(browserButton));
       document.body.append(browserButton);
     }
-    const buttonOf = { voice: button, send: sendButton, html: htmlButton, ask: askButton, browser: browserButton };
+    let chromeAskButton = document.getElementById(CHROME_ID);
+    if (!chromeAskButton) {
+      chromeAskButton = Object.assign(document.createElement('button'), { id: CHROME_ID, type: 'button' });
+      chromeAskButton.addEventListener('mousedown', (event) => event.preventDefault());
+      chromeAskButton.addEventListener('click', () => openChromePopover(chromeAskButton));
+      document.body.append(chromeAskButton);
+      applyChromeStatus();
+    }
+    const buttonOf = { voice: button, send: sendButton, html: htmlButton, ask: askButton, browser: browserButton, chrome: chromeAskButton };
     // 瀏覽器角色的畫面有自己的對話列（browser-select.js），這幾顆按鈕會蓋住它，所以藏起來
     const isBrowserAgent = /^瀏覽器( \d+)?$/.test(app().agentNameOf?.(shownAgentId()) ?? '');
     // 檔案／Git 模式把終端機藏起來時（git-dock.js 設 visibility），檢視會拉到最底，按鈕會蓋住頁面對話列的「送出」
@@ -488,6 +577,7 @@
       closeHtmlPopover();
       closeAskPopover();
       closeBrowserPopover();
+      closeChromePopover();
       return;
     }
     const rect = (xterm.parentElement ?? xterm).getBoundingClientRect();
@@ -508,6 +598,7 @@
     if (!shownNames.includes('html')) closeHtmlPopover();
     if (!shownNames.includes('ask')) closeAskPopover();
     if (!shownNames.includes('browser')) closeBrowserPopover();
+    if (!shownNames.includes('chrome')) closeChromePopover();
   };
 
   const css = `
@@ -533,18 +624,34 @@
     }
     #${ASK_ID}:hover, #${ASK_ID}[aria-expanded="true"], #${BROWSER_ID}:hover, #${BROWSER_ID}[aria-expanded="true"] { opacity: 1; background: var(--color-panel-hover, #3a3a52); }
     #${HTML_ID}:hover, #${HTML_ID}[aria-expanded="true"] { opacity: 1; background: var(--color-panel-hover, #3a3a52); }
-    #${HTML_POPOVER_ID}, #${ASK_POPOVER_ID}, #${BROWSER_POPOVER_ID} {
+    #${HTML_POPOVER_ID}, #${ASK_POPOVER_ID}, #${BROWSER_POPOVER_ID}, #${CHROME_POPOVER_ID} {
       position: fixed; z-index: 1000; width: 340px; display: flex; flex-direction: column; gap: 6px; padding: 8px; box-sizing: border-box;
       background: var(--color-bg, #1e1e2e); border: 2px solid var(--color-border, #4a4a6a); box-shadow: 4px 4px 0 var(--color-shadow, #0008);
       font: 14px system-ui, "Microsoft JhengHei", "PingFang TC", sans-serif; color: var(--color-text, #ffffffe6);
     }
-    #${HTML_POPOVER_ID} textarea, #${ASK_POPOVER_ID} textarea, #${BROWSER_POPOVER_ID} textarea {
+    #${HTML_POPOVER_ID} textarea, #${ASK_POPOVER_ID} textarea, #${BROWSER_POPOVER_ID} textarea, #${CHROME_POPOVER_ID} textarea {
       resize: none; padding: 6px 8px; font: inherit; box-sizing: border-box; outline: none;
       background: var(--color-bg-dark, #181828); color: inherit; border: 1px solid var(--color-border, #4a4a6a);
     }
-    #${HTML_POPOVER_ID} textarea:focus, #${ASK_POPOVER_ID} textarea:focus, #${BROWSER_POPOVER_ID} textarea:focus { border-color: var(--color-accent-bright, #8b7bff); }
-    #${BROWSER_POPOVER_ID} button.pa-secondary { background: transparent; box-shadow: inset 0 0 0 2px var(--color-accent, #5b4bd5); }
-    #${HTML_POPOVER_ID} button, #${ASK_POPOVER_ID} button, #${BROWSER_POPOVER_ID} button { cursor: pointer; padding: 6px 0; border: 0; color: #fff; font: inherit; font-weight: 600; background: var(--color-accent, #5b4bd5); }
+    #${HTML_POPOVER_ID} textarea:focus, #${ASK_POPOVER_ID} textarea:focus, #${BROWSER_POPOVER_ID} textarea:focus, #${CHROME_POPOVER_ID} textarea:focus { border-color: var(--color-accent-bright, #8b7bff); }
+    #${CHROME_ID} {
+      position: fixed; z-index: 60; display: none; align-items: center; justify-content: center; width: ${SIZE_PX}px; height: ${SIZE_PX}px; padding: 0;
+      cursor: pointer; border-radius: 50%; opacity: .85; background: var(--color-btn-bg, #2a2a3e); border: 2px solid var(--color-border, #4a4a6a); box-shadow: 2px 2px 8px #0008;
+    }
+    #${CHROME_ID}::before {
+      content: ''; width: 22px; height: 22px; border-radius: 50%;
+      background: radial-gradient(circle, #4285f4 0 27%, #fff 28% 38%, transparent 39%), conic-gradient(from -60deg, #ea4335 0 33.3%, #fbbc05 0 66.6%, #34a853 0);
+    }
+    #${CHROME_ID}::after {
+      content: ''; position: absolute; right: -3px; top: -3px; width: 12px; height: 12px; border-radius: 50%;
+      background: #7a7a8c; border: 2px solid var(--color-bg, #1e1e2e);
+    }
+    #${CHROME_ID}[data-state="ready"]::after { background: #ffb020; }
+    #${CHROME_ID}[data-state="connected"]::after { background: #34c759; }
+    #${CHROME_ID}:hover, #${CHROME_ID}[aria-expanded="true"] { opacity: 1; background: var(--color-panel-hover, #3a3a52); }
+    .pa-chrome-note { font-size: 12px; line-height: 1.6; white-space: pre-line; opacity: .85; }
+    #${BROWSER_POPOVER_ID} button.pa-secondary, #${CHROME_POPOVER_ID} button.pa-secondary { background: transparent; box-shadow: inset 0 0 0 2px var(--color-accent, #5b4bd5); }
+    #${HTML_POPOVER_ID} button, #${ASK_POPOVER_ID} button, #${BROWSER_POPOVER_ID} button, #${CHROME_POPOVER_ID} button { cursor: pointer; padding: 6px 0; border: 0; color: #fff; font: inherit; font-weight: 600; background: var(--color-accent, #5b4bd5); }
     #${SEND_ID}:hover { opacity: 1; filter: brightness(1.15); }
     #${TOGGLE_ID}:hover { opacity: 1; background: var(--color-panel-hover, #3a3a52); }
     #${TOGGLE_ID}[aria-pressed="true"] { opacity: 1; background: #c4352f; border-color: #ff8a80; }
@@ -613,6 +720,7 @@
     const style = document.createElement('style');
     style.textContent = css;
     document.head.append(style);
+    window.__paEvery(refreshChromeStatus, CHROME_STATUS_MS);
     window.__paEvery(() => {
       placeToggle();
       // 換到別的 agent、或沒有終端機顯示了：停止，免得把話貼進別人的輸入框

@@ -44,6 +44,7 @@ mod page_notice;
 mod pages;
 mod recording;
 mod recording_audio;
+mod chrome;
 mod shells;
 mod speech;
 mod attention;
@@ -1199,6 +1200,8 @@ fn main() {
             chats::chat_delete,
             file_drop::save_clipboard_image,
             file_drop::clipboard_text,
+            chrome::chrome_status,
+            chrome::chrome_open_setup,
             speech::speech_start,
             speech::speech_stop,
             file_drop::clipboard_set_text,

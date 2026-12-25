@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-chrome-open-setup"
+description = "Enables the chrome_open_setup command without any pre-configured scope."
+commands.allow = ["chrome_open_setup"]
+
+[[permission]]
+identifier = "deny-chrome-open-setup"
+description = "Denies the chrome_open_setup command without any pre-configured scope."
+commands.deny = ["chrome_open_setup"]

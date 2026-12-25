@@ -10,6 +10,7 @@
 
 mod browser;
 mod caller;
+mod chrome;
 mod desktop;
 mod images;
 mod line;
