@@ -7,7 +7,7 @@
     ]
   },
   "permissions": [
-    "allow-set-page-zoom", "allow-diagnostics-report",
+    "allow-set-page-zoom", "allow-diagnostics-report", "allow-speech-start", "allow-speech-stop",
     "allow-set-theme",
     "allow-install-claude-desktop-mcp",
     "allow-html-proactive",

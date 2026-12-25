@@ -845,7 +845,7 @@
   }
 
   // 不支援語音辨識的環境整顆麥克風鍵隱藏（辨識本身在 voice-field.js）
-  const SpeechRecognitionApi = window.SpeechRecognition ?? window.webkitSpeechRecognition ?? null;
+  const SpeechRecognitionApi = window.__paSpeechRecognition ?? window.SpeechRecognition ?? window.webkitSpeechRecognition ?? null;
 
   // ✂ 截圖標註：頁面把自己畫成一張圖交過來，在 iframe 上原位標註（annotator.js），完成的圖送回頁面，
   // 由頁面加上中心點的面板／節點資訊後，照原本的 paSelect 送回來變成一個選取

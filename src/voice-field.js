@@ -8,7 +8,7 @@
 
   const MIC_CLASS = 'pa-vf-mic';
   const ROW_CLASS = 'pa-vf-row';
-  const RECOGNITION = window.SpeechRecognition ?? window.webkitSpeechRecognition ?? null;
+  const RECOGNITION = window.__paSpeechRecognition ?? window.SpeechRecognition ?? window.webkitSpeechRecognition ?? null;
 
   const css = `
     .${ROW_CLASS} { display: flex; gap: 4px; align-items: stretch; flex: 1; min-width: 0; }
@@ -69,7 +69,7 @@
     };
     recognition.onerror = (event) => {
       // aborted：自己取消的，不算錯誤
-      if (event.error !== 'aborted') onError(`語音輸入失敗：${event.error}`);
+      if (event.error !== 'aborted') onError(`語音輸入失敗：${event.error}${window.__paVoice?.errorHint(event.error) ?? ''}`);
     };
     recognition.onend = () => {
       if (active.recognition === recognition) release();

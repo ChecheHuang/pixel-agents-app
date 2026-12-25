@@ -8,7 +8,7 @@
 // 說話中的暫時結果顯示在畫面下方的小字幕，辨識完成的句子才貼進終端機。換到別的 agent 就自動停止，免得貼錯地方。
 (() => {
   if (location.hostname !== '127.0.0.1') return;
-  const Recognition = window.SpeechRecognition ?? window.webkitSpeechRecognition ?? null;
+  const Recognition = window.__paSpeechRecognition ?? window.SpeechRecognition ?? window.webkitSpeechRecognition ?? null;
   if (!Recognition) return;
 
   // 儲存名稱換過：舊版存的是 Ctrl+Shift+M 這種組合鍵格式，沿用同一個名稱會被誤讀成單一按鍵
@@ -45,6 +45,12 @@
   const CAPTION_ID = 'pa-voice-caption';
   const LANGUAGE = 'zh-TW';
   const WATCH_MS = 500;
+  const ERROR_HINTS = {
+    'not-allowed': '（沒有麥克風權限：Windows 設定 → 隱私權與安全性 → 麥克風，允許桌面應用程式存取）',
+    network: '（連不上語音辨識服務）',
+    'service-not-allowed': '（語音辨識服務不可用：Windows 需要有 Microsoft Edge）',
+    'audio-capture': '（找不到可用的麥克風）',
+  };
   const TOAST_MS = 3000;
 
   const app = () => window.__pixelAgentsApp;
@@ -181,7 +187,7 @@
     if (button) button.title = `語音輸入${hotkey.value ? `（按住 ${labelOf(hotkey.value)} 說話）` : ''}：說的話會貼進終端機的輸入框，不會自動送出`;
   };
   // stop 給 voice-field.js 用：輸入框那邊開始聽時，終端機這邊要停掉
-  window.__paVoice = { label: () => labelOf(hotkey.value), record, stop: () => stop() };
+  window.__paVoice = { label: () => labelOf(hotkey.value), record, stop: () => stop(), errorHint: (code) => ERROR_HINTS[code] ?? '' };
 
   const caption = () => {
     const existing = document.getElementById(CAPTION_ID);
@@ -242,12 +248,20 @@
       // 按停止後，辨識還會把最後一段話送回來一次：那時候已經不在聽了，不要再把「聆聽中」的提示叫出來
       if (state.recognition === recognition) say({ text: interimText ? `🎤 ${interimText}` : `🎤 聆聽中…（${stopHint}）`, isSticky: true });
     };
+    // 失敗時 onend 緊接著會來，不能再把字幕清掉，不然使用者只看到「一閃就結束」、看不到原因
+    const failure = { isFailed: false };
     recognition.onerror = (event) => {
       // no-speech：一陣子沒人說話，辨識自己結束，不算錯誤
-      if (event.error !== 'no-speech' && event.error !== 'aborted') say({ text: `語音輸入失敗：${event.error}${event.error === 'not-allowed' ? '（沒有麥克風權限）' : event.error === 'network' ? '（需要連網）' : ''}` });
+      if (event.error === 'no-speech' || event.error === 'aborted') return;
+      failure.isFailed = true;
+      say({ text: `語音輸入失敗：${event.error}${ERROR_HINTS[event.error] ?? ''}`, isSticky: true });
+      setTimeout(() => !state.recognition && say({ text: '' }), TOAST_MS * 2);
     };
     recognition.onend = () => {
-      if (state.recognition === recognition) stop();
+      if (state.recognition !== recognition) return;
+      if (!failure.isFailed) return stop();
+      state.recognition = null;
+      updateToggle();
     };
     state.recognition = recognition;
     state.agentId = agentId;

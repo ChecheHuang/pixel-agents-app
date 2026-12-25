@@ -1,0 +1,74 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>pixel-agents speech</title>
+<script>
+// 語音辨識橋接頁（Windows）：由 speech.rs 開在背景的無視窗 Edge 裡跑，網址是 http://127.0.0.1:埠/暗號/。
+// 為什麼不直接用工坊自己的 WebView2：內嵌的 WebView2 連微軟的語音服務會被拒絕（WebSocket 握手回 403），一般的 Edge 不會。
+// 這頁只做兩件事：一直問 Rust 有沒有新指令（start／stop／abort），以及把辨識事件一筆一筆回報給 Rust。
+(() => {
+  const base = location.pathname;
+  const Recognition = window.SpeechRecognition ?? window.webkitSpeechRecognition;
+  const post = (payload) => fetch(`${base}event`, { method: 'POST', body: JSON.stringify(payload) }).catch(() => {});
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  let current = null;
+
+  const start = ({ id, lang }) => {
+    // 同一時間只聽一個：新的開始前先丟掉舊的
+    try {
+      current?.recognition.abort();
+    } catch {
+      // 舊的已經結束了
+    }
+    const recognition = new Recognition();
+    recognition.lang = lang;
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    const session = { id, recognition };
+    current = session;
+    recognition.onstart = () => post({ id, kind: 'started' });
+    recognition.onresult = (event) => {
+      for (let index = event.resultIndex; index < event.results.length; index += 1) {
+        const result = event.results[index];
+        post({ id, kind: result.isFinal ? 'final' : 'interim', text: result[0].transcript });
+      }
+    };
+    recognition.onerror = (event) => {
+      // no-speech：一陣子沒人說話，辨識自己結束，不算錯誤
+      if (event.error !== 'no-speech' && event.error !== 'aborted') post({ id, kind: 'error', error: event.error });
+    };
+    recognition.onend = () => {
+      post({ id, kind: 'end' });
+      if (current === session) current = null;
+    };
+    try {
+      recognition.start();
+    } catch {
+      post({ id, kind: 'error', error: 'service-not-allowed' });
+      post({ id, kind: 'end' });
+      current = null;
+    }
+  };
+
+  const handle = (command) => {
+    if (command.cmd === 'start') return start(command);
+    if (current?.id !== command.id) return;
+    if (command.cmd === 'stop') current.recognition.stop();
+    if (command.cmd === 'abort') current.recognition.abort();
+  };
+
+  const loop = async () => {
+    if (!Recognition) return post({ kind: 'hello', isSupported: false });
+    post({ kind: 'hello', isSupported: true });
+    for (;;) {
+      try {
+        const command = await (await fetch(`${base}cmd`)).json();
+        if (command.cmd) handle(command);
+      } catch {
+        // Rust 那邊暫時連不上就等一下再問；工坊結束時這個 Edge 會被一起收掉
+        await sleep(500);
+      }
+    }
+  };
+  loop();
+})();
+</script>

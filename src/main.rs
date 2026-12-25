@@ -45,6 +45,7 @@ mod pages;
 mod recording;
 mod recording_audio;
 mod shells;
+mod speech;
 mod attention;
 mod tunnels;
 mod verified_download;
@@ -1198,6 +1199,8 @@ fn main() {
             chats::chat_delete,
             file_drop::save_clipboard_image,
             file_drop::clipboard_text,
+            speech::speech_start,
+            speech::speech_stop,
             file_drop::clipboard_set_text,
             shells::shell_open,
             shells::shell_write,
@@ -1397,6 +1400,8 @@ fn main() {
                     .initialization_script(include_str!("git-files.js"))
                     .initialization_script(include_str!("diff-review.js"))
                     .initialization_script(include_str!("diff-comments.js"))
+                    // 語音辨識改由背景的 Edge 負責（內嵌 WebView2 連不上微軟的語音服務）：要排在用到辨識的腳本（page-view、voice-field、voice-input）之前
+                    .initialization_script(include_str!("speech-native.js"))
                     .initialization_script(include_str!("page-bridge.js"))
                     .initialization_script(include_str!("page-view.js"))
                     .initialization_script(include_str!("card-badges.js"))
