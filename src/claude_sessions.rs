@@ -423,7 +423,7 @@ fn external_focus_now(session: Option<String>, folder: Option<String>) -> Result
     #[cfg(not(windows))]
     {
         let _ = (session, folder);
-        Err("目前只支援 Windows".to_string())
+        Err("這個平台的工坊還不能把別的視窗叫到前面，請自己切到開著這個 Claude 的終端機".to_string())
     }
 }
 

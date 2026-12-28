@@ -12,6 +12,10 @@ npm run test:glyphs
 - **工坊的 gpuRenderer**：要全部守住才算通過。畫面跟清掉快取重畫的一模一樣、只改一列不會整面重算、貼圖不超過 32 MB、讀到舊貼圖的格數不超過「合併次數 × 終端機數」。
 - **只用 xterm**：不影響通過與否，只回報上游的問題還在不在。三個都沒出現時，就可以拿掉 `gpuRenderer.ts` 的繞路。
 
+## 在別的瀏覽器引擎跑
+
+設 `GLYPH_EXTERNAL_PORT=<埠>` 就不自己開瀏覽器，改成在那個埠等別人來開 `/?mode=fix`，只驗工坊的 gpuRenderer。`scripts/smoke-mac.sh` 用它在 Mac 版的內建瀏覽器（WebKit，跟主畫面同一個引擎）裡跑一次。
+
 ## 什麼時候跑
 
 - 升級 `@xterm/xterm` 或 `@xterm/addon-webgl` 之後。

@@ -15,6 +15,8 @@ https://github.com/user-attachments/assets/38d6b40a-35b4-4ef4-aa83-b6d488e61ebc
 
 支援 macOS（Apple Silicon，M1 以後）與 Windows 10／11（64 位元）。
 
+macOS 版目前沒有這些功能（對應的按鈕與 agent 工具在 macOS 上不會出現）：電腦操作（`desktop_*`：桌面截圖、滑鼠鍵盤、OCR）、內建瀏覽器的錄影、內建瀏覽器的進階操控（console 與網路紀錄、滑鼠移入、按鍵、拖曳、對話框、上傳檔案、裝置模擬）、把別的終端機裡的 Claude 視窗叫到前面、天氣的自動定位（要自己選城市）。
+
 ## 安裝
 
 打開 Claude Code（Claude Desktop 的 Code 分頁，或終端機的 `claude`），貼上這句話，它會自己下載最新版並帶你裝好：

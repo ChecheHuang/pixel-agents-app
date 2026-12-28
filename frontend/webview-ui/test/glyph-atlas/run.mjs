@@ -1,5 +1,6 @@
 // 字形貼圖頁合併的回歸測試：node test/glyph-atlas/run.mjs（在 frontend/webview-ui 底下；說明見 README.md）。
 // 把 page.js 連同工坊的 gpuRenderer.ts 打包，起一個本機伺服器，開無頭瀏覽器跑兩種模式，印出結果。
+// 設 GLYPH_EXTERNAL_PORT 就不自己開瀏覽器：在那個埠等別的瀏覽器來開（Mac 冒煙測試用工坊的內建瀏覽器開）。
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -57,13 +58,29 @@ async function bundlePage() {
   return { script: script.code, style: style ? String(style.source) : '' };
 }
 
-function runInBrowser({ browser, bundle, mode }) {
+/** 開無頭瀏覽器到那個網址；回傳關掉它的函式 */
+function openHeadless({ browser, url, onError }) {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'glyph-atlas-'));
+  const child = spawn(browser, [
+    '--headless=new',
+    `--user-data-dir=${profile}`,
+    '--no-first-run',
+    '--window-size=1800,1000',
+    '--ignore-gpu-blocklist',
+    '--enable-unsafe-swiftshader',
+    url,
+  ]);
+  child.on('error', onError);
+  return () => child.kill();
+}
+
+/** 在 port 提供測試頁（0＝隨便一個空的埠），用 open 把它開起來，等頁面交回結果 */
+function runPage({ bundle, mode, port, open }) {
   return new Promise((resolve, reject) => {
-    const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'glyph-atlas-'));
-    const state = { child: null, timer: null };
+    const state = { close: null, timer: null };
     const finish = (settle) => {
       clearTimeout(state.timer);
-      state.child?.kill();
+      state.close?.();
       server.close();
       settle();
     };
@@ -88,17 +105,12 @@ function runInBrowser({ browser, bundle, mode }) {
       response.writeHead(200, { 'content-type': page[1] });
       response.end(page[0]);
     });
-    server.listen(0, '127.0.0.1', () => {
-      state.child = spawn(browser, [
-        '--headless=new',
-        `--user-data-dir=${profile}`,
-        '--no-first-run',
-        '--window-size=1800,1000',
-        '--ignore-gpu-blocklist',
-        '--enable-unsafe-swiftshader',
-        `http://127.0.0.1:${server.address().port}/?mode=${mode}`,
-      ]);
-      state.child.on('error', (error) => finish(() => reject(error)));
+    server.on('error', reject);
+    server.listen(port, '127.0.0.1', () => {
+      state.close = open({
+        url: `http://127.0.0.1:${server.address().port}/?mode=${mode}`,
+        onError: (error) => finish(() => reject(error)),
+      });
       state.timer = setTimeout(
         () => finish(() => reject(new Error(`${mode}：等了 ${RUN_TIMEOUT_MS / 1000} 秒沒有結果`))),
         RUN_TIMEOUT_MS,
@@ -135,11 +147,31 @@ function upstreamProblemsOf(result) {
   ].filter(Boolean);
 }
 
+const report = (failures) => {
+  if (failures.length > 0) console.error(`沒通過：\n- ${failures.join('\n- ')}`);
+  else console.log('通過');
+  // 瀏覽器的暫存資料夾還被佔著時 Node 不會自己結束
+  process.exit(failures.length > 0 ? 1 : 0);
+};
+
+const bundle = await bundlePage();
+const externalPort = Number(process.env.GLYPH_EXTERNAL_PORT ?? 0);
+if (externalPort > 0) {
+  // 別人的瀏覽器只跑工坊的修正這一種：上游的狀況在自己開的無頭瀏覽器看就夠了
+  const open = ({ url }) => {
+    console.log(`等別的瀏覽器來開：${url}`);
+    return () => {};
+  };
+  const result = await runPage({ bundle, mode: 'fix', port: externalPort, open });
+  console.log('工坊的 gpuRenderer：', JSON.stringify(result));
+  report(failuresOf(result));
+}
+
 const browser = BROWSERS.find((candidate) => fs.existsSync(candidate));
 if (!browser) throw new Error('找不到 Chrome 或 Edge：用環境變數 CHROME_PATH 指定執行檔');
-const bundle = await bundlePage();
-const fixed = await runInBrowser({ browser, bundle, mode: 'fix' });
-const upstream = await runInBrowser({ browser, bundle, mode: 'upstream' });
+const open = ({ url, onError }) => openHeadless({ browser, url, onError });
+const fixed = await runPage({ bundle, mode: 'fix', port: 0, open });
+const upstream = await runPage({ bundle, mode: 'upstream', port: 0, open });
 const failures = failuresOf(fixed);
 const upstreamProblems = upstreamProblemsOf(upstream);
 
@@ -152,7 +184,4 @@ console.log(
       ? `上游還有這些問題（繞路還需要）：${upstreamProblems.join('、')}`
       : '上游這三個問題都沒出現：可以考慮拿掉 gpuRenderer.ts 的換新快取',
 );
-if (failures.length > 0) console.error(`沒通過：\n- ${failures.join('\n- ')}`);
-else console.log('通過');
-// 瀏覽器的暫存資料夾還被佔著時 Node 不會自己結束
-process.exit(failures.length > 0 ? 1 : 0);
+report(failures);

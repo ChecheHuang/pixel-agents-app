@@ -6,6 +6,8 @@
   if (location.hostname !== '127.0.0.1') return;
   const invoke = window.__TAURI_INTERNALS__?.invoke;
   if (!invoke) return;
+  // 電腦操作（desktop_* 工具）目前只有 Windows 版做得到：別的平台不放這顆按鈕，免得開了卻沒有工具可用
+  if (!/Win/.test(navigator.platform)) return;
 
   const BUTTON_ID = 'pa-desktop-button';
   const PANEL_ID = 'pa-desktop-panel';

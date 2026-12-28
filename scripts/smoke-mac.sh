@@ -90,5 +90,31 @@ mcp browser_screenshot '{"full_page":true}'
 full=$(newest_shot)
 expect "整頁截圖的高度" "$(sips -g pixelHeight "$full" | awk '/pixelHeight/ {print $2}')" "$page_height"
 expect "整頁截圖的顏色" "$(colors_of "$full")" "red blue"
+
+# Mac 版做不到的工具（桌面操作等）不列出來，硬叫要講清楚原因
+if mcp desktop_help '{}'; then
+  echo "desktop_help 在 Mac 上不該能用"
+  exit 1
+fi
+grep -q "只有 Windows 版" "$out/last.txt" || { echo "desktop_help 沒有說明是 Windows 才有"; exit 1; }
+echo "OK：Mac 做不到的工具有講清楚"
+
+# 終端機的字形貼圖（frontend/webview-ui/test/glyph-atlas）：用內建瀏覽器開，它跟主畫面是同一個 WebKit。
+# 先只留紀錄不擋打包：這台機器的 WebKit 跑不跑得動 WebGL、結果穩不穩，還在觀察
+glyph_port=8766
+(cd "$repo/frontend/webview-ui" && GLYPH_EXTERNAL_PORT=$glyph_port node test/glyph-atlas/run.mjs > "$out/glyph-atlas.txt" 2>&1) &
+glyph_run=$!
+if wait_for "字形測試頁" 90 curl -sf "http://127.0.0.1:$glyph_port/"; then
+  mcp browser_open "{\"url\":\"http://127.0.0.1:$glyph_port/?mode=fix\"}" || true
+fi
+if wait "$glyph_run"; then
+  echo "OK：字形貼圖測試通過"
+else
+  echo "字形貼圖測試沒過（先不擋）"
+fi
+cat "$out/glyph-atlas.txt"
+mcp browser_screenshot '{}' || true
+cp "$(newest_shot)" "$out/glyph-atlas.png" || true
+
 pgrep -f "工坊.app/Contents/MacOS/pixel-agents-app" > /dev/null || { echo "工坊已經不在了"; exit 1; }
 echo "OK：工坊還活著"

@@ -11,6 +11,8 @@ Built on the open-source [pixel-agents](https://github.com/pixel-agents-hq/pixel
 
 Supports macOS (Apple Silicon, M1 or later) and Windows 10/11 (64-bit).
 
+The macOS build does not have these yet (their buttons and agent tools are not shown on macOS): computer use (`desktop_*`: desktop screenshots, mouse and keyboard, OCR), recording the built-in browser, the built-in browser's advanced controls (console and network logs, hover, key presses, drag, dialogs, file upload, device emulation), bringing a Claude running in another terminal to the front, and automatic location for the weather (pick a city instead).
+
 > The app UI is in Traditional Chinese.
 
 **▶ Watch the overview (under two minutes)**

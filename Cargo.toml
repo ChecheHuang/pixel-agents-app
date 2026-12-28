@@ -18,6 +18,8 @@ tar = "0.4"
 tauri = { version = "2", features = ["unstable"] }
 # preserve_order：改 Claude Desktop 設定檔時保留原本的 key 順序
 serde_json = { version = "1", features = ["preserve_order"] }
+# 回報問題的 GitHub 連結要編碼（別的套件本來就帶進來了，不會多下載）
+percent-encoding = "2"
 # 手機通知（phone_push.rs）：設定檔與前端傳來的事件用 derive 讀寫（tauri 本來就帶 serde，不增加編譯量）
 serde = { version = "1", features = ["derive"] }
 # pixel-agents-mcp：連本機 pixel-agents server 的 WebSocket、把終端機畫面排版成純文字
