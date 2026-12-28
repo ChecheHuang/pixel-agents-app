@@ -238,7 +238,7 @@
     };
     input.addEventListener('keydown', (event) => {
       event.stopPropagation();
-      if (event.key === 'Enter') save();
+      if (event.key === 'Enter' && !event.isComposing) save();
       if (event.key !== 'Escape') return;
       isCancelled.value = true;
       closeRename();
@@ -403,6 +403,12 @@
     const isOverlapping = usage && usage.height > 0 && hintRect.top < usage.bottom && hintRect.bottom > usage.top && hintRect.left < usage.right && hintRect.right > usage.left;
     if (isOverlapping) hint.style.top = `${usage.bottom - host.getBoundingClientRect().top + HINT_GAP}px`;
     setTimeout(() => hint.remove(), HINT_MS);
+  };
+
+  // 給其他腳本在辦公室上方顯示一行會自己消失的提示（card-callout.js 點到已結束的外部 agent 時用）；辦公室不在畫面上就不顯示
+  app().showOfficeHint = (message) => {
+    const container = officeContainer();
+    if (container) showHint({ host: layerOf(container), message });
   };
 
   const isExternalAgent = (agentId) => {

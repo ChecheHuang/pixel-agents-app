@@ -935,7 +935,7 @@
         event.preventDefault();
         tree.focus();
       }
-      if (event.key === 'Enter' && state.results?.length) openFromSearch(state.results[0]);
+      if (event.key === 'Enter' && !event.isComposing && state.results?.length) openFromSearch(state.results[0]);
     });
 
     // ---- 監看資料夾變動 ----

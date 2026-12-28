@@ -235,13 +235,17 @@
     });
   };
 
+  const ENDED_HINT = '這個 Claude 已經結束了，卡片等一下會自己消失';
   const focusExternal = async (agentId) => {
     const invoke = window.__TAURI_INTERNALS__?.invoke;
     try {
       if (!invoke) throw new Error('沒有 Tauri');
-      await invoke('external_focus', { session: app().sessionOf?.(agentId) ?? null, folder: app().directoryNameOf?.(agentId) ?? null });
+      const isFocused = await invoke('external_focus', { session: app().sessionOf?.(agentId) ?? null, folder: app().directoryNameOf?.(agentId) ?? null });
+      // 那個 Claude 已經結束：pixel-agents 幾秒內會自己把卡片拿掉，只給一行提示。
+      // 不跳對話框：它會蓋住整個畫面、讓內建瀏覽器先藏起來，而且卡片消失後還留著問要不要拿掉
+      if (isFocused === false) app().showOfficeHint?.(ENDED_HINT);
     } catch (error) {
-      // 已經結束的外部 agent pixel-agents 自己會拿掉（看 Claude 程序還在不在），這裡只剩還在跑、只是找不到視窗的：帶出主視窗（可能是從工作列的泡泡點進來的，主視窗不在前面）切到它的卡片，並問要不要拿掉
+      // 還在跑、只是找不到視窗的：帶出主視窗（可能是從工作列的泡泡點進來的，主視窗不在前面）切到它的卡片，並問要不要拿掉
       await callInvoke('attention_show_main', { agentId }).catch(() => app().activateAgent?.(agentId));
       const isRemoving = await window.__paUi?.confirm({ title: '叫不出它所在的視窗', lines: [String(error?.message ?? error)], okText: '從辦公室拿掉', cancelText: '知道了' });
       if (isRemoving) window.__paExternalAgents?.remove(agentId);

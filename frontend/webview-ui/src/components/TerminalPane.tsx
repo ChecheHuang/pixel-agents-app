@@ -19,6 +19,7 @@ import { attachClipboardInput } from '../terminal/clipboardInput.js';
 import type { GpuRenderer } from '../terminal/gpuRenderer.js';
 import { gpuRenderer, USES_GPU } from '../terminal/gpuRenderer.js';
 import { skipSelectionRedrawWhileHidden } from '../terminal/hiddenRender.js';
+import { attachImeTextareaReset } from '../terminal/imeInput.js';
 import { terminalLinkProvider } from '../terminal/linkProvider.js';
 import type { TerminalConnectionStatus } from '../terminal/terminalClient.js';
 import { TerminalConnection } from '../terminal/terminalClient.js';
@@ -187,6 +188,8 @@ export function TerminalPane({
     // is a syscall on the PTY plus a full TUI repaint.
     let resizeTimer: ReturnType<typeof setTimeout> | null = null;
     let verifyFrame: number | null = null;
+    // Set once the terminal has opened: its textarea does not exist before.
+    let detachIme: (() => void) | null = null;
     const applyFit = () => {
       // A hidden pane has zero dimensions; fit() would compute a nonsense size
       // and resize the PTY to it.
@@ -204,6 +207,7 @@ export function TerminalPane({
       // here.
       if (!term.element) {
         term.open(host);
+        if (term.textarea) detachIme = attachImeTextareaReset(term.textarea);
         skipSelectionRedrawWhileHidden(term);
         if (isActiveRef.current) gpu.attach();
         if (autoFocusRef.current) term.focus();
@@ -242,6 +246,7 @@ export function TerminalPane({
       if (verifyFrame !== null) cancelAnimationFrame(verifyFrame);
       detachTouch();
       detachClipboard();
+      detachIme?.();
       observer.disconnect();
       registerInputRef.current?.(agentId, null);
       // dispose() reports nothing, so a pane torn down mid-reconnect would

@@ -281,11 +281,20 @@
   // 在終端機按右鍵＝貼上剪貼簿文字（跟 Windows Terminal 一樣）。
   // window 的 capture 比 xterm 掛在 .xterm 上的監聽早跑，擋掉後 xterm 收不到、也不會跳出內建選單。
   // 貼上走 xterm 自己的 paste 事件（textarea），Claude 與 shell 的終端機、括號貼上模式都一體適用
+  // 這個終端機裡的程式有沒有開滑鼠回報（開了的話滑鼠按鍵會送給程式）。終端機面板的 shell 不在接口的清單裡，實例掛在它的容器上
+  const isMouseOwnedByProgram = (xterm) => {
+    const terminal = findTerminal(xterm) ?? xterm.closest('.pa-shell-host')?.__paTerminal;
+    const mode = terminal?.modes?.mouseTrackingMode ?? 'none';
+    return mode !== 'none';
+  };
   const pasteTerminalRightClick = (event) => {
     const xterm = event.target instanceof Element ? event.target.closest('.xterm') : null;
     if (!xterm) return;
     event.preventDefault();
     event.stopPropagation();
+    // 裡面的程式自己在收滑鼠（Claude Code 的全螢幕模式、vim 之類）：右鍵已經送給它了，由它決定要不要貼上。
+    // Claude Code 全螢幕模式自己會在右鍵放開時貼上，這裡再貼就變成兩次（跟 Windows Terminal 一樣：收滑鼠時右鍵歸程式）
+    if (isMouseOwnedByProgram(xterm)) return;
     const textarea = xterm.querySelector('textarea');
     window.__TAURI_INTERNALS__?.invoke('clipboard_text').then(
       (text) => {

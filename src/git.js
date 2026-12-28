@@ -1687,7 +1687,7 @@
     });
     search.addEventListener('input', () => setSearchQuery(search.value));
     search.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter') {
+      if (event.key === 'Enter' && !event.isComposing) {
         event.preventDefault();
         stepSearch(event.shiftKey ? -1 : 1);
       }

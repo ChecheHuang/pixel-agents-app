@@ -167,6 +167,8 @@
       const fit = new blueprint.FitAddon();
       term.loadAddon(fit);
       term.open(host);
+      // 輸入法選好的字送出後清掉 xterm 的輸入框，不然輸入法回頭改字時整段會重送（前端的 imeInput.ts）
+      window.__pixelAgents?.fixImeInput?.(term);
       // page-links.js 從 .xterm 找終端機實例：shell 不是 React 元件，terminalOf 找不到，掛在容器上讓它拿
       host.__paTerminal = term;
       term.attachCustomKeyEventHandler((event) => handleKey({ event, term }));

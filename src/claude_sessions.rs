@@ -398,21 +398,24 @@ fn location_of(picked: &Picked, all: &std::collections::HashMap<u32, (u32, Strin
 }
 
 /// 外部 agent 的提示泡泡被點：把那個 Claude 所在的視窗（VS Code、終端機）叫到最前面讓使用者回答。
-/// 只能叫出視窗，沒辦法切到視窗裡的某個終端機分頁
+/// 只能叫出視窗，沒辦法切到視窗裡的某個終端機分頁。
+/// 回 true＝叫出來了；false＝那個 Claude 已經結束（卡片幾秒內會自己消失，頁面不必跳對話框）；Err＝還在跑但叫不出視窗
 #[tauri::command]
-pub async fn external_focus(session: Option<String>, folder: Option<String>) -> Result<(), String> {
+pub async fn external_focus(session: Option<String>, folder: Option<String>) -> Result<bool, String> {
     tauri::async_runtime::spawn_blocking(move || external_focus_now(session, folder)).await.map_err(|e| e.to_string())?
 }
 
 /// external_focus 的本體：會讀檔或查系統，所以在背景執行緒跑，不佔住其他指令共用的執行緒
-fn external_focus_now(session: Option<String>, folder: Option<String>) -> Result<(), String> {
+fn external_focus_now(session: Option<String>, folder: Option<String>) -> Result<bool, String> {
     #[cfg(windows)]
     {
         // 程序清單只拍一次：活著的 pid 與程序鏈都從同一份來（列舉全系統的程序不便宜）
         let all = processes();
-        let picked = pick_session(&session_files(), &pids_of(&all), session.as_deref(), folder.as_deref()).ok_or("找不到這個 Claude（可能已經關掉了）")?;
+        let Some(picked) = pick_session(&session_files(), &pids_of(&all), session.as_deref(), folder.as_deref()) else {
+            return Ok(false);
+        };
         match location_of(&picked, &all, &desktop()) {
-            Location::Window { hwnd, .. } => bring_to_front(hwnd),
+            Location::Window { hwnd, .. } => bring_to_front(hwnd).map(|()| true),
             Location::Background => Err("它是小程式裡某個 agent 在背景開的 Claude，沒有自己的視窗可以叫出來".to_string()),
             Location::NoWindow => Err("找不到它所在的視窗（可能是從已經關掉的終端機開的）".to_string()),
         }

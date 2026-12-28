@@ -16,6 +16,7 @@ import { EMPTY_NAMES, sameEntries, titlesOf } from './displayNames.js';
 import type { OfficeState } from './office/engine/officeState.js';
 import type { ToolActivity } from './office/types.js';
 import type { GpuRenderer } from './terminal/gpuRenderer.js';
+import { attachImeTextareaReset } from './terminal/imeInput.js';
 
 /**
  * Host extension API (`window.__pixelAgents`)
@@ -111,6 +112,9 @@ export interface ExtensionApi {
   /** A GPU renderer for a terminal the host page made itself (same xterm): attach it while the
    *  terminal is on show, detach it while it is hidden. Does nothing where GPU drawing is off. */
   createGpuRenderer(terminal: Terminal): GpuRenderer;
+  /** For a terminal the host page made itself, once it has opened: stop IME text from being sent
+   *  again (imeInput.ts). Returns a function that undoes it; does nothing before open(). */
+  fixImeInput(terminal: Terminal): () => void;
   /** The office as it is drawn, or null until the app has rendered once. */
   getOffice(): OfficeView | null;
   /** What the list row at (or around) an element stands for, or null. */
@@ -222,6 +226,8 @@ export function createExtensionStore(
       send: (message) => transport.send(message),
       getTerminal: (agentId) => terminals.get(agentId) ?? null,
       createGpuRenderer,
+      fixImeInput: (terminal) =>
+        terminal.textarea ? attachImeTextareaReset(terminal.textarea) : () => undefined,
       getOffice: () =>
         office && {
           officeState: office.officeState,
