@@ -1418,6 +1418,12 @@ pub async fn browser_switch_placement(app: AppHandle) -> Result<(), String> {
     }
 }
 
+/// 瀏覽器工具列的「⛶」（擺在主視窗裡時才有）：放大／還原。版面是主畫面在排（browser.js 的 __paBrowserFocusToggle），這裡只轉告
+#[tauri::command]
+pub async fn browser_dock_focus(app: AppHandle) {
+    eval_main(&app, "window.__paBrowserFocusToggle?.()".to_string());
+}
+
 /// 主畫面量好的右欄位置（邏輯像素）；換了才重排
 #[tauri::command]
 pub async fn browser_dock_rect(app: AppHandle, x: f64, y: f64, width: f64, height: f64) {

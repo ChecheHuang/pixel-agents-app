@@ -30,6 +30,25 @@
   // 不能放進右欄裡：右欄的網頁是原生視窗，會蓋在 HTML 上面吃掉滑鼠
   const SPLITTER_PX = 8;
   const SPLITTER_ID = 'pa-browser-dock-splitter';
+  // 放大（工具列的 ⛶）：瀏覽器從頭像列右邊一路佔到終端機左邊，辦公室與對話側欄收起來，終端機排到最右邊、可以收合。
+  // 記住開關、終端機寬度、有沒有收起來
+  const FOCUS_KEY = 'pixel-agents-app:browser-focus';
+  const FOCUS_TERMINAL_WIDTH_KEY = 'pixel-agents-app:browser-focus-terminal-width';
+  const FOCUS_TERMINAL_COLLAPSED_KEY = 'pixel-agents-app:browser-focus-terminal-collapsed';
+  const FOCUS_TERMINAL_DEFAULT = 480;
+  const FOCUS_TERMINAL_MIN = 280;
+  // 放大時瀏覽器至少留這麼寬（終端機最多拉到這裡）
+  const FOCUS_BROWSER_MIN = 480;
+  // 瀏覽器與終端機中間那一條：拖曳改終端機寬度、點一下收合。比右欄的分隔線寬，上面要放得下箭頭
+  const FOCUS_RAIL_PX = 16;
+  // 拖不到這麼遠算「點一下」
+  const FOCUS_CLICK_SLOP_PX = 4;
+  // 放大時瀏覽器上方留一條給右上角那排按鈕（ui-kit.js 的 __paTopbar）：瀏覽器是原生視窗會蓋住它，
+  // 放在終端機上面又會壓到終端機自己的工具列（終端機這時只有幾百 px 寬）
+  const FOCUS_TOPBAR_STRIP_PX = 44;
+  const TOPBAR_ID = 'pa-topbar';
+  const SPLITTER_TITLE = '拖曳調整瀏覽器寬度（雙擊還原）';
+  const RAIL_TITLES = { terminal: '點一下收起終端機；拖曳調整寬度', collapsed: '點一下展開終端機' };
   const DOCK_BG_ID = 'pa-browser-dock-bg';
   const COVER_CHECK_MS = 250;
   const ZOOM_KEY = 'pixel-agents-app:page-zoom';
@@ -167,6 +186,7 @@
       closeEndedGroups(groups.list);
     }
     syncOwners();
+    followFocus();
   };
 
   // ---- 擺法：獨立視窗或右欄 ----
@@ -190,11 +210,66 @@
   const clampDockWidth = ({ width, viewport }) => Math.round(Math.max(DOCK_WIDTH_MIN, Math.min(width, viewport - DOCK_LEFT_MIN - SPLITTER_PX)));
   const dock = { isDocked: false, width: clampDockWidth({ width: Number(readStored(DOCK_WIDTH_KEY)) || DOCK_WIDTH_DEFAULT, viewport: window.innerWidth }), rectKey: '', isCovered: false, isDragging: false, coverTimer: null };
 
-  // 量好右欄位置（Rust 用邏輯像素：CSS px × 整頁縮放），變了才告訴 Rust
+  // ---- 放大：瀏覽器在中間，終端機在右邊 ----
+  const focus = {
+    isOn: readStored(FOCUS_KEY) === '1',
+    terminalWidth: Number(readStored(FOCUS_TERMINAL_WIDTH_KEY)) || FOCUS_TERMINAL_DEFAULT,
+    isCollapsed: readStored(FOCUS_TERMINAL_COLLAPSED_KEY) === '1',
+    // 上次顯示的是哪個 agent 的終端機（undefined＝還沒看過，第一次不切分頁）
+    shownAgentId: undefined,
+    layoutKey: '',
+  };
+  const isFocused = () => dock.isDocked && focus.isOn;
+  // 終端機寬度限制在合理範圍（純計算）
+  const clampTerminalWidth = ({ width, viewport, left }) => Math.round(Math.max(FOCUS_TERMINAL_MIN, Math.min(width, viewport - left - FOCUS_RAIL_PX - FOCUS_BROWSER_MIN)));
+  // 放大時瀏覽器佔哪一塊（純計算，CSS px）。terminal：null＝沒開終端機
+  const focusLayout = ({ viewport, left, terminal }) => {
+    const terminalWidth = terminal == null || terminal.isCollapsed ? 0 : clampTerminalWidth({ width: terminal.width, viewport: viewport.width, left });
+    const side = terminal == null ? 0 : FOCUS_RAIL_PX + terminalWidth;
+    const top = FOCUS_TOPBAR_STRIP_PX;
+    return { x: left, y: top, width: Math.max(0, viewport.width - left - side), height: viewport.height - top, terminalWidth, side };
+  };
+  // 現在畫面上的版面：頭像列的右緣、終端機開著沒有
+  const measureFocus = () =>
+    focusLayout({
+      viewport: { width: window.innerWidth, height: window.innerHeight },
+      left: Math.round(document.querySelector('.pa-col-cards')?.getBoundingClientRect().right ?? 0),
+      terminal: document.querySelector('.pa-terminal-full') ? { width: focus.terminalWidth, isCollapsed: focus.isCollapsed } : null,
+    });
+  // 瀏覽器佔的那一塊（CSS px）：放大時在中間，平常是最右邊一欄
+  const dockBounds = () => (isFocused() ? measureFocus() : { x: window.innerWidth - dock.width, y: 0, width: dock.width, height: window.innerHeight });
+  // 把放大的版面寫到頁面上（樣式在下面的 css）；沒變就不寫
+  const applyFocusLayout = () => {
+    const root = document.documentElement;
+    if (!isFocused()) {
+      if (focus.layoutKey === '') return;
+      focus.layoutKey = '';
+      delete root.dataset.paBrowserFocus;
+      const splitter = document.getElementById(SPLITTER_ID);
+      if (splitter) splitter.title = SPLITTER_TITLE;
+      return;
+    }
+    const layout = measureFocus();
+    const mode = document.querySelector('.pa-terminal-full') ? (focus.isCollapsed ? 'collapsed' : 'terminal') : 'solo';
+    const key = JSON.stringify([mode, layout.x, layout.y, layout.terminalWidth, layout.side]);
+    if (key === focus.layoutKey) return;
+    focus.layoutKey = key;
+    root.dataset.paBrowserFocus = mode;
+    const rail = document.getElementById(SPLITTER_ID);
+    if (rail) rail.title = RAIL_TITLES[mode] ?? '';
+    root.style.setProperty('--pa-browser-focus-x', `${layout.x}px`);
+    root.style.setProperty('--pa-browser-focus-top', `${layout.y}px`);
+    root.style.setProperty('--pa-browser-focus-terminal', `${layout.terminalWidth}px`);
+    root.style.setProperty('--pa-browser-focus-side', `${layout.side}px`);
+  };
+
+  // 量好瀏覽器的位置（Rust 用邏輯像素：CSS px × 整頁縮放），變了才告訴 Rust
   const reportDockRect = () => {
     if (!dock.isDocked) return;
+    applyFocusLayout();
     const zoom = pageZoom();
-    const rect = { x: Math.round((window.innerWidth - dock.width) * zoom), y: 0, width: Math.round(dock.width * zoom), height: Math.round(window.innerHeight * zoom) };
+    const bounds = dockBounds();
+    const rect = { x: Math.round(bounds.x * zoom), y: Math.round(bounds.y * zoom), width: Math.round(bounds.width * zoom), height: Math.round(bounds.height * zoom) };
     const key = JSON.stringify(rect);
     if (key === dock.rectKey) return;
     dock.rectKey = key;
@@ -211,26 +286,44 @@
   // 主畫面的浮層蓋到右欄：請 Rust 先把右欄藏起來；正在拖分隔線時由拖曳自己管
   const checkCover = () => {
     if (dock.isDragging) return;
-    const left = window.innerWidth - dock.width;
+    const bounds = dockBounds();
     setDockCovered(
       [...document.querySelectorAll(OVERLAY_SELECTOR)].some((element) => {
         const box = element.getBoundingClientRect();
-        return box.width > 0 && box.height > 0 && box.right > left;
+        return box.width > 0 && box.height > 0 && box.right > bounds.x && box.left < bounds.x + bounds.width && box.bottom > bounds.y;
       }),
     );
+  };
+
+  // 放大時的那一條：拖曳改終端機寬度（收著時一拖就展開），沒拖動就是點一下＝收合／展開
+  const setTerminalCollapsed = (isCollapsed) => {
+    focus.isCollapsed = isCollapsed;
+    writeStored({ key: FOCUS_TERMINAL_COLLAPSED_KEY, value: isCollapsed ? '1' : '0' });
+  };
+  const dragFocusRail = ({ start, move }) => {
+    if (Math.abs(move.clientX - start.clientX) < FOCUS_CLICK_SLOP_PX) return false;
+    focus.isCollapsed = false;
+    focus.terminalWidth = clampTerminalWidth({ width: window.innerWidth - move.clientX - FOCUS_RAIL_PX / 2, viewport: window.innerWidth, left: measureFocus().x });
+    return true;
   };
 
   // 分隔線：拖曳改寬度，放開記住；雙擊還原預設
   const ensureSplitter = () => {
     if (document.getElementById(SPLITTER_ID)) return;
     const background = Object.assign(document.createElement('div'), { id: DOCK_BG_ID, textContent: '🌐 瀏覽器' });
-    const splitter = Object.assign(document.createElement('div'), { id: SPLITTER_ID, title: '拖曳調整瀏覽器寬度（雙擊還原）' });
+    const splitter = Object.assign(document.createElement('div'), { id: SPLITTER_ID, title: SPLITTER_TITLE });
     splitter.addEventListener('pointerdown', (event) => {
       event.preventDefault();
       splitter.setPointerCapture(event.pointerId);
       // 拖曳時右欄先藏起來：滑鼠移到右欄上時，原生網頁會把滑鼠事件吃掉，往右拖（變窄）就卡住
       setDockCovered(true);
+      const drag = { hasMoved: false };
       const onMove = (move) => {
+        if (isFocused()) {
+          drag.hasMoved = dragFocusRail({ start: event, move }) || drag.hasMoved;
+          if (drag.hasMoved) reportDockRect();
+          return;
+        }
         // 滑鼠在分隔線中間：右欄的左緣在它右邊半條
         dock.width = clampDockWidth({ width: window.innerWidth - move.clientX - SPLITTER_PX / 2, viewport: window.innerWidth });
         applyDockWidth();
@@ -238,7 +331,11 @@
       };
       const onUp = () => {
         splitter.removeEventListener('pointermove', onMove);
-        writeStored({ key: DOCK_WIDTH_KEY, value: String(dock.width) });
+        if (isFocused()) {
+          setTerminalCollapsed(drag.hasMoved ? false : !focus.isCollapsed);
+          writeStored({ key: FOCUS_TERMINAL_WIDTH_KEY, value: String(focus.terminalWidth) });
+          reportDockRect();
+        } else writeStored({ key: DOCK_WIDTH_KEY, value: String(dock.width) });
         dock.isDragging = false;
         setDockCovered(false);
         checkCover();
@@ -249,6 +346,7 @@
       splitter.addEventListener('pointercancel', onUp, { once: true });
     });
     splitter.addEventListener('dblclick', () => {
+      if (isFocused()) return;
       dock.width = clampDockWidth({ width: DOCK_WIDTH_DEFAULT, viewport: window.innerWidth });
       applyDockWidth();
       reportDockRect();
@@ -269,6 +367,7 @@
     dock.rectKey = '';
     dock.isCovered = false;
     clearInterval(dock.coverTimer);
+    if (!isDocked) applyFocusLayout();
     if (isDocked) {
       ensureSplitter();
       dock.width = clampDockWidth({ width: dock.width, viewport: window.innerWidth });
@@ -282,6 +381,25 @@
     delete document.documentElement.dataset.paBrowserDocked;
   };
   window.__paBrowserPlacement = applyPlacement;
+  // 工具列的 ⛶（Rust 的 browser_dock_focus）：放大／還原
+  window.__paBrowserFocusToggle = () => {
+    focus.isOn = !focus.isOn;
+    focus.shownAgentId = undefined;
+    writeStored({ key: FOCUS_KEY, value: focus.isOn ? '1' : '0' });
+    reportDockRect();
+  };
+
+  // 放大時跟著畫面走：終端機開關、頭像列寬度變了要重排；換到別的 agent 的終端機，瀏覽器也換到它那一組分頁
+  const followFocus = () => {
+    if (!isFocused()) return;
+    reportDockRect();
+    const shownAgentId = app()?.terminalState?.().shownAgentId ?? null;
+    if (shownAgentId === focus.shownAgentId) return;
+    const isFirstLook = focus.shownAgentId === undefined;
+    focus.shownAgentId = shownAgentId;
+    const groupId = shownAgentId == null || isFirstLook ? null : ownedBy(shownAgentId);
+    if (groupId != null && !groupOf(groupId)?.active) popOut({ id: groupId });
+  };
 
   // 看某一組的目前分頁（已經擺出來就留在原處，藏著時照上次選的擺法）
   const popOut = ({ id }) => invoke('browser_popout', { id, dock: dock.isDocked || prefersDock() }).catch(reportError('打不開瀏覽器'));
@@ -378,6 +496,26 @@
       background: linear-gradient(to right, transparent 3px, var(--color-border, #4a4a6a) 3px, var(--color-border, #4a4a6a) 5px, transparent 5px);
     }
     html[data-pa-browser-docked] #${SPLITTER_ID}:hover { background: var(--color-accent-bright, #8b7bff); }
+    /* 放大：#root 拿回整個寬度，辦公室與對話側欄收起來，終端機排到最右邊；瀏覽器（原生 webview）在頭像列與終端機中間 */
+    html[data-pa-browser-focus] #root { width: 100% !important; }
+    html[data-pa-browser-focus] .pa-col-sidebar, html[data-pa-browser-focus] .pa-col-office {
+      flex: 0 0 0 !important; width: 0 !important; min-width: 0 !important; overflow: hidden !important; border: 0 !important;
+    }
+    html[data-pa-browser-focus] .pa-col-terminal {
+      flex: 0 0 var(--pa-browser-focus-terminal) !important; width: var(--pa-browser-focus-terminal) !important; min-width: 0 !important;
+      margin-left: auto !important; overflow: hidden !important;
+    }
+    html[data-pa-browser-focus] #${DOCK_BG_ID} { left: var(--pa-browser-focus-x); right: var(--pa-browser-focus-side); top: var(--pa-browser-focus-top); width: auto; }
+    /* 那排按鈕靠在瀏覽器上方那一條的右端（位置原本是 ui-kit.js 寫在 style 上的） */
+    html[data-pa-browser-focus] #${TOPBAR_ID} { right: calc(var(--pa-browser-focus-side) + 12px) !important; }
+    html[data-pa-browser-focus="solo"] #${SPLITTER_ID} { display: none; }
+    html[data-pa-browser-focus="terminal"] #${SPLITTER_ID}, html[data-pa-browser-focus="collapsed"] #${SPLITTER_ID} {
+      right: var(--pa-browser-focus-terminal); width: ${FOCUS_RAIL_PX}px; cursor: pointer;
+      display: flex; align-items: center; justify-content: center; color: var(--color-text, #ffffffe6); font: 14px system-ui, sans-serif;
+      background: var(--color-btn-bg, #2a2a3e); border-left: 1px solid var(--color-border, #4a4a6a); border-right: 1px solid var(--color-border, #4a4a6a); box-sizing: border-box;
+    }
+    html[data-pa-browser-focus="terminal"] #${SPLITTER_ID}::after { content: '›'; }
+    html[data-pa-browser-focus="collapsed"] #${SPLITTER_ID}::after { content: '‹'; }
     /* Claude 開了還沒看的分頁：右上角數字 */
     #${BUTTON_ID}:not([data-unseen=""])[data-unseen]::after {
       content: attr(data-unseen); position: absolute; top: -6px; right: -6px; min-width: 18px; height: 18px; padding: 0 4px; box-sizing: border-box;

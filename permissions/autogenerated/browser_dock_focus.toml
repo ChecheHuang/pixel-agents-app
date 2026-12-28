@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-browser-dock-focus"
+description = "Enables the browser_dock_focus command without any pre-configured scope."
+commands.allow = ["browser_dock_focus"]
+
+[[permission]]
+identifier = "deny-browser-dock-focus"
+description = "Denies the browser_dock_focus command without any pre-configured scope."
+commands.deny = ["browser_dock_focus"]

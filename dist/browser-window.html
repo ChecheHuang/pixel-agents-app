@@ -95,6 +95,7 @@
       <button type="button" class="chat-toggle" aria-pressed="false" title="展開／收起對話列（框選、元素、送給 Claude）">💬</button>
       <span class="notice top-notice"></span>
       <span class="shared">🌐</span>
+      <button type="button" class="focus" hidden title="放大／還原：瀏覽器佔滿中間，終端機排到右邊（可以收起來）">⛶</button>
       <button type="button" class="placement" title="換擺法"></button>
     </div>
     <div class="history" role="dialog" aria-label="瀏覽紀錄">
@@ -214,6 +215,9 @@
           const shownUrl = shownGroup?.tabs.find((tab) => tab.tab === shownTab)?.url ?? '';
           if (document.activeElement !== address && address.value !== shownUrl) address.value = shownUrl;
           const placementButton = document.querySelector('.placement');
+          const focusButton = document.querySelector('.focus');
+          const isFocusHidden = view.placement !== 'dock';
+          if (focusButton.hidden !== isFocusHidden) focusButton.hidden = isFocusHidden;
           const placementText = view.placement === 'dock' ? '↗ 開成視窗' : '↙ 收到右邊';
           if (placementButton.textContent !== placementText) {
             placementButton.textContent = placementText;
@@ -245,6 +249,7 @@
           button.addEventListener('click', () => id != null && invoke('browser_history', { id, tab: shownTab, action: button.dataset.history })),
         );
         document.querySelector('.home').addEventListener('click', () => id != null && invoke('browser_navigate', { id, tab: shownTab, url: HOME_URL }));
+        document.querySelector('.focus').addEventListener('click', () => invoke('browser_dock_focus').catch((error) => showNotice(`放大不了：${error}`)));
         document.querySelector('.placement').addEventListener('click', () => invoke('browser_switch_placement').catch((error) => showNotice(`換不了擺法：${error}`)));
 
         // ---- 🕘 瀏覽紀錄與最近關閉的分頁（browser_history.rs）----

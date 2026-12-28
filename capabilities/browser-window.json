@@ -18,6 +18,7 @@
     "allow-browser-history-exclude",
     "allow-browser-history-include",
     "allow-browser-switch-placement",
+    "allow-browser-dock-focus",
     "allow-browser-window-show",
     "allow-browser-window-state",
     "allow-browser-pick",
