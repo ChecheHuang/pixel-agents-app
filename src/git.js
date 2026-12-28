@@ -180,6 +180,8 @@
   const hiddenTerminals = new Set();
   // 把檢視（檔案內容、diff）收起來、終端機往上拉滿的 agent；跟 hiddenTerminals 互斥（兩個都藏就沒東西可看）
   const collapsedViews = new Set();
+  // 把左邊側欄（檔案樹、變更清單…）收起來、只剩右邊檢視的 agent；每個 agent 各自記，切過去是它原本的樣子
+  const collapsedSides = new Set();
   // 各 agent 檢視區開著的分頁（Git Graph、檔案、diff；像 VS Code 的編輯器分頁），頁面重新整理前都記著
   const editorsOf = new Map();
   const EMPTY_EDITOR = { tabs: [], activeId: null };
@@ -2081,7 +2083,8 @@
     const isSkills = view.dock === 'skills';
     const isGit = !isFiles && !isPages && !isSkills;
     const holder = activeTab()?.kind ?? 'empty';
-    panel.dataset.sideCollapsed = String(sideState.isCollapsed);
+    const isSideCollapsed = String(collapsedSides.has(view.agentId));
+    if (panel.dataset.sideCollapsed !== isSideCollapsed) panel.dataset.sideCollapsed = isSideCollapsed;
     const sideTab = isFiles ? 'files' : isPages ? 'pages' : isSkills ? 'skills' : 'changes';
     panel.querySelectorAll('.pa-git-tab').forEach((button) => button.setAttribute('aria-selected', String(button.dataset.tab === sideTab)));
     panel.querySelector('.pa-git-head-button').hidden = holder !== 'graph';
@@ -2120,9 +2123,14 @@
   const SIDE_DOCKS = { files: 'files', pages: 'pages', skills: 'skills', changes: 'git' };
   const selectMode = (id) => {
     const dockId = SIDE_DOCKS[id] ?? 'git';
-    if (view.dock === dockId) return setSideCollapsed(!sideState.isCollapsed);
-    if (sideState.isCollapsed) setSideCollapsed(false);
-    openDock({ agentId: view.agentId, id: dockId });
+    const { agentId } = view;
+    if (view.dock === dockId) {
+      if (!collapsedSides.delete(agentId)) collapsedSides.add(agentId);
+      touch();
+      return sync();
+    }
+    collapsedSides.delete(agentId);
+    openDock({ agentId, id: dockId });
   };
 
   // ---- 頁面（Claude 用 HTML 回答產生的；讀檔、iframe、對話列都在 page-view.js）----
@@ -2870,6 +2878,7 @@
     openDocks.delete(agentId);
     hiddenTerminals.delete(agentId);
     collapsedViews.delete(agentId);
+    collapsedSides.delete(agentId);
     dock.release(visibleXterm());
     const panel = document.getElementById(PANEL_ID);
     if (panel) panel.style.display = 'none';
@@ -2930,31 +2939,8 @@
         : '看這個 agent 工作資料夾的 Git：變更、提交、分支圖';
   };
 
-  // 目前頁籤的側欄寬度
-  // 側欄收合：只剩右邊的檢視（寬度 0，終端機也往左貼齊）；記在 localStorage，每個 agent 共用
-  const SIDE_COLLAPSED_KEY = 'pixel-agents-app:side-collapsed';
-  const sideState = {
-    isCollapsed: (() => {
-      try {
-        return localStorage.getItem(SIDE_COLLAPSED_KEY) === '1';
-      } catch {
-        return false;
-      }
-    })(),
-  };
-  const setSideCollapsed = (isCollapsed) => {
-    sideState.isCollapsed = isCollapsed;
-    try {
-      localStorage.setItem(SIDE_COLLAPSED_KEY, sideState.isCollapsed ? '1' : '0');
-    } catch {
-      // 存不進去就只在這次開著的時候有效
-    }
-    touch();
-    sync();
-  };
-
-  const sideWidthOf = () =>
-    sideState.isCollapsed ? 0 : sizes.listWidth;
+  // 這個 agent 的側欄寬度；收合（collapsedSides）時只剩右邊的檢視（寬度 0，終端機也往左貼齊）
+  const sideWidthOf = (agentId) => (collapsedSides.has(agentId) ? 0 : sizes.listWidth);
   const sync = () => {
     const shownAgentId = app().terminalState().shownAgentId;
     const xterm = shownAgentId != null && !isBrowserAgent(shownAgentId) ? visibleXterm() : null;
@@ -3059,7 +3045,7 @@
     const isToggled = collapsedViews.has(shownAgentId);
     if (viewToggle.getAttribute('aria-pressed') !== String(isToggled)) viewToggle.setAttribute('aria-pressed', String(isToggled));
     const shellPanel = window.__paShellPanel;
-    const placed = dock.layout({ xterm, panel: shownPanel, sideWidth: sideWidthOf(), isTerminalHidden, isViewCollapsed, stripHeight: shellPanel?.STRIP_HEIGHT ?? 0 });
+    const placed = dock.layout({ xterm, panel: shownPanel, sideWidth: sideWidthOf(shownAgentId), isTerminalHidden, isViewCollapsed, stripHeight: shellPanel?.STRIP_HEIGHT ?? 0 });
     shellPanel?.place(placed && !isTerminalHidden ? { agentId: shownAgentId, xterm, dir: view.dir ?? shellDirOf(shownAgentId), strip: placed.strip } : null);
     // 目前分頁是頁面：告訴 page-view.js 檢視區在哪裡，它把頁面蓋上去（排版寫完才讀位置）
     const shownTab = activeTab();

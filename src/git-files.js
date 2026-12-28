@@ -76,7 +76,26 @@
       isStale: false,
       reveal: false,
       paletteMark: null,
+      // 樹與檔案內容目前捲到哪（捲動時記下，見 trackScroll）；切到別的 agent 時跟著存起來
+      treeScroll: 0,
+      codeScroll: null,
+      // 切回這個 agent 後還沒捲回去的位置（見 applyPendingScroll）
+      pendingScroll: null,
     };
+    // 切到別的 agent 時，把這個 agent 的檔案樹收在這裡（agentId → 展開的資料夾、選取、搜尋、捲動位置），切回來原樣還原。
+    // 檔案內容不留（可能是幾千行上好色的程式碼），回來時重讀
+    const parked = new Map();
+    const parkedOf = ({ dir, listings, expanded, selectedPath, query, results, treeScroll, codeScroll, pendingScroll }) => ({
+      dir,
+      listings,
+      expanded,
+      selectedPath,
+      query,
+      results,
+      // 還沒來得及捲回去就又切走：留著上次存的位置
+      treeScroll: pendingScroll?.tree ?? treeScroll,
+      codeScroll: pendingScroll?.code ?? codeScroll,
+    });
     const timers = { open: null, search: null };
     const touch = () => {
       state.isDirty = true;
@@ -868,6 +887,19 @@
     const left = element({ tag: 'div', className: 'pa-git-left pa-files-left' });
     left.append(element({ tag: 'div', className: 'pa-files-searchbox' }), tree);
     left.firstChild.append(searchInput);
+    // 記下捲到哪：切 agent 時元素可能已經被藏起來（讀到 0），所以捲動當下就記
+    const trackScroll = () => {
+      const body = viewer.querySelector('.pa-files-body');
+      tree.addEventListener('scroll', () => (state.treeScroll = tree.scrollTop), { passive: true });
+      body.addEventListener(
+        'scroll',
+        () => {
+          if (state.file) state.codeScroll = { path: state.file.path, top: body.scrollTop, left: body.scrollLeft };
+        },
+        { passive: true },
+      );
+    };
+    trackScroll();
     // 側欄寬度跟「變更」的側欄共用同一個（sizes.listWidth）：在哪一邊拖，另一邊也跟著
     const applyWidth = () => {
       const width = `${ctx.sizes.listWidth}px`;
@@ -993,7 +1025,7 @@
         state.shownStatus = status;
         touchTree();
       }
-      if (!state.isDirty) return;
+      if (!state.isDirty) return applyPendingScroll();
       const { isViewerDirty } = state;
       Object.assign(state, { isDirty: false, isViewerDirty: false });
       syncWatch();
@@ -1013,32 +1045,64 @@
         state.reveal = false;
         tree.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
       }
+      applyPendingScroll();
+    };
+
+    // 切回這個 agent：樹與檔案內容捲回離開時的位置。要等畫面上真的有東西才捲得動（側欄可能收著、檔案內容還在讀），沒捲到的留到下一次
+    const applyPendingScroll = () => {
+      const pending = state.pendingScroll;
+      if (!pending) return;
+      const body = viewer.querySelector('.pa-files-body');
+      const isTreeReady = pending.tree != null && tree.offsetParent !== null;
+      if (isTreeReady) tree.scrollTop = pending.tree;
+      // 回來後看的是別的檔案：原本的位置不適用
+      const isCodeOutdated = pending.code != null && state.file != null && state.file.path !== pending.code.path;
+      const isCodeReady = pending.code != null && state.file?.path === pending.code.path && body.offsetParent !== null;
+      if (isCodeReady) Object.assign(body, { scrollTop: pending.code.top, scrollLeft: pending.code.left });
+      const remaining = { tree: isTreeReady ? null : pending.tree, code: isCodeReady || isCodeOutdated ? null : pending.code };
+      state.pendingScroll = remaining.tree == null && remaining.code == null ? null : remaining;
     };
 
     // ---- 給 git.js 呼叫的 ----
 
-    // 換 agent（或資料夾）：清掉所有狀態，重新讀最上層
+    // 換 agent（或資料夾）：原本那個 agent 的樹收起來（見 parked），換上這個 agent 上次的；沒看過、或它換了資料夾就從最上層讀起
     const reset = ({ agentId, dir }) => {
       clearTimeout(timers.open);
       clearTimeout(timers.search);
+      if (state.agentId != null) parked.set(state.agentId, parkedOf(state));
+      const kept = parked.get(agentId);
+      const restored = kept?.dir === dir ? kept : null;
+      parked.delete(agentId);
+      // 已經關掉的 agent 不必留
+      const liveAgentIds = window.__pixelAgentsApp.terminalState?.().agentIds ?? [];
+      [...parked.keys()].filter((id) => !liveAgentIds.includes(id)).forEach((id) => parked.delete(id));
       Object.assign(state, {
         agentId,
         dir,
-        listings: new Map(),
+        listings: restored?.listings ?? new Map(),
         loading: new Set(),
-        expanded: new Set(),
-        selectedPath: null,
+        expanded: restored?.expanded ?? new Set(),
+        selectedPath: restored?.selectedPath ?? null,
         file: null,
         fileSignature: null,
         filePalette: null,
         fileError: null,
-        query: '',
-        results: null,
+        query: restored?.query ?? '',
+        results: restored?.results ?? null,
         isStale: false,
+        treeScroll: 0,
+        codeScroll: null,
+        // 沒看過的從最上面開始（不然會沿用上一個 agent 的樹捲到的位置）
+        pendingScroll: { tree: restored?.treeScroll ?? 0, code: restored?.codeScroll ?? null },
       });
-      searchInput.value = '';
+      searchInput.value = state.query;
       touch();
-      if (dir) loadDir('');
+      if (!dir) return;
+      if (!state.listings.has('')) loadDir('');
+      // 離開期間檔案可能變了：留著的清單帶簽章重讀（沒變很便宜）；離開時還沒讀完的資料夾、還沒回來的搜尋補做
+      reloadListings();
+      [...state.expanded].filter((path) => !state.listings.has(path)).forEach(loadDir);
+      if (state.query && !state.results) runSearch(state.query);
     };
 
     // 檔案有變動（監看事件、git 狀態變了）：已展開的資料夾與正在看的檔案重新讀。
