@@ -41,7 +41,9 @@ if (Get-Process pixel-agents-app -ErrorAction SilentlyContinue | Where-Object { 
 Add-Type -Namespace PerfSnapshot -Name Native -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int command);'
 
 function Start-DevBuild([string]$browserArgs) {
-  $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$cdpPort $browserArgs".Trim()
+  # 除錯埠要由工坊自己帶（src/dev_cdp.rs）：新版 WebView2 不認環境變數帶的 --remote-debugging-port
+  $env:PIXEL_AGENTS_CDP_PORT = "$cdpPort"
+  $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $browserArgs
   $process = Start-Process $exe -PassThru
   $deadline = (Get-Date).AddSeconds($readyTimeoutSec)
   do {

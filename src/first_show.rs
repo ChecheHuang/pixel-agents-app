@@ -6,7 +6,9 @@
 use tauri::{window::Monitor, WebviewWindow};
 use windows::Win32::{
     Foundation::{HWND, RECT},
-    UI::WindowsAndMessaging::{GetWindowPlacement, SetWindowPlacement, WINDOWPLACEMENT},
+    UI::WindowsAndMessaging::{
+        GetWindowPlacement, SetWindowPlacement, SetWindowPos, HWND_BOTTOM, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, WINDOWPLACEMENT,
+    },
 };
 
 /// 視窗外框的大小（標題列、看不見的邊）：扣掉它，整個視窗才會剛好是工作區大小。差幾個像素看不出來
@@ -66,6 +68,18 @@ pub fn set_restored_size(window: &WebviewWindow, monitor: &Monitor, size: (f64, 
         if let Err(e) = SetWindowPlacement(handle, &placement) {
             eprintln!("[視窗] 設不了還原大小：{e}");
         }
+    }
+}
+
+/// 把先隱藏著建好的視窗顯示在所有視窗後面，不搶焦點（開發版自動驗收用，見 dev_cdp.rs）。
+/// 先顯示再往後排會在最上面閃一下，所以顯示與排到最後要在同一次呼叫裡做
+pub fn show_behind(window: &WebviewWindow) {
+    let Ok(handle) = window.hwnd() else { return };
+    // SAFETY: handle 是剛建好的主視窗；只改顯示狀態與前後順序，不動位置與大小
+    let shown = unsafe { SetWindowPos(HWND(handle.0 as _), Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW) };
+    if let Err(e) = shown {
+        eprintln!("[視窗] 沒辦法開在背景，改成一般顯示：{e}");
+        let _ = window.show();
     }
 }
 

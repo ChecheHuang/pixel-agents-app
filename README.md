@@ -214,7 +214,7 @@ cargo run              # 開發版（Windows 建議先關掉舊的 pixel-agents-
 用遠端除錯埠檢查畫面（Windows，WebView2）：
 
 ```powershell
-$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9223'
+$env:PIXEL_AGENTS_CDP_PORT = '9223'   # 只有開發版認
 .\target\debug\pixel-agents-app.exe
 # 之後用 CDP 連 http://127.0.0.1:9223/json 的 page，即可執行 JS、截圖、送滑鼠與鍵盤事件
 ```

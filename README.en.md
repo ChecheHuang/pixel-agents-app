@@ -183,7 +183,7 @@ cargo run              # dev build (on Windows, close any running pixel-agents-a
 Inspect the UI over a remote debugging port (Windows, WebView2):
 
 ```powershell
-$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9223'
+$env:PIXEL_AGENTS_CDP_PORT = '9223'   # dev builds only
 .\target\debug\pixel-agents-app.exe
 # then connect CDP to a page at http://127.0.0.1:9223/json to run JS, take screenshots, and send mouse and keyboard events
 ```

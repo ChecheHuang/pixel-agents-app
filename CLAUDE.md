@@ -35,9 +35,11 @@ Tauri 2 桌面程式：Rust 在 `src/*.rs`，畫面是 pixel-agents 的網頁（
 
 1. 用除錯埠開開發版（只影響這次開的開發版）：
    ```powershell
-   $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9333'; Start-Process .\target\debug\pixel-agents-app.exe
+   $env:PIXEL_AGENTS_CDP_PORT = '9333'; $env:PIXEL_AGENTS_DEV_BACKGROUND = '1'; Start-Process .\target\debug\pixel-agents-app.exe
    ```
    需要時可以用 CDP（`http://127.0.0.1:9333/json`）在頁面裡執行程式、呼叫 Tauri 指令。
+   - 除錯埠由工坊自己帶給 WebView2（`src/dev_cdp.rs`，只有開發版認）：新版 WebView2 不認環境變數 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` 帶的 `--remote-debugging-port`（其他參數照舊可以用它帶）。
+   - `PIXEL_AGENTS_DEV_BACKGROUND=1`：視窗開在所有視窗後面、不搶焦點。自己開來驗收、量效能時都要設，才不會打斷使用者；要給使用者看的開發版不要設。
 2. 量整個程序樹（主程式＋所有 WebView2 子程序）10 秒內的 CPU 與記憶體：
    ```powershell
    pwsh -NoProfile -File scripts/measure-perf.ps1 -Seconds 10

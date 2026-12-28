@@ -20,7 +20,7 @@ description: 工坊（pixel-agents-app）改完功能後，讓使用者在正式
 4. 使用者驗收完說可以關，再用 `Stop-Process -Id <pid>` 關掉自己開的那個（只關自己啟動的 pid，不要用名稱殺，會誤殺使用者開的）。
 
 注意：
-- 正式版開著時，`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` 的除錯埠不會生效（同一個 WebView2 資料夾，第一個開的才算數），連不上 9333。要用 CDP 自動驗收請改用 verify-dev-build skill（它會先確認沒有別的實例）。
+- 正式版開著時，開發版的除錯埠（`PIXEL_AGENTS_CDP_PORT`）不會生效（同一個 WebView2 資料夾，第一個開的才算數），連不上 9333。要用 CDP 自動驗收請改用 verify-dev-build skill（它會先確認沒有別的實例）。
 - 開發版沒優化，吃的 CPU 比正式版多，驗收完就關。
 - LINE 遙控、公開網址等「同一時間只能一個」的功能，不要在兩個版本同時開。
 

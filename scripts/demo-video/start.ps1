@@ -9,6 +9,7 @@ $env:CLAUDE_CODE_OAUTH_TOKEN = $token
 $env:DISABLE_AUTOUPDATER = '1'
 if ($Check) { Set-Location C:\demo\blog; claude -p 'Reply with exactly: ok' --model haiku; return }
 $env:PIXEL_AGENTS_APP_PORT = '3199'
-$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9333 --force-device-scale-factor=1 --disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows --disable-renderer-backgrounding'
+$env:PIXEL_AGENTS_CDP_PORT = '9333'
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--force-device-scale-factor=1 --disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows --disable-renderer-backgrounding'
 $p = Start-Process (Resolve-Path "$PSScriptRoot\..\..\target\debug\pixel-agents-app.exe") -PassThru
 "PID $($p.Id)"

@@ -23,7 +23,7 @@ description: 工坊（pixel-agents-app）改完功能後，自己開開發版並
 1. **單元測試與編譯**：`cargo test --bins`，全過、無警告。
 2. **確認沒有別的實例**：`Get-Process pixel-agents-app`、`Get-NetTCPConnection -LocalPort 3199`。開發版預設用 3199 開自己的 server（腳本也預設連 3199，要換就設 `PIXEL_AGENTS_APP_PORT`），不會連進正式版；但**仍與正式版共用家目錄（`~/.pixel-agents`、Claude 的 hook 設定）、token 檔、LINE bot 設定**：會動到這些的驗收要用獨立的 `USERPROFILE`／`LOCALAPPDATA`／`APPDATA`，也不能同時開 LINE 遙控。有別的實例就停下來問使用者。
 3. **編譯**：`cargo build`。執行檔被佔用會失敗，只關開發版主程式（`Stop-Process` 指定 pixel-agents-app），**不要殺 `pixel-agents-mcp.exe`**：使用者其他 Claude session 的 MCP 可能就連著它。JS 是 `include_str!` 嵌進去的，改 JS 也要重編。
-4. **開開發版**：`$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-port=9333'; Start-Process .\target\debug\pixel-agents-app.exe`，等約 14 秒，`http://127.0.0.1:9333/json` 看得到頁面才算好。
+4. **開開發版**：`$env:PIXEL_AGENTS_CDP_PORT='9333'; $env:PIXEL_AGENTS_DEV_BACKGROUND='1'; Start-Process .\target\debug\pixel-agents-app.exe`（除錯埠由工坊自己帶給 WebView2，環境變數 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` 帶的新版已經不認；`PIXEL_AGENTS_DEV_BACKGROUND` 讓視窗開在最後面、不搶使用者的焦點，CDP 連線要先送 `Emulation.setFocusEmulationEnabled`），等約 14 秒，`http://127.0.0.1:9333/json` 看得到頁面才算好。
 5. **開測試 agent**：在**暫存資料夾**（scratchpad 下建兩個空資料夾）用 `mcp.js launch_agent` 開 2 個。JSON 裡的路徑一律用正斜線。
 6. **照 recipes 驗收**，每項都要讀回結果（終端機畫面、`read_agent_reply`、CDP 查值、截圖），不要只看工具回成功。
 7. **收尾**：`cleanup.js` 結束測試 agent；回報通過／沒驗到的項目。

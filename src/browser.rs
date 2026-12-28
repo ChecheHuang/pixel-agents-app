@@ -693,16 +693,20 @@ fn is_background_click(webview: &Webview<Wry>) -> bool {
 fn open_popup(app: &AppHandle, url: &tauri::Url, features: tauri::webview::NewWindowFeatures) -> Result<tauri::WebviewWindow<Wry>, String> {
     let label = format!("{POPUP_PREFIX}{}", NEXT_POPUP.fetch_add(1, Ordering::SeqCst));
     // 網址由 WebView2 自己載入（Create 的做法），這裡先給空白頁
-    let window = tauri::WebviewWindowBuilder::new(app, label, WebviewUrl::External("about:blank".parse().map_err(|e| format!("{e}"))?))
+    let builder = tauri::WebviewWindowBuilder::new(app, label, WebviewUrl::External("about:blank".parse().map_err(|e| format!("{e}"))?))
         .window_features(features)
         .title(url.as_str())
         .on_document_title_changed(|window, title| {
             let _ = window.set_title(&title);
         })
         .on_download(crate::downloads::handle)
-        .on_navigation(is_web_navigation)
-        .build()
-        .map_err(|e| e.to_string())?;
+        .on_navigation(is_web_navigation);
+    #[cfg(windows)]
+    let builder = match crate::dev_cdp::browser_args() {
+        Some(args) => builder.additional_browser_args(&args),
+        None => builder,
+    };
+    let window = builder.build().map_err(|e| e.to_string())?;
     #[cfg(not(target_os = "macos"))]
     let _ = window.remove_menu();
     #[cfg(windows)]
@@ -769,6 +773,11 @@ fn create_tab_with(app: &AppHandle, NewTab { id, url, opener, is_background }: N
         .on_new_window(move |url, features| on_page_new_window(&for_new_window, (id, tab), url, features))
         // Ctrl／中鍵點連結的處理（見 browser-links.js）
         .initialization_script(LINKS_SCRIPT);
+    #[cfg(windows)]
+    let builder = match crate::dev_cdp::browser_args() {
+        Some(args) => builder.additional_browser_args(&args),
+        None => builder,
+    };
     let webview = window
         .add_child(builder, LogicalPosition::new(0.0, 0.0), LogicalSize::new(BACKGROUND_WIDTH, BACKGROUND_HEIGHT))
         .map_err(|e| format!("開瀏覽器失敗：{e}"))?;
@@ -1244,11 +1253,17 @@ fn show_browser(app: &AppHandle, show: Option<(u64, u64)>, dock: bool) -> Result
 fn build_bars(window: &Window<Wry>, (x, y, width, height): (f64, f64, f64, f64)) -> Result<(), String> {
     // 工具列載入完才收得到對話列開關：載入完補送一次
     let bar_of = |label: &str, part: &str| {
-        WebviewBuilder::new(label, WebviewUrl::App(format!("browser-window.html?part={part}").into())).on_page_load(|webview, payload| {
+        let builder = WebviewBuilder::new(label, WebviewUrl::App(format!("browser-window.html?part={part}").into())).on_page_load(|webview, payload| {
             if payload.event() == PageLoadEvent::Finished {
                 let _ = webview.eval(format!("window.__paPopChatOpen?.({})", is_chat_open()));
             }
-        })
+        });
+        #[cfg(windows)]
+        let builder = match crate::dev_cdp::browser_args() {
+            Some(args) => builder.additional_browser_args(&args),
+            None => builder,
+        };
+        builder
     };
     window
         .add_child(bar_of(POP_BAR, "top"), LogicalPosition::new(x, y), LogicalSize::new(width, POP_BAR_HEIGHT))

@@ -10,6 +10,8 @@ mod bundled_archive;
 mod chats;
 mod claude_sessions;
 mod desktop_capture;
+#[cfg(windows)]
+mod dev_cdp;
 mod desktop_guard;
 mod desktop_input;
 mod desktop_ocr;
@@ -1452,6 +1454,18 @@ fn main() {
             // 檔案總管拖進來的檔案物件再由 file_drop 換回真實路徑。Mac 維持 Tauri 攔截（Finder 拿得到路徑）
             #[cfg(windows)]
             let builder = builder.disable_drag_drop_handler();
+            // 開發版的 CDP 除錯埠（dev_cdp.rs）
+            #[cfg(windows)]
+            let builder = match crate::dev_cdp::browser_args() {
+                Some(args) => builder.additional_browser_args(&args),
+                None => builder,
+            };
+            // 開發版開在背景：先隱藏著建，建好再顯示在所有視窗後面（first_show::show_behind）。
+            // 不設最大化：視窗是我們自己顯示的，不經過 tao 的顯示流程；下面已經用整個工作區的大小建立，看起來一樣
+            #[cfg(windows)]
+            let opens_in_background = dev_cdp::opens_in_background();
+            #[cfg(windows)]
+            let builder = if opens_in_background { builder.visible(false).maximized(false).focused(false) } else { builder };
             // 一開始就用整個工作區的大小建立，出現時才不會先小後大閃一下
             #[cfg(windows)]
             let monitor = app.primary_monitor().ok().flatten();
@@ -1471,9 +1485,12 @@ fn main() {
             // Windows 沒有選單列（功能都在頁面裡）：把 build_menu 建的空選單從視窗拿掉
             #[cfg(not(target_os = "macos"))]
             let _ = window.remove_menu();
+            // 開在背景時沒有最大化，不必補還原大小；而且補的那一步（SetWindowPlacement）會把視窗顯示出來、帶到前面
             #[cfg(windows)]
-            if let Some(monitor) = &monitor {
-                first_show::set_restored_size(&window, monitor, MAIN_WINDOW_SIZE);
+            match &monitor {
+                _ if opens_in_background => first_show::show_behind(&window),
+                Some(monitor) => first_show::set_restored_size(&window, monitor, MAIN_WINDOW_SIZE),
+                None => {}
             }
             #[cfg(windows)]
             file_drop::listen_dropped_file_paths(&window);
