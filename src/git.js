@@ -213,6 +213,15 @@
     // 展開詳情：作者／提交者 email、完整訊息（git_commit_info）；收起來的資料夾
     info: null,
     collapsedDirs: new Set(),
+    // 上方工具列的篩選：只看哪幾個分支（完整名稱 refs/heads/…；空的＝全部）、要不要顯示遠端分支
+    filter: { branches: [], isRemoteShown: true },
+    // 分支選單的內容（git_branches 回的完整名稱；null＝還沒讀）
+    branches: null,
+    isLoadingBranches: false,
+    // 搜尋：打的字、目前停在哪一筆（hash；null＝第一筆）。searchMemo 是上次算的結果，shownMatches 是畫面上標了記號的那幾列
+    search: { query: '', hash: null },
+    searchMemo: null,
+    shownMatches: [],
   });
 
   // 一個資料夾下可以有好幾個 git repo（放了好幾個專案的資料夾、或 repo 裡還有 repo）：每個 repo 在側欄是一段（section），
@@ -247,6 +256,8 @@
     notice: null,
     isBusy: false,
     isGenerating: false,
+    // 正在 fetch（Graph 工具列的按鈕）
+    isFetching: false,
     // 展開或收起；null＝還沒決定（見 isSectionOpen）
     isOpen: null,
     // 畫面上那則通知是照哪一個 notice 物件畫的（undefined＝還沒畫過）
@@ -1502,6 +1513,7 @@
 
   const renderGraph = (panel) => {
     const { graph } = view;
+    updateGraphBar(panel);
     panel.querySelector('.pa-git-commits-pane').style.setProperty(GRAPH_WIDTH_VAR, `${graphColumnWidth()}px`);
     const commits = panel.querySelector('.pa-git-commits');
     const selected = graph.commits.find((commit) => commit.hash === graph.selectedHash);
@@ -1526,6 +1538,7 @@
       });
       if (graph.rowEls.size > graph.commits.length) forgetStaleRows(graph);
       syncChildren({ parent: commits, wanted: [...rows, ...(graph.hasMore ? [moreButtonOf(graph)] : [])] });
+      markMatches(graph);
     }
   };
 
@@ -1651,6 +1664,97 @@
     return splitter;
   };
 
+  // Graph 上方的工具列：節點只建一次（搜尋框打字到一半不能被重畫換掉），內容由 updateGraphBar 跟著狀態改
+  const graphBarOf = () => {
+    const bar = element({ tag: 'div', className: 'pa-git-graphbar' });
+    const field = ({ className, text, control }) => {
+      const label = element({ tag: 'label', className: `pa-git-graphbar-field ${className}` });
+      label.append(element({ tag: 'span', text }), control);
+      return label;
+    };
+    const repoSelect = element({ tag: 'select', className: 'pa-git-repo-select', attributes: { title: '換看另一個 repo 的 Graph' } });
+    repoSelect.addEventListener('change', () => switchGraphRepo(repoSelect.value || null));
+    const branchButton = element({ tag: 'button', className: 'pa-git-btn pa-git-branch-button', attributes: { type: 'button', title: '只看哪些分支（可以勾好幾個）' } });
+    branchButton.addEventListener('click', () => openBranchMenu(branchButton));
+    const remoteCheck = element({ tag: 'input', className: 'pa-git-remote-check', attributes: { type: 'checkbox' } });
+    remoteCheck.addEventListener('change', () => setRemoteShown(remoteCheck.checked));
+    const remoteField = element({ tag: 'label', className: 'pa-git-graphbar-field pa-git-graphbar-check', attributes: { title: '要不要畫出遠端分支（origin/…）' } });
+    remoteField.append(remoteCheck, element({ tag: 'span', text: '顯示遠端分支' }));
+    const search = element({
+      tag: 'input',
+      className: 'pa-git-search',
+      attributes: { type: 'search', placeholder: '搜尋 commit…', title: '找訊息、作者、分支／標籤或 hash 開頭；只找已經載入的 commit。Enter 下一筆、Shift+Enter 上一筆', spellcheck: 'false' },
+    });
+    search.addEventListener('input', () => setSearchQuery(search.value));
+    search.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        stepSearch(event.shiftKey ? -1 : 1);
+      }
+      if (event.key === 'Escape' && search.value !== '') {
+        event.stopPropagation();
+        search.value = '';
+        setSearchQuery('');
+      }
+    });
+    const stepButton = ({ text, title, step }) => {
+      const button = element({ tag: 'button', className: 'pa-git-btn pa-git-search-step', text, attributes: { type: 'button', title } });
+      button.addEventListener('click', () => stepSearch(step));
+      return button;
+    };
+    const fetchButton = element({ tag: 'button', className: 'pa-git-btn pa-git-fetch', attributes: { type: 'button', title: '從遠端抓新的 commit 與分支（git fetch --all --prune），不動你的檔案' } });
+    fetchButton.addEventListener('click', fetchRemote);
+    const refreshButton = element({ tag: 'button', className: 'pa-git-btn', text: '⟳', attributes: { type: 'button', title: '重新讀取這個 Graph 與分支清單' } });
+    refreshButton.addEventListener('click', refreshGraph);
+    bar.append(
+      field({ className: 'pa-git-graphbar-repo', text: 'Repo', control: repoSelect }),
+      field({ className: 'pa-git-graphbar-branches', text: '分支', control: branchButton }),
+      remoteField,
+      element({ tag: 'span', className: 'pa-git-graphbar-space' }),
+      search,
+      element({ tag: 'span', className: 'pa-git-search-count' }),
+      stepButton({ text: '↑', title: '上一筆（Shift+Enter）', step: -1 }),
+      stepButton({ text: '↓', title: '下一筆（Enter）', step: 1 }),
+      fetchButton,
+      refreshButton,
+    );
+    return bar;
+  };
+
+  // 工具列跟著目前這個 repo 的狀態走；值沒變的不寫
+  const updateGraphBar = (panel) => {
+    const section = activeSection();
+    const { graph } = section;
+    const find = (selector) => panel.querySelector(`.pa-git-graphbar ${selector}`);
+    // Repo 選單：只有一個 repo 時不顯示
+    const repoField = find('.pa-git-graphbar-repo');
+    const entries = hasManyRepos() ? repoEntries() : [];
+    if (repoField.hidden !== (entries.length === 0)) repoField.hidden = entries.length === 0;
+    const repoSelect = find('.pa-git-repo-select');
+    const options = entries.map((entry) => ({ value: entry.isRoot ? '' : entry.path, text: repoNameOf(entry.isRoot ? null : entry.path) }));
+    const optionsKey = JSON.stringify(options);
+    if (repoSelect.dataset.key !== optionsKey) {
+      repoSelect.dataset.key = optionsKey;
+      repoSelect.replaceChildren(...options.map(({ value, text }) => element({ tag: 'option', text, attributes: { value } })));
+    }
+    setIfChanged({ el: repoSelect, name: 'value', value: view.repo ?? '' });
+    setIfChanged({ el: find('.pa-git-branch-button'), name: 'textContent', value: `${calc.branchSummary(graph.filter.branches)} ▾` });
+    setIfChanged({ el: find('.pa-git-remote-check'), name: 'checked', value: graph.filter.isRemoteShown });
+    // 換到別的 repo：搜尋框換成那個 repo 打過的字
+    setIfChanged({ el: find('.pa-git-search'), name: 'value', value: graph.search.query });
+    const { hashes, current } = searchOf(graph);
+    const isSearching = graph.search.query.trim() !== '';
+    const countText = !isSearching ? '' : hashes.length === 0 ? '找不到' : `${hashes.indexOf(current) + 1}／${hashes.length}`;
+    setIfChanged({ el: find('.pa-git-search-count'), name: 'textContent', value: countText });
+    panel.querySelectorAll('.pa-git-graphbar .pa-git-search-step').forEach((button) => setIfChanged({ el: button, name: 'disabled', value: hashes.length === 0 }));
+    const fetchButton = find('.pa-git-fetch');
+    setIfChanged({ el: fetchButton, name: 'disabled', value: section.isFetching });
+    if (fetchButton.dataset.fetching !== String(section.isFetching)) {
+      fetchButton.dataset.fetching = String(section.isFetching);
+      fetchButton.replaceChildren(...(section.isFetching ? [element({ tag: 'span', className: 'pa-git-spinner' }), document.createTextNode('Fetch 中…')] : [document.createTextNode('☁ Fetch')]));
+    }
+  };
+
   const panelOf = () =>
     document.getElementById(PANEL_ID) ??
     (() => {
@@ -1744,7 +1848,7 @@
         headAuthor,
         element({ tag: 'span', className: 'pa-git-meta pa-git-hashcol', text: '代碼' }),
       );
-      commitsPane.append(head, commits);
+      commitsPane.append(graphBarOf(), head, commits);
       applyGraphWidth();
       applyAuthorWidth();
       // 捲到接近底部就自動載入下一頁
@@ -2221,20 +2325,168 @@
     openEditorTab({ tab: makeTab({ kind: 'change', group: kind, path, repo: section.repo }), isPinned });
   };
 
+  // ---- Git Graph 上方的工具列：換 repo、分支篩選、顯示遠端分支、搜尋、Fetch、重新整理（照 VS Code Git Graph） ----
+
+  // Rust 端 git_log 的 filter 參數
+  const logFilterOf = (graph) => ({ branches: graph.filter.branches, showRemotes: graph.filter.isRemoteShown });
+
+  // 換篩選：圖譜從頭讀（線的排版、已載入的筆數都不一樣了）；分支選單與搜尋的字留著
+  const setGraphFilter = ({ section, filter }) => {
+    const { branches, search } = section.graph;
+    section.graph = { ...emptyGraph(), filter, branches, search };
+    touch();
+    render();
+    // 不是正在看的 repo：等切回來時 sync 會讀（lastFetch 是 0）
+    if (section === activeSection()) loadGraph({ mode: 'more' });
+  };
+
+  const loadBranches = async ({ section, dir }) => {
+    const { graph } = section;
+    if (graph.isLoadingBranches) return;
+    graph.isLoadingBranches = true;
+    try {
+      const branches = await invoke('git_branches', { dir });
+      if (JSON.stringify(branches) === JSON.stringify(graph.branches)) return;
+      graph.branches = branches;
+      // 選著的分支被刪掉了：從篩選拿掉，不然 git 會說找不到這個分支
+      const kept = calc.keptBranches({ chosen: graph.filter.branches, branches, isRemoteShown: graph.filter.isRemoteShown });
+      if (kept.length !== graph.filter.branches.length && section.graph === graph) return setGraphFilter({ section, filter: { ...graph.filter, branches: kept } });
+      touch();
+      render();
+    } catch (error) {
+      showToast(`讀不到分支清單：${window.__paUi.friendlyError(error)}`);
+    } finally {
+      graph.isLoadingBranches = false;
+    }
+  };
+
+  const refreshGraph = () => {
+    const section = activeSection();
+    const dir = gitDir();
+    if (!dir) return;
+    loadBranches({ section, dir });
+    loadGraph({ mode: section.graph.commits.length > 0 ? 'reload' : 'more' });
+  };
+
+  // 從遠端抓新的 commit 與分支（不動工作區）；抓完重讀圖譜與分支選單
+  const fetchRemote = async () => {
+    const section = activeSection();
+    const dir = gitDir();
+    if (section.isFetching || !dir) return;
+    section.isFetching = true;
+    touch();
+    render();
+    try {
+      await invoke('git_fetch', { dir });
+      showToast('✓ Fetch 完成');
+    } catch (error) {
+      showToast(`Fetch 失敗：${calc.remoteErrorSummary(error)}`);
+    } finally {
+      section.isFetching = false;
+      touch();
+      render();
+    }
+    // 途中換到別的 repo 或 agent 就不重讀：那邊切回來時自己會讀
+    if (section === activeSection()) refreshGraph();
+  };
+
+  // 目前這個 Graph 分頁改看另一個 repo；那個 repo 的 Graph 已經開著就直接切過去，不開第二個
+  const switchGraphRepo = (repo) => {
+    const tab = activeTab();
+    if (tab?.kind !== 'graph') return;
+    const next = makeTab({ kind: 'graph', repo });
+    const isOpen = view.editor.tabs.some((other) => other.id === next.id);
+    setEditor(isOpen ? { ...view.editor, activeId: next.id } : calc.retargetTab({ editor: view.editor, id: tab.id, tab: next }));
+  };
+
+  // 分支選單：勾選要看的分支（可以勾好幾個），勾了之後選單留著；「全部分支」清掉勾選
+  const openBranchMenu = (anchor) => {
+    const section = activeSection();
+    const { filter, branches } = section.graph;
+    const listed = (branches ?? []).filter((ref) => filter.isRemoteShown || !calc.isRemoteRef(ref));
+    const markOf = (isOn) => (isOn ? '✓ ' : '　 ');
+    const toggle = (ref) => {
+      const chosen = filter.branches.includes(ref) ? filter.branches.filter((other) => other !== ref) : [...filter.branches, ref];
+      setGraphFilter({ section, filter: { ...filter, branches: chosen } });
+      openBranchMenu(anchor);
+    };
+    const { left, bottom } = anchor.getBoundingClientRect();
+    menu.show({
+      x: left,
+      y: bottom,
+      items: [
+        { label: `${markOf(filter.branches.length === 0)}全部分支`, onClick: () => setGraphFilter({ section, filter: { ...filter, branches: [] } }) },
+        ...(listed.length > 0 ? ['separator'] : []),
+        ...listed.map((ref) => ({ label: `${markOf(filter.branches.includes(ref))}${calc.isRemoteRef(ref) ? '☁ ' : ''}${calc.branchLabelOf(ref)}`, onClick: () => toggle(ref) })),
+      ],
+    });
+  };
+
+  const setRemoteShown = (isRemoteShown) => {
+    const section = activeSection();
+    const { filter, branches } = section.graph;
+    // 關掉遠端：選著的遠端分支一起拿掉
+    const chosen = calc.keptBranches({ chosen: filter.branches, branches: branches ?? filter.branches, isRemoteShown });
+    setGraphFilter({ section, filter: { branches: chosen, isRemoteShown } });
+  };
+
+  // 搜尋只找已經載入的 commit（往下捲會載入更多）。結果記著：commit 清單與搜尋的字都沒換就不重算
+  const searchOf = (graph) => {
+    const { query } = graph.search;
+    const memo = graph.searchMemo;
+    const hashes = memo?.commits === graph.commits && memo.query === query ? memo.hashes : calc.matchCommits({ commits: graph.commits, query });
+    graph.searchMemo = { commits: graph.commits, query, hashes };
+    return { hashes, current: hashes.includes(graph.search.hash) ? graph.search.hash : (hashes[0] ?? null) };
+  };
+  // 把目前那一筆捲到清單中間（自己算捲動位置：scrollIntoView 會連外層一起捲）
+  const revealMatch = (graph) => {
+    const rowEl = graph.rowEls.get(searchOf(graph).current)?.el;
+    const commits = document.querySelector(`#${PANEL_ID} .pa-git-commits`);
+    if (!rowEl?.isConnected || !commits) return;
+    commits.scrollTop += rowEl.getBoundingClientRect().top - commits.getBoundingClientRect().top - (commits.clientHeight - ROW_HEIGHT) / 2;
+  };
+  const showSearch = ({ graph, search }) => {
+    graph.search = search;
+    touch();
+    render();
+    revealMatch(graph);
+  };
+  const setSearchQuery = (query) => showSearch({ graph: view.graph, search: { query, hash: null } });
+  const stepSearch = (step) => {
+    const { graph } = view;
+    const hash = calc.stepMatch({ ...searchOf(graph), step });
+    if (hash !== null) showSearch({ graph, search: { ...graph.search, hash } });
+  };
+  // 符合搜尋的列標上記號（data-match：'true'／目前那筆是 'current'）；列是重用的，只改跟上次不一樣的
+  const markMatches = (graph) => {
+    const { hashes, current } = searchOf(graph);
+    if (hashes.length === 0 && graph.shownMatches.length === 0) return;
+    const wanted = new Map(hashes.map((hash) => [hash, hash === current ? 'current' : 'true']));
+    [...new Set([...graph.shownMatches, ...hashes])].forEach((hash) => {
+      const rowEl = graph.rowEls.get(hash)?.el;
+      const value = wanted.get(hash);
+      if (!rowEl || rowEl.dataset.match === value) return;
+      if (value) rowEl.dataset.match = value;
+      else delete rowEl.dataset.match;
+    });
+    graph.shownMatches = hashes;
+  };
+
   // 接著 pages（已經讀到的幾段，每段是 git_log 的回傳加上 hasMore）往下讀，直到至少有 wanted 筆、或歷史到底了
-  const readLogPages = async ({ dir, wanted, pages }) => {
+  const readLogPages = async ({ dir, wanted, pages, filter }) => {
     const last = pages.at(-1);
     const loaded = pages.reduce((sum, page) => sum + page.commits.length, 0);
     if (!last.hasMore || loaded >= wanted) return pages;
     const limit = clamp({ value: wanted - loaded, min: GRAPH_PAGE, max: GRAPH_RELOAD_MAX });
-    const batch = await invoke('git_log', { dir, skip: loaded, limit, lanes: last.lanes, known: null });
-    return readLogPages({ dir, wanted, pages: [...pages, { ...batch, hasMore: batch.commits.length === limit }] });
+    const batch = await invoke('git_log', { dir, skip: loaded, limit, lanes: last.lanes, known: null, filter });
+    return readLogPages({ dir, wanted, filter, pages: [...pages, { ...batch, hasMore: batch.commits.length === limit }] });
   };
 
   // 向 Rust 讀圖譜並放進 graph；回傳畫面要不要重畫（沒變就不用）。
   // 線的排版由 Rust 算好（git/graph.rs），分頁時把上一批留下的 lanes 帶回去；重讀時帶上次的簽章，沒變就不傳
   const readGraph = async ({ graph, dir, isMore }) => {
     const loaded = graph.commits.length;
+    const filter = logFilterOf(graph);
     // 重讀先讀最前面那一段（Rust 一次最多給 GRAPH_RELOAD_MAX 筆）：絕大多數時候它沒變，後面的就不用動
     const limit = isMore ? GRAPH_PAGE : clamp({ value: loaded, min: GRAPH_PAGE, max: GRAPH_RELOAD_MAX });
     const batch = await invoke('git_log', {
@@ -2244,6 +2496,7 @@
       lanes: isMore ? graph.lanes : [],
       // 簽章是上次重讀那幾筆的：筆數不一樣（中間又載入了更多）就對不上，不帶
       known: !isMore && graph.signatureLimit === limit ? graph.signature || null : null,
+      filter,
     });
     if (batch.unchanged) {
       // 沒變；上次讀失敗留著的錯誤訊息要拿掉
@@ -2258,7 +2511,7 @@
     const isHeadOnly = !isMore && loaded > batch.commits.length && head.hasMore;
     if (isHeadOnly && graph.error === null && calc.isSameLogHead({ loaded: graph.commits, head: batch.commits })) return false;
     // 重讀到不一樣的：把原本載入的筆數補齊了再一起換上去，使用者捲到的地方才不會不見
-    const pages = isMore ? [graph, head] : await readLogPages({ dir, wanted: loaded, pages: [head] });
+    const pages = isMore ? [graph, head] : await readLogPages({ dir, wanted: loaded, filter, pages: [head] });
     Object.assign(graph, {
       commits: pages.flatMap((page) => page.commits),
       rows: pages.flatMap((page) => page.rows),
@@ -2273,6 +2526,7 @@
   // mode：'more' 往下多載一頁；'reload' 從頭重讀（至少讀到目前已載入的筆數）
   const loadGraph = async ({ mode }) => {
     const { graph, agentId } = view;
+    const section = activeSection();
     const dir = gitDir();
     const isMore = mode === 'more';
     if (graph.isLoading || !dir || view.repos == null || (isMore && !graph.hasMore)) return;
@@ -2284,6 +2538,8 @@
       return true;
     });
     Object.assign(graph, { isLoading: false, isLoadingMore: false, lastFetch: lastFetchOf({ dir, startedAt }) });
+    // 分支選單：圖譜有變（多了 commit、分支動了）才重問，平常不多開一次 git
+    if (view.agentId === agentId && graph.error === null && (isChanged || graph.branches == null)) loadBranches({ section, dir });
     // 重讀大多數時候都沒變，不必重畫（重畫還會讓整個面板馬上再同步一輪）；載入更多的話按鈕要換回來
     if (view.agentId !== agentId || !(isChanged || isMore)) return;
     touch();

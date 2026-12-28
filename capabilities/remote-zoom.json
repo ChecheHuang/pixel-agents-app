@@ -129,6 +129,8 @@
     "allow-browser-sessions",
     "allow-download-reveal",
     "allow-git-pull",
+    "allow-git-fetch",
+    "allow-git-branches",
     "allow-git-push",
     "allow-git-checkout",
     "allow-browser-tab-close",

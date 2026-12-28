@@ -82,3 +82,48 @@ test('lastFetchAfter：讀的途中又有變動就回 0（馬上再讀），否�
   assert.strictEqual(lastFetchAfter({ startedAt: 100, changedAt: 99, now: 200 }), 200);
   assert.strictEqual(lastFetchAfter({ startedAt: 100, changedAt: 150, now: 200 }), 0);
 });
+
+// ---- Git Graph 工具列 ----
+
+const { branchLabelOf, keptBranches, branchSummary, matchCommits, stepMatch } = global.window.__paGitCalc;
+
+test('branchLabelOf／branchSummary：完整名稱變成給人看的名字，選單按鈕顯示選了什麼', () => {
+  assert.strictEqual(branchLabelOf('refs/heads/feature/login'), 'feature/login');
+  assert.strictEqual(branchLabelOf('refs/remotes/origin/main'), 'origin/main');
+  assert.strictEqual(branchSummary([]), '全部分支');
+  assert.strictEqual(branchSummary(['refs/remotes/origin/main']), 'origin/main');
+  assert.strictEqual(branchSummary(['refs/heads/a', 'refs/heads/b']), '2 個分支');
+});
+
+test('keptBranches：被刪掉的分支、關掉遠端後的遠端分支都從選取裡拿掉', () => {
+  const branches = ['refs/heads/main', 'refs/heads/dev', 'refs/remotes/origin/main'];
+  const chosen = ['refs/heads/dev', 'refs/heads/gone', 'refs/remotes/origin/main'];
+  assert.deepStrictEqual(keptBranches({ chosen, branches, isRemoteShown: true }), ['refs/heads/dev', 'refs/remotes/origin/main']);
+  assert.deepStrictEqual(keptBranches({ chosen, branches, isRemoteShown: false }), ['refs/heads/dev']);
+});
+
+test('matchCommits：找標題、作者、分支與標籤（不分大小寫），hash 只認開頭', () => {
+  const commits = [
+    { hash: 'abc1234', subject: 'Fix Login bug', author: 'Amy', refs: ['HEAD -> refs/heads/main'] },
+    { hash: 'def5678', subject: '調整版面', author: 'Bob', refs: ['tag: refs/tags/v1.2', 'refs/remotes/origin/release'] },
+    { hash: '9990abc', subject: 'docs', author: 'amy', refs: [] },
+  ];
+  const find = (query) => matchCommits({ commits, query });
+  assert.deepStrictEqual(find('login'), ['abc1234']);
+  assert.deepStrictEqual(find('AMY'), ['abc1234', '9990abc']);
+  assert.deepStrictEqual(find('版面'), ['def5678']);
+  assert.deepStrictEqual(find('origin/rel'), ['def5678']);
+  assert.deepStrictEqual(find('v1.2'), ['def5678']);
+  // hash 中間有 abc 的不算（9990abc），開頭是 abc 的才算
+  assert.deepStrictEqual(find('abc'), ['abc1234']);
+  assert.deepStrictEqual(find('   '), []);
+});
+
+test('stepMatch：上一筆／下一筆會繞回去；目前那筆不在結果裡就從第一筆開始', () => {
+  const hashes = ['a', 'b', 'c'];
+  assert.strictEqual(stepMatch({ hashes, current: 'a', step: 1 }), 'b');
+  assert.strictEqual(stepMatch({ hashes, current: 'c', step: 1 }), 'a');
+  assert.strictEqual(stepMatch({ hashes, current: 'a', step: -1 }), 'c');
+  assert.strictEqual(stepMatch({ hashes, current: 'gone', step: 1 }), 'a');
+  assert.strictEqual(stepMatch({ hashes: [], current: null, step: 1 }), null);
+});

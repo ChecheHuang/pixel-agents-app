@@ -118,6 +118,33 @@
   const isSameLogHead = ({ loaded, head }) =>
     head.every((commit, index) => loaded[index]?.hash === commit.hash && loaded[index].refs.join('\n') === commit.refs.join('\n'));
 
+  // ---- Git Graph 上方的工具列（分支篩選、搜尋） ----
+
+  const REMOTE_REF_PREFIX = 'refs/remotes/';
+  const LOCAL_REF_PREFIX = 'refs/heads/';
+  const isRemoteRef = (ref) => ref.startsWith(REMOTE_REF_PREFIX);
+  // 分支的完整名稱 → 給人看的名字：refs/heads/main → main、refs/remotes/origin/main → origin/main
+  const branchLabelOf = (ref) => ref.slice((isRemoteRef(ref) ? REMOTE_REF_PREFIX : LOCAL_REF_PREFIX).length);
+  // 選過的分支裡現在還選得到的：分支被刪掉、或關掉「顯示遠端分支」之後，選著的遠端分支要拿掉
+  const keptBranches = ({ chosen, branches, isRemoteShown }) => chosen.filter((ref) => branches.includes(ref) && (isRemoteShown || !isRemoteRef(ref)));
+  // 分支選單按鈕上的字
+  const branchSummary = (chosen) => (chosen.length === 0 ? '全部分支' : chosen.length === 1 ? branchLabelOf(chosen[0]) : `${chosen.length} 個分支`);
+
+  // 搜尋 commit：標題、作者、分支／標籤名稱有這段字（不分大小寫），或 hash 以它開頭；回符合的 hash（照清單順序）
+  const matchCommits = ({ commits, query }) => {
+    const needle = query.trim().toLowerCase();
+    if (!needle) return [];
+    const isMatch = (commit) =>
+      commit.hash.startsWith(needle) || [commit.subject, commit.author, ...parseRefs(commit.refs).map(({ name }) => name)].some((text) => text.toLowerCase().includes(needle));
+    return commits.filter(isMatch).map((commit) => commit.hash);
+  };
+  // 上一筆／下一筆（到頭尾就繞回去）；目前那筆已經不在結果裡就從第一筆開始。沒有結果回 null
+  const stepMatch = ({ hashes, current, step }) => {
+    if (hashes.length === 0) return null;
+    const index = hashes.indexOf(current);
+    return index === -1 ? hashes[0] : hashes[(index + step + hashes.length) % hashes.length];
+  };
+
   // commit 詳情的檔案樹：files（[{ path, ... }]）→ 依顯示順序排好的列。
   // 只有一個子資料夾、本身沒有檔案的資料夾合併成一列（apps / M901_New），跟 VS Code Git Graph 一樣；
   // collapsed 是收起來的資料夾 key（完整路徑），它底下的列不列出
@@ -212,6 +239,12 @@
     pinTab,
     retargetTab,
     parseRefs,
+    isRemoteRef,
+    branchLabelOf,
+    keptBranches,
+    branchSummary,
+    matchCommits,
+    stepMatch,
     remoteErrorSummary,
     isSameLogHead,
     fileTree,

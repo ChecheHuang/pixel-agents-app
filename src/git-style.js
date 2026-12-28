@@ -230,6 +230,31 @@
       #${PANEL_ID} .pa-git-cdetail-files { flex: 1 1 0; min-height: 0; }
     }
     #${PANEL_ID} .pa-git-commits { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; }
+    /* Graph 上方的工具列：Repo、分支篩選、顯示遠端分支、搜尋、Fetch、重新整理；太窄時換行 */
+    #${PANEL_ID} .pa-git-graphbar {
+      flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 5px 10px; font-size: 13px;
+      border-bottom: 1px solid var(--pa-git-line);
+    }
+    #${PANEL_ID} .pa-git-graphbar-field { display: inline-flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; color: var(--color-text-muted, #ffffff99); }
+    #${PANEL_ID} .pa-git-graphbar-field[hidden] { display: none; }
+    #${PANEL_ID} .pa-git-graphbar-check { cursor: pointer; user-select: none; }
+    #${PANEL_ID} .pa-git-graphbar-check input { margin: 0; accent-color: var(--color-accent-bright, #8b7bff); }
+    #${PANEL_ID} .pa-git-graphbar-space { flex: 1 1 0; }
+    #${PANEL_ID} .pa-git-graphbar .pa-git-btn { height: 24px; padding: 0 8px; font-size: 13px; color: var(--color-text, #ffffffe6); }
+    #${PANEL_ID} .pa-git-graphbar .pa-git-btn:disabled { opacity: .5; cursor: default; }
+    #${PANEL_ID} .pa-git-branch-button { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+    #${PANEL_ID} .pa-git-fetch { display: inline-flex; align-items: center; gap: 6px; }
+    #${PANEL_ID} .pa-git-repo-select, #${PANEL_ID} .pa-git-search {
+      height: 24px; box-sizing: border-box; padding: 0 6px; font: inherit; color: var(--color-text, #ffffffe6);
+      background: var(--color-btn-bg, #2a2a3e); border: 1px solid var(--color-border, #4a4a6a);
+    }
+    #${PANEL_ID} .pa-git-repo-select { max-width: 200px; }
+    #${PANEL_ID} .pa-git-search { flex: 0 1 200px; min-width: 90px; user-select: text; }
+    #${PANEL_ID} .pa-git-search-count { min-width: 3em; font-size: 12px; white-space: nowrap; color: var(--color-text-muted, #ffffff99); }
+    #${PANEL_ID} .pa-git-search-count:empty { display: none; }
+    /* 符合搜尋的 commit：左邊一條色帶，目前那一筆再加底色 */
+    #${PANEL_ID} .pa-git-commit-row[data-match] { box-shadow: inset 3px 0 0 var(--color-accent-bright, #8b7bff); }
+    #${PANEL_ID} .pa-git-commit-row[data-match="current"] { background: color-mix(in srgb, var(--color-accent-bright, #8b7bff) 28%, transparent); }
     /* 欄位標題：跟每一列同樣的欄位寬度，圖譜欄右邊那條線可以左右拖曳 */
     #${PANEL_ID} .pa-git-commit-head {
       flex: none; display: flex; align-items: center; height: 26px; padding-right: 10px; overflow: hidden; scrollbar-gutter: stable;
@@ -343,6 +368,8 @@
     /* 右鍵選單 */
     .${MENU_CLASS} {
       position: fixed; z-index: 1000; min-width: 200px; padding: 4px 0; font-size: 14px; user-select: none;
+      /* 分支很多的 repo：選單比視窗高就自己捲 */
+      max-height: calc(100vh - 16px); box-sizing: border-box; overflow-y: auto;
       color: var(--color-text, #ffffffe6); background: var(--color-bg, #1e1e2e);
       border: 1px solid var(--pa-git-line); box-shadow: 0 4px 14px #0007;
     }

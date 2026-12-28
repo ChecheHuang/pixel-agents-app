@@ -421,6 +421,43 @@ struct LogRange {
     count: usize,
 }
 
+/// Graph 工具列的篩選：只看哪幾個分支（完整名稱 refs/heads/…、refs/remotes/…；空的＝全部）、要不要顯示遠端分支
+#[derive(serde::Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LogFilter {
+    branches: Vec<String>,
+    show_remotes: bool,
+}
+
+impl Default for LogFilter {
+    fn default() -> Self {
+        Self { branches: Vec::new(), show_remotes: true }
+    }
+}
+
+/// 分支的完整名稱：一定以 refs/heads/ 或 refs/remotes/ 開頭（所以不會被當成 git 的選項），
+/// 而且不含空白、控制字元與「..」（git 的分支名本來就不能有；有的話是別的東西）
+fn is_branch_ref(name: &str) -> bool {
+    (name.starts_with("refs/heads/") || name.starts_with("refs/remotes/")) && !name.contains("..") && !name.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+/// `git log` 要走哪些起點、徽章要不要畫遠端分支。
+/// 沒選分支：所有分支、標籤與 HEAD；選了分支：只走選的那幾個（跟 VS Code Git Graph 一樣）。
+/// 不顯示遠端分支時，遠端分支不當起點，也不畫它們的徽章
+fn log_rev_args(filter: &LogFilter) -> Result<Vec<String>, String> {
+    if let Some(bad) = filter.branches.iter().find(|name| !is_branch_ref(name)) {
+        return Err(format!("分支名稱不對：{bad}"));
+    }
+    let hidden: &[&str] = if filter.show_remotes { &[] } else { &["--decorate-refs-exclude=refs/remotes/"] };
+    let chosen: Vec<&str> = filter.branches.iter().map(String::as_str).filter(|name| filter.show_remotes || !name.starts_with("refs/remotes/")).collect();
+    let starts: Vec<&str> = match (chosen.is_empty(), filter.show_remotes) {
+        (false, _) => chosen,
+        (true, true) => vec!["--branches", "--remotes", "--tags", "HEAD"],
+        (true, false) => vec!["--branches", "--tags", "HEAD"],
+    };
+    Ok(hidden.iter().chain(&starts).map(|arg| arg.to_string()).collect())
+}
+
 /// 每個 repo 最近一次「從頭讀」的 git log：repo → (筆數, refs_fingerprint, 輸出)；滿了就整個清掉
 const MAX_CACHED_LOGS: usize = 16;
 static LOG_CACHE: Mutex<Option<HashMap<PathBuf, (usize, String, String)>>> = Mutex::new(None);
@@ -444,23 +481,25 @@ fn remember_log(root: &Path, entry: (usize, String, String)) {
 /// `git log` 的輸出（見 LOG_FORMAT）。從頭讀的那一種有快取：分支、標籤、HEAD 都沒動就沿用上次的，不必再開 git 走一遍歷史——
 /// 幾萬個 commit 的 repo 走一遍要一秒上下，而 Graph 開著時工作區每有檔案變動、每隔一陣子都會來問。
 /// 往下載入更多（skip > 0）是使用者捲動才會發生，不快取
-fn read_log(root: &Path, range: LogRange) -> Result<String, String> {
-    // 先算 fingerprint 再讀：中途分支動了，頂多是下次發現不一樣再讀一次
-    let fingerprint = if range.skip == 0 { refs_fingerprint(root) } else { None };
+fn read_log(root: &Path, range: LogRange, rev_args: &[String]) -> Result<String, String> {
+    // 先算 fingerprint 再讀：中途分支動了，頂多是下次發現不一樣再讀一次。篩選條件也算進去：換了篩選就不是同一份輸出
+    let fingerprint = if range.skip == 0 { refs_fingerprint(root).map(|refs| signature_of(&format!("{refs}\n{rev_args:?}"))) } else { None };
     if let Some(text) = fingerprint.as_deref().and_then(|saved| cached_log(root, range.count, saved)) {
         return Ok(text);
     }
-    let text = run_log(root, range)?;
+    let text = run_log(root, range, rev_args)?;
     if let Some(fingerprint) = fingerprint {
         remember_log(root, (range.count, fingerprint, text.clone()));
     }
     Ok(text)
 }
 
-fn run_log(root: &Path, LogRange { skip, count }: LogRange) -> Result<String, String> {
+fn run_log(root: &Path, LogRange { skip, count }: LogRange, rev_args: &[String]) -> Result<String, String> {
     let skip_arg = format!("--skip={skip}");
     let max_arg = format!("--max-count={count}");
-    let output = run_git(root, &["log", "--branches", "--remotes", "--tags", "HEAD", "--topo-order", "--decorate=full", &skip_arg, &max_arg, LOG_FORMAT])?;
+    let options = ["log", "--topo-order", "--decorate=full", &skip_arg, &max_arg, LOG_FORMAT];
+    let args: Vec<&str> = options.into_iter().chain(rev_args.iter().map(String::as_str)).collect();
+    let output = run_git(root, &args)?;
     // 還沒有任何 commit 的新 repo（HEAD 不存在）：當作空歷史，不算錯
     let is_empty_repo = output.code != Some(0) && (output.stderr.contains("does not have any commits") || output.stderr.contains("unknown revision"));
     if output.code != Some(0) && !is_empty_repo {
@@ -472,11 +511,13 @@ fn run_log(root: &Path, LogRange { skip, count }: LogRange) -> Result<String, St
 /// 回傳 { commits: [{ hash, parents, author, time, refs, subject }], rows, lanes, signature }：
 /// 由新到舊（拓樸順序，父 commit 一定在子 commit 後面），包含分支、遠端分支、標籤與 HEAD（不含 stash）；
 /// skip／limit 給前端分頁。rows 是圖譜線的排版（見 graph.rs），lanes 是排完之後各線等待的 commit——
-/// 載入下一頁時由前端原樣帶回來，就能接著排。known 是上次的簽章，沒變就只回 { unchanged: true }
+/// 載入下一頁時由前端原樣帶回來，就能接著排。known 是上次的簽章，沒變就只回 { unchanged: true }。
+/// filter 是 Graph 工具列的分支篩選（見 LogFilter）；沒給＝全部分支、包含遠端
 #[tauri::command]
-pub async fn git_log(dir: String, skip: usize, limit: usize, lanes: Option<graph::Lanes>, known: Option<String>) -> Result<Value, String> {
+pub async fn git_log(dir: String, skip: usize, limit: usize, lanes: Option<graph::Lanes>, known: Option<String>, filter: Option<LogFilter>) -> Result<Value, String> {
     let root = repo_root(&dir)?;
-    let text = read_log(&root, LogRange { skip, count: limit.clamp(1, MAX_LOG_COMMITS) })?;
+    let rev_args = log_rev_args(&filter.unwrap_or_default())?;
+    let text = read_log(&root, LogRange { skip, count: limit.clamp(1, MAX_LOG_COMMITS) }, &rev_args)?;
     let signature = signature_of(&text);
     // 沒變就不必排版、也不必把整批 commit 再傳一次
     if known.as_deref() == Some(signature.as_str()) {
@@ -493,6 +534,18 @@ pub async fn git_log(dir: String, skip: usize, limit: usize, lanes: Option<graph
         "width": width,
         "signature": signature,
     }))
+}
+
+/// `git for-each-ref --format=%(refname)` 的輸出 → 分支的完整名稱；遠端的 HEAD 指標（refs/remotes/origin/HEAD）不是分支，不列
+fn parse_branch_refs(output: &str) -> Vec<String> {
+    output.lines().map(str::trim).filter(|name| !name.is_empty() && !name.ends_with("/HEAD")).map(String::from).collect()
+}
+
+/// Graph 工具列的分支選單：本機與遠端分支的完整名稱（refs/heads/…、refs/remotes/…），本機在前
+#[tauri::command]
+pub async fn git_branches(dir: String) -> Result<Vec<String>, String> {
+    let root = repo_root(&dir)?;
+    Ok(parse_branch_refs(&run_git_ok(&root, &["for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes"])?))
 }
 
 /// 從 `git show --raw -z --no-renames` 的輸出挑出每個檔案的（狀態, 路徑）：
@@ -869,6 +922,13 @@ fn run_git_remote(root: &Path, args: &[&str]) -> Result<String, String> {
 pub async fn git_pull(dir: String) -> Result<String, String> {
     let root = repo_root(&dir)?;
     tauri::async_runtime::spawn_blocking(move || run_git_remote(&root, &["pull", "--no-edit"])).await.map_err(|e| e.to_string())?
+}
+
+/// 從所有遠端抓下新的 commit 與分支，並清掉遠端已經刪掉的分支（--prune）；不動工作區與本機分支
+#[tauri::command]
+pub async fn git_fetch(dir: String) -> Result<String, String> {
+    let root = repo_root(&dir)?;
+    tauri::async_runtime::spawn_blocking(move || run_git_remote(&root, &["fetch", "--all", "--prune"])).await.map_err(|e| e.to_string())?
 }
 
 /// 推上遠端；這個分支還沒有對應的遠端分支時，推到 origin 的同名分支並設成上游
@@ -1587,6 +1647,30 @@ mod sync_tests {
         assert_eq!(checkout_args("main", &remotes, &none), ["checkout", "main"]);
         assert_eq!(checkout_args("1a2b3c4", &remotes, &none), ["checkout", "1a2b3c4"]);
     }
+
+    #[test]
+    fn log_rev_args_follow_the_toolbar_filter() {
+        use super::{log_rev_args, LogFilter};
+        let filter = |branches: &[&str], show_remotes: bool| LogFilter { branches: branches.iter().map(|name| name.to_string()).collect(), show_remotes };
+        // 沒選分支：全部；關掉遠端就不走遠端分支、也不畫它們的徽章
+        assert_eq!(log_rev_args(&LogFilter::default()).unwrap(), ["--branches", "--remotes", "--tags", "HEAD"]);
+        assert_eq!(log_rev_args(&filter(&[], false)).unwrap(), ["--decorate-refs-exclude=refs/remotes/", "--branches", "--tags", "HEAD"]);
+        // 選了分支：只走選的那幾個
+        assert_eq!(log_rev_args(&filter(&["refs/heads/main", "refs/remotes/origin/dev"], true)).unwrap(), ["refs/heads/main", "refs/remotes/origin/dev"]);
+        assert_eq!(log_rev_args(&filter(&["refs/heads/功能/登入", "refs/remotes/origin/dev"], false)).unwrap(), ["--decorate-refs-exclude=refs/remotes/", "refs/heads/功能/登入"]);
+        // 選的都是遠端分支、又關掉遠端：退回全部本機分支，不要變成沒有起點（git 會改用 HEAD）
+        assert_eq!(log_rev_args(&filter(&["refs/remotes/origin/dev"], false)).unwrap(), ["--decorate-refs-exclude=refs/remotes/", "--branches", "--tags", "HEAD"]);
+        // 不是分支完整名稱的（可能被當成 git 的選項或範圍）一律不收
+        for bad in ["--output=x", "main", "refs/tags/v1", "refs/heads/a..b", "refs/heads/a b"] {
+            assert!(log_rev_args(&filter(&[bad], true)).is_err(), "{bad} 不該通過");
+        }
+    }
+
+    #[test]
+    fn branch_refs_skip_the_remote_head_pointer() {
+        let output = "refs/heads/main\nrefs/heads/feature/a\nrefs/remotes/origin/HEAD\nrefs/remotes/origin/main\n\n";
+        assert_eq!(super::parse_branch_refs(output), ["refs/heads/main", "refs/heads/feature/a", "refs/remotes/origin/main"]);
+    }
 }
 
 #[cfg(test)]
@@ -1671,6 +1755,36 @@ mod cache_tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// 分支篩選：只選一個分支就只有它的 commit；分支清單列得出本機分支；換了篩選不會拿到上一種篩選的快取
+    #[test]
+    fn log_filter_limits_commits_to_the_chosen_branches() {
+        let dir = fresh_dir("log-filter-test");
+        git(&dir, &["init", "-q", "-b", "main"]);
+        git(&dir, &["config", "user.email", "t@example.com"]);
+        git(&dir, &["config", "user.name", "tester"]);
+        let commit = |name: &str| {
+            std::fs::write(dir.join("f.txt"), name).unwrap();
+            git(&dir, &["add", "."]);
+            git(&dir, &["commit", "-q", "-m", name]);
+        };
+        commit("on main");
+        git(&dir, &["checkout", "-q", "-b", "side"]);
+        commit("on side");
+        git(&dir, &["checkout", "-q", "main"]);
+        let path = dir.to_string_lossy().into_owned();
+        let subjects = |branches: &[&str]| {
+            let filter = super::LogFilter { branches: branches.iter().map(|name| name.to_string()).collect(), show_remotes: true };
+            let value = block_on(git_log(path.clone(), 0, 50, None, None, Some(filter))).unwrap();
+            value["commits"].as_array().unwrap().iter().map(|commit| commit["subject"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+        };
+        assert_eq!(subjects(&[]), ["on side", "on main"]);
+        assert_eq!(subjects(&["refs/heads/main"]), ["on main"]);
+        assert_eq!(subjects(&["refs/heads/side"]), ["on side", "on main"]);
+        assert_eq!(subjects(&[]), ["on side", "on main"]);
+        assert_eq!(block_on(super::git_branches(path)).unwrap(), ["refs/heads/main", "refs/heads/side"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// git log 的快取：新 commit、新分支、新標籤都要讀到；沒變時帶簽章只回 unchanged
     #[test]
     fn cached_log_follows_commits_branches_and_tags() {
@@ -1679,7 +1793,7 @@ mod cache_tests {
         git(&dir, &["config", "user.email", "t@example.com"]);
         git(&dir, &["config", "user.name", "tester"]);
         let path = dir.to_string_lossy().into_owned();
-        let log = |known: Option<String>| block_on(git_log(path.clone(), 0, 50, None, known)).unwrap();
+        let log = |known: Option<String>| block_on(git_log(path.clone(), 0, 50, None, known, None)).unwrap();
         let subjects = |value: &serde_json::Value| value["commits"].as_array().unwrap().iter().map(|commit| commit["subject"].as_str().unwrap().to_string()).collect::<Vec<_>>();
         let commit = |name: &str| {
             std::fs::write(dir.join("f.txt"), name).unwrap();
