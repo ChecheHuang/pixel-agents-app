@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-git-operation-abort"
+description = "Enables the git_operation_abort command without any pre-configured scope."
+commands.allow = ["git_operation_abort"]
+
+[[permission]]
+identifier = "deny-git-operation-abort"
+description = "Denies the git_operation_abort command without any pre-configured scope."
+commands.deny = ["git_operation_abort"]

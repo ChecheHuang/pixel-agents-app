@@ -256,6 +256,8 @@
     // 等使用者確認捨棄的檔案（`kind:path`）、提交框下面的通知
     confirming: null,
     notice: null,
+    // 這次合併自動帶進提交框的訊息（見 updateCommitBox）；null＝沒有進行到一半的操作
+    prefilled: null,
     isBusy: false,
     isGenerating: false,
     // 正在 fetch（Graph 工具列的按鈕）
@@ -634,7 +636,7 @@
     const isAtRoot = plain(view.status?.root ?? gitDir()) === plain(view.dir);
     return { agentId: view.agentId, dir: view.dir, scope: `${gitDir()}|${scope}`, path: isAtRoot ? path : absolutePath, absolutePath, version, isWorktree };
   };
-  const CHANGE_VERSIONS = { staged: '已暫存的變更', unstaged: '未暫存的變更', untracked: '未追蹤的新檔案' };
+  const CHANGE_VERSIONS = { staged: '已暫存的變更', unstaged: '未暫存的變更', untracked: '未追蹤的新檔案', conflict: '合併衝突' };
 
   // 並排的 diff。diffView 是 Rust 整理好的內容（見 git/diffview.rs）：{ kind: 'empty' | 'raw' | 'rows', … }，null＝載入中。
   // scope 讓「隱藏行」的展開狀態在換檔案、重新整理後仍對得上；fetchFold({ id }) 向 Rust 要某一段隱藏行的內容。
@@ -729,10 +731,11 @@
   };
 
   // diff 上方的標題列：檔名、+N −M、開啟檔案、上一處／下一處；沒有檔案時整條藏起來。isMissing＝檔案已不在工作區（刪除），不放開啟檔案
-  const renderDiffHead = ({ headEl, path, stats, scroller, isMissing = false }) => {
+  // hasJumps：沒有行數統計但有地方可以跳（衝突檔的每個衝突區塊）
+  const renderDiffHead = ({ headEl, path, stats, scroller, isMissing = false, hasJumps = false }) => {
     headEl.hidden = path == null;
     if (path == null) return headEl.replaceChildren();
-    const hasChanges = stats != null && stats.added + stats.removed > 0;
+    const hasChanges = hasJumps || (stats != null && stats.added + stats.removed > 0);
     const nav = element({ tag: 'span', className: 'pa-git-diffnav' });
     const sendButton = comments.sendButton(view.agentId);
     if (sendButton) nav.append(sendButton);
@@ -814,6 +817,120 @@
       },
     });
 
+  // ---- 合併衝突 ----
+
+  const conflictsOf = (section) => groupsOf(section).find(({ kind }) => kind === 'conflict')?.files ?? [];
+  // 整個檔案選一邊（side：ours＝目前的、theirs＝來源的）；restart＝還原成剛衝突的樣子重來
+  const TAKE_DONE = { ours: '整個檔案用目前變更', theirs: '整個檔案用來源變更', restart: '已還原成衝突的樣子' };
+  const restartConflict = ({ section, path }) => takeConflictSide({ section, path, side: 'restart' });
+  const takeConflictSide = ({ section, path, side }) =>
+    runAction({
+      section,
+      action: async () => {
+        await invoke('git_conflict_take', { dir: dirOf(section), path, side });
+        const text = `${splitPath(path).name}：${TAKE_DONE[side]}`;
+        return side === 'restart' ? { text, ttl: NOTICE_SUCCESS_MS } : { text, ttl: NOTICE_UNDO_MS, action: { label: '重來這個檔案', run: () => restartConflict({ section, path }) } };
+      },
+    });
+  // 解掉檢視區那個檔案的一個衝突區塊；整個檔案都解完時 Rust 會順手暫存
+  const resolveConflict = ({ path, index, choice, signature }) => {
+    const section = activeSection();
+    return runAction({
+      section,
+      action: async () => {
+        const { remaining } = await invoke('git_conflict_resolve', { dir: dirOf(section), path, index, choice, signature });
+        const undo = { label: '重來這個檔案', run: () => restartConflict({ section, path }) };
+        return remaining === 0
+          ? { text: `✓ ${splitPath(path).name} 的衝突都解完了，已暫存`, kind: 'success', ttl: NOTICE_UNDO_MS, action: undo }
+          : { text: `${splitPath(path).name}：還有 ${remaining} 個衝突`, ttl: NOTICE_UNDO_MS, action: undo };
+      },
+    });
+  };
+  // 三顆按鈕解不了的（要手動混寫）：把衝突的檔案交給正在看的 Claude。只送一行請求，不替它決定怎麼解
+  const askAgentToResolve = ({ section, paths }) => {
+    if (!(window.__paSecurity?.canRun() ?? false)) return showToast('正在看 Claude 的時候才能交給它解');
+    window.__paSkills.send(calc.conflictRequest({ root: section.status?.root ?? dirOf(section), operation: section.status?.operation, paths }));
+    showToast('已經把衝突交給 Claude，解完的檔案會移到「暫存的變更」');
+  };
+  const abortOperation = async (section) => {
+    const label = calc.OPERATION_LABELS[section.status?.operation?.kind] ?? '合併';
+    const isSure = await window.__paUi.confirm({ title: `中止這次${label}？`, lines: ['會回到開始之前的樣子，已經解好的衝突也會一起還原。'], okText: '中止' });
+    if (!isSure) return;
+    const draftKey = draftKeyOf(section);
+    const prefilled = section.prefilled;
+    runAction({
+      section,
+      action: async () => {
+        await invoke('git_operation_abort', { dir: dirOf(section) });
+        // 自動帶入的合併訊息沒被改過就一起清掉
+        replaceDraft({ draftKey, text: '', shouldReplace: (current) => current.trim() === (prefilled ?? '').trim() });
+        return { text: `已中止${label}`, ttl: NOTICE_SUCCESS_MS };
+      },
+    });
+  };
+
+  // 衝突檔的檢視：一般內容照原樣，每個衝突區塊上面一排「接受目前變更｜接受來源變更｜接受兩者變更」（跟 VS Code 一樣）。
+  // 目前＝這個分支現在的內容（<<<<<<< 那一邊）、來源＝要合進來的（>>>>>>> 那一邊）
+  const CONFLICT_CHOICES = [
+    { choice: 'ours', text: '接受目前變更' },
+    { choice: 'theirs', text: '接受來源變更' },
+    { choice: 'both', text: '接受兩者變更' },
+  ];
+  const conflictSide = ({ side, title, label, text }) => {
+    const box = element({ tag: 'div', className: 'pa-git-conflict-side', attributes: { 'data-side': side } });
+    box.append(element({ tag: 'div', className: 'pa-git-conflict-label', text: label ? `${title}（${label}）` : title }), element({ tag: 'pre', text: text || '（這一邊沒有內容）' }));
+    return box;
+  };
+  const renderConflictView = ({ path, conflictView }) => {
+    const section = activeSection();
+    const root = element({ tag: 'div', className: 'pa-git-conflict' });
+    const blocks = conflictView.segments.filter((segment) => segment.text == null);
+    const hint =
+      conflictView.isMissing
+        ? '這個檔案在其中一邊被刪掉了，沒有內容可以逐段比對：用下面的按鈕決定整個檔案要留哪一邊。'
+        : blocks.length === 0
+          ? '這個檔案裡沒有衝突標記（可能是一邊刪除、一邊修改，或已經在別處解完）：選一邊，或在清單上按「+」標記為已解決。'
+          : `還有 ${blocks.length} 個衝突${section.status?.operation?.kind === 'rebase' ? '。rebase 時「目前」是要接上去的那個分支，「來源」是你正在重放的 commit' : ''}`;
+    const bar = element({ tag: 'div', className: 'pa-git-conflict-bar' });
+    const barButton = ({ text, title, onClick }) => {
+      const button = element({ tag: 'button', className: 'pa-git-btn', text, attributes: { type: 'button', title } });
+      button.addEventListener('click', onClick);
+      return button;
+    };
+    bar.append(
+      element({ tag: 'span', text: hint }),
+      element({ tag: 'span', className: 'pa-git-spacer' }),
+      barButton({ text: '整檔用目前的', title: '整個檔案用目前變更（這個分支的版本）', onClick: () => takeConflictSide({ section, path, side: 'ours' }) }),
+      barButton({ text: '整檔用來源的', title: '整個檔案用來源變更（合進來的版本）', onClick: () => takeConflictSide({ section, path, side: 'theirs' }) }),
+      barButton({ text: '交給 Claude 解', title: '請正在看的 Claude 解這個檔案的衝突（要手動混寫兩邊時用）', onClick: () => askAgentToResolve({ section, paths: [path] }) }),
+    );
+    root.append(bar);
+    const indexOf = { next: 0 };
+    conflictView.segments.forEach((segment) => {
+      if (segment.text != null) return root.append(element({ tag: 'pre', className: 'pa-git-conflict-plain', text: segment.text }));
+      const index = indexOf.next;
+      indexOf.next += 1;
+      const block = element({ tag: 'div', className: 'pa-git-conflict-block', attributes: { 'data-change-start': '' } });
+      const actions = element({ tag: 'div', className: 'pa-git-conflict-actions' });
+      actions.append(
+        ...CONFLICT_CHOICES.map(({ choice, text }) => {
+          const button = element({ tag: 'button', className: 'pa-git-link', text, attributes: { type: 'button' } });
+          button.addEventListener('click', () => resolveConflict({ path, index, choice, signature: conflictView.signature }));
+          return button;
+        }),
+        element({ tag: 'span', className: 'pa-git-conflict-line', text: `第 ${segment.line} 行` }),
+      );
+      block.append(
+        actions,
+        conflictSide({ side: 'ours', title: '目前變更', label: segment.oursLabel, text: segment.ours }),
+        ...(segment.base == null ? [] : [conflictSide({ side: 'base', title: '兩邊共同的原始版本', label: '', text: segment.base })]),
+        conflictSide({ side: 'theirs', title: '來源變更', label: segment.theirsLabel, text: segment.theirs }),
+      );
+      root.append(block);
+    });
+    return root;
+  };
+
   const draftKeyOf = (section) => `${view.agentId}|${section.repo ?? ''}`;
   // 改掉草稿，畫面上那個輸入框也跟著換（途中切走再切回來時，輸入框已經是新的）。shouldReplace 看目前的字決定要不要換
   const replaceDraft = ({ draftKey, text, shouldReplace = () => true }) => {
@@ -826,14 +943,16 @@
     autosizeMessage(textarea);
     return textarea;
   };
+  // 合併、rebase…到一半時這顆是「繼續」：merge／cherry-pick／revert 用框裡的訊息提交，rebase 沿用原本的訊息（框可以是空的）
   const commit = ({ section, textarea }) => {
     const message = textarea.value.trim();
-    if (!message) return;
+    const operation = section.status?.operation ?? null;
+    if (!message && operation?.kind !== 'rebase') return;
     const draftKey = draftKeyOf(section);
     runAction({
       section,
       action: async () => {
-        const summary = await invoke('git_commit', { dir: dirOf(section), message });
+        const summary = await invoke(operation ? 'git_operation_continue' : 'git_commit', { dir: dirOf(section), message });
         // 提交途中又打了別的字就留著
         replaceDraft({ draftKey, text: '', shouldReplace: (current) => current.trim() === message });
         return { text: `✓ ${summary || '已提交'}`, kind: 'success', ttl: NOTICE_SUCCESS_MS };
@@ -894,11 +1013,30 @@
     const button = find('.pa-git-commit');
     const notice = find('.pa-git-notice');
     const hasStaged = groupsOf(section).some(({ kind, files }) => kind === 'staged' && files.length > 0);
-    const isLocked = section.isBusy || section.isGenerating || !hasStaged;
+    // 合併、rebase…到一半：提交鈕變成「繼續」，衝突解完才能按；多一顆「中止」
+    const operation = section.status?.operation ?? null;
+    const conflicts = conflictsOf(section).length;
+    const isRebase = operation?.kind === 'rebase';
+    const isLocked = section.isBusy || section.isGenerating || (operation ? conflicts > 0 : !hasStaged);
+    // git 準備好的合併訊息：每次操作只帶入一次，框裡已經有字就不蓋
+    if (operation?.message && section.prefilled !== operation.message) {
+      section.prefilled = operation.message;
+      replaceDraft({ draftKey: draftKeyOf(section), text: operation.message, shouldReplace: (current) => current.trim() === '' });
+    }
+    if (!operation && section.prefilled != null) section.prefilled = null;
+    const banner = find('.pa-git-operation');
+    if (banner.hidden === Boolean(operation)) banner.hidden = !operation;
+    setIfChanged({ el: banner, name: 'textContent', value: operation ? calc.operationSummary({ operation, conflicts }) : '' });
+    const abort = find('.pa-git-abort');
+    if (abort.hidden === Boolean(operation)) abort.hidden = !operation;
+    if (abort.disabled !== section.isBusy) abort.disabled = section.isBusy;
     // 每次重畫每一段都會走到這裡（資料夾底下可能有幾十個 repo）：值沒變的不寫
-    setIfChanged({ el: textarea, name: 'placeholder', value: `訊息（Ctrl+Enter 提交到 ${section.status?.branch ?? ''}）` });
-    button.disabled = isLocked || textarea.value.trim() === '';
-    setIfChanged({ el: button, name: 'title', value: hasStaged ? '提交暫存的變更' : '先暫存要提交的檔案' });
+    const placeholder = isRebase ? 'rebase 沿用原本的 commit 訊息，不用填' : `訊息（Ctrl+Enter ${operation ? '繼續' : `提交到 ${section.status?.branch ?? ''}`}）`;
+    setIfChanged({ el: textarea, name: 'placeholder', value: placeholder });
+    setIfChanged({ el: button, name: 'textContent', value: operation ? '✓ 繼續' : '✓ 提交' });
+    button.disabled = isLocked || (!isRebase && textarea.value.trim() === '');
+    const continueTitle = conflicts > 0 ? `還有 ${conflicts} 個檔案的衝突沒解` : '衝突都解完了：完成這次操作';
+    setIfChanged({ el: button, name: 'title', value: operation ? continueTitle : hasStaged ? '提交暫存的變更' : '先暫存要提交的檔案' });
     const canCheck = Boolean(section.status) && (window.__paSecurity?.canRun() ?? false);
     const security = find('.pa-git-security');
     if (security.disabled === canCheck) security.disabled = !canCheck;
@@ -965,10 +1103,18 @@
         section,
         isMissing: letter === 'D',
         leading: [openInFilesItem({ path: file.path, isMissing: letter === 'D', section }), revealInFilesItem({ path: file.path, isMissing: letter === 'D', section })],
-        extra: [
-          { label: kind === 'staged' ? '取消暫存' : '暫存', onClick: () => (kind === 'staged' ? unstage : stage)({ section, paths: [file.path] }) },
-          ...(kind === 'staged' ? [] : [{ label: '捨棄變更…', onClick: () => askDiscard({ section, confirmKey }) }]),
-        ],
+        extra:
+          kind === 'conflict'
+            ? [
+                { label: '整個檔案用目前變更', onClick: () => takeConflictSide({ section, path: file.path, side: 'ours' }) },
+                { label: '整個檔案用來源變更', onClick: () => takeConflictSide({ section, path: file.path, side: 'theirs' }) },
+                { label: '標記為已解決（暫存）', onClick: () => stage({ section, paths: [file.path] }) },
+                { label: '交給 Claude 解', onClick: () => askAgentToResolve({ section, paths: [file.path] }) },
+              ]
+            : [
+                { label: kind === 'staged' ? '取消暫存' : '暫存', onClick: () => (kind === 'staged' ? unstage : stage)({ section, paths: [file.path] }) },
+                ...(kind === 'staged' ? [] : [{ label: '捨棄變更…', onClick: () => askDiscard({ section, confirmKey }) }]),
+              ],
       });
     });
     row.append(window.__paGitFiles.fileIconOf({ name: splitPath(file.path).name, element }), ...renderFileLabel({ path: file.path }));
@@ -991,7 +1137,13 @@
     const actions = element({ tag: 'span', className: 'pa-git-actions' });
     // 已刪除的檔案沒東西可開
     if (letter !== 'D') actions.append(openFileButton({ path: file.path, section }));
-    if (kind === 'staged') {
+    if (kind === 'conflict') {
+      actions.append(
+        iconButton({ text: '◀', title: '整個檔案用目前變更（這個分支的版本）', onClick: () => takeConflictSide({ section, path: file.path, side: 'ours' }) }),
+        iconButton({ text: '▶', title: '整個檔案用來源變更（合進來的版本）', onClick: () => takeConflictSide({ section, path: file.path, side: 'theirs' }) }),
+        iconButton({ text: '+', title: '標記為已解決（暫存）', onClick: () => stage({ section, paths: [file.path] }) }),
+      );
+    } else if (kind === 'staged') {
       actions.append(iconButton({ text: '−', title: '取消暫存', onClick: () => unstage({ section, paths: [file.path] }) }));
     } else {
       actions.append(
@@ -1035,9 +1187,11 @@
         element({ tag: 'span', text: title }),
         element({ tag: 'span', className: 'pa-git-count', text: String(files.length) }),
         element({ tag: 'span', className: 'pa-git-spacer' }),
-        kind === 'staged'
-          ? iconButton({ text: '−', title: '全部取消暫存', onClick: () => unstage({ section, paths }), isDisabled: section.isBusy })
-          : iconButton({ text: '+', title: '全部暫存', onClick: () => stage({ section, paths }), isDisabled: section.isBusy }),
+        kind === 'conflict'
+          ? iconButton({ text: '🤖', title: '請正在看的 Claude 解這些衝突', onClick: () => askAgentToResolve({ section, paths }), isDisabled: section.isBusy })
+          : kind === 'staged'
+            ? iconButton({ text: '−', title: '全部取消暫存', onClick: () => unstage({ section, paths }), isDisabled: section.isBusy })
+            : iconButton({ text: '+', title: '全部暫存', onClick: () => stage({ section, paths }), isDisabled: section.isBusy }),
       );
       return [header, ...(isCollapsed ? [] : files.map((file) => changeRowOf({ section, kind, file, previous })))];
     });
@@ -1103,10 +1257,12 @@
       event.stopPropagation();
       if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !commitButton.disabled) commit({ section, textarea });
     });
+    const abortButton = element({ tag: 'button', className: 'pa-git-abort', text: '中止', attributes: { type: 'button', hidden: '', title: '中止這次操作，回到開始之前的樣子' } });
+    abortButton.addEventListener('click', () => abortOperation(section));
     const commitRow = element({ tag: 'div', className: 'pa-git-commitrow' });
-    commitRow.append(securityButton, generateButton, commitButton);
+    commitRow.append(securityButton, generateButton, abortButton, commitButton);
     const commitBox = element({ tag: 'div', className: 'pa-git-commitbox' });
-    commitBox.append(textarea, commitRow);
+    commitBox.append(element({ tag: 'div', className: 'pa-git-operation', attributes: { hidden: '' } }), textarea, commitRow);
     const list = element({ tag: 'div', className: 'pa-git-section-list', attributes: { tabindex: '0', role: 'listbox' } });
     list.addEventListener('keydown', (event) => onChangesKey({ event, section }));
     // 通知放在會收合的部分外面：收著時按 Pull 也看得到結果
@@ -1182,7 +1338,7 @@
         section.error,
         section.confirming,
         section.isBusy,
-        ['staged', 'unstaged', 'untracked'].filter((kind) => collapsedGroups.has(groupKeyOf({ section, kind }))),
+        ['conflict', 'staged', 'unstaged', 'untracked'].filter((kind) => collapsedGroups.has(groupKeyOf({ section, kind }))),
       ]);
       if (section.listKey !== key) {
         section.listKey = key;
@@ -1239,6 +1395,13 @@
       return renderDiffHead({ headEl, path: null, stats: null, scroller: diffEl });
     }
     const { kind, path } = view.selected;
+    // 衝突中的檔案不是 diff：畫成一段一段、每個衝突區塊可以選邊
+    if (view.diffView?.kind === 'conflict') {
+      diffEl.replaceChildren(renderConflictView({ path, conflictView: view.diffView }));
+      renderDiffHead({ headEl, path, stats: null, scroller: diffEl, isMissing: view.diffView.isMissing, hasJumps: view.diffView.segments.some((segment) => segment.text == null) });
+      shownDiffs.change = inputs();
+      return;
+    }
     const scope = `${kind}:${path}`;
     const context = reviewContext({ scope, path, version: CHANGE_VERSIONS[kind] ?? '未提交的變更', isWorktree: kind !== 'staged' });
     if (comments.holdsRender({ diffEl, ...context })) return;
@@ -2295,7 +2458,9 @@
       const diffKey = selectionKey(selected);
       // 跟上次同一個檔案才帶 diff 的簽章
       const known = diffKey != null && diffKey === view.diffKey ? view.diffSignature : null;
-      const diffAnswer = selected ? await invoke('git_diff', { dir, path: selected.path, kind: selected.kind, palette: codePalette(), known }) : null;
+      const readSelected = () =>
+        selected.kind === 'conflict' ? invoke('git_conflict_view', { dir, path: selected.path, known }) : invoke('git_diff', { dir, path: selected.path, kind: selected.kind, palette: codePalette(), known });
+      const diffAnswer = selected ? await readSelected() : null;
       if (isStale()) return;
       const isDiffChanged = diffAnswer != null && !diffAnswer.unchanged;
       const isChanged = isStatusChanged || isDiffChanged || selectionKey(view.selected) !== diffKey || view.error !== null;
@@ -2772,7 +2937,7 @@
       consume(event);
       return (selected.kind === 'staged' ? unstage : stage)({ section, paths: [selected.path] });
     }
-    if ((event.key === 'Delete' || event.key === 'Backspace') && selected.kind !== 'staged') {
+    if ((event.key === 'Delete' || event.key === 'Backspace') && selected.kind !== 'staged' && selected.kind !== 'conflict') {
       consume(event);
       return askDiscard({ section, confirmKey });
     }

@@ -6,6 +6,41 @@ const assert = require('node:assert');
 global.window = {};
 require('./git-calc.js');
 const { remoteErrorSummary, isSameLogHead, isWatchCheckDue, lastFetchAfter } = global.window.__paGitCalc;
+const { groupChanges, letterOf, followSelection, operationSummary, conflictRequest } = global.window.__paGitCalc;
+
+test('groupChanges：衝突中的檔案只放在「合併變更」，而且排最前面', () => {
+  const changes = [
+    { path: 'a.ts', index: 'M', worktree: ' ' },
+    { path: 'both.ts', index: 'U', worktree: 'U' },
+    { path: 'added-twice.ts', index: 'A', worktree: 'A' },
+    { path: 'gone.ts', index: 'U', worktree: 'D' },
+    { path: 'b.ts', index: ' ', worktree: 'M' },
+  ];
+  const groups = groupChanges(changes);
+  assert.deepStrictEqual(groups.map(({ kind, files }) => [kind, files.map((file) => file.path)]), [
+    ['conflict', ['both.ts', 'added-twice.ts', 'gone.ts']],
+    ['staged', ['a.ts']],
+    ['unstaged', ['b.ts']],
+  ]);
+  assert.strictEqual(letterOf({ kind: 'conflict', file: changes[1] }), '!');
+});
+
+test('followSelection：衝突解完（暫存）後，選取跟著檔案到「暫存的變更」', () => {
+  const groups = groupChanges([{ path: 'both.ts', index: 'M', worktree: ' ' }]);
+  assert.deepStrictEqual(followSelection({ groups, selected: { kind: 'conflict', path: 'both.ts' } }), { kind: 'staged', path: 'both.ts' });
+});
+
+test('operationSummary：還有衝突時說剩幾個，解完提示按繼續', () => {
+  assert.strictEqual(operationSummary({ operation: { kind: 'merge' }, conflicts: 3 }), '合併到一半：還有 3 個檔案有衝突');
+  assert.strictEqual(operationSummary({ operation: { kind: 'rebase' }, conflicts: 0 }), 'rebase到一半：衝突都解完了，按「繼續」完成');
+});
+
+test('conflictRequest：一行、列出檔案，太多就只列前面幾個', () => {
+  const few = conflictRequest({ root: 'C:/repo', operation: { kind: 'merge' }, paths: ['a.ts', 'b.ts'] });
+  assert.ok(!few.includes('\n') && few.includes('a.ts、b.ts。') && few.includes('不要 commit'));
+  const many = conflictRequest({ root: 'C:/repo', operation: { kind: 'rebase' }, paths: Array.from({ length: 25 }, (_, index) => `f${index}.ts`) });
+  assert.ok(many.includes('f19.ts等 25 個') && !many.includes('f20.ts') && many.includes('rebase到一半'));
+});
 
 test('remoteErrorSummary：推不上去時留下被拒絕的原因，不要 hint', () => {
   const output = [

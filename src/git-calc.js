@@ -4,10 +4,14 @@
 (() => {
   // ---- 變更清單 ----
 
-  // 一個檔案可以同時在「已暫存」與「未暫存」（暫存後又改了）
+  // 合併衝突中的檔案：git status 的兩個狀態字元是這幾種組合（兩邊都改 UU、兩邊都新增 AA、一邊刪一邊改 UD／DU…）
+  const CONFLICT_STATES = new Set(['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU']);
+  const isConflict = ({ index, worktree }) => CONFLICT_STATES.has(`${index}${worktree}`);
+  // 一個檔案可以同時在「已暫存」與「未暫存」（暫存後又改了）；衝突中的只放在「合併變更」，解完（暫存）才會移到「暫存的變更」
   const GROUPS = [
-    { kind: 'staged', title: '暫存的變更', has: ({ index }) => index !== ' ' && index !== '?' },
-    { kind: 'unstaged', title: '變更', has: ({ index, worktree }) => worktree !== ' ' && index !== '?' },
+    { kind: 'conflict', title: '合併變更', has: isConflict },
+    { kind: 'staged', title: '暫存的變更', has: (file) => !isConflict(file) && file.index !== ' ' && file.index !== '?' },
+    { kind: 'unstaged', title: '變更', has: (file) => !isConflict(file) && file.worktree !== ' ' && file.index !== '?' },
     { kind: 'untracked', title: '未追蹤', has: ({ index }) => index === '?' },
   ];
   const groupChanges = (changes) =>
@@ -15,9 +19,10 @@
       ({ files }) => files.length > 0,
     );
 
-  // 狀態字元：已暫存看 index，其他看 worktree；未追蹤顯示成 U（跟 VS Code 一樣）
-  const LETTER_LABELS = { M: '修改', A: '新增', D: '刪除', R: '改名', C: '複製', U: '衝突', T: '型態變更' };
+  // 狀態字元：已暫存看 index，其他看 worktree；未追蹤顯示成 U、衝突顯示成 !（跟 VS Code 一樣）
+  const LETTER_LABELS = { M: '修改', A: '新增', D: '刪除', R: '改名', C: '複製', U: '衝突', T: '型態變更', '!': '衝突' };
   const letterOf = ({ kind, file }) => {
+    if (kind === 'conflict') return '!';
     const raw = kind === 'staged' ? file.index : file.worktree === ' ' ? file.index : file.worktree;
     return raw === '?' ? 'U' : raw;
   };
@@ -26,6 +31,28 @@
   const splitPath = (path) => {
     const cut = path.lastIndexOf('/');
     return cut < 0 ? { name: path, dir: '' } : { name: path.slice(cut + 1), dir: path.slice(0, cut) };
+  };
+
+  // ---- 進行到一半的操作（合併、rebase…）----
+
+  // status.operation.kind → 畫面上怎麼稱呼
+  const OPERATION_LABELS = { merge: '合併', rebase: 'rebase', 'cherry-pick': 'cherry-pick', revert: 'revert' };
+  // 提交框上方那一行：現在在做什麼、還剩幾個衝突
+  const operationSummary = ({ operation, conflicts }) => {
+    const label = OPERATION_LABELS[operation.kind] ?? operation.kind;
+    return conflicts > 0 ? `${label}到一半：還有 ${conflicts} 個檔案有衝突` : `${label}到一半：衝突都解完了，按「繼續」完成`;
+  };
+  // 請 agent 解衝突時列出的檔案上限（一定要一行、而且要短，見 security-check.js 的 requestText）
+  const MAX_LISTED_CONFLICTS = 20;
+  const conflictRequest = ({ root, operation, paths }) => {
+    const label = OPERATION_LABELS[operation?.kind] ?? '合併';
+    const listed = paths.slice(0, MAX_LISTED_CONFLICTS).join('、');
+    const more = paths.length > MAX_LISTED_CONFLICTS ? `等 ${paths.length} 個` : '';
+    return [
+      `${root} 這個 repo ${label}到一半，這些檔案有衝突：${listed}${more}。`,
+      '請逐一解掉衝突標記，兩邊的意圖都要保留；拿不準該留哪一邊的先問我。',
+      '解完的檔案用 git add 標記為已解決，但不要 commit、也不要 --continue，我看過再自己繼續。',
+    ].join('');
   };
 
   // 還沒追蹤的整個資料夾 git 只列「dir/」一筆，沒有 diff 可看：不能選
@@ -227,6 +254,10 @@
     lastFetchAfter,
     LETTER_LABELS,
     groupChanges,
+    isConflict,
+    OPERATION_LABELS,
+    operationSummary,
+    conflictRequest,
     letterOf,
     splitPath,
     isStillListed,

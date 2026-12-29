@@ -12,6 +12,8 @@ mod watch;
 // 開在獨立分支（worktree）的 agent：建立、合併回原分支、丟棄
 pub mod setup;
 pub mod worktree;
+// 合併衝突：進行到一半的操作、衝突區塊
+pub mod conflict;
 
 use crate::files::highlight::Palette;
 use serde_json::{json, Value};
@@ -144,7 +146,8 @@ fn read_status(root: &Path) -> Result<status::StatusSummary, String> {
     Ok(status::StatusSummary { branch, stashes, changes: status::parse_v1(&v1), ..Default::default() })
 }
 
-/// 回傳 { root, branch, upstream, ahead, behind, stashes, changes: [{ path, index, worktree }], signature }；
+/// 回傳 { root, branch, upstream, ahead, behind, stashes, operation, changes: [{ path, index, worktree }], signature }；
+/// operation 是進行到一半的 merge／rebase／cherry-pick／revert（{ kind, message }，沒有就是 null，見 conflict.rs）；
 /// index／worktree 是 git status 的兩個狀態字元（M 修改、A 新增、D 刪除、R 改名、? 未追蹤…）。
 /// known 是前端上次拿到的簽章，沒變就只回 { unchanged: true }
 #[tauri::command]
@@ -163,6 +166,7 @@ pub async fn git_status(dir: String, known: Option<String>) -> Result<Value, Str
         "ahead": summary.ahead,
         "behind": summary.behind,
         "stashes": summary.stashes,
+        "operation": conflict::operation_json(&root),
         "changes": changes,
     });
     let signature = signature_of(&value.to_string());

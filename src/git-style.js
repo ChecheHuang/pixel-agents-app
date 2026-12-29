@@ -107,6 +107,27 @@
     }
     #${PANEL_ID} .pa-git-commit:hover:not(:disabled) { filter: brightness(1.15); }
     #${PANEL_ID} .pa-git-commit:disabled { opacity: .45; cursor: default; }
+    /* 合併、rebase…到一半：提交框上方的說明與「中止」 */
+    #${PANEL_ID} .pa-git-operation { padding: 4px 8px; font-size: 13px; color: var(--pa-git-mod); border-left: 3px solid var(--pa-git-mod); background: color-mix(in srgb, var(--pa-git-mod) 12%, transparent); }
+    #${PANEL_ID} .pa-git-abort { flex: none; height: 30px; padding: 0 10px; cursor: pointer; white-space: nowrap; color: var(--pa-git-del); background: var(--color-btn-bg, #2a2a3e); border: 1px solid var(--color-border, #4a4a6a); }
+    #${PANEL_ID} .pa-git-abort:hover:not(:disabled) { background: var(--color-panel-hover, #3a3a52); }
+    #${PANEL_ID} .pa-git-abort:disabled { opacity: .45; cursor: default; }
+    #${PANEL_ID} .pa-git-letter[data-letter="!"] { color: var(--pa-git-del); }
+    /* 衝突檔的檢視：目前變更綠、來源變更藍紫（跟 VS Code 一樣的配法） */
+    #${PANEL_ID} .pa-git-conflict pre { margin: 0; padding: 0 16px; white-space: pre; font-family: ${MONO_FONT}; }
+    #${PANEL_ID} .pa-git-conflict-bar, #${PANEL_ID} .pa-git-conflict-bar *, #${PANEL_ID} .pa-git-conflict-actions, #${PANEL_ID} .pa-git-conflict-actions *, #${PANEL_ID} .pa-git-conflict-label { font-family: ${UI_FONT}; }
+    #${PANEL_ID} .pa-git-conflict-bar { position: sticky; top: 0; left: 0; z-index: 1; display: flex; align-items: center; gap: 6px; padding: 6px 12px; font-size: 13px; background: var(--color-bg, #1e1e2e); border-bottom: 1px solid var(--pa-git-line); }
+    #${PANEL_ID} .pa-git-conflict-bar .pa-git-btn { flex: none; height: 24px; padding: 0 8px; font-size: 13px; color: var(--color-text, #ffffffe6); }
+    #${PANEL_ID} .pa-git-conflict-plain { color: var(--color-text-muted, #ffffffb0); }
+    #${PANEL_ID} .pa-git-conflict-block { margin: 4px 0; border-top: 1px solid var(--pa-git-line); border-bottom: 1px solid var(--pa-git-line); }
+    #${PANEL_ID} .pa-git-conflict-actions { display: flex; align-items: center; gap: 4px; padding: 2px 12px; font-size: 13px; }
+    #${PANEL_ID} .pa-git-conflict-line { margin-left: auto; color: var(--color-text-muted, #ffffff80); }
+    #${PANEL_ID} .pa-git-conflict-label { padding: 1px 16px; font-size: 12px; font-weight: 600; }
+    #${PANEL_ID} .pa-git-conflict-side[data-side="ours"] { background: color-mix(in srgb, var(--pa-git-add) 16%, transparent); }
+    #${PANEL_ID} .pa-git-conflict-side[data-side="ours"] .pa-git-conflict-label { background: color-mix(in srgb, var(--pa-git-add) 34%, transparent); }
+    #${PANEL_ID} .pa-git-conflict-side[data-side="theirs"] { background: color-mix(in srgb, var(--pa-git-info) 16%, transparent); }
+    #${PANEL_ID} .pa-git-conflict-side[data-side="theirs"] .pa-git-conflict-label { background: color-mix(in srgb, var(--pa-git-info) 34%, transparent); }
+    #${PANEL_ID} .pa-git-conflict-side[data-side="base"] { opacity: .7; }
     #${PANEL_ID} .pa-git-notice { font-size: 13px; color: var(--color-text-muted, #ffffff80); white-space: pre-wrap; overflow-wrap: anywhere; }
     #${PANEL_ID} .pa-git-notice[data-error="true"] { color: var(--color-status-error, #ff6b6b); }
     /* scroll-padding：用鍵盤選到的列不要被黏在上面的 repo 標題列蓋住 */

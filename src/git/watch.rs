@@ -19,13 +19,14 @@ const MAX_WATCHED: usize = 12;
 /// 工作區裡不必理會的資料夾：依賴與建置產物，改動又多又跟 Git 面板無關（它們通常也在 .gitignore 裡）
 const IGNORED_DIRECTORIES: [&str; 8] = ["node_modules", "target", ".venv", "venv", "__pycache__", ".next", ".nuxt", ".gradle"];
 /// .git 裡值得理會的項目：HEAD、index、refs（分支與標籤）、stash、合併／rebase 進行中的標記
-const RELEVANT_GIT_ENTRIES: [&str; 9] = [
+const RELEVANT_GIT_ENTRIES: [&str; 10] = [
     "HEAD",
     "index",
     "packed-refs",
     "refs",
     "MERGE_HEAD",
     "CHERRY_PICK_HEAD",
+    "REVERT_HEAD",
     "REBASE_HEAD",
     "rebase-merge",
     "rebase-apply",
