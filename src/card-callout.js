@@ -236,7 +236,19 @@
   };
 
   const ENDED_HINT = '這個 Claude 已經結束了，卡片等一下會自己消失';
+  // 正在處理（含對話框還開著）的外部 agent。叫不出視窗時下面會切到它的卡片，切卡片是送一個點擊（notify.js 的 activate），
+  // 而卡片被點又會回到這裡（agent-status.js）：不擋的話會一直繞，對話框不停被新的換掉、按鈕永遠按不到
+  const focusing = new Set();
   const focusExternal = async (agentId) => {
+    if (focusing.has(agentId)) return;
+    focusing.add(agentId);
+    try {
+      await focusExternalOnce(agentId);
+    } finally {
+      focusing.delete(agentId);
+    }
+  };
+  const focusExternalOnce = async (agentId) => {
     const invoke = window.__TAURI_INTERNALS__?.invoke;
     try {
       if (!invoke) throw new Error('沒有 Tauri');

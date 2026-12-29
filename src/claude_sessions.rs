@@ -86,12 +86,14 @@ fn encoded(path: &str) -> String {
     path.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect()
 }
 
-/// 找到的 Claude：pid、工作資料夾、是不是 Claude 桌面版開的（session 檔的 entrypoint 是 claude-desktop）
+/// 找到的 Claude：pid、工作資料夾、是不是 Claude 桌面版開的（session 檔的 entrypoint 是 claude-desktop）、
+/// 是不是 Claude 的背景 session（session 檔的 kind 是 bg：由 Claude 的常駐程序養著，關掉看它的終端機它也還在跑）
 #[derive(Debug, PartialEq)]
 struct Picked {
     pid: u32,
     cwd: String,
     is_desktop: bool,
+    is_detached: bool,
 }
 
 /// 外部 agent 是哪個還活著的 Claude 程序：有 session id 就用它對；沒有就用資料夾名稱對。
@@ -109,7 +111,12 @@ fn pick_session(files: &[(u32, Value)], running: &HashSet<u32>, session: Option<
     let by_folder = || folder.filter(|folder| !folder.is_empty()).and_then(|folder| alive().find(|(_, info)| is_folder(info, folder)));
     by_session
         .or_else(by_folder)
-        .map(|(pid, info)| Picked { pid: *pid, cwd: cwd_of(info), is_desktop: info["entrypoint"].as_str() == Some("claude-desktop") })
+        .map(|(pid, info)| Picked {
+            pid: *pid,
+            cwd: cwd_of(info),
+            is_desktop: info["entrypoint"].as_str() == Some("claude-desktop"),
+            is_detached: info["kind"].as_str() == Some("bg"),
+        })
 }
 
 /// 別的 agent 已經認走的 Claude，不能再靠「資料夾名稱一樣」對給這個 agent：工坊重開後，上一輪的對話會變成殘留的外部 agent，
@@ -195,6 +202,8 @@ enum Location {
     Window { hwnd: isize, owner: u32 },
     /// 小程式裡某個 agent 在背景開的 Claude，沒有自己的視窗
     Background,
+    /// Claude 的背景 session：由 Claude 的常駐程序養著，沒有視窗
+    Detached,
     /// 還在跑，但找不到視窗（例如從已經關掉的終端機開的）
     NoWindow,
 }
@@ -387,6 +396,10 @@ fn bring_to_front(hwnd: isize) -> Result<(), String> {
 /// 比對標題用 Claude 自己記的真實資料夾名稱（卡片上的名稱可能是編碼過的）
 #[cfg(windows)]
 fn location_of(picked: &Picked, all: &std::collections::HashMap<u32, (u32, String)>, desktop: &Desktop) -> Location {
+    // 背景 session 的上層是 Claude 的常駐程序，不在任何視窗裡：不往下找，免得用資料夾名稱對到不相干的視窗
+    if picked.is_detached {
+        return Location::Detached;
+    }
     if picked.is_desktop {
         if let Some((hwnd, owner)) = desktop_window(&desktop.windows, |pid| all.get(&pid).map(|(_, exe)| exe.clone())) {
             return Location::Window { hwnd, owner };
@@ -417,6 +430,7 @@ fn external_focus_now(session: Option<String>, folder: Option<String>) -> Result
         match location_of(&picked, &all, &desktop()) {
             Location::Window { hwnd, .. } => bring_to_front(hwnd).map(|()| true),
             Location::Background => Err("它是小程式裡某個 agent 在背景開的 Claude，沒有自己的視窗可以叫出來".to_string()),
+            Location::Detached => Err("這是 Claude 的背景 session：關掉終端機後它還在背景跑，沒有視窗可以叫出來".to_string()),
             Location::NoWindow => Err("找不到它所在的視窗（可能是從已經關掉的終端機開的）".to_string()),
         }
     }
@@ -456,6 +470,7 @@ fn external_hosts_now(agents: Vec<Value>, claimed: Option<Vec<String>>) -> Value
                     json!({ "short": short, "full": format!("在 {full} 裡開的，點一下叫出那個視窗") })
                 }
                 Location::Background => json!({ "short": "背景", "full": "小程式裡某個 agent 在背景開的 Claude，沒有自己的視窗" }),
+                Location::Detached => json!({ "short": "背景", "full": "Claude 的背景 session：關掉終端機後還在背景跑，沒有視窗" }),
                 Location::NoWindow => json!({ "short": "外部", "full": "在小程式外面開的，但找不到它所在的視窗" }),
             }
         };
@@ -516,9 +531,13 @@ mod tests {
         assert_eq!(pid(None, Some("1d0459")), Some(50));
         assert_eq!(
             pick_session(&files, &running, Some("e"), None),
-            Some(Picked { pid: 50, cwd: r"C:\Users\me\Claude\scratch-2026-12-13-1d0459".to_string(), is_desktop: true })
+            Some(Picked { pid: 50, cwd: r"C:\Users\me\Claude\scratch-2026-12-13-1d0459".to_string(), is_desktop: true, is_detached: false })
         );
         assert_eq!(pick_session(&files, &running, Some("a"), None).map(|picked| picked.is_desktop), Some(false));
+        // Claude 的背景 session（kind 是 bg）要認得出來：它沒有視窗
+        let detached = vec![(70, json!({ "sessionId": "f", "cwd": r"C:\work\app", "kind": "bg" }))];
+        assert_eq!(pick_session(&detached, &HashSet::from([70]), Some("f"), None).map(|picked| picked.is_detached), Some(true));
+        assert_eq!(pick_session(&files, &running, Some("a"), None).map(|picked| picked.is_detached), Some(false));
     }
 
     #[test]
