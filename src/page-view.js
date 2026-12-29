@@ -54,7 +54,8 @@
   // `${agentId}|${path}` → iframe；每個分頁各留一個，切換分頁不會讓頁面重新載入、使用者寫到一半的評論也還在
   const frames = new Map();
   // 資料夾裡已經有的頁面（第一次列出時記下，之後出現的才是「新頁面」）
-  const knownPages = { paths: null, list: [] };
+  // renamed：使用者取過名字的頁面（路徑 → 名字）；newest：看過最新的修改時間
+  const knownPages = { paths: null, list: [], renamed: new Map(), newest: 0 };
   const ui = { isDirty: true, lastPoll: 0, lastScan: 0, lastNewPages: 0, pagesView: null };
   const touch = () => {
     ui.isDirty = true;
@@ -83,7 +84,8 @@
 
   // ---- 讀頁面 ----
 
-  const titleOf = (path) => pageCache.get(path)?.title || path.split(/[\\/]/).pop();
+  // 使用者自己取的名字優先（清單給的）；沒有才用頁面原本的標題
+  const titleOf = (path) => knownPages.renamed.get(path) || pageCache.get(path)?.title || path.split(/[\\/]/).pop();
 
   // 檔案沒變（簽章一樣）Rust 只回 unchanged；檔案不在了（被新頁面取代、被清掉）就把所有 agent 的這個分頁拿掉。
   // 同一頁同時只讀一次（同步每一輪都會檢查有沒有還沒讀的分頁）
@@ -191,20 +193,24 @@
       .filter(Boolean);
     return [...new Set(folders)];
   };
+  const listSignature = (page) => [page.path, page.modified, page.title, page.isPinned];
   const pollNewPages = async () => {
     const pages = await invoke('pages_list', { folders: openFolders() }).catch(() => null);
     if (!pages) return;
     pages.forEach((page) => pageCache.set(page.path, { ...(pageCache.get(page.path) ?? { signature: null, html: '', error: null }), title: page.title }));
-    const isListChanged = JSON.stringify(pages.map((page) => [page.path, page.modified, page.title])) !== JSON.stringify(knownPages.list.map((page) => [page.path, page.modified, page.title]));
+    const isListChanged = JSON.stringify(pages.map(listSignature)) !== JSON.stringify(knownPages.list.map(listSignature));
     knownPages.list = pages;
+    knownPages.renamed = new Map(pages.filter((page) => page.isRenamed).map((page) => [page.path, page.title]));
     if (isListChanged) {
       touch();
       app().dockPages?.refresh();
     }
     findProjects(pages);
     const isFirst = knownPages.paths === null;
-    const fresh = pages.filter((page) => !isFirst && !knownPages.paths.has(page.path));
+    // 新頁面一定比看過的都新。清掉一批頁面後，更舊的會遞補進清單（清單有數量上限）：那些不是 Claude 剛產生的，不要自動開
+    const fresh = pages.filter((page) => !isFirst && !knownPages.paths.has(page.path) && page.modified > knownPages.newest);
     knownPages.paths = new Set(pages.map((page) => page.path));
+    knownPages.newest = Math.max(knownPages.newest, ...pages.map((page) => page.modified));
     const agentId = shownAgentId();
     if (agentId == null) return;
     // 新頁面依產生順序開（pages_list 是最新在前，反過來）
@@ -238,6 +244,7 @@
             { label: '停止分享', onClick: () => share.close(shared.id) },
           ]
         : [{ label: '分享公開網址（別人可以看、可以留言）…', onClick: () => share.sharePage(path) }];
+    const listed = knownPages.list.find((page) => page.path === path) ?? null;
     menu.show({
       x: event.clientX,
       y: event.clientY,
@@ -251,6 +258,7 @@
         },
         { label: '複製路徑', onClick: async () => showToast((await menu.copyText(path)) ? '已複製路徑' : '複製路徑失敗') },
         { label: '在資料夾中顯示', onClick: () => invoke('page_reveal', { path }).catch((error) => showToast(`無法開啟資料夾：${error}`)) },
+        ...(listed ? ['separator', { label: listed.isPinned ? '取消釘選' : '釘選（排最上面，清理時不會被清掉）', onClick: () => setMark({ path, pinned: !listed.isPinned }) }, { label: '改名…', onClick: () => renamePage(listed) }] : []),
         ...(shareItems.length ? ['separator', ...shareItems] : []),
         'separator',
         {
@@ -258,8 +266,7 @@
           onClick: async () => {
             try {
               await invoke('page_delete', { path });
-              app().terminalState().agentIds.forEach((agentId) => app().dockPages?.close({ agentId, path }));
-              pageCache.delete(path);
+              forgetPage(path);
               knownPages.list = knownPages.list.filter((page) => page.path !== path);
               touch();
               app().dockPages?.refresh();
@@ -280,32 +287,168 @@
   };
   // 專案資料夾只顯示最後一段（完整路徑放在滑鼠提示）
   const folderNameOf = (path) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+  // 清單的篩選：打字搜尋（標題與專案名稱）、只看某個專案（點某一列的專案名稱）。整個小程式共用一份，換 agent 不重設
+  const listFilter = { query: '', project: null };
+  const matchesFilter = ({ page, query, project }) => {
+    if (project != null && page.project !== project) return false;
+    const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const haystack = `${page.title} ${page.project ? folderNameOf(page.project) : ''}`.toLowerCase();
+    return words.every((word) => haystack.includes(word));
+  };
+  // 批次清理時預設勾選多久以前的頁面
+  const CLEANUP_OLD_MS = 7 * 24 * 60 * 60 * 1000;
+  // 清單上「多久以前」的文字多久重畫一次
+  const LIST_TIME_STEP_MS = 60000;
+
+  const setMark = async ({ path, pinned, name }) => {
+    try {
+      await invoke('page_set_mark', { path, pinned: pinned ?? null, name: name ?? null });
+      // 記號存在小程式資料夾，頁面資料夾的監看看不到：自己重列一次
+      await pollNewPages();
+      // 分頁上的標題也要跟著換
+      touch();
+      app().dockPages?.refresh();
+    } catch (error) {
+      showToast(`沒有存起來：${window.__paUi.friendlyError(error)}`);
+    }
+  };
+  const renamePage = async (page) => {
+    const name = await window.__paUi.ask({ title: '幫這個頁面取名字', lines: ['只改清單與分頁上顯示的名字，不會動到頁面檔案。留空就改回原本的標題。'], value: page.title, isEmptyAllowed: true });
+    if (name == null) return;
+    await setMark({ path: page.path, name });
+  };
+  // 頁面被刪掉之後：關掉各個 agent 開著的那個分頁、丟掉讀過的內容
+  const forgetPage = (path) => {
+    app().terminalState().agentIds.forEach((agentId) => app().dockPages?.close({ agentId, path }));
+    pageCache.delete(path);
+  };
+  // 批次清理：列出沒釘選的頁面（正在只看某個專案時只列那個專案的）讓使用者勾，勾起來的移到資源回收筒
+  const cleanUp = async () => {
+    const { project } = listFilter;
+    const candidates = knownPages.list.filter((page) => !page.isPinned && (project == null || page.project === project));
+    if (candidates.length === 0) return showToast('沒有可以清理的頁面（釘選的不會清）');
+    const now = Date.now();
+    const picked = await window.__paUi.chooseMany({
+      title: project ? `清理「${folderNameOf(project)}」的頁面` : '清理頁面',
+      lines: ['勾起來的會移到資源回收筒（之後還救得回來）。釘選的頁面不在這裡、不會被清掉。已經先幫你勾好 7 天以前的。'],
+      options: candidates.map((page) => ({
+        text: `${page.title}　·　${page.project ? `${folderNameOf(page.project)}　·　` : ''}${relativeTimeOf(page.modified)}`,
+        isChecked: now - page.modified > CLEANUP_OLD_MS,
+      })),
+      okText: '移到資源回收筒',
+    });
+    if (!picked || picked.length === 0) return;
+    try {
+      const { deleted, failed } = await invoke('pages_delete', { paths: picked.map((index) => candidates[index].path) });
+      deleted.forEach(forgetPage);
+      await pollNewPages();
+      touch();
+      app().dockPages?.refresh();
+      showToast(failed.length > 0 ? `清掉 ${deleted.length} 個，${failed.length} 個沒清掉：${failed[0].error}` : `已把 ${deleted.length} 個頁面移到資源回收筒`);
+    } catch (error) {
+      showToast(`清理失敗：${window.__paUi.friendlyError(error)}`);
+    }
+  };
+
   // 檔案面板「📄 頁面」側欄的清單（git.js 畫側欄時呼叫）：openPaths 是這個 agent 已開成分頁的，activePath 是目前那一頁。
-  // 點一下開成預覽分頁、雙擊固定（跟檔案一樣）；可以拖進終端機、右鍵有分享與刪除
-  const listElement = ({ openPaths, activePath, onOpen }) => {
-    const list = element({ tag: 'div', className: 'pa-pg-list' });
-    const pages = knownPages.list;
-    list.append(
-      element({ tag: 'div', className: 'pa-pg-list-title', text: pages.length > 0 ? `Claude 用 HTML 回答產生的頁面（${pages.length} 個，最新在前）` : '還沒有頁面。請 Claude「用 HTML 回答」或「畫個圖」，產生後會自動開在這裡。' }),
-      ...pages.map((page) => {
-        const row = element({ tag: 'button', className: 'pa-pg-item', attributes: { type: 'button', 'aria-selected': String(page.path === activePath), title: `${page.project ? `專案：${page.project}\n檔案：${page.path}` : page.path}\n（可以拖進終端機給 Claude 讀）` } });
-        row.append(
-          element({ tag: 'span', className: 'pa-pg-item-title', text: page.title }),
-          ...(page.project ? [element({ tag: 'span', className: 'pa-pg-item-project', text: `📁 ${folderNameOf(page.project)}` })] : []),
-          element({ tag: 'span', className: 'pa-pg-item-meta', text: `${openPaths.has(page.path) ? '已開啟 · ' : ''}${relativeTimeOf(page.modified)}` }),
-        );
-        row.addEventListener('contextmenu', (event) => showPageMenu({ event, path: page.path }));
-        row.setAttribute('draggable', 'true');
-        row.addEventListener('dragstart', (event) => startPageDrag({ event, path: page.path }));
-        row.addEventListener('click', () => {
-          loadPage(page.path);
-          onOpen({ path: page.path, isPinned: false });
-        });
-        row.addEventListener('dblclick', () => onOpen({ path: page.path, isPinned: true }));
-        return row;
-      }),
+  // 點一下開成預覽分頁、雙擊固定（跟檔案一樣）；可以拖進終端機、右鍵有釘選、改名、分享與刪除。
+  // 外框與搜尋框只建一次、每次都回同一個節點（重建的話打字到一半會掉游標）；列只在內容變了才重畫
+  const listUi = { root: null, search: null, filter: null, title: null, rows: null, key: null, inputs: null };
+  const ensureList = () => {
+    if (listUi.root) return listUi.root;
+    const root = element({ tag: 'div', className: 'pa-pg-list' });
+    const search = element({ tag: 'input', className: 'pa-pg-search', attributes: { type: 'search', placeholder: '搜尋標題或專案…', spellcheck: 'false', 'aria-label': '搜尋頁面' } });
+    search.addEventListener('input', () => {
+      listFilter.query = search.value;
+      drawList();
+    });
+    // 輸入框裡的按鍵不要傳給底下的終端機或 app 的快捷鍵；Esc 清掉搜尋
+    search.addEventListener('keydown', (event) => {
+      event.stopPropagation();
+      if (event.key !== 'Escape' || search.value === '') return;
+      search.value = '';
+      listFilter.query = '';
+      drawList();
+    });
+    const clean = element({ tag: 'button', className: 'pa-pg-clean', text: '清理…', attributes: { type: 'button', title: '挑要清掉的頁面，移到資源回收筒（釘選的不會清）' } });
+    clean.addEventListener('click', cleanUp);
+    const head = element({ tag: 'div', className: 'pa-pg-list-head' });
+    head.append(search, clean);
+    const filter = element({ tag: 'button', className: 'pa-pg-list-filter', attributes: { type: 'button', hidden: '', title: '點一下回到全部專案' } });
+    filter.addEventListener('click', () => {
+      listFilter.project = null;
+      drawList();
+    });
+    const title = element({ tag: 'div', className: 'pa-pg-list-title' });
+    const rows = element({ tag: 'div', className: 'pa-pg-rows' });
+    root.append(head, filter, title, rows);
+    Object.assign(listUi, { root, search, filter, title, rows });
+    return root;
+  };
+  const listRow = ({ page, openPaths, activePath, onOpen }) => {
+    const row = element({ tag: 'button', className: 'pa-pg-item', attributes: { type: 'button', 'aria-selected': String(page.path === activePath), title: `${page.project ? `專案：${page.project}\n檔案：${page.path}` : page.path}\n（可以拖進終端機；右鍵：釘選、改名、分享、刪除）` } });
+    // 列本身是按鈕，裡面不能再放按鈕：星號與專案名稱用 span 自己接點擊
+    const star = element({ tag: 'span', className: 'pa-pg-item-star', text: page.isPinned ? '★' : '☆', attributes: { role: 'button', 'aria-pressed': String(page.isPinned), title: page.isPinned ? '取消釘選' : '釘選：排在最上面，清理時不會被清掉' } });
+    star.addEventListener('click', (event) => {
+      event.stopPropagation();
+      setMark({ path: page.path, pinned: !page.isPinned });
+    });
+    const project = page.project ? element({ tag: 'span', className: 'pa-pg-item-project', text: `📁 ${folderNameOf(page.project)}`, attributes: { role: 'button', title: `只看「${folderNameOf(page.project)}」的頁面` } }) : null;
+    project?.addEventListener('click', (event) => {
+      event.stopPropagation();
+      listFilter.project = listFilter.project === page.project ? null : page.project;
+      drawList();
+    });
+    row.append(
+      star,
+      element({ tag: 'span', className: 'pa-pg-item-title', text: page.title }),
+      ...(project ? [project] : []),
+      element({ tag: 'span', className: 'pa-pg-item-meta', text: `${openPaths.has(page.path) ? '已開啟 · ' : ''}${relativeTimeOf(page.modified)}` }),
     );
-    return list;
+    row.addEventListener('contextmenu', (event) => showPageMenu({ event, path: page.path }));
+    row.setAttribute('draggable', 'true');
+    row.addEventListener('dragstart', (event) => startPageDrag({ event, path: page.path }));
+    row.addEventListener('click', () => {
+      loadPage(page.path);
+      onOpen({ path: page.path, isPinned: false });
+    });
+    row.addEventListener('dblclick', () => onOpen({ path: page.path, isPinned: true }));
+    return row;
+  };
+  const drawList = () => {
+    const { inputs, filter, title, rows } = listUi;
+    if (!inputs) return;
+    const { openPaths, activePath, onOpen } = inputs;
+    const all = knownPages.list;
+    const shown = all.filter((page) => matchesFilter({ page, query: listFilter.query, project: listFilter.project }));
+    const key = JSON.stringify([
+      listFilter.query,
+      listFilter.project,
+      activePath,
+      [...openPaths],
+      all.map((page) => [page.path, page.modified, page.title, page.isPinned, page.project]),
+      Math.floor(Date.now() / LIST_TIME_STEP_MS),
+    ]);
+    if (listUi.key === key) return;
+    listUi.key = key;
+    if (filter.hidden === (listFilter.project != null)) filter.hidden = listFilter.project == null;
+    filter.textContent = listFilter.project == null ? '' : `只看 📁 ${folderNameOf(listFilter.project)}　✕`;
+    const isFiltered = listFilter.query.trim() !== '' || listFilter.project != null;
+    title.textContent =
+      all.length === 0
+        ? '還沒有頁面。請 Claude「用 HTML 回答」或「畫個圖」，產生後會自動開在這裡。'
+        : isFiltered
+          ? shown.length > 0
+            ? `符合的頁面 ${shown.length} 個（共 ${all.length} 個）`
+            : `沒有符合的頁面（共 ${all.length} 個）`
+          : `Claude 用 HTML 回答產生的頁面（${all.length} 個，釘選的在最上面，其餘最新在前）`;
+    rows.replaceChildren(...shown.map((page) => listRow({ page, openPaths, activePath, onOpen })));
+  };
+  const listElement = ({ openPaths, activePath, onOpen }) => {
+    const root = ensureList();
+    listUi.inputs = { openPaths, activePath, onOpen };
+    drawList();
+    return root;
   };
 
   const ensurePanel = () => {
@@ -461,7 +604,7 @@
     render(slot.agentId);
   };
   // 給 git.js（檔案面板）：放頁面、分頁標題、側欄的頁面清單
-  window.__paPages = { place, titleOf, listElement };
+  window.__paPages = { place, titleOf, listElement, cleanUp };
 
   // ---- 給其他腳本的相容層（以前的 session 工作區；瀏覽器現在是獨立的瀏覽器視窗）----
 
@@ -942,7 +1085,18 @@
     #${PAGES_ID} .pa-pg-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; }
     #${PAGES_ID} .pa-pg-empty { padding: 24px; color: var(--color-text-muted, #ffffff80); line-height: 1.6; }
     #pa-git-panel .pa-pg-list { min-height: 100%; }
-    #pa-git-panel .pa-pg-list-title { padding: 14px 16px 8px; color: var(--color-text-muted, #ffffff80); }
+    #pa-git-panel .pa-pg-list-head { position: sticky; top: 0; z-index: 1; display: flex; gap: 6px; padding: 8px 10px; background: var(--color-bg, #1e1e2e); }
+    #pa-git-panel .pa-pg-search { flex: 1; min-width: 0; height: 28px; padding: 0 8px; box-sizing: border-box; font: inherit; color: var(--color-text, #ffffffe6); background: var(--color-bg-dark, #181828); border: 1px solid var(--color-border, #4a4a6a); outline: none; }
+    #pa-git-panel .pa-pg-search:focus { border-color: var(--color-accent-bright, #8b7bff); }
+    #pa-git-panel .pa-pg-clean { flex: none; height: 28px; padding: 0 10px; cursor: pointer; white-space: nowrap; font: inherit; color: var(--color-text, #ffffffe6); background: var(--color-btn-bg, #2a2a3e); border: 1px solid var(--color-border, #4a4a6a); }
+    #pa-git-panel .pa-pg-clean:hover { background: var(--color-panel-hover, #3a3a52); }
+    #pa-git-panel .pa-pg-list-filter { display: block; margin: 0 10px 4px; padding: 2px 8px; cursor: pointer; font: inherit; font-size: 12px; color: var(--color-text, #ffffffe6); background: color-mix(in srgb, var(--color-accent, #5b4bd5) 35%, transparent); border: 1px solid var(--color-accent-bright, #8b7bff); border-radius: 3px; }
+    #pa-git-panel .pa-pg-list-filter[hidden] { display: none; }
+    #pa-git-panel .pa-pg-list-title { padding: 6px 16px 8px; color: var(--color-text-muted, #ffffff80); }
+    #pa-git-panel .pa-pg-item-star { flex: none; width: 18px; text-align: center; color: var(--color-text-muted, #ffffff80); }
+    #pa-git-panel .pa-pg-item-star[aria-pressed="true"] { color: #e5c07b; }
+    #pa-git-panel .pa-pg-item-star:hover { color: #e5c07b; }
+    #pa-git-panel .pa-pg-item-project:hover { color: var(--color-text, #ffffffe6); outline: 1px solid var(--color-accent-bright, #8b7bff); }
     #pa-git-panel .pa-pg-item { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 16px; box-sizing: border-box; text-align: left; cursor: pointer; background: transparent; color: inherit; border: 0; font: inherit; }
     #pa-git-panel .pa-pg-item:hover { background: var(--color-panel-hover, #ffffff14); }
     #pa-git-panel .pa-pg-item[aria-selected="true"] { background: var(--color-panel-hover, #ffffff24); }

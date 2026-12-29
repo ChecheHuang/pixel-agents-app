@@ -27,6 +27,8 @@
     "allow-page-open-external",
     "allow-html-to-image-source",
     "allow-page-delete",
+    "allow-pages-delete",
+    "allow-page-set-mark",
     "allow-page-reveal",
     "allow-copy-image-to-clipboard",
     "allow-arm-shell-launch",

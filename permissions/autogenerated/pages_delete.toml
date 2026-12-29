@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pages-delete"
+description = "Enables the pages_delete command without any pre-configured scope."
+commands.allow = ["pages_delete"]
+
+[[permission]]
+identifier = "deny-pages-delete"
+description = "Denies the pages_delete command without any pre-configured scope."
+commands.deny = ["pages_delete"]

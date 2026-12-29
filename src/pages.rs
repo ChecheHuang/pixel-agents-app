@@ -19,8 +19,12 @@ use std::{
 /// skill 的資料夾名稱（AM_HOME 指到 <app 資料夾>/這個名字）
 pub const AM_HOME_DIR: &str = "answer-me-with-html";
 const PAGES_DIR: &str = "pages";
-/// 清單最多列幾個（最新的在前面）
-const MAX_LISTED: usize = 50;
+/// 清單最多列幾個沒釘選的（最新的在前面）；釘選的不算在內，一律列出
+const MAX_LISTED: usize = 300;
+/// 使用者對頁面做的記號（釘選、自己取的名字）存在 <app 資料夾>/answer-me-with-html/ 底下的這個檔案
+const MARKS_FILE: &str = "page-marks.json";
+/// 自己取的名字最長幾個字
+const MAX_CUSTOM_NAME_CHARS: usize = 80;
 const MAX_PAGE_BYTES: u64 = 8 * 1024 * 1024;
 /// 從檔案開頭找 <title> 的範圍
 const TITLE_SCAN_BYTES: usize = 8192;
@@ -154,36 +158,131 @@ fn read_head(path: &Path) -> String {
     String::from_utf8_lossy(&buffer).into_owned()
 }
 
-fn list_pages(root: &Path) -> Vec<Value> {
+/// 使用者對一個頁面做的記號：釘選（排最上面、不受數量上限、批次清理不刪）與自己取的名字（空字串＝用頁面原本的標題）
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+struct Mark {
+    #[serde(default)]
+    pinned: bool,
+    #[serde(default)]
+    name: String,
+}
+
+/// 頁面路徑（mark_key 整理過的）→ 記號
+type Marks = HashMap<String, Mark>;
+
+/// 記號用的索引：同一個檔案的路徑寫法可能不同（斜線方向、磁碟代號大小寫，看 agent 回報的資料夾怎麼寫），
+/// 統一成正斜線、小寫再比（純計算）
+fn mark_key(path: &str) -> String {
+    path.replace('\\', "/").to_lowercase()
+}
+
+fn mark_of<'marks>(marks: &'marks Marks, path: &str) -> Option<&'marks Mark> {
+    marks.get(&mark_key(path))
+}
+
+/// 改掉一個頁面的記號；改完跟沒做記號一樣（沒釘選、沒取名）就整筆拿掉。pinned／name 是 None 的維持原樣（純計算）
+fn with_mark(marks: &Marks, path: &str, pinned: Option<bool>, name: Option<&str>) -> Marks {
+    let key = mark_key(path);
+    let current = marks.get(&key).cloned().unwrap_or_default();
+    let next = Mark {
+        pinned: pinned.unwrap_or(current.pinned),
+        name: name.map_or(current.name, |name| name.trim().chars().take(MAX_CUSTOM_NAME_CHARS).collect()),
+    };
+    let mut updated = marks.clone();
+    if next == Mark::default() {
+        updated.remove(&key);
+    } else {
+        updated.insert(key, next);
+    }
+    updated
+}
+
+fn marks_file() -> Option<PathBuf> {
+    crate::platform::app_dir().map(|dir| am_home(&dir).join(MARKS_FILE))
+}
+
+/// 檔案不存在（還沒做過記號）或壞了：當作沒有記號
+fn read_marks() -> Marks {
+    marks_file().and_then(|file| std::fs::read_to_string(file).ok()).and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+}
+
+fn write_marks(marks: &Marks) -> Result<(), String> {
+    let file = marks_file().ok_or("找不到小程式資料夾")?;
+    if let Some(folder) = file.parent() {
+        std::fs::create_dir_all(folder).map_err(|e| format!("無法建立資料夾：{e}"))?;
+    }
+    let text = serde_json::to_string(marks).map_err(|e| e.to_string())?;
+    std::fs::write(file, text).map_err(|e| format!("記號存不進去：{e}"))
+}
+
+/// 一個資料夾裡的頁面檔：(修改時間, 路徑)，只列檔名，不打開
+fn page_files(root: &Path) -> Vec<(u64, PathBuf)> {
     let Ok(entries) = std::fs::read_dir(root) else {
         return Vec::new();
     };
-    // 先只看修改時間排序、取最新的幾個，再讀它們的標題：資料夾裡頁面多時不用每個都打開
-    let mut recent: Vec<(u64, std::path::PathBuf)> = entries
+    entries
         .filter_map(Result::ok)
         .map(|entry| entry.path())
         .filter(|path| path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("html")))
         .map(|path| (modified_ms(&path), path))
+        .collect()
+}
+
+/// 清單要列哪些、照什麼順序：釘選的在最前面而且全列，其餘最新的在前、最多 max 個（純計算）。
+/// 每筆是 (修改時間, 是不是釘選, 內容)
+fn ordered<T>(mut entries: Vec<(u64, bool, T)>, max: usize) -> Vec<T> {
+    entries.sort_by_key(|(modified, is_pinned, _)| (std::cmp::Reverse(*is_pinned), std::cmp::Reverse(*modified)));
+    let pinned = entries.iter().filter(|(_, is_pinned, _)| *is_pinned).count();
+    entries.into_iter().take(pinned + max).map(|(_, _, entry)| entry).collect()
+}
+
+/// 讀過的頁面標題：路徑 →（修改時間, 標題）。清單可以到幾百個，檔案沒動就不必每次重讀開頭
+static TITLES: Mutex<Option<HashMap<PathBuf, (u64, String)>>> = Mutex::new(None);
+
+/// 頁面原本的標題（<title>）；沒有就是空字串
+fn original_title(path: &Path, modified: u64) -> String {
+    let cached = TITLES.lock().ok().and_then(|cache| cache.as_ref()?.get(path).filter(|(saved, _)| *saved == modified).map(|(_, title)| title.clone()));
+    if let Some(title) = cached {
+        return title;
+    }
+    // 只讀開頭找 <title>：頁面動輒上百 KB
+    let title = title_of(&read_head(path));
+    if let Ok(mut cache) = TITLES.lock() {
+        cache.get_or_insert_with(HashMap::new).insert(path.to_path_buf(), (modified, title.clone()));
+    }
+    title
+}
+
+/// 清單的一筆
+fn page_entry(root: &Path, path: &Path, modified: u64, mark: Option<&Mark>) -> Value {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let original = Some(original_title(path, modified)).filter(|t| !t.is_empty()).unwrap_or_else(|| name.clone());
+    let custom = mark.map(|mark| mark.name.as_str()).filter(|custom| !custom.is_empty());
+    let project = read_project(root, &name);
+    json!({
+        "path": path.to_string_lossy(),
+        "name": name,
+        "title": custom.unwrap_or(&original),
+        "isRenamed": custom.is_some(),
+        "isPinned": mark.is_some_and(|mark| mark.pinned),
+        "modified": modified,
+        "project": project.as_deref().filter(|p| !p.is_empty()),
+        "isProjectChecked": project.is_some(),
+    })
+}
+
+/// 各個頁面資料夾的頁面合在一起：釘選的在最前面，其餘最新的在前、最多 MAX_LISTED 個。
+/// 先只看修改時間決定要列哪些，再讀它們的標題：資料夾裡頁面多時不用每個都打開
+fn list_with(roots: &[PathBuf], marks: &Marks) -> Vec<Value> {
+    let files: Vec<(u64, bool, (&PathBuf, PathBuf))> = roots
+        .iter()
+        .flat_map(|root| page_files(root).into_iter().map(move |(modified, path)| (modified, root, path)))
+        .map(|(modified, root, path)| (modified, mark_of(marks, &path.to_string_lossy()).is_some_and(|mark| mark.pinned), (root, path)))
         .collect();
-    recent.sort_by(|a, b| b.0.cmp(&a.0));
-    recent
+    let modified_of: HashMap<PathBuf, u64> = files.iter().map(|(modified, _, (_, path))| (path.clone(), *modified)).collect();
+    ordered(files, MAX_LISTED)
         .into_iter()
-        .take(MAX_LISTED)
-        .map(|(modified, path)| {
-            // 只讀開頭找 <title>：頁面動輒上百 KB
-            let html = read_head(&path);
-            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let title = Some(title_of(&html)).filter(|t| !t.is_empty()).unwrap_or_else(|| name.clone());
-            let project = read_project(root, &name);
-            json!({
-                "path": path.to_string_lossy(),
-                "name": name,
-                "title": title,
-                "modified": modified,
-                "project": project.as_deref().filter(|p| !p.is_empty()),
-                "isProjectChecked": project.is_some(),
-            })
-        })
+        .map(|(root, path)| page_entry(root, &path, modified_of.get(&path).copied().unwrap_or(0), mark_of(marks, &path.to_string_lossy())))
         .collect()
 }
 
@@ -348,14 +447,6 @@ fn watch_new_roots(watcher: &mut notify::RecommendedWatcher, watched: &mut HashS
     }
 }
 
-/// 各個頁面資料夾的頁面合在一起，最新的在前面，最多 MAX_LISTED 個
-fn list_all(roots: &[PathBuf]) -> Vec<Value> {
-    let mut pages: Vec<Value> = roots.iter().flat_map(|root| list_pages(root)).collect();
-    pages.sort_by_key(|page| std::cmp::Reverse(page["modified"].as_u64().unwrap_or(0)));
-    pages.truncate(MAX_LISTED);
-    pages
-}
-
 /// 最近產生的頁面（最新的在前面），含各專案的 .answers；資料夾還不存在就回空清單。
 /// folders 是小程式裡開著的 agent 的專案資料夾（前端給）：有 .answers 的會被記起來，之後 agent 關掉也找得到。
 /// async：讀檔不佔主執行緒（同步的 command 會在主執行緒跑，畫面會卡一下）
@@ -374,7 +465,7 @@ fn pages_list_now(folders: Vec<String>) -> Result<Vec<Value>, String> {
             watch_new_roots(watcher, watched, &roots);
         }
     }
-    Ok(list_all(&roots))
+    Ok(list_with(&roots, &read_marks()))
 }
 
 /// 讀一個頁面。known 是上次拿到的簽章：檔案沒變就只回 unchanged，前端每隔幾秒問一次也不花什麼
@@ -462,16 +553,64 @@ pub async fn save_page_download(name: String, data: String) -> Result<Option<Str
     Ok(Some(file.path().to_string_lossy().into_owned()))
 }
 
-/// 右鍵「刪除」：移到資源回收筒（刪錯了還拿得回來）；只動頁面資料夾裡的 .html
-#[tauri::command]
-pub async fn page_delete(path: String) -> Result<(), String> {
-    let (root, page) = resolve_in(&page_roots()?, &path)?;
+/// 把一個頁面移到資源回收筒（刪錯了還拿得回來）；只動頁面資料夾裡的 .html
+fn trash_page(roots: &[PathBuf], path: &str) -> Result<(), String> {
+    let (root, page) = resolve_in(roots, path)?;
     trash::delete(&page).map_err(|e| format!("移到資源回收筒失敗：{e}"))?;
     // 專案資料夾的記錄跟著刪（只是小檔案，不必進回收筒；刪不掉也不影響）
     if let Some(name) = page.file_name() {
         let _ = std::fs::remove_file(project_record(&root, &name.to_string_lossy()));
     }
     Ok(())
+}
+
+/// 刪掉的頁面的記號一起拿掉（存不進去只是留下沒用的記號，不影響）
+fn forget_marks(paths: &[String]) {
+    let marks = read_marks();
+    let gone: HashSet<String> = paths.iter().map(|path| mark_key(path.as_str())).collect();
+    let kept: Marks = marks.iter().filter(|(key, _)| !gone.contains(*key)).map(|(key, mark)| (key.clone(), mark.clone())).collect();
+    if kept.len() != marks.len() {
+        let _ = write_marks(&kept);
+    }
+}
+
+/// 右鍵「刪除」：移到資源回收筒
+#[tauri::command]
+pub async fn page_delete(path: String) -> Result<(), String> {
+    trash_page(&page_roots()?, &path)?;
+    forget_marks(&[path]);
+    Ok(())
+}
+
+/// 批次清理：把這些頁面都移到資源回收筒。釘選的不刪（前端不會送來，這裡再擋一次）。
+/// 回傳 { deleted: [刪掉的路徑], failed: [{ path, error }] }：一個失敗不擋其他的
+#[tauri::command]
+pub async fn pages_delete(paths: Vec<String>) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let roots = page_roots()?;
+        let marks = read_marks();
+        let results: Vec<(String, Result<(), String>)> = paths
+            .into_iter()
+            .map(|path| {
+                let is_pinned = mark_of(&marks, &path).is_some_and(|mark| mark.pinned);
+                let result = if is_pinned { Err("釘選的頁面不清理".to_string()) } else { trash_page(&roots, &path) };
+                (path, result)
+            })
+            .collect();
+        let deleted: Vec<String> = results.iter().filter(|(_, result)| result.is_ok()).map(|(path, _)| path.clone()).collect();
+        let failed: Vec<Value> = results.iter().filter_map(|(path, result)| result.as_ref().err().map(|error| json!({ "path": path, "error": error }))).collect();
+        forget_marks(&deleted);
+        Ok(json!({ "deleted": deleted, "failed": failed }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// 釘選／取消釘選、取名字（name 是空字串＝改回頁面原本的標題）；pinned、name 沒給的維持原樣
+#[tauri::command]
+pub async fn page_set_mark(path: String, pinned: Option<bool>, name: Option<String>) -> Result<(), String> {
+    resolve_in(&page_roots()?, &path)?;
+    write_marks(&with_mark(&read_marks(), &path, pinned, name.as_deref()))
 }
 
 /// 右鍵「在資料夾中顯示」：開檔案總管（Mac 是 Finder）並選到這個檔案
@@ -593,8 +732,44 @@ mod tests {
         std::fs::write(legacy.join("old.html"), "<title>舊</title>").unwrap();
         std::thread::sleep(std::time::Duration::from_millis(30));
         std::fs::write(project.join("new.html"), "<title>新</title>").unwrap();
-        let titles: Vec<String> = list_all(&[legacy, project]).iter().map(|page| page["title"].as_str().unwrap().to_string()).collect();
+        let titles: Vec<String> = list_with(&[legacy, project], &Marks::default()).iter().map(|page| page["title"].as_str().unwrap().to_string()).collect();
         assert_eq!(titles, vec!["新", "舊"]);
+    }
+
+    #[test]
+    fn pinned_pages_come_first_and_do_not_count_toward_the_limit() {
+        let entries = vec![(5, false, "new"), (1, true, "old pinned"), (4, false, "mid"), (3, true, "pinned"), (2, false, "cut")];
+        assert_eq!(ordered(entries, 2), vec!["pinned", "old pinned", "new", "mid"]);
+        assert!(ordered(Vec::<(u64, bool, &str)>::new(), 2).is_empty());
+    }
+
+    #[test]
+    fn marks_change_only_what_was_given_and_empty_marks_are_dropped() {
+        let pinned = with_mark(&Marks::default(), "a.html", Some(true), None);
+        assert_eq!(pinned["a.html"], Mark { pinned: true, name: String::new() });
+        let other_spelling = with_mark(&Marks::default(), "C:\\Work\\.answers\\A.html", Some(true), None);
+        assert!(mark_of(&other_spelling, "c:/work/.answers/a.html").is_some_and(|mark| mark.pinned), "斜線與大小寫不同也認得");
+        let named = with_mark(&pinned, "a.html", None, Some("  架構圖  "));
+        assert_eq!(named["a.html"], Mark { pinned: true, name: "架構圖".into() });
+        let unpinned = with_mark(&named, "a.html", Some(false), None);
+        assert_eq!(unpinned["a.html"], Mark { pinned: false, name: "架構圖".into() });
+        assert!(with_mark(&unpinned, "a.html", None, Some("")).is_empty(), "沒釘選也沒取名：整筆拿掉");
+        let long: String = "字".repeat(MAX_CUSTOM_NAME_CHARS + 10);
+        assert_eq!(with_mark(&Marks::default(), "b.html", None, Some(&long))["b.html"].name.chars().count(), MAX_CUSTOM_NAME_CHARS);
+    }
+
+    #[test]
+    fn list_puts_pinned_first_and_shows_the_custom_name() {
+        let root = temp_root("marks");
+        std::fs::write(root.join("old.html"), "<title>舊的</title>").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        std::fs::write(root.join("new.html"), "<title>新的</title>").unwrap();
+        let old = root.join("old.html").to_string_lossy().into_owned();
+        let marks = with_mark(&with_mark(&Marks::default(), &old, Some(true), None), &old, None, Some("我的圖"));
+        let pages = list_with(&[root], &marks);
+        assert_eq!(pages[0]["title"], "我的圖");
+        assert_eq!((pages[0]["isPinned"].as_bool(), pages[0]["isRenamed"].as_bool()), (Some(true), Some(true)));
+        assert_eq!((pages[1]["title"].as_str(), pages[1]["isPinned"].as_bool()), (Some("新的"), Some(false)));
     }
 
     #[test]
@@ -615,7 +790,7 @@ mod tests {
         std::fs::write(root.join("new.html"), "<p>沒有標題</p>").unwrap();
         std::fs::write(root.join("ignore.txt"), "x").unwrap();
 
-        let pages = list_pages(&root);
+        let pages = list_with(&[root.clone()], &Marks::default());
         let titles: Vec<&str> = pages.iter().map(|p| p["title"].as_str().unwrap()).collect();
         assert_eq!(titles, vec!["new.html", "舊的"]);
     }
@@ -630,7 +805,7 @@ mod tests {
         std::fs::write(project_record(&root, "a.html"), "C:\\work\\demo-webapp\n").unwrap();
         std::fs::write(project_record(&root, "b.html"), "").unwrap();
 
-        let pages = list_pages(&root);
+        let pages = list_with(&[root.clone()], &Marks::default());
         let of = |name: &str| pages.iter().find(|p| p["name"] == name).unwrap().clone();
         assert_eq!(of("a.html")["project"], "C:\\work\\demo-webapp");
         assert_eq!(of("a.html")["isProjectChecked"], true);

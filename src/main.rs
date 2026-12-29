@@ -1190,6 +1190,8 @@ fn main() {
             pages::page_open_external,
             pages::html_to_image_source,
             pages::page_delete,
+            pages::pages_delete,
+            pages::page_set_mark,
             pages::page_reveal,
             pages::copy_image_to_clipboard,
             arm_shell_launch,

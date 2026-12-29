@@ -2315,7 +2315,9 @@
     const pages = window.__paPages;
     if (!pages) return list.replaceChildren(element({ tag: 'div', className: 'pa-git-empty', text: '頁面功能沒有載入' }));
     const shown = activeTab();
-    list.replaceChildren(pages.listElement({ agentId: view.agentId, openPaths: new Set(pagePathsOf(view.agentId)), activePath: shown?.kind === 'page' ? shown.path : null, onOpen: openPageTab }));
+    // 清單每次都是同一個節點（裡面有搜尋框）：已經放著就不要重放，不然打字到一半會掉游標
+    const listEl = pages.listElement({ agentId: view.agentId, openPaths: new Set(pagePathsOf(view.agentId)), activePath: shown?.kind === 'page' ? shown.path : null, onOpen: openPageTab });
+    if (list.childNodes.length !== 1 || list.firstChild !== listEl) list.replaceChildren(listEl);
   };
   // 指令面板的「🧩 技能」：打開這個 session 的檔案面板、切到技能頁籤
   app().dockSkills = { open: (agentId) => openDock({ agentId, id: 'skills' }) };

@@ -121,6 +121,7 @@
     },
     { id: 'ask-me', group: '這個 session', title: '請 Claude 把不確定的地方問我', keywords: 'ask me 問我 ❓', ...clickOf('#pa-ask-me') },
     { id: 'browser-ask', group: '這個 session', title: '請 Claude 用瀏覽器查（內建或我的 Chrome）', keywords: 'chrome browser 瀏覽器 查 網頁 搜尋 🔍', ...clickOf('#pa-browser-ask') },
+    { id: 'pages-clean', group: '這個 session', title: '清理 HTML 頁面…（挑要清掉的，移到資源回收筒）', keywords: 'html 頁面 清理 刪除 clean 📄', isAvailable: () => Boolean(window.__paPages?.cleanUp), run: () => window.__paPages.cleanUp() },
     { id: 'html', group: '這個 session', title: '請 Claude 用 HTML 頁面回答', keywords: 'html 頁面 圖 📄', ...clickOf('#pa-html-ask') },
     { id: 'skills', group: '這個 session', title: '🧩 技能：列出這個資料夾能用的 skill，點了直接用（含 BMAD 角色）', keywords: 'skill 技能 bmad 角色 圓桌 🎭 🧩', isAvailable: () => terminalShown() && Boolean(app()?.dockSkills), run: () => app().dockSkills.open(app().terminalState().shownAgentId) },
     { id: 'voice', group: '這個 session', title: '語音輸入', keywords: 'voice mic 麥克風 🎤 語音', shortcut: () => {
