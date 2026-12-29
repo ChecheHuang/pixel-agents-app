@@ -116,7 +116,7 @@
   const previewImage = ({ terminal, path }) => {
     const paths = imagePathsIn(terminal);
     const items = (paths.includes(path) ? paths : [...paths, path]).map((entry) => ({ path: entry }));
-    window.__paGallery?.show({ items, index: items.findIndex((item) => item.path === path) });
+    window.__paGallery?.open({ items, index: items.findIndex((item) => item.path === path) });
   };
 
   // 檔案路徑跟網址一樣，按住 Ctrl（Mac 是 ⌘）才打開

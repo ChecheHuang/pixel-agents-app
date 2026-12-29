@@ -92,7 +92,7 @@
     });
     close.addEventListener('click', () => card.remove());
     // 放大改開圖片面板（image-gallery.js）；縮圖已經有 data URL，不用再讀一次
-    image.addEventListener('click', () => window.__paGallery?.show({ items: [{ path, label: title, src: dataUrl }] }));
+    image.addEventListener('click', () => window.__paGallery?.open({ items: [{ path, label: title, src: dataUrl }] }));
     document.body.append(card);
     return true;
   };

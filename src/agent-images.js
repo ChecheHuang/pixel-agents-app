@@ -70,7 +70,7 @@
     // 要看大圖了，縮圖提示不用再留著
     dismiss();
     const at = images.findIndex((image) => image.path === path);
-    return window.__paGallery?.show({ items: images.map((image) => ({ path: image.path })), index: at < 0 ? images.length - 1 : at }) ?? false;
+    return window.__paGallery?.open({ items: images.map((image) => ({ path: image.path })), index: at < 0 ? images.length - 1 : at }) ?? false;
   };
 
   const build = () => {

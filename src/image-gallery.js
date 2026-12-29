@@ -1,7 +1,9 @@
 // 圖片面板：置中的大面板，一批圖用 ← → 切換，agent 用 MCP 的 show_images 叫出來（desktop_ops.rs），
 // 終端機 Ctrl+點圖片路徑、桌面截圖縮圖也走這裡。window.__paGallery.show({ items, index })，
 // items 是 [{ path, label?, src? }]（有 src 就直接用，沒有就用 path 呼叫 image_preview 讀成 data URL）。
-// - 不搶焦點（agent 叫出來時使用者可能正在終端機打字），但鍵盤不必先點面板：Esc 隨時能關；
+// - 兩種打開方式：
+//   open：使用者自己打開的（Ctrl+點路徑、點縮圖、點徽章）。焦點直接移到面板，所有按鍵歸面板，關掉時還給原本的地方
+//   show：agent 叫出來的。不搶焦點（使用者可能正在終端機打字），但鍵盤不必先點面板：Esc 隨時能關；
 //   ← → 在面板跳出來後就能切圖，使用者在終端機打了別的字就把鍵盤還給終端機（點一下面板再拿回來）
 // - 面板沒有擋住背景的遮罩（才不會擋到終端機），用右上角 ✕ 或 Esc 關閉
 // - 一批兩張以上：底部一排縮圖，點哪張看哪張。縮圖捲到看得見才讀，讀進來在頁面裡縮小，只留小圖
@@ -32,6 +34,7 @@
       font: 14px system-ui, "Microsoft JhengHei", "PingFang TC", sans-serif;
     }
     #${PANEL_ID}[data-active="true"] { border-color: var(--color-accent, #5b4bd5); }
+    #${PANEL_ID}:focus { outline: none; }
     #${PANEL_ID} .pa-gl-head { display: flex; align-items: center; gap: 10px; min-height: 28px; }
     #${PANEL_ID} .pa-gl-count { font-weight: 700; white-space: nowrap; }
     #${PANEL_ID} .pa-gl-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: copy; }
@@ -76,6 +79,8 @@
     thumbWatcher: null,
     thumbQueue: [],
     thumbLoading: 0,
+    // open 拿走焦點前，焦點原本在哪（通常是終端機）；關掉時還回去
+    returnFocus: null,
     // 每次換張加一，載入完成時跟它比對，過期的結果不畫
     shown: 0,
     ui: null,
@@ -262,12 +267,16 @@
   };
 
   const close = () => {
+    // 焦點還在面板上（或沒有在任何地方）才還回去；使用者已經點到別處就不要搶
+    const { returnFocus } = state;
+    const isOurs = Boolean(state.ui?.panel.contains(document.activeElement)) || document.activeElement === document.body;
     document.getElementById(PANEL_ID)?.remove();
+    if (returnFocus?.isConnected && isOurs) returnFocus.focus({ preventScroll: true });
     document.removeEventListener('keydown', onKey, true);
     document.removeEventListener('pointerdown', onPointerDown, true);
     // data URL 很大，關掉就全部丟掉，常駐成本是零
     state.thumbWatcher?.disconnect();
-    Object.assign(state, { items: [], pending: null, ui: null, hasKeyboard: false, shown: state.shown + 1, thumbWatcher: null, thumbQueue: [] });
+    Object.assign(state, { items: [], pending: null, ui: null, hasKeyboard: false, shown: state.shown + 1, thumbWatcher: null, thumbQueue: [], returnFocus: null });
     state.cache.clear();
     state.thumbs.clear();
   };
@@ -327,6 +336,8 @@
     panel.setAttribute('aria-label', '圖片預覽');
     // 不搶焦點，所以不是真正的 modal
     panel.setAttribute('aria-modal', 'false');
+    // 可以用程式給焦點（open），但不在 Tab 順序裡
+    panel.tabIndex = -1;
 
     const count = make({ tag: 'span', className: 'pa-gl-count' });
     const name = make({ tag: 'span', className: 'pa-gl-name' });
@@ -446,7 +457,24 @@
     return true;
   };
 
-  window.__paGallery = { show, close, thumbnailOf };
+  // 使用者自己打開的：已經開著就直接換成這一批（是他要看的），並把焦點移到面板
+  const open = (request) => {
+    const batch = normalize(request);
+    if (batch.items.length === 0) return false;
+    if (state.ui) {
+      Object.assign(state, { items: batch.items, index: batch.index, pending: null });
+      render();
+    } else {
+      show(batch);
+    }
+    const focused = document.activeElement;
+    if (!state.ui.panel.contains(focused)) state.returnFocus = focused;
+    state.ui.panel.focus({ preventScroll: true });
+    setKeyboard(true);
+    return true;
+  };
+
+  window.__paGallery = { show, open, close, thumbnailOf };
 
   const start = () => document.head.append(Object.assign(document.createElement('style'), { textContent: css }));
   if (document.body) start();
