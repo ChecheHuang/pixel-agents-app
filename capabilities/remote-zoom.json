@@ -165,6 +165,8 @@
     "allow-external-hosts",
     "allow-attention-badge",
     "allow-attention-show-main",
+    "allow-attention-bubble",
+    "allow-attention-bubble-detail",
     "allow-git-status",
     "allow-git-repos",
     "allow-git-diff",

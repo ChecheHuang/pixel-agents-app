@@ -80,7 +80,7 @@
 
   // ---- 工作列（attention.rs）：對話框出現時一起提醒 ----
   // 徽章：有對話框就在工作列圖示掛最要緊的那一種（等核准 > 問問題 > 做完了），都沒有就拿掉。
-  // 泡泡：新出現的對話框、而且視窗不在前景時，在螢幕右下角跳一下；「做完了」另外發系統通知、閃工作列
+  // 泡泡：新出現的對話框、而且視窗不在前景時，在螢幕右下角跳一下（popBubble）；「做完了」另外發系統通知、閃工作列
   // （問問題、等核准的系統通知由 notify.js 發）。啟動時已經在的不跳，避免重開程式就一直跳
   const keyOf = ({ agentId, kind }) => `${agentId}:${kind}`;
   const BADGE_ORDER = ['permission', 'question', 'done'];
@@ -137,7 +137,8 @@
     setBubble: (isOn) => saveSetting({ name: 'bubble', isOn }),
   };
   const callInvoke = (command, args) => window.__TAURI_INTERNALS__?.invoke(command, args) ?? Promise.reject(new Error('沒有 Tauri'));
-  // 提醒氣泡：畫在這個視窗的右下角，不另開視窗（獨立的置頂視窗會蓋到別的軟體）。已經有就換成新的內容；幾秒後自己收起來
+  // 提醒氣泡：Windows 跳在螢幕右下角的獨立小視窗（attention.rs；工坊被別的視窗蓋住時也看得到），
+  // Mac 或小視窗開不起來時畫在這個視窗的右下角。已經有就換成新的內容；幾秒後自己收起來
   const BUBBLE_STYLE_ID = 'pa-attention-bubble-style';
   const BUBBLE_ID = 'pa-attention-bubble';
   const BUBBLE_SHOW_MS = 8000;
@@ -204,8 +205,29 @@
     const clipped = detail.length > TIP_DETAIL_MAX ? `${detail.slice(0, TIP_DETAIL_MAX)}…` : detail;
     return `${TIP_TEXT[top.kind].replace('{name}', nameOf(top.agentId))}${count}${clipped ? `：${clipped}` : ''}`;
   };
+  const IS_WINDOWS = /Win/.test(navigator.platform);
+  // 螢幕角落那個小視窗目前顯示的提示與已經送過去的細節
+  const screenBubble = { key: null, detail: '' };
+  const popBubble = async ({ agentId, kind, name, message, detail }) => {
+    if (!IS_WINDOWS) return showBubble({ agentId, kind, name, message, detail });
+    try {
+      // 回 false＝主視窗其實在前景（卡片旁就有對話框），不必再跳
+      const isShown = await callInvoke('attention_bubble', { agentId, name, message, detail });
+      if (isShown) Object.assign(screenBubble, { key: keyOf({ agentId, kind }), detail });
+    } catch (error) {
+      console.warn('螢幕角落的提醒泡泡開不起來，改畫在視窗裡', error);
+      showBubble({ agentId, kind, name, message, detail });
+    }
+  };
+  const fillScreenBubbleDetail = () => {
+    const detail = details.get(screenBubble.key)?.text ?? '';
+    if (!screenBubble.key || !detail || detail === screenBubble.detail) return;
+    screenBubble.detail = detail;
+    callInvoke('attention_bubble_detail', { agentId: Number(screenBubble.key.split(':')[0]), detail }).catch(() => {});
+  };
   // 右下角氣泡還開著時，細節讀到了就補上去（氣泡出現時通常還沒讀到）
   const fillBubbleDetail = () => {
+    fillScreenBubbleDetail();
     const bubble = document.getElementById(BUBBLE_ID);
     const detail = details.get(bubble?.dataset.key)?.text ?? '';
     const element = bubble?.querySelector('.pa-bubble-detail');
@@ -230,7 +252,7 @@
     if (document.hasFocus()) return;
     fresh.forEach(({ agentId, kind }) => {
       const name = nameOf(agentId);
-      if (settings.bubble) showBubble({ agentId, kind, name, message: BUBBLE_TEXT[kind], detail: detailOf({ agentId, kind }) });
+      if (settings.bubble) popBubble({ agentId, kind, name, message: BUBBLE_TEXT[kind], detail: detailOf({ agentId, kind }) });
       if (kind === 'done') callInvoke('notify_agent', { agentId, title: `${name}做完了`, body: '回到工坊看看' }).catch((error) => console.warn('系統通知失敗', error));
     });
   };

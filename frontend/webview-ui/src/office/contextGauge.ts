@@ -42,20 +42,51 @@ export function contextUsedShare(contextTokens: number, maxTokens: number): numb
 // re-sends them on every connect). React reads it per card, so a card
 // re-renders when its own agent's context moves.
 const usedById = new Map<number, number>();
+// The same readings in tokens, for the card's tooltip.
+const readingById = new Map<number, ContextReading>();
 const listeners = new Set<() => void>();
 
 /** Record an agentContextUsage (useExtensionMessages). */
 export function setAgentContextUsed(id: number, contextTokens: number, maxTokens: number): void {
   const used = contextUsedShare(contextTokens, maxTokens);
-  if (used === null || usedById.get(id) === used) return;
+  if (used === null) return;
+  readingById.set(id, { contextTokens, maxTokens });
+  if (usedById.get(id) === used) return;
   usedById.set(id, used);
   for (const l of listeners) l();
 }
 
 /** Forget a closed agent's context (useExtensionMessages' closeAgent). */
 export function clearAgentContextUsed(id: number): void {
+  readingById.delete(id);
   if (!usedById.delete(id)) return;
   for (const l of listeners) l();
+}
+
+/** An agent's context as reported: tokens in it, and the window's size. */
+export interface ContextReading {
+  contextTokens: number;
+  maxTokens: number;
+}
+
+/** An agent's latest context reading, or null when none was reported. */
+export function agentContextReading(id: number): ContextReading | null {
+  return readingById.get(id) ?? null;
+}
+
+const TOKENS_PER_K = 1000;
+const TOKENS_PER_M = 1_000_000;
+
+/** A token count as people say it: 850, 128k, 1M, 1.2M. */
+export function tokensLabel(tokens: number): string {
+  if (tokens >= TOKENS_PER_M) return `${Number((tokens / TOKENS_PER_M).toFixed(1))}M`;
+  return tokens >= TOKENS_PER_K ? `${Math.round(tokens / TOKENS_PER_K)}k` : String(tokens);
+}
+
+/** The card's tooltip line for a reading: `context 128k／200k（用了 64%）`. */
+export function contextTooltip({ contextTokens, maxTokens }: ContextReading): string {
+  const used = Math.round((contextUsedShare(contextTokens, maxTokens) ?? 0) * 100);
+  return `context ${tokensLabel(contextTokens)}／${tokensLabel(maxTokens)}（用了 ${used}%）`;
 }
 
 /** An agent's share of context used (0-1), or null when none was reported. */

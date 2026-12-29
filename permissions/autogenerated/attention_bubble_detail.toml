@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-attention-bubble-detail"
+description = "Enables the attention_bubble_detail command without any pre-configured scope."
+commands.allow = ["attention_bubble_detail"]
+
+[[permission]]
+identifier = "deny-attention-bubble-detail"
+description = "Denies the attention_bubble_detail command without any pre-configured scope."
+commands.deny = ["attention_bubble_detail"]

@@ -6,12 +6,15 @@ import {
   CONTEXT_GAUGE_COLOR_YELLOW,
 } from '../src/constants.js';
 import {
+  agentContextReading,
   agentContextUsed,
   clearAgentContextUsed,
   contextColor,
   contextLeft,
+  contextTooltip,
   contextUsedShare,
   setAgentContextUsed,
+  tokensLabel,
 } from '../src/office/contextGauge.js';
 import { OfficeState } from '../src/office/engine/officeState.js';
 import type { OfficeLayout } from '../src/office/types.js';
@@ -23,6 +26,28 @@ describe('contextColor', () => {
     expect(contextColor(0.33)).toBe(CONTEXT_GAUGE_COLOR_YELLOW);
     expect(contextColor(0.66)).toBe(CONTEXT_GAUGE_COLOR_YELLOW);
     expect(contextColor(0.67)).toBe(CONTEXT_GAUGE_COLOR_RED);
+  });
+});
+
+describe('the card tooltip', () => {
+  it('says token counts the way people do', () => {
+    expect(tokensLabel(850)).toBe('850');
+    expect(tokensLabel(128_400)).toBe('128k');
+    expect(tokensLabel(1_000_000)).toBe('1M');
+    expect(tokensLabel(1_240_000)).toBe('1.2M');
+  });
+
+  it('gives tokens used, the window and the share used', () => {
+    expect(contextTooltip({ contextTokens: 128_000, maxTokens: 200_000 })).toBe(
+      'context 128k／200k（用了 64%）',
+    );
+  });
+
+  it('keeps the reading in tokens, and forgets it with the agent', () => {
+    setAgentContextUsed(901, 50_000, 200_000);
+    expect(agentContextReading(901)).toEqual({ contextTokens: 50_000, maxTokens: 200_000 });
+    clearAgentContextUsed(901);
+    expect(agentContextReading(901)).toBeNull();
   });
 });
 

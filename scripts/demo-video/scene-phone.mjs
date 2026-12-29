@@ -24,7 +24,7 @@ for (const name of ['blog', 'notes', 'shop']) { ids[name] = await launch(page, n
 await tell(page, ids.blog, 'Write a 1500-word English post about tea into tea.md, then proofread it twice. Do not ask me anything.');
 const byTitle = (title) => `[...document.querySelectorAll('button')].find((b) => (b.ariaLabel || b.title) === '${title}' && b.getBoundingClientRect().width)`;
 await page.run(`window.__pixelAgents.getActions().selectAgent(${ids.shop})`); await sleep(800);
-await page.run(`document.getElementById('pa-pure-toggle')?.click()`); await sleep(600);
+await page.run(`window.__paDock?.close()`); await sleep(600);
 await page.run(`${byTitle('隱藏終端機')}?.click()`); await sleep(500);
 await page.run(`${byTitle('隱藏對話')}?.click()`); await sleep(500);
 const tab = await invoke('browser_tab_new_for', { owner: ids.shop, url: lan.url });

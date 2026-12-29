@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-attention-close"
+description = "Enables the attention_close command without any pre-configured scope."
+commands.allow = ["attention_close"]
+
+[[permission]]
+identifier = "deny-attention-close"
+description = "Denies the attention_close command without any pre-configured scope."
+commands.deny = ["attention_close"]

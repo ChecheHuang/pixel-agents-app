@@ -6,7 +6,7 @@ await closeAll(prep.page); await sleep(2500);
 await prep.page.send('Page.reload'); await sleep(6000); prep.page.close();
 const s = await makeStage('html'); const { page } = s;
 const id = await launch(page, 'shop'); await sleep(1500);
-if (await page.run(`document.getElementById('pa-pure-toggle').dataset.active !== 'true'`)) await page.run(`document.getElementById('pa-pure-toggle').click()`);
+await page.run(`window.__paDock?.close()`);
 await sleep(1200);
 const send = () => page.run(`window.__pixelAgents.getTerminal(${id}).input(String.fromCharCode(13), true)`);
 // 內框（頁面）每次更新都是新的，用的時候才連

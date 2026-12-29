@@ -719,6 +719,8 @@ export const CONVERSATION_SEARCH_DEBOUNCE_MS = 200;
 export const CONVERSATION_SEARCH_PREFETCH_PX = 120;
 /** localStorage key: the Directory paths this viewer expanded in the conversation list. */
 export const CONVERSATION_EXPANDED_KEY = 'pixel-agents.conversationExpandedDirectories';
+/** localStorage key: whether this viewer folded the "最近" section of the conversation list. */
+export const CONVERSATION_RECENT_FOLDED_KEY = 'pixel-agents.conversationRecentFolded';
 /** localStorage key: whether this viewer shut the desktop conversation sidebar. */
 export const CONVERSATION_SIDEBAR_SHUT_KEY = 'pixel-agents.conversationSidebarShut';
 /** How long a folder that was just added stays lit in the folder panel. */

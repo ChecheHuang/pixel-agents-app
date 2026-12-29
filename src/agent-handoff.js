@@ -376,6 +376,27 @@
   window.__paHandoffPick = ({ from }) => openComposer({ from });
   window.__paAgentMessage = { open: openComposer };
 
+  // 壓縮對話：替你在那個 agent 的終端機送 /compact（不必先切過去）。只有工坊自己開的 Claude 送得進去；
+  // 壓縮後前面的對話會換成摘要、回不去，所以先問一次
+  const COMPACT_COMMAND = '/compact';
+  const canCompact = (agentId) => agentId != null && hasTerminal(agentId) && Boolean(app().sessionOf?.(agentId));
+  const compactAgent = async (agentId) => {
+    const name = nameOf(agentId);
+    const context = (app().agentSummaries?.() ?? []).find((summary) => summary.agentId === agentId)?.context;
+    const isSure = await window.__paUi.confirm({
+      title: `壓縮「${name}」的對話？`,
+      lines: [context == null ? '會送出 /compact。' : `目前 context 用了 ${context}%，會送出 /compact。`, '前面的對話會換成一段摘要，之後沒辦法還原。'],
+      okText: '壓縮',
+    });
+    if (!isSure) return;
+    try {
+      await invoke('agent_handoff_send', { to: agentId, text: COMPACT_COMMAND });
+    } catch (error) {
+      window.__paUi.notice({ title: '沒有送出 /compact', lines: [String(error?.message ?? error)] });
+    }
+  };
+  window.__paCompact = { canRun: canCompact, run: compactAgent };
+
   window.__paAgentMenu = ({ agentId, x, y, rename }) => {
     const canHandOff = hasTerminal(agentId);
     showMenu({
@@ -390,6 +411,7 @@
           isDisabled: !canHandOff,
           onClick: () => openComposer({ from: agentId }),
         }),
+        ...(canCompact(agentId) ? [menuItem({ text: '🗜 壓縮對話（/compact）', title: 'context 快滿時用：把前面的對話換成摘要，騰出空間', onClick: () => compactAgent(agentId) })] : []),
         // 開在獨立分支（worktree）的 agent 多了「合併回原分支」「丟棄」（worktree.js）
         ...(canHandOff ? (window.__paChatLink?.menuItemsFor(agentId, { x, y }) ?? []) : []).map(menuItem),
         ...(window.__paWorktree?.menuItemsFor(agentId) ?? []).map(menuItem),

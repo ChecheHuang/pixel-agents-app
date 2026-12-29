@@ -5,6 +5,7 @@
 // 按住說話鍵可以自訂（左下「設定」面板的「按住說話鍵」，記在 localStorage，預設右 Alt，也可以清掉不設）；只收右側修飾鍵與 F 鍵，一般字元鍵會讓打字觸發語音。
 // 麥克風旁還有一顆「📄」：請這個 Claude 用內建的 answer-me-with-html skill 直接做一頁 HTML（見 askForHtml）。
 // 「❓」：請這個 Claude 用內建的 ask-me skill，把不確定的地方拿出來問你（見 askForQuestions）。
+// 「🎭」：勾選幾個 BMAD 角色，叫他們出來一起討論（見 summonRoles）。
 // 說話中的暫時結果顯示在畫面下方的小字幕，辨識完成的句子才貼進終端機。換到別的 agent 就自動停止，免得貼錯地方。
 (() => {
   if (location.hostname !== '127.0.0.1') return;
@@ -19,6 +20,12 @@
   const HTML_ID = 'pa-html-ask';
   const ASK_ID = 'pa-ask-me';
   const ASK_POPOVER_ID = 'pa-ask-me-pop';
+  const BMAD_ID = 'pa-bmad-ask';
+  // 圓桌討論的 skill 與角色 skill 的名稱開頭（BMAD 裝出來的名字）
+  const PARTY_SKILL = 'bmad-party-mode';
+  const ROLE_SKILL_PREFIX = 'bmad-agent-';
+  // 上次叫了哪幾個角色（skill 名稱）：下次打開先幫你勾好
+  const LAST_ROLES_KEY = 'pixel-agents-app:bmad-last-roles';
   const ASK_SKILL_COMMAND = '/pixel-agents-app:ask-me';
   // 輸入框留白時，請 Claude 問的事
   const DEFAULT_ASK_REQUEST = '針對剛剛的內容，有不確定的地方都拿出來問我';
@@ -71,6 +78,7 @@
     { name: 'send', label: '⏎ 送出', isClaudeOnly: false },
     { name: 'html', label: '📄 HTML 頁面', isClaudeOnly: true },
     { name: 'ask', label: '❓ 問我', isClaudeOnly: true },
+    { name: 'bmad', label: '🎭 找 BMAD 角色一起討論', isClaudeOnly: true },
     { name: 'browser', label: '🔍 用內建瀏覽器查', isClaudeOnly: true },
     { name: 'chrome', label: '我的 Chrome（用你登入的瀏覽器）', isClaudeOnly: true },
   ];
@@ -467,6 +475,52 @@
     closeAskPopover();
   };
 
+  // ---- 🎭 叫 BMAD 角色出來討論 ----
+
+  // 角色在清單上顯示的名字。專案自己裝的 BMAD 說明可能是英文（專案的優先於個人的），所以認得的角色用固定的中文；
+  // 不認得的（之後新增的角色）才取說明的開頭到第一個句號或冒號
+  const ROLE_LABELS = {
+    'bmad-agent-analyst': 'Mary，商業分析師',
+    'bmad-agent-architect': 'Winston，系統架構師',
+    'bmad-agent-dev': 'Amelia，開發者',
+    'bmad-agent-pm': 'John，產品經理',
+    'bmad-agent-po': 'Sofia，產品負責人（PO）',
+    'bmad-agent-ux-designer': 'Sally，UX 設計師',
+  };
+  const roleLabelOf = (skill) => ROLE_LABELS[skill.name] ?? ((skill.description ?? '').split(/[。：:.]/)[0].trim() || skill.name);
+  // 送給 Claude 的那句話（純計算）：斜線指令一定載入圓桌討論的 skill，後面說要找誰
+  const summonRequest = ({ command, labels }) => `${command} 找 ${labels.join('、')} 一起討論剛剛的內容`;
+  const readLastRoles = () => {
+    try {
+      return JSON.parse(localStorage.getItem(LAST_ROLES_KEY) ?? '[]');
+    } catch {
+      return [];
+    }
+  };
+  const summonRoles = async () => {
+    const agentId = shownAgentId();
+    const dir = app().launchedDirectoryOf?.(agentId) ?? app().directoryOf?.(agentId);
+    const skills = await invoke('skills_list', { dir }).catch(() => []);
+    const party = skills.find((skill) => skill.name === PARTY_SKILL);
+    const roles = skills.filter((skill) => skill.name?.startsWith(ROLE_SKILL_PREFIX));
+    if (!party || roles.length === 0) return say({ text: '這個資料夾找不到 BMAD 的角色（工坊啟動時會自動安裝，重開一次試試）' });
+    const last = readLastRoles();
+    const picked = await window.__paUi.chooseMany({
+      title: '🎭 找誰一起討論？',
+      lines: ['勾起來的角色會用圓桌討論（party mode）加入，接著你們剛剛的內容討論。'],
+      options: roles.map((skill) => ({ text: roleLabelOf(skill), isChecked: last.includes(skill.name) })),
+      okText: '開始討論',
+    });
+    if (!picked || picked.length === 0) return;
+    const chosen = picked.map((index) => roles[index]);
+    try {
+      localStorage.setItem(LAST_ROLES_KEY, JSON.stringify(chosen.map((skill) => skill.name)));
+    } catch {
+      // 存不進去就只是下次不會先勾好
+    }
+    submitToShownClaude(summonRequest({ command: party.command, labels: chosen.map(roleLabelOf) }));
+  };
+
   const openAskPopover = (anchor) => {
     if (document.getElementById(ASK_POPOVER_ID)) return closeAskPopover();
     const popover = Object.assign(document.createElement('div'), { id: ASK_POPOVER_ID });
@@ -552,6 +606,13 @@
       askButton.addEventListener('click', () => openAskPopover(askButton));
       document.body.append(askButton);
     }
+    let bmadButton = document.getElementById(BMAD_ID);
+    if (!bmadButton) {
+      bmadButton = Object.assign(document.createElement('button'), { id: BMAD_ID, type: 'button', textContent: '🎭', title: '找 BMAD 角色一起討論（可以勾好幾個：產品、UX、架構師…）' });
+      bmadButton.addEventListener('mousedown', (event) => event.preventDefault());
+      bmadButton.addEventListener('click', summonRoles);
+      document.body.append(bmadButton);
+    }
     let browserButton = document.getElementById(BROWSER_ID);
     if (!browserButton) {
       browserButton = Object.assign(document.createElement('button'), { id: BROWSER_ID, type: 'button', textContent: '🔍', title: '請 Claude 用工坊的內建瀏覽器查（可以先寫要查什麼）。要用你自己登入的 Chrome 請按旁邊的 Chrome 按鈕' });
@@ -567,7 +628,7 @@
       document.body.append(chromeAskButton);
       applyChromeStatus();
     }
-    const buttonOf = { voice: button, send: sendButton, html: htmlButton, ask: askButton, browser: browserButton, chrome: chromeAskButton };
+    const buttonOf = { voice: button, send: sendButton, html: htmlButton, ask: askButton, bmad: bmadButton, browser: browserButton, chrome: chromeAskButton };
     // 瀏覽器角色的畫面有自己的對話列（browser-select.js），這幾顆按鈕會蓋住它，所以藏起來
     const isBrowserAgent = /^瀏覽器( \d+)?$/.test(app().agentNameOf?.(shownAgentId()) ?? '');
     // 檔案／Git 模式把終端機藏起來時（git-dock.js 設 visibility），檢視會拉到最底，按鈕會蓋住頁面對話列的「送出」
@@ -617,12 +678,12 @@
       cursor: pointer; font-size: 18px; border-radius: 50%; opacity: .8; color: var(--color-text, #ffffffe6);
       background: var(--color-btn-bg, #2a2a3e); border: 2px solid var(--color-border, #4a4a6a); box-shadow: 0 2px 8px #0008;
     }
-    #${ASK_ID}, #${BROWSER_ID} {
+    #${ASK_ID}, #${BMAD_ID}, #${BROWSER_ID} {
       position: fixed; z-index: 60; display: none; align-items: center; justify-content: center; width: ${SIZE_PX}px; height: ${SIZE_PX}px; padding: 0;
       cursor: pointer; font-size: 18px; border-radius: 50%; opacity: .8; color: var(--color-text, #ffffffe6);
       background: var(--color-btn-bg, #2a2a3e); border: 2px solid var(--color-border, #4a4a6a); box-shadow: 0 2px 8px #0008;
     }
-    #${ASK_ID}:hover, #${ASK_ID}[aria-expanded="true"], #${BROWSER_ID}:hover, #${BROWSER_ID}[aria-expanded="true"] { opacity: 1; background: var(--color-panel-hover, #3a3a52); }
+    #${ASK_ID}:hover, #${ASK_ID}[aria-expanded="true"], #${BMAD_ID}:hover, #${BROWSER_ID}:hover, #${BROWSER_ID}[aria-expanded="true"] { opacity: 1; background: var(--color-panel-hover, #3a3a52); }
     #${HTML_ID}:hover, #${HTML_ID}[aria-expanded="true"] { opacity: 1; background: var(--color-panel-hover, #3a3a52); }
     #${HTML_POPOVER_ID}, #${ASK_POPOVER_ID}, #${BROWSER_POPOVER_ID}, #${CHROME_POPOVER_ID} {
       position: fixed; z-index: 1000; width: 340px; display: flex; flex-direction: column; gap: 6px; padding: 8px; box-sizing: border-box;

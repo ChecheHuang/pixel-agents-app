@@ -5,12 +5,12 @@
   const build = ({ TOGGLE_ID, PANEL_ID, MENU_CLASS, MIN_PANE_WIDTH, ROW_HEIGHT, GRAPH_WIDTH_VAR, AUTHOR_WIDTH_VAR, HEADER_HEIGHT, UI_FONT, MONO_FONT }) => `
     /* 終端機右上角的兩顆按鈕（停靠區收起時） */
     #pa-dock-pills { position: fixed; z-index: 50; display: none; gap: 6px; }
-    #${TOGGLE_ID}, #pa-files-toggle, #pa-pure-toggle, #pa-pages-toggle, #pa-shell-toggle {
+    #${TOGGLE_ID}, #pa-files-toggle, #pa-pages-toggle, #pa-shell-toggle {
       height: 26px; padding: 0 10px; cursor: pointer;
       font: 13px system-ui, sans-serif; color: var(--color-text, #ffffffe6); opacity: .75;
       background: var(--color-btn-bg, #2a2a3e); border: 1px solid var(--color-border, #4a4a6a);
     }
-    #${TOGGLE_ID}:hover, #pa-files-toggle:hover, #pa-pure-toggle:hover, #pa-pages-toggle:hover, #pa-shell-toggle:hover { opacity: 1; background: var(--color-panel-hover, #3a3a52); }
+    #${TOGGLE_ID}:hover, #pa-files-toggle:hover, #pa-pages-toggle:hover, #pa-shell-toggle:hover { opacity: 1; background: var(--color-panel-hover, #3a3a52); }
     #pa-dock-pills[data-compact="true"] .pa-pill-label { display: none; }
     #pa-dock-pills[data-compact="true"] { gap: 3px; }
     #pa-dock-pills[data-compact="true"] button { padding: 0 4px; }
@@ -39,7 +39,7 @@
       --pa-git-add: #2f7d3b; --pa-git-del: #c4352f; --pa-git-mod: #946200; --pa-git-info: #1f5fbf;
       --pa-git-add-bg: #2f7d3b26; --pa-git-del-bg: #c4352f22;
     }
-    #${TOGGLE_ID}, #pa-files-toggle, #pa-pure-toggle, #pa-pages-toggle, #${PANEL_ID}, #${PANEL_ID} * { font-family: ${UI_FONT}; }
+    #${TOGGLE_ID}, #pa-files-toggle, #pa-pages-toggle, #${PANEL_ID}, #${PANEL_ID} * { font-family: ${UI_FONT}; }
     #${PANEL_ID} .pa-git-diff, #${PANEL_ID} .pa-git-diff *, #${PANEL_ID} .pa-git-hash { font-family: ${MONO_FONT}; }
     #${PANEL_ID} button { font: inherit; color: inherit; }
     #${PANEL_ID} .pa-git-header {

@@ -12,7 +12,12 @@ import {
 import type { CardLabel } from '../displayNames.js';
 import { cardTooltip } from '../displayNames.js';
 import { ContextBar } from '../office/ContextBar.js';
-import { contextLeft, useAgentContextUsed } from '../office/contextGauge.js';
+import {
+  agentContextReading,
+  contextLeft,
+  contextTooltip,
+  useAgentContextUsed,
+} from '../office/contextGauge.js';
 import type { CardVariant, CloseMode } from './cardBar.js';
 import { CharacterMugShot } from './CharacterMugShot.js';
 import { STATUS_DOT } from './statusDot.js';
@@ -86,6 +91,9 @@ export function AgentCard({
   onClose,
 }: AgentCardProps) {
   const contextUsed = useAgentContextUsed(agentId);
+  // Read while rendering: the card re-renders when its agent's share moves.
+  const contextReading = contextUsed === null ? null : agentContextReading(agentId);
+  const contextLine = contextReading ? `\n${contextTooltip(contextReading)}` : '';
   // The label hangs below the card (outside its border): the card keeps the
   // room for it, so the next card doesn't slide under it.
   const labelRoom = label
@@ -108,7 +116,7 @@ export function AgentCard({
     <div
       className={`group relative pointer-events-auto flex items-stretch gap-1 p-1 cursor-pointer border-2 shrink-0 ${CARD_VARIANT[variant]}${label ? ' agent-card-labelled' : ''}${external ? ' agent-card-external' : ''}`}
       onClick={() => onSelect(agentId)}
-      title={`${label ? cardTooltip(label) : `Agent ${agentId}`}${external ? EXTERNAL_CARD_HINT : ''}`}
+      title={`${label ? cardTooltip(label) : `Agent ${agentId}`}${contextLine}${external ? EXTERNAL_CARD_HINT : ''}`}
       // The host page finds an agent's card by it (badges, drag and drop).
       data-pa-agent-id={agentId}
       style={roomBelow === 0 ? undefined : { marginBottom: roomBelow }}

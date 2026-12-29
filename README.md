@@ -68,7 +68,7 @@ macOS 版目前沒有這些功能（對應的按鈕與 agent 工具在 macOS 上
 <details>
 <summary><b>檔案與 Git，像 VS Code</b></summary>
 
-在「純 Claude」「檔案」「Git」之間切換：唯讀檔案樹、語法上色、Markdown／HTML／圖片／Word／Excel 預覽；變更清單、並排 diff、提交、分支圖。「🛡 資安檢查」請 Claude 檢查這次的改動。
+用「檔案」「Git」兩顆按鈕開關面板（再點一次收起）：唯讀檔案樹、語法上色、Markdown／HTML／圖片／Word／Excel 預覽；變更清單、並排 diff、提交、分支圖。「🛡 資安檢查」請 Claude 檢查這次的改動。
 
 ![一個資料夾兩個 repo：看 diff、提交，並各自打開 Git Graph](docs/media/demo-git.zh.gif)
 
@@ -123,7 +123,7 @@ Claude 產生的互動頁面開在終端機旁邊。在頁面上選一塊區域�
   <img src="docs/media/appearance.png" alt="外觀選單：配色主題與風景背景" width="240">
 
 **檔案與 Git（像 VS Code）**
-- 終端機上方工具列有「✦ 純 Claude」「📁 檔案」「⎇ Git」三顆切換鈕。
+- 終端機上方工具列有「📁 檔案」「⎇ Git」兩顆切換鈕，亮著的那顆再點一次就收起、回到只看 Claude。
 - 檔案／Git 模式：左邊全高側欄（頁籤「檔案｜頁面｜技能｜變更」；「變更」裡每個 git repo 各一段，各有自己的提交框與 Git Graph），右上是檢視，終端機縮到右下照常使用；兩條分隔線都能拖曳，大小會記住。
 - 檔案：唯讀檔案樹（git 忽略的項目變灰、顯示變更狀態）、語法上色、Markdown 與 HTML 預設顯示成排好版的樣子並即時更新、圖片預覽、依檔名搜尋；Word（.docx）與 Excel（.xlsx）直接預覽（Excel 每張表前 1000 列 × 50 欄、公式只顯示結果）；檔案樹會自己更新、右鍵可刪除（移到資源回收筒）。
 - Git：變更清單（暫存／取消暫存／捨棄／復原捨棄）、並排 diff（折疊沒改的行；點行號逐行留言，攢好一次貼給 Claude；選取的內容 Claude 也看得到）、提交（可請 Claude 產生提交訊息）、分支圖與 commit 詳細。

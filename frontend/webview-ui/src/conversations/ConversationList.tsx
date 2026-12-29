@@ -13,6 +13,7 @@ import { PixelIcon } from '../components/ui/PixelIcon.js';
 import { PixelText } from '../components/ui/PixelText.js';
 import {
   CONVERSATION_EXPANDED_KEY,
+  CONVERSATION_RECENT_FOLDED_KEY,
   CONVERSATION_UNFOLD_MS,
   CONVERSATIONS_PER_DIRECTORY,
   CONVERSATIONS_SHOW_MORE_STEP,
@@ -103,6 +104,12 @@ export function ConversationList({
   // forgotten when a section opens or shuts, and on reload.
   const [limits, setLimits] = useState<ConversationLimits>({});
   const list = useConversations(open, limits);
+  // "最近" folds to its heading for a viewer who never uses it; remembered on this device.
+  const [recentFolded, setRecentFolded] = useState(storedRecentFolded);
+  const toggleRecent = () => {
+    storeRecentFolded(!recentFolded);
+    setRecentFolded(!recentFolded);
+  };
   // One open at a time: opening a Directory shuts the one that was open.
   const [openPath, setOpenPath] = useState(storedOpenPath);
   const toggle = (path: string) => {
@@ -149,8 +156,10 @@ export function ConversationList({
       {onSearch && <SearchField onPress={() => onSearch({})} roomy={roomy} />}
       <section data-testid="recent-conversations" className="pb-6 border-b-2 border-border">
         <SectionHeading
+          folded={recentFolded}
+          onToggle={toggleRecent}
           action={
-            onSearch && recent.length > 0 ? (
+            onSearch && recent.length > 0 && !recentFolded ? (
               <TextButton testId="conversations-see-all" onPress={() => onSearch({})}>
                 查看全部
               </TextButton>
@@ -159,21 +168,23 @@ export function ConversationList({
         >
           最近
         </SectionHeading>
-        {recent.length === 0 ? (
-          <p className="m-0 px-10 py-2 text-xs text-text-muted">沒有對話</p>
-        ) : (
-          recent.map(({ conversation, directory }) => (
-            <ConversationRow
-              key={conversation.sessionId}
-              conversation={conversation}
-              where={directory.name}
-              onPress={press(conversation, directory)}
-              statusFor={statusFor}
-              now={now}
-              roomy={roomy}
-            />
-          ))
-        )}
+        <Unfold open={!recentFolded}>
+          {recent.length === 0 ? (
+            <p className="m-0 px-10 py-2 text-xs text-text-muted">沒有對話</p>
+          ) : (
+            recent.map(({ conversation, directory }) => (
+              <ConversationRow
+                key={conversation.sessionId}
+                conversation={conversation}
+                where={directory.name}
+                onPress={press(conversation, directory)}
+                statusFor={statusFor}
+                now={now}
+                roomy={roomy}
+              />
+            ))
+          )}
+        </Unfold>
       </section>
       {folders ? (
         <FolderSections
@@ -409,15 +420,56 @@ function TextButton({
 
 /** A group's label: small, muted, uppercase-spaced, above its rows; an
  *  `action` (a "See all") at its other end. */
-function SectionHeading({ children, action }: { children: string; action?: ReactNode }) {
+function SectionHeading({
+  children,
+  action,
+  folded,
+  onToggle,
+}: {
+  children: string;
+  action?: ReactNode;
+  /** With `onToggle`: the heading is a button that folds its section. */
+  folded?: boolean;
+  onToggle?: () => void;
+}) {
   return (
     <div className="flex items-baseline justify-between gap-8 pl-10 pr-8 pt-10 pb-4">
       <h3 className="m-0 text-2xs font-normal tracking-wider uppercase text-text-muted">
-        {children}
+        {onToggle ? (
+          <button
+            type="button"
+            data-testid="section-fold"
+            aria-expanded={!folded}
+            title={folded ? '展開' : '收起'}
+            onClick={onToggle}
+            className="m-0 p-0 bg-transparent border-0 rounded-none cursor-pointer text-inherit tracking-inherit uppercase hover:text-text"
+            style={{ font: 'inherit' }}
+          >
+            {`${folded ? '▸' : '▾'} ${children}`}
+          </button>
+        ) : (
+          children
+        )}
       </h3>
       {action}
     </div>
   );
+}
+
+function storedRecentFolded(): boolean {
+  try {
+    return localStorage.getItem(CONVERSATION_RECENT_FOLDED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function storeRecentFolded(folded: boolean): void {
+  try {
+    localStorage.setItem(CONVERSATION_RECENT_FOLDED_KEY, folded ? '1' : '0');
+  } catch {
+    // Not remembered; it still folds.
+  }
 }
 
 /** The open Directory, stored as `[path]` (or `[]`). */

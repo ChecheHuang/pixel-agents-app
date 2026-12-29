@@ -1,6 +1,6 @@
 // Git 面板的頁面端（Rust 端見 git.rs，純計算見 git-calc.js）：
-// - 終端機上方工具列（名字旁邊）有「純 Claude」「📁 檔案」「⎇ Git」三顆切換鈕：檔案／Git 像 VS Code 一樣，左邊全高側欄＋右上檢視，
-//   終端機縮到右下照常可用（見 git-dock.js）；標題列的「檔案｜變更」頁籤切換內容，「純 Claude」收起回到只有終端機；每個 agent 各自記住用哪個
+// - 終端機上方工具列（名字旁邊）有「📁 檔案」「⎇ Git」兩顆切換鈕：檔案／Git 像 VS Code 一樣，左邊全高側欄＋右上檢視，
+//   終端機縮到右下照常可用（見 git-dock.js）；標題列的「檔案｜變更」頁籤切換內容，亮著的那顆再點一次就收起、回到只有終端機；每個 agent 各自記住用哪個
 // - 「變更」分頁（像 VS Code 的原始檔控制）：資料夾底下每個 git repo 各一段（只有一個也一樣），標題列有分支與 Graph／Pull／Push，
 //   展開是提交訊息＋提交按鈕、暫存的變更／變更／未追蹤的檔案，
 //   每個檔案可以暫存、取消暫存、捨棄；右邊是左舊右新的並排 diff，沒改的行收成「N 條隱藏行」可展開
@@ -20,7 +20,6 @@
 
   const TOGGLE_ID = 'pa-git-toggle';
   const FILES_TOGGLE_ID = 'pa-files-toggle';
-  const PURE_TOGGLE_ID = 'pa-pure-toggle';
   const PILLS_ID = 'pa-dock-pills';
   const PANEL_ID = 'pa-git-panel';
   const RESIZE_HANDLE = '[title="Drag to resize"], [title="拖曳調整大小"]';
@@ -3059,16 +3058,15 @@
     return wrapper;
   };
 
-  // 工具列上的三顆切換鈕：純 Claude／檔案／Git；回傳 { container, pure, git, files }
+  // 工具列上的切換鈕：檔案／Git（亮著的那顆再點一次就收起，回到終端機滿版）；回傳 { container, git, files }
   // 這個 session 的 shell 要開在哪個資料夾：pixel-agents 知道的專案資料夾，不然就是小程式開它時用的資料夾
   const shellDirOf = (agentId) => app().directoryOf?.(agentId) ?? app().launchedDirectoryOf?.(agentId) ?? null;
   const pillsOf = () => {
     const existing = document.getElementById(PILLS_ID);
-    if (existing) return { container: existing, pure: document.getElementById(PURE_TOGGLE_ID), git: document.getElementById(TOGGLE_ID), files: document.getElementById(FILES_TOGGLE_ID) };
+    if (existing) return { container: existing, git: document.getElementById(TOGGLE_ID), files: document.getElementById(FILES_TOGGLE_ID) };
     const container = element({ tag: 'div', attributes: { id: PILLS_ID } });
     const shown = () => app().terminalState().shownAgentId;
-    const pure = element({ tag: 'button', attributes: { id: PURE_TOGGLE_ID, type: 'button', title: '只看 Claude（終端機滿版）' } });
-    const files = element({ tag: 'button', attributes: { id: FILES_TOGGLE_ID, type: 'button', title: '瀏覽這個 agent 工作資料夾的檔案（唯讀）' } });
+    const files = element({ tag: 'button', attributes: { id: FILES_TOGGLE_ID, type: 'button', title: '瀏覽這個 agent 工作資料夾的檔案（唯讀）；再點一次收起' } });
     const git = element({ tag: 'button', attributes: { id: TOGGLE_ID, type: 'button', title: '看這個 agent 工作資料夾的 Git：變更、提交、分支圖' } });
     // 開一個普通的 shell（終端機面板，shell-panel.js）：任何模式都可以按，純 Claude 模式開了之後終端機上方會多一排分頁
     const shell = element({ tag: 'button', attributes: { id: 'pa-shell-toggle', type: 'button', title: '在這個 session 的專案資料夾開一個新的終端機（shell）' } });
@@ -3077,16 +3075,16 @@
       const xterm = visibleXterm();
       if (xterm) window.__paShellPanel?.openFor({ agentId: shown(), xterm, dir: shellDirOf(shown()) });
     });
-    pure.append(pillText({ icon: '✦', label: '純 Claude' }));
     files.append(pillText({ icon: '📁', label: '檔案' }));
     git.append(pillText({ icon: '⎇', label: 'Git' }));
-    pure.addEventListener('click', () => closeDock(shown()));
-    files.addEventListener('click', () => openDock({ agentId: shown(), id: 'files' }));
-    git.addEventListener('click', () => openDock({ agentId: shown(), id: 'git' }));
+    // 亮著的那顆（sync 標的 aria-pressed）再點一次＝收起；檔案那顆在「頁面」「技能」頁籤時也算亮著
+    const toggleDock = ({ button, id }) => (button.getAttribute('aria-pressed') === 'true' ? closeDock(shown()) : openDock({ agentId: shown(), id }));
+    files.addEventListener('click', () => toggleDock({ button: files, id: 'files' }));
+    git.addEventListener('click', () => toggleDock({ button: git, id: 'git' }));
     container.style.display = 'none';
-    container.append(pure, files, git, shell);
+    container.append(files, git, shell);
     document.body.append(container);
-    return { container, pure, git, files };
+    return { container, git, files };
   };
 
   // 按鈕文字「⎇ Git」後面接小標；有東西要提醒時外框變橘色
@@ -3163,7 +3161,6 @@
         ? arrowRect.top + (arrowRect.height - pills.container.offsetHeight) / 2
         : baseRect.top + TOGGLE_EDGE_GAP;
     Object.assign(pills.container.style, { left: `${left}px`, top: `${top}px` });
-    press({ button: pills.pure, isPressed: !dockView });
     press({ button: pills.files, isPressed: dockView === 'files' || dockView === 'pages' || dockView === 'skills' });
     press({ button: pills.git, isPressed: dockView === 'git' });
     // 面板開著時 refreshNow 也會更新 peeks，小標要跟著變（值沒變就不碰 DOM）
@@ -3291,6 +3288,11 @@
   };
   window.__paBackquoteForTerminal = isBackquoteForTerminal;
   window.__paToggleTerminal = toggleTerminal;
+  // 指令面板的「只看 Claude」、示範影片腳本用：這個 session 有沒有開著檔案／Git 面板、把它收起來
+  window.__paDock = {
+    isOpen: () => openDocks.has(app().terminalState().shownAgentId),
+    close: () => closeDock(app().terminalState().shownAgentId),
+  };
 
   // Ctrl+`（Ctrl+~）：檔案、Git 模式下顯示／隱藏終端機。pixel-agents 自己也把這個鍵當成「切換終端機面板」，
   // 所以要在頁面載入的最前面就掛在 window 的 capture 階段（比它早），並用 stopImmediatePropagation 不讓它收到
