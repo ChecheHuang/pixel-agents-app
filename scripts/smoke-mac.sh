@@ -102,7 +102,9 @@ echo "OK：Mac 做不到的工具有講清楚"
 # 終端機的字形貼圖（frontend/webview-ui/test/glyph-atlas）：用內建瀏覽器開，它跟主畫面是同一個 WebKit。
 # 先只留紀錄不擋打包：這台機器的 WebKit 跑不跑得動 WebGL、結果穩不穩，還在觀察
 glyph_port=8766
-(cd "$repo/frontend/webview-ui" && GLYPH_EXTERNAL_PORT=$glyph_port node test/glyph-atlas/run.mjs > "$out/glyph-atlas.txt" 2>&1) &
+# 下面會換資料夾，輸出檔要用絕對路徑
+glyph_log="$(cd "$out" && pwd)/glyph-atlas.txt"
+(cd "$repo/frontend/webview-ui" && GLYPH_EXTERNAL_PORT=$glyph_port node test/glyph-atlas/run.mjs > "$glyph_log" 2>&1) &
 glyph_run=$!
 if wait_for "字形測試頁" 90 curl -sf "http://127.0.0.1:$glyph_port/"; then
   mcp browser_open "{\"url\":\"http://127.0.0.1:$glyph_port/?mode=fix\"}" || true
@@ -112,7 +114,7 @@ if wait "$glyph_run"; then
 else
   echo "字形貼圖測試沒過（先不擋）"
 fi
-cat "$out/glyph-atlas.txt"
+cat "$glyph_log" || true
 mcp browser_screenshot '{}' || true
 cp "$(newest_shot)" "$out/glyph-atlas.png" || true
 
