@@ -99,7 +99,7 @@ fn forward_event(page_event: &Value) -> Option<Value> {
 
 #[cfg(windows)]
 mod engine {
-    use super::{emit, forward_event, parse_request, route_of, Route};
+    use super::{emit, folder_bytes, forward_event, parse_request, route_of, Route};
     use serde_json::{json, Value};
     use std::collections::VecDeque;
     use std::io::{Read, Write};
@@ -125,6 +125,9 @@ mod engine {
     const REAPER_INTERVAL: Duration = Duration::from_secs(10);
     const MAX_REQUEST_BYTES: usize = 1 << 20;
     const EDGE_RELATIVE_PATH: &str = r"Microsoft\Edge\Application\msedge.exe";
+    // 語音用的 Edge 設定檔正常約 12 MB。以前沒關掉元件更新，Edge 會自己下載幾百 MB 跟語音無關的元件進來：
+    // 超過這個大小就整個清掉重建（裡面沒有要留的東西，麥克風授權是啟動參數給的）
+    const MAX_PROFILE_BYTES: u64 = 100 << 20;
 
     #[derive(Default)]
     struct State {
@@ -305,8 +308,17 @@ mod engine {
             return Err(FALLBACK_ERROR.to_string());
         };
         let profile = std::env::var_os("LOCALAPPDATA").map(|root| PathBuf::from(root).join("pixel-agents-app").join("speech-edge")).ok_or_else(|| FALLBACK_ERROR.to_string())?;
+        let profile_bytes = folder_bytes(&profile);
+        if profile_bytes > MAX_PROFILE_BYTES {
+            // 清不掉（多開的另一個小程式正在用同一個設定檔）就照舊用，下次再試
+            match std::fs::remove_dir_all(&profile) {
+                Ok(()) => eprintln!("[speech] 語音用的 Edge 設定檔長到 {} MB，已清掉重建", profile_bytes >> 20),
+                Err(e) => eprintln!("[speech] 語音用的 Edge 設定檔清不掉：{e}"),
+            }
+        }
+        // --disable-component-update：不讓 Edge 下載跟語音無關的元件（不關的話設定檔會長到幾百 MB）
         let child = Command::new(edge)
-            .args(["--headless=new", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-sync", "--mute-audio", "--use-fake-ui-for-media-stream"])
+            .args(["--headless=new", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-sync", "--disable-component-update", "--mute-audio", "--use-fake-ui-for-media-stream"])
             .arg(format!("--user-data-dir={}", profile.display()))
             .arg(format!("http://127.0.0.1:{}/{}/", bridge.port, bridge.token))
             .stdin(Stdio::null())
@@ -407,9 +419,36 @@ mod engine {
     }
 }
 
+/// 資料夾裡所有檔案加起來多大（讀不到的當 0）。只在要開語音用的 Edge 時量一次
+#[cfg_attr(not(windows), allow(dead_code))]
+fn folder_bytes(dir: &std::path::Path) -> u64 {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| match entry.file_type() {
+            Ok(kind) if kind.is_dir() => folder_bytes(&entry.path()),
+            Ok(_) => entry.metadata().map_or(0, |meta| meta.len()),
+            Err(_) => 0,
+        })
+        .sum()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 資料夾大小包含子資料夾() {
+        let root = std::env::temp_dir().join(format!("pa-speech-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("a/b")).unwrap();
+        std::fs::write(root.join("top.bin"), [0u8; 10]).unwrap();
+        std::fs::write(root.join("a/b/deep.bin"), [0u8; 32]).unwrap();
+        assert_eq!(folder_bytes(&root), 42);
+        assert_eq!(folder_bytes(&root.join("missing")), 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn 完整的請求才解析得出來() {
