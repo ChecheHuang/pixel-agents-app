@@ -178,6 +178,14 @@
   const folderCommands = () =>
     (app().launchDirectories?.() ?? []).flatMap((directory) => [
       {
+        id: `browse-${directory.path}`,
+        group: '開新的',
+        title: `瀏覽「${directory.name}」的檔案（不開 agent）`,
+        keywords: `browse 瀏覽 看檔案 檔案樹 資料夾 ${directory.name} ${directory.path}`,
+        isAvailable: () => Boolean(app().browseFolder),
+        run: () => app().browseFolder(directory),
+      },
+      {
         id: `launch-${directory.path}`,
         group: '開新的',
         title: `在「${directory.name}」開 Claude`,

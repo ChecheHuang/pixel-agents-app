@@ -273,6 +273,10 @@
     shownSelection: null,
   });
 
+  // 不開 agent 瀏覽資料夾（唯讀）：同一個檔案面板蓋住中間，用一個假的 agentId 記分頁與檔案樹。
+  // id 是 null＝沒在瀏覽；shownAtOpen 是開始瀏覽時正在看的 agent，換了人就結束
+  const browse = { id: null, directory: null, shownAtOpen: null, isLaunching: false };
+
   // 目前正在看的 agent 的資料；isDirty 表示畫面要重畫
   const view = {
     agentId: null,
@@ -327,7 +331,7 @@
   const dirOf = (section) => section.repo ?? view.dir;
   const gitDir = () => view.repo ?? view.dir;
   const resetView = ({ agentId }) => {
-    const dir = app().directoryOf?.(agentId) ?? app().launchedDirectoryOf?.(agentId) ?? null;
+    const dir = agentId === browse.id ? browse.directory.path : (app().directoryOf?.(agentId) ?? app().launchedDirectoryOf?.(agentId) ?? null);
     Object.assign(view, {
       agentId,
       dir,
@@ -1947,6 +1951,11 @@
       const headButton = element({ tag: 'button', className: 'pa-git-btn pa-git-head-button', text: '⌖ HEAD', attributes: { type: 'button', title: '跳到目前所在的 commit', hidden: '' } });
       headButton.addEventListener('click', jumpToHead);
       const header = element({ tag: 'div', className: 'pa-git-header' });
+      // 瀏覽模式（不開 agent）才顯示的兩顆
+      const launchButton = element({ tag: 'button', className: 'pa-git-btn pa-git-browse-only pa-git-browse-launch', text: '＋ 在這裡開 agent', attributes: { type: 'button', title: '開一個 Claude，目前開著的檔案會跟過去' } });
+      launchButton.addEventListener('click', launchFromBrowse);
+      const closeButton = element({ tag: 'button', className: 'pa-git-btn pa-git-browse-only', text: '✕ 關閉', attributes: { type: 'button', title: '結束瀏覽（Esc）' } });
+      closeButton.addEventListener('click', () => endBrowse());
       header.append(
         tab({ id: 'files', text: '📁 檔案' }),
         tab({ id: 'pages', text: '📄 頁面' }),
@@ -1957,6 +1966,8 @@
         viewButton,
         terminalButton,
         refresh,
+        launchButton,
+        closeButton,
       );
       panel.append(header);
 
@@ -2101,6 +2112,9 @@
         editor,
       );
       panel.append(body, element({ tag: 'div', className: 'pa-git-toast', attributes: { hidden: '' } }));
+      panel.addEventListener('keydown', (event) => {
+        if (browse.id && event.key === 'Escape' && !(event.target instanceof HTMLInputElement)) endBrowse();
+      });
       document.body.append(panel);
       return panel;
     })();
@@ -3106,8 +3120,87 @@
 
   // 這個 agent 的側欄寬度；收合（collapsedSides）時只剩右邊的檢視（寬度 0，終端機也往左貼齊）
   const sideWidthOf = (agentId) => (collapsedSides.has(agentId) ? 0 : sizes.listWidth);
+  // ---- 瀏覽模式（不開 agent） ----
+
+  // 面板蓋在左邊清單右側的整塊畫面上
+  const placeBrowsePanel = (panel) => {
+    const left = Math.max(0, ...[...document.querySelectorAll('.pa-col-sidebar, .pa-col-cards')].map((el) => el.getBoundingClientRect().right).filter((right) => right < window.innerWidth / 2));
+    const wanted = { display: 'flex', left: `${left}px`, top: '0px', width: `${window.innerWidth - left}px`, height: `${window.innerHeight}px` };
+    Object.entries(wanted).forEach(([name, value]) => setIfChanged({ el: panel.style, name, value }));
+  };
+
+  const endBrowse = () => {
+    if (!browse.id) return;
+    const id = browse.id;
+    Object.assign(browse, { id: null, directory: null, shownAtOpen: null, isLaunching: false });
+    editorsOf.delete(id);
+    collapsedSides.delete(id);
+    const panel = document.getElementById(PANEL_ID);
+    if (panel) {
+      delete panel.dataset.browse;
+      panel.style.display = 'none';
+    }
+    touch();
+    sync();
+  };
+
+  const browseFolder = (directory) => {
+    const id = `browse:${directory.path}`;
+    if (browse.id && browse.id !== id) editorsOf.delete(browse.id);
+    Object.assign(browse, { id, directory, shownAtOpen: app().terminalState().shownAgentId, isLaunching: false });
+    touch();
+    sync();
+  };
+  app().browseFolder = browseFolder;
+
+  const launchFromBrowse = async () => {
+    const { id, directory } = browse;
+    if (!id || browse.isLaunching) return;
+    browse.isLaunching = true;
+    try {
+      const agentId = await app().launchClaude({ directory, name: directory.name });
+      if (browse.id !== id) return;
+      const dir = app().directoryOf?.(agentId) ?? app().launchedDirectoryOf?.(agentId) ?? directory.path;
+      // 開著的分頁、展開的資料夾、捲到哪，都交給新的 agent
+      editorsOf.set(agentId, view.editor);
+      filesRef.tab.handOver({ agentId, dir });
+      openDocks.set(agentId, 'files');
+      endBrowse();
+    } catch (error) {
+      browse.isLaunching = false;
+      window.__paUi.notice({ title: '開不了 agent', lines: [String(error?.message ?? error)] });
+    }
+  };
+
+  const syncBrowse = () => {
+    const panel = panelOf();
+    document.getElementById(PILLS_ID)?.style.setProperty('display', 'none');
+    dock.release(visibleXterm());
+    window.__paShellPanel?.place(null);
+    window.__paPages?.place(null);
+    if (view.agentId !== browse.id) resetView({ agentId: browse.id });
+    if (view.dock !== 'files') {
+      view.dock = 'files';
+      touch();
+    }
+    if (panel.dataset.browse !== 'true') panel.dataset.browse = 'true';
+    if (panel.dataset.viewCollapsed !== 'false') panel.dataset.viewCollapsed = 'false';
+    render();
+    filesRef.tab.applyWidth();
+    placeBrowsePanel(panel);
+    if (Date.now() - view.lastFetch >= pollInterval({ dir: gitDir(), polling: REFRESH_MS, watched: WATCHED_POLL_MS })) refreshNow();
+  };
+
+  // 點左邊的角色卡就是要回到 agent（點的是同一個時 shownAgentId 不會變）
+  document.addEventListener('click', (event) => browse.id && !browse.isLaunching && event.target instanceof Element && event.target.closest('.pa-col-cards') && endBrowse(), true);
+
   const sync = () => {
     const shownAgentId = app().terminalState().shownAgentId;
+    if (browse.id) {
+      if (document.hidden) return;
+      if (browse.isLaunching || shownAgentId === browse.shownAtOpen) return syncBrowse();
+      return endBrowse();
+    }
     const xterm = shownAgentId != null && !isBrowserAgent(shownAgentId) ? visibleXterm() : null;
     const pillsContainer = document.getElementById(PILLS_ID);
     const panel = document.getElementById(PANEL_ID);
@@ -3283,7 +3376,7 @@
   const TERMINAL_CLICK_AREA = `#${PANEL_ID}, #pa-pages-dock, .xterm, #${PILLS_ID}`;
   const isBackquoteForTerminal = () => {
     const agentId = app().terminalState().shownAgentId;
-    if (!openDocks.has(agentId)) return false;
+    if (browse.id || !openDocks.has(agentId)) return false;
     return window.__paLastClickIn?.(TERMINAL_CLICK_AREA) ?? true;
   };
   window.__paBackquoteForTerminal = isBackquoteForTerminal;

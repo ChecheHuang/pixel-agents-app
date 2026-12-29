@@ -210,6 +210,12 @@
     invoke('files_reveal', { dir: path, path: '' }).catch((error) => window.__paUi.notice({ title: '打不開這個資料夾', lines: [window.__paUi.friendlyError(error)] }));
   };
 
+  const browseFolder = (path) => {
+    closeMenu();
+    const directory = listedDirectories().find((entry) => folderKey(entry.path) === folderKey(path));
+    app().browseFolder?.(directory ?? { path, name: path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() });
+  };
+
   // 開 agent 要用清單裡的那一筆（帶預設角色）
   const launchItems = (path) => {
     const directory = listedDirectories().find((entry) => folderKey(entry.path) === folderKey(path));
@@ -237,7 +243,12 @@
     menu.append(
       heading,
       ...launchItems(path),
-      ...(app().isFolderMissing(path) ? [] : [menuItem({ text: '📂 在檔案總管顯示', onClick: () => revealFolder(path) })]),
+      ...(app().isFolderMissing(path)
+        ? []
+        : [
+            menuItem({ text: '📖 瀏覽檔案（不開 agent）', onClick: () => browseFolder(path) }),
+            menuItem({ text: '📂 在檔案總管顯示', onClick: () => revealFolder(path) }),
+          ]),
       menuItem({ text: '🏷 編輯標籤…', onClick: () => editTags({ path, anchor }) }),
       menuItem({ text: '✏️ 重新命名…', onClick: () => renameFolder({ path, title, anchor }) }),
       // 有 agent 開著也能移除：只是不列出來，開著的 agent 照常工作（以前會擋，「＋」剛開完就移不掉）

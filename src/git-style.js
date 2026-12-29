@@ -42,6 +42,13 @@
     #${TOGGLE_ID}, #pa-files-toggle, #pa-pages-toggle, #${PANEL_ID}, #${PANEL_ID} * { font-family: ${UI_FONT}; }
     #${PANEL_ID} .pa-git-diff, #${PANEL_ID} .pa-git-diff *, #${PANEL_ID} .pa-git-hash { font-family: ${MONO_FONT}; }
     #${PANEL_ID} button { font: inherit; color: inherit; }
+    /* 瀏覽模式（不開 agent）：只有檔案樹與檢視，蓋住整塊、不透明、檢視拉滿高度 */
+    #${PANEL_ID} .pa-git-browse-only { display: none; }
+    #${PANEL_ID}[data-browse] { pointer-events: auto; background: var(--color-bg, #1e1e2e); }
+    #${PANEL_ID}[data-browse] .pa-git-browse-only { display: inline-block; }
+    #${PANEL_ID}[data-browse] .pa-git-tab:not([data-tab="files"]), #${PANEL_ID}[data-browse] .pa-git-viewtoggle, #${PANEL_ID}[data-browse] .pa-git-btn[title^="顯示／隱藏終端機"] { display: none; }
+    #${PANEL_ID}[data-browse] .pa-git-tab { pointer-events: none; }
+    #${PANEL_ID}[data-browse] .pa-git-body > :last-child { height: 100%; }
     #${PANEL_ID} .pa-git-header {
       height: ${HEADER_HEIGHT}px; flex: none; display: flex; align-items: center; gap: 8px; padding: 3px 8px; box-sizing: border-box;
       border-bottom: 2px solid var(--pa-git-line); background: var(--color-bg, #1e1e2e); pointer-events: auto;

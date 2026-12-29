@@ -851,7 +851,8 @@
       }
       // 對話 ID：新開的 agent 第一次對話前還沒有，Rust 會改用工作資料夾找
       const session = window.__pixelAgentsApp.sessionOf?.(state.agentId) ?? null;
-      if (!code || !file?.lines || !state.dir || !code.isConnected) return showIdeHint(null);
+      // 瀏覽模式（agentId 不是數字）沒有對應的 Claude：不回報選取，免得送給同資料夾的別人
+      if (typeof state.agentId !== 'number' || !code || !file?.lines || !state.dir || !code.isConnected) return showIdeHint(null);
       checkIdeStatus({ session });
       const sourceLines = file.lines.map((tokens) => tokens.map(([content]) => content).join(''));
       const selection = document.getSelection();
@@ -1157,7 +1158,10 @@
       if (state.selectedPath === path && (state.file || state.fileError)) return;
       showPath({ path, isDir: false });
     };
+    // 瀏覽模式開了 agent：把現在的樹（展開、選取、捲動位置）記成它的，reset 換過去時就原樣還原
+    const handOver = ({ agentId, dir }) => parked.set(agentId, { ...parkedOf(state), dir });
     return {
+      handOver,
       left,
       viewer,
       applyWidth,
