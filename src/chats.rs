@@ -9,14 +9,18 @@
 
 use serde_json::{json, Value};
 use std::{
+    collections::HashMap,
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
+    sync::Mutex,
     time::{Duration, SystemTime},
 };
 
 const SESSION_EXTENSION: &str = "jsonl";
 /// 列表最多列幾段
-const MAX_LISTED: usize = 50;
+const MAX_LISTED: usize = 300;
+/// 釘選的對話（sessionId 的清單）存在小程式資料夾的這個檔案
+const PINS_FILE: &str = "chat-pins.json";
 /// 找標題時最多讀幾行（紀錄可能很長）
 const TITLE_SCAN_LINES: usize = 400;
 const TITLE_MAX_CHARS: usize = 60;
@@ -81,7 +85,9 @@ fn chat_list_now() -> Vec<Value> {
         return Vec::new();
     };
     let folders: Vec<PathBuf> = std::fs::read_dir(&root).into_iter().flatten().flatten().map(|entry| entry.path()).filter(|path| path.is_dir()).collect();
-    let mut sessions: Vec<(SystemTime, Value)> = folders
+    let pins = read_pins();
+    // 先只看修改時間決定要列哪些，再讀它們的標題：對話多時不用每個紀錄都打開
+    let sessions: Vec<(u64, bool, (String, PathBuf, &PathBuf))> = folders
         .iter()
         .flat_map(|folder| {
             let transcripts = std::fs::read_dir(projects.join(encode(folder))).into_iter().flatten().flatten().map(|entry| entry.path());
@@ -91,14 +97,69 @@ fn chat_list_now() -> Vec<Value> {
                     let session_id = path.file_stem()?.to_str()?.to_string();
                     let modified = std::fs::metadata(&path).and_then(|meta| meta.modified()).ok()?;
                     let updated = modified.duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
-                    let entry = json!({ "sessionId": session_id, "title": title_of(&path), "directory": folder.to_string_lossy(), "updatedAt": updated });
-                    Some((modified, entry))
+                    let is_pinned = pins.contains(&session_id);
+                    Some((updated, is_pinned, (session_id, path, folder)))
                 })
                 .collect::<Vec<_>>()
         })
         .collect();
-    sessions.sort_by(|a, b| b.0.cmp(&a.0));
-    sessions.into_iter().take(MAX_LISTED).map(|(_, entry)| entry).collect()
+    let updated_of: HashMap<PathBuf, u64> = sessions.iter().map(|(updated, _, (_, path, _))| (path.clone(), *updated)).collect();
+    crate::pages::ordered(sessions, MAX_LISTED)
+        .into_iter()
+        .map(|(session_id, path, folder)| {
+            let updated = updated_of.get(&path).copied().unwrap_or(0);
+            json!({ "sessionId": session_id, "title": cached_title(&path, updated), "directory": folder.to_string_lossy(), "updatedAt": updated, "isPinned": pins.contains(&session_id) })
+        })
+        .collect()
+}
+
+/// 讀過的對話標題：紀錄路徑 →（修改時間, 標題）。清單會定時重列（chat-tools.js 的登記同步），紀錄沒動就不必重讀
+static TITLES: Mutex<Option<HashMap<PathBuf, (u64, String)>>> = Mutex::new(None);
+
+fn cached_title(file: &Path, updated: u64) -> String {
+    let cached = TITLES.lock().ok().and_then(|cache| cache.as_ref()?.get(file).filter(|(saved, _)| *saved == updated).map(|(_, title)| title.clone()));
+    if let Some(title) = cached {
+        return title;
+    }
+    let title = title_of(file);
+    if let Ok(mut cache) = TITLES.lock() {
+        cache.get_or_insert_with(HashMap::new).insert(file.to_path_buf(), (updated, title.clone()));
+    }
+    title
+}
+
+fn pins_file() -> Option<PathBuf> {
+    Some(crate::platform::app_dir()?.join(PINS_FILE))
+}
+
+/// 檔案不存在（還沒釘選過）或壞了：當作沒有釘選
+fn read_pins() -> Vec<String> {
+    pins_file().and_then(|file| std::fs::read_to_string(file).ok()).and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+}
+
+fn write_pins(pins: &[String]) -> Result<(), String> {
+    let file = pins_file().ok_or("找不到小程式資料夾")?;
+    let text = serde_json::to_string(pins).map_err(|e| e.to_string())?;
+    std::fs::write(file, text).map_err(|e| format!("釘選存不進去：{e}"))
+}
+
+/// 釘選或取消釘選一段對話後的清單（純計算）
+fn with_pin(pins: &[String], session_id: &str, is_pinned: bool) -> Vec<String> {
+    let others = pins.iter().filter(|id| id.as_str() != session_id).cloned();
+    if is_pinned {
+        others.chain([session_id.to_string()]).collect()
+    } else {
+        others.collect()
+    }
+}
+
+/// 釘選／取消釘選：釘選的排在清單最上面、不佔數量上限、批次清理時不會被清
+#[tauri::command]
+pub async fn chat_set_pinned(session_id: String, pinned: bool) -> Result<(), String> {
+    if !is_session_id(&session_id) {
+        return Err("對話編號不正確".to_string());
+    }
+    write_pins(&with_pin(&read_pins(), &session_id, pinned))
 }
 
 /// 把一段對話的紀錄從 from（對話資料夾）搬到 to（專案資料夾）。搬完回傳 to，前端再用 pixel-agents 的「繼續對話」在那裡接著聊
@@ -150,35 +211,73 @@ fn is_chat_folder(root: &Path, folder: &Path) -> bool {
 /// 刪掉一段 💬 對話：對話資料夾和 Claude Code 的紀錄資料夾都移到資源回收筒（刪錯可以還原）。回傳移走幾個
 #[tauri::command]
 pub async fn chat_delete(directory: String) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || delete_chat_now(&directory)).await.map_err(|e| e.to_string())?
+}
+
+/// chat_delete 的本體：會查程序、動檔案，所以在背景執行緒跑
+fn delete_chat_now(directory: &str) -> Result<usize, String> {
+    let (root, projects) = chats_root().zip(projects_dir()).ok_or("找不到小程式或 Claude 的資料夾")?;
+    let folder = PathBuf::from(directory.trim_end_matches(['\\', '/']));
+    if !is_chat_folder(&root, &folder) {
+        return Err(format!("這不是 💬 對話的資料夾：{directory}"));
+    }
+    // 還有 Claude 開在這裡（它會繼續寫紀錄）就不刪；頁面不一定知道每個 agent 的資料夾，這裡用 Claude 自己寫的 session 檔判斷
+    let running = crate::claude_sessions::running_pids();
+    let is_open = crate::claude_sessions::session_files()
+        .iter()
+        .filter(|(pid, _)| running.contains(pid))
+        .any(|(_, info)| info["cwd"].as_str().is_some_and(|cwd| is_same_folder(Path::new(cwd), &folder)));
+    if is_open {
+        return Err("這段對話的 agent 還開著，先關掉 agent 才能刪除".to_string());
+    }
+    let targets: Vec<PathBuf> = [folder.clone(), projects.join(encode(&folder))].into_iter().filter(|path| path.exists()).collect();
+    if targets.is_empty() {
+        return Err("找不到這段對話的資料夾".to_string());
+    }
+    trash::delete_all(&targets).map_err(|e| {
+        // 有程式把資料夾當工作目錄（例如還在問「信任這個資料夾？」的 Claude、開在裡面的終端機）
+        let is_in_use = e.to_string().contains(&format!("{FILE_IN_USE:#x}"));
+        if is_in_use {
+            "資料夾還有程式在用（agent 或終端機開在裡面），關掉之後再刪".to_string()
+        } else {
+            format!("移到資源回收筒失敗：{e}")
+        }
+    })?;
+    Ok(targets.len())
+}
+
+/// 這個對話資料夾裡的對話（sessionId）；一個對話資料夾通常只有一段
+fn sessions_in(projects: &Path, folder: &Path) -> Vec<String> {
+    std::fs::read_dir(projects.join(encode(folder)))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == SESSION_EXTENSION))
+        .filter_map(|path| path.file_stem()?.to_str().map(str::to_string))
+        .collect()
+}
+
+/// 批次清理：把這些對話資料夾都移到資源回收筒。釘選的不刪（前端不會送來，這裡再擋一次）。
+/// 回傳 { deleted: [刪掉的資料夾], failed: [{ directory, error }] }：一個失敗不擋其他的
+#[tauri::command]
+pub async fn chats_delete(directories: Vec<String>) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let (root, projects) = chats_root().zip(projects_dir()).ok_or("找不到小程式或 Claude 的資料夾")?;
-        let folder = PathBuf::from(directory.trim_end_matches(['\\', '/']));
-        if !is_chat_folder(&root, &folder) {
-            return Err(format!("這不是 💬 對話的資料夾：{directory}"));
-        }
-        // 還有 Claude 開在這裡（它會繼續寫紀錄）就不刪；頁面不一定知道每個 agent 的資料夾，這裡用 Claude 自己寫的 session 檔判斷
-        let running = crate::claude_sessions::running_pids();
-        let is_open = crate::claude_sessions::session_files()
-            .iter()
-            .filter(|(pid, _)| running.contains(pid))
-            .any(|(_, info)| info["cwd"].as_str().is_some_and(|cwd| is_same_folder(Path::new(cwd), &folder)));
-        if is_open {
-            return Err("這段對話的 agent 還開著，先關掉 agent 才能刪除".to_string());
-        }
-        let targets: Vec<PathBuf> = [folder.clone(), projects.join(encode(&folder))].into_iter().filter(|path| path.exists()).collect();
-        if targets.is_empty() {
-            return Err("找不到這段對話的資料夾".to_string());
-        }
-        trash::delete_all(&targets).map_err(|e| {
-            // 有程式把資料夾當工作目錄（例如還在問「信任這個資料夾？」的 Claude、開在裡面的終端機）
-            let is_in_use = e.to_string().contains(&format!("{FILE_IN_USE:#x}"));
-            if is_in_use {
-                "資料夾還有程式在用（agent 或終端機開在裡面），關掉之後再刪".to_string()
-            } else {
-                format!("移到資源回收筒失敗：{e}")
-            }
-        })?;
-        Ok(targets.len())
+        let projects = projects_dir().ok_or("找不到 Claude 的資料夾")?;
+        let pins = read_pins();
+        let results: Vec<(String, Vec<String>, Result<usize, String>)> = directories
+            .into_iter()
+            .map(|directory| {
+                // 先記下裡面是哪幾段對話：刪掉之後就查不到了
+                let sessions = sessions_in(&projects, Path::new(directory.trim_end_matches(['\\', '/'])));
+                let is_pinned = sessions.iter().any(|id| pins.contains(id));
+                let result = if is_pinned { Err("釘選的對話不清理".to_string()) } else { delete_chat_now(&directory) };
+                (directory, sessions, result)
+            })
+            .collect();
+        let deleted: Vec<&String> = results.iter().filter(|(_, _, result)| result.is_ok()).map(|(directory, _, _)| directory).collect();
+        let failed: Vec<Value> = results.iter().filter_map(|(directory, _, result)| result.as_ref().err().map(|error| json!({ "directory": directory, "error": error }))).collect();
+        Ok(json!({ "deleted": deleted, "failed": failed }))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -237,6 +336,14 @@ mod tests {
 
     // 路徑的寫法（反斜線、不分大小寫）只有 Windows 認得
     #[cfg(windows)]
+    #[test]
+    fn pinning_adds_once_and_unpinning_removes() {
+        let pins = with_pin(&[], "a", true);
+        assert_eq!(with_pin(&pins, "a", true), vec!["a"]);
+        assert_eq!(with_pin(&with_pin(&pins, "b", true), "a", false), vec!["b"]);
+        assert!(with_pin(&[], "a", false).is_empty());
+    }
+
     #[test]
     fn only_folders_directly_under_chats_can_be_deleted() {
         let root = Path::new(r"C:\Users\me\AppData\Local\pixel-agents-app\chats");

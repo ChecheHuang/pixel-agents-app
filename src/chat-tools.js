@@ -1,5 +1,6 @@
 // 「💬 新對話」的後續（Rust 端見 chats.rs）：
-// - 在頭像欄的「💬」上按右鍵、或從「+」選單的「💬 以前的對話…」：列出以前的對話，點一下接著聊；每一段旁邊可以「搬到專案」
+// - 在頭像欄的「💬」上按右鍵、或從「+」選單的「💬 以前的對話…」：列出以前的對話，點一下接著聊；每一段旁邊可以「搬到專案」；
+//   上面可以搜尋標題、每段前面的星號是釘選（排最上面、清理時不清）、最下面「清理…」一次挑好幾段刪掉
 // - 「+」的資料夾選單不列對話（對話改從 ▲ 找），免得一長串對話把真正的專案擠到下面
 // - 正在看的是一段對話時，上方多一顆「📁 搬到專案」：把這段對話搬到某個專案資料夾，在那裡接著聊
 // 接著聊、搬過去之後重新打開，都用 pixel-agents 自己的「繼續對話」（resumeConversation），它會在新的資料夾找到紀錄。
@@ -35,6 +36,12 @@
     #${MENU_ID} .pa-cm-move { flex: none; font-size: 12px !important; opacity: .75; }
     #${MENU_ID} .pa-cm-move:hover { opacity: 1; }
     #${MENU_ID} .pa-cm-empty { padding: 6px 12px; color: var(--color-text-muted, #ffffff80); }
+    #${MENU_ID} .pa-cm-search { display: block; width: calc(100% - 20px); margin: 0 10px 6px; height: 26px; padding: 0 8px; box-sizing: border-box; color: var(--color-text, #ffffffe6); background: var(--color-bg-dark, #181828); border: 1px solid var(--color-border, #4a4a6a); outline: none; }
+    #${MENU_ID} .pa-cm-search:focus { border-color: var(--color-accent-bright, #8b7bff); }
+    #${MENU_ID} .pa-cm-star { flex: none; width: 22px; text-align: center; color: var(--color-text-muted, #ffffff80); }
+    #${MENU_ID} .pa-cm-star[data-pinned="true"], #${MENU_ID} .pa-cm-star:hover { color: #e5c07b; }
+    #${MENU_ID} .pa-cm-clean { display: block; width: 100%; margin-top: 4px; padding: 6px 12px; border-top: 1px solid var(--color-border, #4a4a6a); font-size: 12px !important; opacity: .8; }
+    #${MENU_ID} .pa-cm-clean:hover { opacity: 1; background: var(--color-panel-hover, #ffffff14); }
   `;
 
   // ---- pixel-agents 內部：繼續對話、關閉 agent ----
@@ -175,13 +182,57 @@
     if (!(await waitForNewAgent(before))) noticeDialog({ title: `紀錄已經搬到「${folderName}」，但沒有自動打開`, lines: [`請從「${folderName}」的以前的對話裡打開它。`] });
   };
 
+  // 搜尋：每個字都要出現在標題裡（不分大小寫）
+  const matchesQuery = ({ title, query }) => {
+    const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const haystack = (title ?? '').toLowerCase();
+    return words.every((word) => haystack.includes(word));
+  };
+  const openSessionIds = () => new Set(app().terminalState().agentIds.map((agentId) => app().sessionOf?.(agentId)).filter(Boolean));
+
+  // 批次清理：列出沒釘選、也沒開著的對話讓使用者勾（不預先勾：對話可能還要接著聊），勾起來的連紀錄移到資源回收筒
+  const cleanUpChats = async (chats) => {
+    const open = openSessionIds();
+    const candidates = chats.filter((chat) => !chat.isPinned && !open.has(chat.sessionId));
+    if (candidates.length === 0) return noticeDialog({ title: '沒有可以清理的對話', lines: ['釘選的、正開著的對話不會被清掉。'] });
+    const picked = await window.__paUi.chooseMany({
+      title: '清理以前的對話',
+      lines: ['勾起來的對話會連同紀錄移到資源回收筒（之後還救得回來）。釘選的、正開著的不在這裡。'],
+      options: candidates.map((chat) => ({ text: `${chat.title || '（沒有標題）'}　·　${whenOf(chat.updatedAt)}`, isChecked: false })),
+      okText: '移到資源回收筒',
+    });
+    if (!picked || picked.length === 0) return;
+    try {
+      const { deleted, failed } = await invoke('chats_delete', { directories: picked.map((index) => candidates[index].directory) });
+      // 從 pixel-agents 的資料夾登記拿掉，左側清單才不會再列出來
+      deleted.forEach((path) => app().sendToServer?.({ type: 'removeDirectory', path }));
+      if (failed.length > 0) noticeDialog({ title: `清掉 ${deleted.length} 段，${failed.length} 段沒清掉`, lines: failed.map((item) => item.error).slice(0, 5) });
+    } catch (error) {
+      noticeDialog({ title: '清理失敗', lines: [window.__paUi.friendlyError(error)] });
+    }
+  };
+
   const showRecent = async (anchor) => {
-    const chats = await invoke('chat_list').catch(() => []);
-    const open = new Set(app().terminalState().agentIds.map((agentId) => app().sessionOf?.(agentId)).filter(Boolean));
-    const rows = chats.map((chat) => {
+    const list = { chats: await invoke('chat_list').catch(() => []), query: '' };
+    const rowsBox = make({ className: 'pa-cm-rows' });
+    const rowOf = ({ chat, open }) => {
       const row = make({ className: 'pa-cm-row' });
       const isOpen = open.has(chat.sessionId);
       row.append(
+        button({
+          className: 'pa-cm-star',
+          text: chat.isPinned ? '★' : '☆',
+          title: chat.isPinned ? '取消釘選' : '釘選：排在最上面，清理時不會被清掉',
+          onClick: async () => {
+            try {
+              await invoke('chat_set_pinned', { sessionId: chat.sessionId, pinned: !chat.isPinned });
+              list.chats = await invoke('chat_list');
+              draw();
+            } catch (error) {
+              noticeDialog({ title: '沒有存起來', lines: [window.__paUi.friendlyError(error)] });
+            }
+          },
+        }),
         button({
           className: 'pa-cm-open',
           text: `${isOpen ? '● ' : ''}${chat.title || '（沒有標題）'}`,
@@ -198,11 +249,37 @@
           onClick: () => chooseProject({ anchor, onChoose: (to) => moveChat({ sessionId: chat.sessionId, from: chat.directory, to }) }),
         }),
       );
+      row.querySelector('.pa-cm-star').dataset.pinned = String(chat.isPinned);
       return row;
+    };
+    const draw = () => {
+      const open = openSessionIds();
+      const shown = list.chats.filter((chat) => matchesQuery({ title: chat.title, query: list.query }));
+      const emptyText = list.chats.length === 0 ? '還沒有聊過的對話。' : '沒有符合的對話。';
+      rowsBox.replaceChildren(...(shown.length ? shown.map((chat) => rowOf({ chat, open })) : [make({ className: 'pa-cm-empty', text: emptyText })]));
+    };
+    const search = make({ tag: 'input', className: 'pa-cm-search' });
+    Object.assign(search, { type: 'search', placeholder: '搜尋標題…', spellcheck: false });
+    search.setAttribute('aria-label', '搜尋以前的對話');
+    search.addEventListener('input', () => {
+      list.query = search.value;
+      draw();
     });
+    // 輸入框裡的按鍵不要傳給底下的終端機或 app 的快捷鍵；Esc 照舊關選單
+    search.addEventListener('keydown', (event) => event.key !== 'Escape' && event.stopPropagation());
+    const clean = button({
+      className: 'pa-cm-clean',
+      text: '🧹 清理…',
+      title: '挑要清掉的對話，連紀錄移到資源回收筒（釘選的、開著的不會清）',
+      onClick: () => {
+        closeMenu();
+        cleanUpChats(list.chats);
+      },
+    });
+    draw();
     openMenu({
       anchor,
-      children: [make({ className: 'pa-cm-title', text: '💬 以前的對話（點一下接著聊）' }), ...(rows.length ? rows : [make({ className: 'pa-cm-empty', text: '還沒有聊過的對話。' })])],
+      children: [make({ className: 'pa-cm-title', text: '💬 以前的對話（點一下接著聊）' }), ...(list.chats.length > 0 ? [search] : []), rowsBox, ...(list.chats.length > 0 ? [clean] : [])],
     });
   };
 

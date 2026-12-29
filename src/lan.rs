@@ -3,7 +3,7 @@
 //! 也能看終端機畫面（最後幾十行）、按特殊鍵（Enter、方向鍵、Ctrl+C…）、在「+」清單的資料夾開新 agent、關掉 agent。
 //! - 對話（GET /api/agents/{id}/conversation）：讀 Claude Code 的對話紀錄，你說的話、AI 的回覆，工具步驟縮成一行；
 //!   手機帶上次的檔案長度來，沒變就只回「沒變」，不重讀
-//! - 圖片、影片先 POST /api/upload 存成檔案（跟 LINE 的同一個資料夾，7 天後清掉），再把路徑接在訊息後面送給 agent
+//! - 圖片、影片先 POST /api/upload 存成檔案（跟 LINE 的同一個資料夾，一天後清掉），再把路徑接在訊息後面送給 agent
 //! - 綁定第一支手機：第一個用連線碼來 POST /api/pair 的裝置拿到裝置碼，之後所有 API 都要兩個碼都對；
 //!   別台裝置拿到同一個 QR Code（例如偷拍螢幕）也綁不上。換手機就在電腦上關掉再開（換新的連線碼）
 //! - 預設關，使用者在設定裡手動開；每次開都換一組新的隨機密碼（token），關掉或小程式結束就失效
@@ -776,7 +776,7 @@ fn tell_app_to_stop_camera(app: &AppHandle) {
 
 /// Claude 要手機相機的一張畫面（MCP 工具 phone_camera_snapshot 經瀏覽器控制埠來這裡）：
 /// 由主畫面從正在播的即時影片擷取一張；手機沒開取景、或使用者在小窗按了停止就沒有畫面可拿，直接回說明。
-/// 存成圖片（跟手機上傳的同一個資料夾，7 天後清），回傳路徑讓 Claude 用 Read 看
+/// 存成圖片（跟手機上傳的同一個資料夾，一天後清），回傳路徑讓 Claude 用 Read 看
 pub(crate) fn camera_snapshot(app: &AppHandle) -> Result<String, String> {
     let reply = run_in_main(app, "if (!window.__paPhoneCam) throw new Error('工坊的畫面還沒準備好，稍等再試'); return await window.__paPhoneCam.snapshot();", LAUNCH_TIMEOUT)?;
     let encoded: String = serde_json::from_str(&reply).map_err(|e| format!("看不懂主畫面回的畫面：{e}"))?;
@@ -784,7 +784,7 @@ pub(crate) fn camera_snapshot(app: &AppHandle) -> Result<String, String> {
     Ok(format!("已從使用者手機的即時取景擷取一張畫面，存在：{}\n用 Read 工具打開這個檔案就能看到。", path.to_string_lossy()))
 }
 
-/// 主畫面回的圖（base64）存成檔案，跟手機上傳的同一個資料夾，7 天後清
+/// 主畫面回的圖（base64）存成檔案，跟手機上傳的同一個資料夾，一天後清
 fn save_picture(encoded: &str) -> Result<std::path::PathBuf, String> {
     let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, encoded).map_err(|e| format!("畫面格式不對：{e}"))?;
     let Some((MediaKind::Image, extension)) = media_type(&bytes) else {

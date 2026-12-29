@@ -410,12 +410,12 @@ const lineItems = () => window.__paLine?.inboxItems?.() ?? [];
     return controls;
   };
 
-  // 圖片、影片只在選到那一則時才載入；檔案被清掉（超過 7 天）或讀不到就顯示說明
+  // 圖片、影片只在選到那一則時才載入；檔案被清掉（超過一天）或讀不到就顯示說明
   const mediaNode = (media) => {
     const node = media.kind === 'image' ? make({ tag: 'img', className: 'pa-ib-media' }) : make({ tag: 'video', className: 'pa-ib-media' });
     if (media.kind === 'video') Object.assign(node, { controls: true, preload: 'metadata' });
     else node.alt = 'LINE 傳來的圖片';
-    node.addEventListener('error', () => node.replaceWith(make({ className: 'pa-ib-empty', text: '讀不到這個檔案（LINE 的圖片與影片只保留 7 天）。' })), { once: true });
+    node.addEventListener('error', () => node.replaceWith(make({ className: 'pa-ib-empty', text: '讀不到這個檔案（LINE 的圖片與影片只保留一天）。' })), { once: true });
     node.src = `${MEDIA_BASE}/${encodeURIComponent(media.file)}`;
     return node;
   };

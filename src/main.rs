@@ -1202,6 +1202,8 @@ fn main() {
             chats::chat_list,
             chats::chat_move,
             chats::chat_delete,
+            chats::chats_delete,
+            chats::chat_set_pinned,
             file_drop::save_clipboard_image,
             file_drop::clipboard_text,
             chrome::chrome_status,
@@ -1341,6 +1343,7 @@ fn main() {
             }
             // 沒聊過的空對話資料夾放太久就清掉
             std::thread::spawn(chats::cleanup_empty_chats);
+            std::thread::spawn(line::images::prune_expired);
             // 一鍵更新換下來的舊執行檔
             std::thread::spawn(self_update::remove_retired);
             // 以前當機或被強制結束留下的 Dev Tunnels 通道（佔著帳號的 10 條名額）

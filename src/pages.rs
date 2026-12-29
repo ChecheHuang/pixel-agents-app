@@ -228,9 +228,9 @@ fn page_files(root: &Path) -> Vec<(u64, PathBuf)> {
         .collect()
 }
 
-/// 清單要列哪些、照什麼順序：釘選的在最前面而且全列，其餘最新的在前、最多 max 個（純計算）。
+/// 清單要列哪些、照什麼順序：釘選的在最前面而且全列，其餘最新的在前、最多 max 個（純計算）。「以前的對話」（chats.rs）也用這個規則。
 /// 每筆是 (修改時間, 是不是釘選, 內容)
-fn ordered<T>(mut entries: Vec<(u64, bool, T)>, max: usize) -> Vec<T> {
+pub(crate) fn ordered<T>(mut entries: Vec<(u64, bool, T)>, max: usize) -> Vec<T> {
     entries.sort_by_key(|(modified, is_pinned, _)| (std::cmp::Reverse(*is_pinned), std::cmp::Reverse(*modified)));
     let pinned = entries.iter().filter(|(_, is_pinned, _)| *is_pinned).count();
     entries.into_iter().take(pinned + max).map(|(_, _, entry)| entry).collect()

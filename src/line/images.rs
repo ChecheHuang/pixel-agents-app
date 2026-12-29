@@ -1,5 +1,5 @@
 //! LINE 傳來的圖片、影片存到小程式資料夾的 line-images，檔案路徑再交給 agent 去讀，收件匣面板也從這裡讀來顯示。
-//! 舊檔在每次存新檔時順便清掉（不需要常駐計時器）。
+//! 舊檔在每次存新檔時、以及小程式啟動時清掉（不需要常駐計時器）。
 //!
 //! 面板在遠端網頁（http://127.0.0.1:3100）裡，讀不到本機檔案，所以用自訂協定 pa-line 提供：
 //! Windows 是 http://pa-line.localhost/檔名，Mac 是 pa-line://localhost/檔名。影片要能拖時間軸，所以支援 Range。
@@ -14,8 +14,8 @@ use super::logic;
 
 pub const MEDIA_SCHEME: &str = "pa-line";
 const IMAGES_DIR: &str = "line-images";
-/// 超過這麼久的檔案就刪掉
-const KEEP_FOR: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+/// 超過這麼久的檔案就刪掉：都是給 agent 看一次的東西（跟瀏覽器截圖一樣留一天）
+const KEEP_FOR: Duration = Duration::from_secs(24 * 60 * 60);
 /// 一次 Range 回應最多給多少（影片由播放器一段一段要，不用整支讀進記憶體）
 const MAX_CHUNK_BYTES: u64 = 8 << 20;
 
@@ -46,7 +46,7 @@ pub fn save(Media { message_id, bytes }: Media) -> Result<String, String> {
 }
 
 /// 手機連線（lan.rs）傳上來的檔案：開一個新檔給它邊收邊寫，檔名同樣是「毫秒-數字.副檔名」，
-/// 7 天後跟 LINE 的檔案一起清掉。number 由呼叫端給（隨機數），同一毫秒傳兩個也不會撞名
+/// 一天後跟 LINE 的檔案一起清掉。number 由呼叫端給（隨機數），同一毫秒傳兩個也不會撞名
 pub(crate) fn create_upload(Upload { number, extension }: Upload) -> Result<(PathBuf, std::fs::File), String> {
     let dir = images_dir()?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("建不了資料夾：{e}"))?;
@@ -66,6 +66,13 @@ pub(crate) struct Upload<'a> {
 pub struct Media<'a> {
     pub message_id: &'a str,
     pub bytes: &'a [u8],
+}
+
+/// 啟動時清一次：之後一直沒有新檔進來，舊的也不會留著
+pub fn prune_expired() {
+    if let Ok(dir) = images_dir() {
+        prune(&dir, SystemTime::now());
+    }
 }
 
 /// 清不掉不影響收檔，只記一筆 log

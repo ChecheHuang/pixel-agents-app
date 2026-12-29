@@ -106,6 +106,8 @@
     "allow-chat-list",
     "allow-chat-move",
     "allow-chat-delete",
+    "allow-chats-delete",
+    "allow-chat-set-pinned",
     "allow-browser-report",
     "allow-claude-desktop-status",
     "allow-clipboard-has-only-image",
