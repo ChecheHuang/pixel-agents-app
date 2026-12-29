@@ -3296,17 +3296,20 @@
 
   // Ctrl+`（Ctrl+~）：檔案、Git 模式下顯示／隱藏終端機。pixel-agents 自己也把這個鍵當成「切換終端機面板」，
   // 所以要在頁面載入的最前面就掛在 window 的 capture 階段（比它早），並用 stopImmediatePropagation 不讓它收到
-  window.addEventListener(
-    'keydown',
-    (event) => {
-      const isToggleKey = event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey && event.code === 'Backquote';
-      if (!isToggleKey || !isBackquoteForTerminal()) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      toggleTerminal();
-    },
-    true,
-  );
+  const onTerminalKey = (event) => {
+    const isToggleKey = event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey && event.code === 'Backquote';
+    if (!isToggleKey || !isBackquoteForTerminal()) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    toggleTerminal();
+  };
+  window.addEventListener('keydown', onTerminalKey, true);
+  // 焦點在 iframe（檔案的 HTML 預覽）裡時按鍵不會傳到 window，git-files.js 把這個掛到 iframe 的 document 上
+  window.__paOnTerminalKey = onTerminalKey;
+  // PDF 檢視器裡的按鍵網頁收不到，由 Rust（terminal_key.rs）攔到後叫這裡
+  window.__paPdfTerminalKey = () => {
+    if (document.activeElement?.classList.contains('pa-files-pdf') && isBackquoteForTerminal()) toggleTerminal();
+  };
 
   if (document.body) start();
   else document.addEventListener('DOMContentLoaded', start, { once: true });

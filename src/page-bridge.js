@@ -36,6 +36,17 @@
     // ---- 剪貼簿、下載、列印（訪客模式不攔：訪客自己的瀏覽器本來就能複製、下載） ----
     if (!isVisitor) {
 
+    // 焦點在頁面裡時外層收不到按鍵：Ctrl+`（顯示／隱藏終端機）轉送出去
+    document.addEventListener(
+      'keydown',
+      (event) => {
+        if (!event.ctrlKey || event.altKey || event.shiftKey || event.metaKey || event.code !== 'Backquote') return;
+        event.preventDefault();
+        post({ paToggleTerminal: true });
+      },
+      true,
+    );
+
     // 沙箱裡 ClipboardItem 與 isSecureContext 可能缺，補上讓頁面的「複製圖片」路徑走得通
     class BridgeClipboardItem {
       constructor(items) {

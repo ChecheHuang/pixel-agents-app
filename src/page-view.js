@@ -681,6 +681,13 @@
   // 內建瀏覽器、頁面是另外的 webview，點在那裡這邊收不到，會維持上一次點的位置
   const lastClick = { path: null };
   window.addEventListener('mousedown', (event) => void (lastClick.path = event.composedPath().filter((node) => node instanceof Element)), true);
+  // 點進 iframe 裡面收不到 mousedown，只看得到 window 失焦：這時把那個 iframe 當成最後點的地方
+  const ancestorsOf = (node) => (node ? [node, ...ancestorsOf(node.parentElement)] : []);
+  window.addEventListener('blur', () =>
+    setTimeout(() => {
+      if (document.activeElement?.tagName === 'IFRAME') lastClick.path = ancestorsOf(document.activeElement);
+    }),
+  );
   // 還沒點過回 null（呼叫端決定預設），否則回「最後點的地方（或它的上層）有沒有符合 selector」
   window.__paLastClickIn = (selector) => (lastClick.path === null ? null : lastClick.path.some((node) => node.matches(selector)));
 
@@ -1039,6 +1046,11 @@
       }));
       stateOf(agentId).remarks.set(frame.dataset.path, remarks);
       touch();
+      return;
+    }
+    // 焦點在頁面裡按 Ctrl+`（page-bridge.js 轉送）：跟外層按一樣，只收畫面上這一頁的
+    if (message.paToggleTerminal === true) {
+      if (isFrameShown(frame)) window.__paToggleTerminal?.();
       return;
     }
     if (typeof message.paReplyState === 'string') {

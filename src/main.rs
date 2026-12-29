@@ -59,6 +59,7 @@ mod office;
 #[path = "bin/pixel-agents-mcp/terminal.rs"]
 #[allow(dead_code)]
 mod terminal;
+mod terminal_key;
 // 收件匣「最近做了什麼」「用量」：最近 7 天各對話的最後回覆與估算用量
 mod activity;
 // 讀 agent 對話紀錄的最後一則回覆（跨 agent 傳成果用）
@@ -1506,6 +1507,8 @@ fn main() {
             }
             #[cfg(windows)]
             file_drop::listen_dropped_file_paths(&window);
+            #[cfg(windows)]
+            terminal_key::listen(&window);
             let for_close = window.app_handle().clone();
             window.on_window_event(move |event| {
                 if let WindowEvent::Destroyed = event {

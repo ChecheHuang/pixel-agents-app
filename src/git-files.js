@@ -607,8 +607,12 @@
       if (kept) return kept;
       const scroll = state.htmlScroll?.path === file.path ? state.htmlScroll : null;
       const frame = element({ tag: 'iframe', className: 'pa-files-htmlframe', attributes: { sandbox: 'allow-same-origin', title: file.path } });
-      // 重畫後回到原本捲動的位置
-      frame.addEventListener('load', () => scroll && frame.contentWindow?.scrollTo(scroll.x, scroll.y));
+      frame.addEventListener('load', () => {
+        // 每次載入都是新的 document（重新插入 iframe 也會重載），Ctrl+` 要重掛
+        frame.contentDocument?.addEventListener('keydown', window.__paOnTerminalKey, true);
+        // 重畫後回到原本捲動的位置
+        if (scroll) frame.contentWindow?.scrollTo(scroll.x, scroll.y);
+      });
       frame.srcdoc = html;
       return frame;
     };
