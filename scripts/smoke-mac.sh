@@ -107,7 +107,7 @@ glyph_log="$(cd "$out" && pwd)/glyph-atlas.txt"
 (cd "$repo/frontend/webview-ui" && GLYPH_EXTERNAL_PORT=$glyph_port node test/glyph-atlas/run.mjs > "$glyph_log" 2>&1) &
 glyph_run=$!
 if wait_for "字形測試頁" 90 curl -sf "http://127.0.0.1:$glyph_port/"; then
-  mcp browser_open "{\"url\":\"http://127.0.0.1:$glyph_port/?mode=fix\"}" || true
+  mcp browser_open "{\"url\":\"http://127.0.0.1:$glyph_port/?mode=fix\",\"browser\":1}" || true
 fi
 if wait "$glyph_run"; then
   echo "OK：字形貼圖測試通過"
