@@ -188,6 +188,42 @@ pub async fn image_preview(path: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || read_image_data_url(std::path::Path::new(&path))).await.map_err(|e| e.to_string())?
 }
 
+/// agent 的工具提到的圖片檔（server 的 `agentImages` 訊息）裡，哪些是「剛做出來的」：檔案在、是圖片、大小能預覽、
+/// 而且最近 `within_secs` 秒內改過。回路徑與修改時間（毫秒），順序照傳進來的。頁面用它決定要不要跳縮圖（agent-images.js）。
+#[tauri::command]
+pub async fn recent_images(paths: Vec<String>, within_secs: u64) -> Result<Vec<Value>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let now = std::time::SystemTime::now();
+        paths
+            .iter()
+            .filter_map(|path| {
+                let file = std::path::Path::new(path);
+                image_mime(file)?;
+                let facts = std::fs::metadata(file).ok().filter(|facts| facts.is_file() && facts.len() <= MAX_PREVIEW_FILE_BYTES)?;
+                let modified = facts.modified().ok()?;
+                is_recent(RecentCheck { modified, now, within_secs }).then(|| json!({ "path": path, "modifiedMs": unix_ms(modified) }))
+            })
+            .collect()
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+struct RecentCheck {
+    modified: std::time::SystemTime,
+    now: std::time::SystemTime,
+    within_secs: u64,
+}
+
+/// 修改時間在 now 之前 within_secs 秒內（純計算）。時鐘往回調過、修改時間比現在晚的也算剛改。
+fn is_recent(RecentCheck { modified, now, within_secs }: RecentCheck) -> bool {
+    now.duration_since(modified).map_or(true, |age| age.as_secs() <= within_secs)
+}
+
+fn unix_ms(time: std::time::SystemTime) -> u64 {
+    time.duration_since(std::time::UNIX_EPOCH).map_or(0, |since| u64::try_from(since.as_millis()).unwrap_or(u64::MAX))
+}
+
 /// 圖片副檔名對應的 MIME（純計算）；不是圖片回 None
 fn image_mime(path: &std::path::Path) -> Option<&'static str> {
     match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
@@ -368,6 +404,18 @@ pub async fn agent_detail(session_id: Option<String>, folder: Option<String>, ki
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_image_counts_as_recent_only_inside_the_window() {
+        use std::time::{Duration, SystemTime};
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(10_000);
+        let check = |age_secs: u64| super::is_recent(super::RecentCheck { modified: now - Duration::from_secs(age_secs), now, within_secs: 300 });
+        assert!(check(0));
+        assert!(check(300));
+        assert!(!check(301));
+        // 修改時間比現在晚（時鐘調過）：當成剛改
+        assert!(super::is_recent(super::RecentCheck { modified: now + Duration::from_secs(5), now, within_secs: 300 }));
+    }
+
     use super::{answer_of, gallery_request, image_mime, log_images, saved_path};
     use serde_json::json;
     use std::path::Path;

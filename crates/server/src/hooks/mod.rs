@@ -81,6 +81,7 @@ pub mod claude;
 pub mod consent;
 pub mod delivery;
 pub mod handler;
+pub mod image_paths;
 pub mod install;
 pub mod iso_time;
 pub mod plugin;

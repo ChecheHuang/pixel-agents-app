@@ -41,6 +41,7 @@
     "allow-desktop-confirm-settings",
     "allow-set-desktop-confirm-settings",
     "allow-image-preview",
+    "allow-recent-images",
     "allow-agent-handoff-preview",
     "allow-agent-message-preview",
     "allow-agent-handoff-send",

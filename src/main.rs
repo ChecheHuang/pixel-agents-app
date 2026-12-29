@@ -1269,6 +1269,7 @@ fn main() {
             notify::notify_agent,
             desktop_ops::desktop_confirm_settings,
             desktop_ops::image_preview,
+            desktop_ops::recent_images,
             desktop_ops::set_desktop_confirm_settings,
             desktop_ops::agent_handoff_preview,
             desktop_ops::agent_message_preview,
@@ -1434,6 +1435,7 @@ fn main() {
                     .initialization_script(include_str!("notify.js"))
                     .initialization_script(include_str!("card-callout.js"))
                     .initialization_script(include_str!("image-gallery.js"))
+                    .initialization_script(include_str!("agent-images.js"))
                     .initialization_script(include_str!("desktop-ops.js"))
                     .initialization_script(include_str!("inbox.js"))
                     .initialization_script(include_str!("line.js"))

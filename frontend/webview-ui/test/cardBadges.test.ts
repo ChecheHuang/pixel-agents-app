@@ -16,6 +16,13 @@ describe('card badges', () => {
     expect(cardBadges({ badges: { pages: 0 }, isExternal: false, names })).toEqual([]);
   });
 
+  it('counts the images an agent made, as a tag the host can act on', () => {
+    const shown = cardBadges({ badges: { images: 3 }, isExternal: false, names });
+    expect(texts(shown)).toEqual(['🖼3']);
+    expect(shown[0].kind).toBe('images');
+    expect(cardBadges({ badges: { images: 0 }, isExternal: false, names })).toEqual([]);
+  });
+
   it('says first that the usage limit stopped it', () => {
     const shown = cardBadges({
       badges: { pages: 1 },

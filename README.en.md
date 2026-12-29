@@ -108,7 +108,7 @@ Point your phone at a sketch, a device or a screen, and Claude can work from wha
 <details>
 <summary><b>Images pop up for comparison</b></summary>
 
-Screenshots and generated images open right in the app. Compare before and after, and zoom in, without digging for files.
+Screenshots and generated images open right in the app. Compare before and after, and zoom in, without digging for files. When Claude makes an image, a thumbnail appears in the top-right corner (it does not cover the terminal); click it to enlarge. A batch shows a row of thumbnails to pick from, and Esc closes the panel at any time.
 
 ![Claude shows before and after screenshots of a redesign](docs/media/demo-images.en.gif)
 

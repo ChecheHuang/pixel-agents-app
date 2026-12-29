@@ -20,6 +20,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
+use super::image_paths::{image_paths_of, ToolCall};
 use super::router::{BufferedEvent, PendingExternalSession};
 use super::{IncomingHookEvent, SessionAgent};
 use crate::core::constants::{HOOK_EVENT_BUFFER_MS, SESSION_END_GRACE_MS};
@@ -186,7 +187,10 @@ pub fn handle_event(world: &mut World, incoming: IncomingHookEvent) {
         AgentEvent::ToolStart { tool_id, tool_name, input, .. } => {
             handle_pre_tool_use(world, PreToolUse { agent_id, tool_id, tool_name, input: input.unwrap_or_else(|| Value::Object(Default::default())) });
         }
-        AgentEvent::ToolEnd { .. } => handle_post_tool_use(world, agent_id),
+        AgentEvent::ToolEnd { .. } => {
+            handle_post_tool_use(world, agent_id);
+            announce_images(world, agent_id, &incoming.event);
+        }
         AgentEvent::SubagentStart { tool_id, .. } if provider.team().is_some() => {
             handle_subagent_start(world, SubagentStart { agent_id, event: &incoming.event, sub_tool_id: tool_id });
         }
@@ -431,6 +435,15 @@ fn handle_post_tool_use(world: &mut World, agent_id: AgentId) {
     if let Some(agent) = world.store.get_mut(agent_id) {
         agent.current_hook_tool_id = None;
         agent.current_hook_tool_name = None;
+    }
+}
+
+/// 工具跑完：它的輸入或結果提到圖片檔就告訴前端（工坊用來提示「Claude 做了一張圖」）。沒提到就什麼都不送。
+fn announce_images(world: &mut World, agent_id: AgentId, event: &HookEvent) {
+    let call = ToolCall { input: event.get("tool_input"), response: event.get("tool_response"), cwd: event.get("cwd").and_then(Value::as_str) };
+    let paths = image_paths_of(&call);
+    if !paths.is_empty() {
+        world.store.broadcast(ServerMessage::AgentImages { id: agent_id, paths });
     }
 }
 

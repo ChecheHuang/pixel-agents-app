@@ -506,6 +506,32 @@ fn pre_tool_use_records_the_teammate_spawn_flag() {
 }
 
 #[test]
+fn post_tool_use_reports_the_image_files_the_tool_named() {
+    let mut h = harness();
+    h.add(test_agent(1, ""));
+    h.register("sess-1", 1);
+    h.send(json!({
+        "hook_event_name": "PostToolUse", "session_id": "sess-1", "cwd": "/w",
+        "tool_name": "Bash", "tool_input": { "command": "shot -o out.png" }, "tool_response": { "stdout": "saved /tmp/extra.jpg" },
+    }));
+    let messages = h.messages();
+    let sent = of_type(&messages, "agentImages");
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["id"], 1);
+    // 指令裡的相對路徑接在工作目錄後面
+    assert_eq!(sent[0]["paths"][0], "/w/out.png");
+}
+
+#[test]
+fn post_tool_use_without_image_files_reports_none() {
+    let mut h = harness();
+    h.add(test_agent(1, ""));
+    h.register("sess-1", 1);
+    h.send(json!({ "hook_event_name": "PostToolUse", "session_id": "sess-1", "cwd": "/w", "tool_name": "Bash", "tool_input": { "command": "cargo test" } }));
+    assert!(of_type(&h.messages(), "agentImages").is_empty());
+}
+
+#[test]
 fn post_tool_use_and_failure_end_the_hook_tool() {
     for name in ["PostToolUse", "PostToolUseFailure"] {
         let mut h = harness();

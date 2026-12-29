@@ -5,13 +5,15 @@
 // - host：外部 agent 是用什麼開的（claude_sessions.rs 的 external_hosts 查，幾秒更新一次）
 // - handedFrom／handedTo：最近的交接關係（agent-handoff.js 的 __paLinks）
 // - linkedWith：連結對話中的對象（agent-link.js 的 __paChatLink）
+// - images：這一輪做了幾張圖（agent-images.js 的 __paAgentImages）
 // 「🔒 外部」、虛線框、名字怎麼截短都由 pixel-agents 依它自己的資料決定。沒有 setCardBadges 的 pixel-agents 就不送（徽章不顯示）
 // 測試：node --test src/card-badges.test.js（純計算在最前面，Node 裡只匯出它們）
 (() => {
   // ---- 純計算 ----
   // 一個 agent 要交給 pixel-agents 的事實：只留有值的欄位，沒事的 agent 整個不送
-  const factsOf = ({ pages, isBrowserBusy, host, links, peer }) => ({
+  const factsOf = ({ pages, images = 0, isBrowserBusy, host, links, peer }) => ({
     ...(pages > 0 ? { pages } : {}),
+    ...(images > 0 ? { images } : {}),
     ...(isBrowserBusy ? { browserBusy: true } : {}),
     ...(host ? { host: { short: host.short, full: host.full } } : {}),
     ...(links.incoming.length > 0 ? { handedFrom: links.incoming } : {}),
@@ -57,6 +59,7 @@
           agentId,
           factsOf({
             pages: summary?.pages ?? 0,
+            images: window.__paAgentImages?.countOf(agentId) ?? 0,
             isBrowserBusy: boundBrowser != null && busyBrowsers.has(boundBrowser),
             host: app().isExternalAgent?.(agentId) ? hosts.byAgent.get(agentId) : null,
             links: window.__paLinks?.of(agentId) ?? { incoming: [], outgoing: [] },

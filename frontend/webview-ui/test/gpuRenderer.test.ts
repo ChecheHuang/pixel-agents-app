@@ -9,7 +9,12 @@ import assert from 'node:assert/strict';
 import type { Terminal } from '@xterm/xterm';
 import { afterEach, beforeEach, test, vi } from 'vitest';
 
-const addons = vi.hoisted(() => ({ created: 0, disposed: 0, mergePage: () => {}, loseContext: () => {} }));
+const addons = vi.hoisted(() => ({
+  created: 0,
+  disposed: 0,
+  mergePage: () => {},
+  loseContext: () => {},
+}));
 
 vi.mock('../src/workshopHost.js', () => ({ isWorkshop: true }));
 vi.mock('@xterm/addon-webgl', () => ({

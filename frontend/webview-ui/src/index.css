@@ -771,6 +771,11 @@
   color: #fff;
   border: 1px solid var(--color-border);
 }
+/* A tag the host acts on (the row itself lets clicks through to the card). */
+.agent-card-badge[data-kind] {
+  pointer-events: auto;
+  cursor: pointer;
+}
 .agent-card-badge-busy {
   background: var(--color-status-active);
   animation: pixel-pulse 1s ease-in-out infinite;

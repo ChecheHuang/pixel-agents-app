@@ -12,6 +12,8 @@ import type { NamesSnapshot } from './displayNames.js';
 export interface AgentBadges {
   /** Pages the agent's session made that are not on show right now. */
   pages?: number;
+  /** Image files the agent made this turn (the host shows them on a click). */
+  images?: number;
   /** Whether the agent's browser tabs are being driven right now. */
   browserBusy?: boolean;
   /** For an agent running outside this app: what it runs in (`short` on the
@@ -37,6 +39,9 @@ export interface CardBadge {
   text: string;
   title: string;
   tone: BadgeTone;
+  /** Set on a tag the host acts on when clicked (it finds the tag by `data-kind`); the others
+   *  let clicks through to the card. */
+  kind?: 'images';
 }
 
 export const EMPTY_CARD_BADGES: CardBadgesByAgent = {};
@@ -105,6 +110,17 @@ export function cardBadges({
           },
         ]
       : [];
+  const images: CardBadge[] =
+    facts.images && facts.images > 0
+      ? [
+          {
+            text: `🖼${facts.images}`,
+            title: `這一輪做了 ${facts.images} 張圖（點一下看）`,
+            tone: 'info',
+            kind: 'images',
+          },
+        ]
+      : [];
   const browser: CardBadge[] = facts.browserBusy
     ? [{ text: '🌐', title: '瀏覽器使用中', tone: 'busy' }]
     : [];
@@ -146,6 +162,7 @@ export function cardBadges({
     ...limit,
     ...external,
     ...pages,
+    ...images,
     ...browser,
     ...linked,
     ...handOver({ arrow: '←', ids: facts.handedFrom ?? [], verb: '交給它的' }),

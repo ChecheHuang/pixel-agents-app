@@ -110,6 +110,11 @@ pub enum ServerMessage {
         id: AgentId,
         tool_id: String,
     },
+    /// 工坊專用：這個 agent 剛跑完的工具提到了這些圖片檔（絕對路徑；在不在、是不是新的由工坊判斷）。
+    AgentImages {
+        id: AgentId,
+        paths: Vec<String>,
+    },
     AgentToolsClear {
         id: AgentId,
     },
@@ -326,6 +331,7 @@ impl ServerMessage {
             Self::AgentUsageLimited { .. } => "agentUsageLimited",
             Self::AgentToolStart { .. } => "agentToolStart",
             Self::AgentToolDone { .. } => "agentToolDone",
+            Self::AgentImages { .. } => "agentImages",
             Self::AgentToolsClear { .. } => "agentToolsClear",
             Self::AgentToolPermission { .. } => "agentToolPermission",
             Self::AgentToolPermissionClear { .. } => "agentToolPermissionClear",
@@ -373,9 +379,12 @@ impl ServerMessage {
     }
 
     /// 只給有權限（帶對 token）的連線的廣播：操作者帳號的用量不給唯讀的旁觀者看（usageLimits.ts 的 PRIVILEGED_BROADCAST_TYPES），
-    /// 啟動失敗的說明帶著終端機內容與這台電腦的路徑，也不給。
+    /// 啟動失敗的說明帶著終端機內容與這台電腦的路徑，也不給；圖片檔的路徑同理。
     pub fn is_privileged_only(&self) -> bool {
-        matches!(self, Self::UsageLimits { .. } | Self::UsageBridgeStatus { .. } | Self::ProjectRootsLoaded { .. } | Self::AgentLaunchFailed { .. })
+        matches!(
+            self,
+            Self::UsageLimits { .. } | Self::UsageBridgeStatus { .. } | Self::ProjectRootsLoaded { .. } | Self::AgentLaunchFailed { .. } | Self::AgentImages { .. }
+        )
     }
 
     /// 唯讀連線（沒帶 token，例如分享出去的連結）看到的版本；跟原本一樣就回 None。

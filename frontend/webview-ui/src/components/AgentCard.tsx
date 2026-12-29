@@ -163,6 +163,7 @@ export function AgentCard({
               key={`${badge.tone}:${badge.text}`}
               className={`agent-card-badge agent-card-badge-${badge.tone}`}
               title={badge.title}
+              data-kind={badge.kind}
             >
               {badge.text}
             </span>
