@@ -216,6 +216,9 @@ function FolderSections({
   const [isTagRowOpen, setIsTagRowOpen] = useState(false);
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [litPath, setLitPath] = useState<string | null>(null);
+  // The folder just added keeps its launch button in view after the light fades: whoever adds a
+  // folder most likely wants an agent in it, and the button otherwise shows only on hover.
+  const [freshPath, setFreshPath] = useState<string | null>(null);
   const forgotten = useSyncExternalStore(subscribeForgotten, getForgotten);
 
   // Nothing may hide the folder that was just added: not a filter, not a folded group.
@@ -226,6 +229,7 @@ function FolderSections({
     setChosenTag(null);
     unfoldGroupsOf(folders.directories.find((directory) => directory.path === added.path));
     setLitPath(added.path);
+    setFreshPath(added.path);
     onAddedShown();
     // Read once, when the folder arrives: the list itself changing is no reason to show it again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -336,9 +340,13 @@ function FolderSections({
                 <Fragment key={directory.path}>
                   {section(toListing(directory), {
                     badge: SOURCE_BADGE[directory.source],
-                    onLaunch: () => folders.onLaunch(directory),
+                    onLaunch: () => {
+                      if (directory.path === freshPath) setFreshPath(null);
+                      folders.onLaunch(directory);
+                    },
                     isGrouped: tags.length > 0,
                     isLit: directory.path === litPath,
+                    isFresh: directory.path === freshPath,
                   })}
                 </Fragment>
               ))}
@@ -454,6 +462,8 @@ interface FolderRowExtras {
   isGrouped: boolean;
   /** Just added: scrolled to and lit up. */
   isLit: boolean;
+  /** Just added and not launched into yet: its launch button stays in view, with its name. */
+  isFresh: boolean;
 }
 
 function DirectorySection({
@@ -533,9 +543,16 @@ function DirectorySection({
           title={`在「${directory.name}」開新 agent`}
           aria-label={`在「${directory.name}」開新 agent`}
           onClick={folder.onLaunch}
-          className="absolute top-3 right-44 flex items-center justify-center w-28 h-28 p-0 bg-btn-bg border border-border rounded-none cursor-pointer text-text opacity-0 peer-hover:opacity-100 hover:opacity-100 focus-visible:opacity-100 hover:bg-btn-hover"
+          // Fresh: a row of its own under the header. The panel is too narrow for a named button
+          // beside the folder's name.
+          className={`flex items-center justify-center h-28 bg-btn-bg border rounded-none cursor-pointer text-text hover:bg-btn-hover ${
+            folder.isFresh
+              ? 'w-full mt-2 gap-4 px-6 border-accent text-xs leading-none'
+              : 'absolute top-3 right-44 w-28 p-0 border-border opacity-0 peer-hover:opacity-100 hover:opacity-100 focus-visible:opacity-100'
+          }`}
         >
           <PixelIcon name="plus" scale={1} />
+          {folder.isFresh && <span>開 agent</span>}
         </button>
       )}
       <Unfold open={expanded}>

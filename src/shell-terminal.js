@@ -453,7 +453,21 @@
       title: '開一個普通的終端機，可以打 git、npm',
       onClick: () => openPopover(shellMenu(button)),
     };
-    togglePopover({ anchor: button, heading: '在哪個資料夾開 agent？', placement: 'beside', launch: launchAgent, branch: window.__paWorktree?.launch, isListed: (directory) => !window.__paIsChatFolder?.(directory.path), extras: [shellItem] });
+    // 還沒加過的資料夾：選了就直接在那裡開，順便放進清單（file-drop.js 的 directoryFor），不必先去左邊面板新增
+    const otherFolderItem = {
+      text: '📂 選電腦裡的資料夾…',
+      title: '選電腦裡的資料夾，直接在那裡開 agent；資料夾會加進清單',
+      onClick: async () => {
+        try {
+          const path = await app().pickFolder?.();
+          if (!path) return;
+          launchAgent({ directory: await window.__paEnsureDirectoryListed({ path }) });
+        } catch (error) {
+          window.__paUi.notice({ title: '開不了 agent', lines: [String(error?.message ?? error)] });
+        }
+      },
+    };
+    togglePopover({ anchor: button, heading: '在哪個資料夾開 agent？', placement: 'beside', launch: launchAgent, branch: window.__paWorktree?.launch, isListed: (directory) => !window.__paIsChatFolder?.(directory.path), extras: [otherFolderItem, shellItem] });
   };
   const BUTTON_ACTIONS = {
     [AVATAR_ADD_ID]: openAgentMenu,
