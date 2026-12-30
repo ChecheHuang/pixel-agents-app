@@ -7,8 +7,10 @@ import { ConnectionIndicator } from './components/ConnectionIndicator.js';
 import { DebugView } from './components/DebugView.js';
 import { DirectoryModal } from './components/DirectoryModal.js';
 import { EditActionBar } from './components/EditActionBar.js';
+import { LightSwitch } from './components/LightSwitch.js';
 import { LoadingScene } from './components/LoadingScene.js';
 import { MigrationNotice } from './components/MigrationNotice.js';
+import { OffWorkDialog } from './components/OffWorkDialog.js';
 import { SettingsModal } from './components/SettingsModal.js';
 import { TerminalDrawer } from './components/TerminalDrawer.js';
 import { TerminalHideRibbon } from './components/TerminalHideRibbon.js';
@@ -26,6 +28,7 @@ import { useExtensionMessages } from './hooks/useExtensionMessages.js';
 import { useIsMobile } from './hooks/useIsMobile.js';
 import { useKeyboardViewport } from './hooks/useKeyboardViewport.js';
 import { useLaunchActions } from './hooks/useLaunchActions.js';
+import { useLights } from './hooks/useLights.js';
 import { popClass, usePresence } from './hooks/usePresence.js';
 import { useProjectRoots } from './hooks/useProjectRoots.js';
 import { useTerminalDrawer } from './hooks/useTerminalDrawer.js';
@@ -42,6 +45,7 @@ import { OfficeState } from './office/engine/officeState.js';
 import { exportLayoutToFile } from './office/layout/exportLayout.js';
 import { isRotatable } from './office/layout/furnitureCatalog.js';
 import { migrateLayoutColors } from './office/layout/layoutSerializer.js';
+import { turnLightsOff, turnLightsOn } from './office/lights.js';
 import { overlayProjection } from './office/projection.js';
 import { getPetCount } from './office/sprites/petSpriteData.js';
 import { EditTool, type OfficeLayout, TILE_SIZE } from './office/types.js';
@@ -204,6 +208,14 @@ function App() {
     closeTerminal();
     if (!isSidebarOpen) toggleSidebar();
   }, [closeTerminal, isSidebarOpen, toggleSidebar]);
+
+  // 燈的開關：開著時先跳「走之前看一眼」，關著時直接開燈。
+  const isLightsOff = useLights();
+  const [isLeaving, setIsLeaving] = useState(false);
+  const toggleLights = useCallback(() => {
+    if (isLightsOff) turnLightsOn();
+    else setIsLeaving(true);
+  }, [isLightsOff]);
 
   // Sync alwaysShowOverlay from persisted settings
   useEffect(() => {
@@ -420,6 +432,10 @@ function App() {
   // Host extension API (window.__pixelAgents): what a host page may read and
   // call, republished whenever any of it changes (extensionApi.ts).
   const { shownAgentId } = terminalDrawer;
+  // 切到正在裝忙的角色：被發現了，趕快坐好（skits.ts）
+  useEffect(() => {
+    if (shownAgentId !== null) getOfficeState().catchSkit(shownAgentId);
+  }, [shownAgentId]);
   const { limits: usageLimits } = usage;
   const { zoom, panRef } = editor;
   useEffect(() => {
@@ -443,6 +459,7 @@ function App() {
         closeAgent: handleCloseAgent,
         selectAgent: handleCardSelect,
         showFolders,
+        toggleLights,
       },
       { officeState: getOfficeState(), zoom, panRef },
     );
@@ -465,6 +482,7 @@ function App() {
     handleCloseAgent,
     handleCardSelect,
     showFolders,
+    toggleLights,
   ]);
 
   // The conversation search: open (and where it looks) or null.
@@ -617,6 +635,8 @@ function App() {
               sidebar={hasSidebar ? { open: sidebar.open, onToggle: sidebar.toggle } : undefined}
             />
           )}
+
+          <LightSwitch isOff={isLightsOff} mobile={isMobile} onToggle={toggleLights} />
 
           {/* The provider's plan usage, top-left (Settings → Usage Bars). */}
           {usage.status?.installed && (
@@ -983,6 +1003,18 @@ function App() {
         }}
         onExportLayout={handleExportLayout}
         onImportLayout={handleImportLayout}
+      />
+
+      <OffWorkDialog
+        isOpen={isLeaving}
+        onStay={() => setIsLeaving(false)}
+        onLeave={() => {
+          setIsLeaving(false);
+          turnLightsOff();
+        }}
+        officeState={officeState}
+        agentTools={agentTools}
+        directories={directories}
       />
 
       {showMigrationNotice && (

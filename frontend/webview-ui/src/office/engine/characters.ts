@@ -13,11 +13,15 @@ import {
   WANDER_PAUSE_MIN_SEC,
 } from '../../constants.js';
 import { findPath } from '../layout/tileMap.js';
+import { areLightsOff } from '../lights.js';
 import type { CharacterSprites } from '../sprites/spriteData.js';
 import { isReadingToolName } from '../toolUtils.js';
-import type { Character, Seat, SpriteData, TileType as TileTypeVal } from '../types.js';
+import type { ActKind, Character, Seat, SpriteData, TileType as TileTypeVal } from '../types.js';
 import { CharacterState, Direction, TILE_SIZE } from '../types.js';
 import { startBlink } from './blink.js';
+
+/** 關燈後站著的角色最多過這麼久就動身回座位（走不到時也隔這麼久才再試一次）。 */
+const BEDTIME_DELAY_SEC = 1.5;
 
 /** Whether a tool should show the reading animation (vs typing). Taxonomy comes
  *  from the active HookProvider via the `providerCapabilities` message. */
@@ -112,6 +116,8 @@ export function updateCharacter(
       }
       // If no longer active, stand up and start wandering (after seatTimer expires)
       if (!ch.isActive) {
+        // 關燈了：趴在位子上睡，開燈才起來走動
+        if (areLightsOff()) break;
         if (ch.seatTimer > 0) {
           ch.seatTimer -= dt;
           break;
@@ -166,8 +172,14 @@ export function updateCharacter(
         }
         break;
       }
-      // Countdown wander timer
+      // Countdown wander timer. 關燈了就不閒晃：不久後走回自己的位子睡
+      if (areLightsOff()) ch.wanderTimer = Math.min(ch.wanderTimer, BEDTIME_DELAY_SEC);
       ch.wanderTimer -= dt;
+      if (ch.wanderTimer <= 0 && areLightsOff()) {
+        walkToOwnSeat({ ch, seats, tileMap, blockedTiles });
+        ch.wanderTimer = BEDTIME_DELAY_SEC;
+        break;
+      }
       if (ch.wanderTimer <= 0) {
         // Check if we've wandered enough — return to seat for a rest
         if (ch.wanderCount >= ch.wanderLimit && ch.seatId) {
@@ -301,6 +313,41 @@ export function updateCharacter(
   }
 }
 
+/** 關燈後從站著的地方回自己的位子；已經在位子上就坐下，沒有位子或走不到就留在原地。 */
+function walkToOwnSeat({
+  ch,
+  seats,
+  tileMap,
+  blockedTiles,
+}: {
+  ch: Character;
+  seats: Map<string, Seat>;
+  tileMap: TileTypeVal[][];
+  blockedTiles: Set<string>;
+}): void {
+  const seat = ch.seatId ? seats.get(ch.seatId) : undefined;
+  if (!seat) return;
+  if (ch.tileCol === seat.seatCol && ch.tileRow === seat.seatRow) {
+    ch.state = CharacterState.TYPE;
+    ch.dir = seat.facingDir;
+  } else {
+    const path = findPath(
+      ch.tileCol,
+      ch.tileRow,
+      seat.seatCol,
+      seat.seatRow,
+      tileMap,
+      blockedTiles,
+    );
+    if (path.length === 0) return;
+    ch.path = path;
+    ch.moveProgress = 0;
+    ch.state = CharacterState.WALK;
+  }
+  ch.frame = 0;
+  ch.frameTimer = 0;
+}
+
 /** Move along `ch.path` for one frame; on reaching a tile, make it the character's tile. */
 function stepAlongPath(ch: Character, dt: number): void {
   const nextTile = ch.path[0];
@@ -322,6 +369,28 @@ function stepAlongPath(ch: Character, dt: number): void {
     ch.path.shift();
     ch.moveProgress = 0;
   }
+}
+
+/** 演小劇場時走路的快慢（平常是 1）：躡手躡腳、衝回座位、嚇到時定住。 */
+const ACT_PACE: Partial<Record<ActKind, number>> = {
+  sneak: 0.55,
+  dash: 4,
+  startle: 0,
+  slink: 1.25,
+};
+
+/** 小劇場裡的角色走一格：只照 skits.ts 給的路線走，不閒晃也不自己坐下。 */
+export function updateActor(ch: Character, dt: number): void {
+  if (!ch.act) return;
+  ch.act = { ...ch.act, elapsedSec: ch.act.elapsedSec + dt };
+  const pace = ACT_PACE[ch.act.kind] ?? 1;
+  if (ch.path.length === 0 || pace === 0) return;
+  ch.frameTimer += dt * pace;
+  if (ch.frameTimer >= WALK_FRAME_DURATION_SEC) {
+    ch.frameTimer %= WALK_FRAME_DURATION_SEC;
+    ch.frame = (ch.frame + 1) % 4;
+  }
+  stepAlongPath(ch, dt * pace);
 }
 
 type Tile = { col: number; row: number };

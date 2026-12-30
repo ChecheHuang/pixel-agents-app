@@ -2,8 +2,10 @@ import type { Ref } from 'react';
 import { useImperativeHandle, useRef } from 'react';
 
 import type { TerminalConnectionStatus } from '../terminal/terminalClient.js';
+import { isWorkshop } from '../workshopHost.js';
 import type { TerminalInputHandle } from './TerminalPane.js';
 import { TerminalPane } from './TerminalPane.js';
+import { TypingFlames } from './TypingFlames.js';
 
 interface TerminalPaneStackProps {
   /** Agent ids with a live PTY, in open order. */
@@ -85,6 +87,7 @@ export function TerminalPaneStack({
         autoFocus={autoFocus}
         onRegisterInput={inputRef ? registerInput : undefined}
       />
+      {isWorkshop && agentId === shownAgentId && <TypingFlames agentId={agentId} />}
     </div>
   ));
 }

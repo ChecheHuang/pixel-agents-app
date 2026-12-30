@@ -97,6 +97,7 @@
     { id: 'shell', group: '開新的', title: '開終端機（不跑 Claude）', keywords: 'shell bash powershell >_', isAvailable: () => Boolean(window.__paOpenShellMenu && visible('#pa-avatar-add')), run: () => window.__paOpenShellMenu() },
     { id: 'browser', group: '開新的', title: '打開瀏覽器視窗（開一個新分頁）', keywords: 'browser 網頁 chrome 分頁 🌐', isAvailable: () => Boolean(window.__paBrowserApi), run: () => window.__paBrowserApi.newTab().catch((error) => ui().notice({ title: '開不了瀏覽器', lines: [String(error)] })) },
     { id: 'new-window', group: '視窗', title: '開新視窗（同一批 agent）', keywords: 'window 多螢幕', shortcut: `${MOD}+Shift+N`, isAvailable: () => true, run: () => invoke('open_new_window').catch((error) => ui().notice({ title: '開不了新視窗', lines: [String(error)] })) },
+    { id: 'lights', group: '視窗', title: '關燈下班／開燈（關燈前先看一眼還沒收的事）', keywords: 'light 燈 下班 關燈 開燈 睡覺 離開 commit', selector: '#pa-light-switch', isAvailable: () => Boolean(window.__pixelAgents?.getActions()?.toggleLights), run: () => window.__pixelAgents.getActions().toggleLights() },
     { id: 'inbox', group: '視窗', title: '收件匣（等你回答、全部 agent、LINE、Desktop 紀錄）', keywords: 'inbox 等待 總覽 agent 列表', ...clickOf('#pa-inbox') },
     { id: 'reload', group: '視窗', title: '重新載入視窗（Reload Window）', keywords: 'reload refresh 重新整理 重載 重新載入 畫面卡住', isAvailable: () => true, run: () => location.reload() },
     { id: 'settings', group: '視窗', title: '設定', keywords: 'settings 偏好 ⚙', isAvailable: () => Boolean(nativeButton('設定')), run: () => nativeButton('設定')?.click() },
@@ -207,7 +208,7 @@
 
   // 能用的排前面；不能用的也留著（變灰、不能執行），搜尋時才找得到
   const allCommands = () =>
-    [...STATIC_COMMANDS, ...agentCommands(), ...folderCommands()]
+    [...STATIC_COMMANDS, ...(window.__paOfficeFun?.commands() ?? []), ...agentCommands(), ...folderCommands()]
       .map((command) => ({ ...command, isEnabled: command.isAvailable() }))
       .sort((a, b) => Number(b.isEnabled) - Number(a.isEnabled));
 

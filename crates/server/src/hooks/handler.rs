@@ -187,7 +187,10 @@ pub fn handle_event(world: &mut World, incoming: IncomingHookEvent) {
         AgentEvent::ToolStart { tool_id, tool_name, input, .. } => {
             handle_pre_tool_use(world, PreToolUse { agent_id, tool_id, tool_name, input: input.unwrap_or_else(|| Value::Object(Default::default())) });
         }
-        AgentEvent::ToolEnd { .. } => {
+        AgentEvent::ToolEnd { command_failed, .. } => {
+            if let (Some(failed), Some(agent)) = (command_failed, world.store.get_mut(agent_id)) {
+                agent.last_command_failed = failed;
+            }
             handle_post_tool_use(world, agent_id);
             announce_images(world, agent_id, &incoming.event);
         }
@@ -202,6 +205,7 @@ pub fn handle_event(world: &mut World, incoming: IncomingHookEvent) {
         AgentEvent::TurnEnd { awaiting_input: Some(true) } if world.store.get(agent_id).is_some_and(|agent| agent.usage_limit.is_some()) => {}
         AgentEvent::TurnEnd { awaiting_input } => {
             mark_agent_waiting(world, WaitingMark { agent_id, awaiting_input: awaiting_input == Some(true) });
+            announce_failed_turn(world, agent_id);
         }
         AgentEvent::SubagentTurnEnd { reason, .. } if provider.team().is_some() => match reason {
             SubagentTurnEndReason::Completed => handle_task_completed(world, agent_id, &incoming.event),
@@ -435,6 +439,16 @@ fn handle_post_tool_use(world: &mut World, agent_id: AgentId) {
     if let Some(agent) = world.store.get_mut(agent_id) {
         agent.current_hook_tool_id = None;
         agent.current_hook_tool_name = None;
+    }
+}
+
+/// 一輪結束時最後一個指令還是失敗的就告訴前端，並清掉記號：下一輪重新算，之後的 idle_prompt 也不會再送一次。
+/// lead 有 inline 隊友時分不出是誰的指令（共用 session id），不送。
+fn announce_failed_turn(world: &mut World, agent_id: AgentId) {
+    let Some(agent) = world.store.get_mut(agent_id) else { return };
+    let has_failed = std::mem::take(&mut agent.last_command_failed);
+    if has_failed && !has_inline_teammates(world.store.agents(), agent_id) {
+        world.store.broadcast(ServerMessage::AgentTurnFailed { id: agent_id });
     }
 }
 

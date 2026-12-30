@@ -14,6 +14,7 @@ export type ServerMessage =
   | AgentSelected
   | ExistingAgents
   | AgentStatus
+  | AgentTurnFailed
   | AgentToolStart
   | AgentToolDone
   | AgentToolsClear
@@ -144,6 +145,13 @@ export interface AgentStatus {
   id: number;
   status: AgentActivityStatus;
   awaitingInput?: boolean;
+}
+
+/** The turn is over but its last command failed. Sent right after the `agentStatus` waiting that
+ *  ends the turn; a command that failed and then succeeded in the same turn does not count. */
+export interface AgentTurnFailed {
+  type: 'agentTurnFailed';
+  id: number;
 }
 
 /** The plan's usage limit stopped this agent; it waits for the reset. Sent right after an

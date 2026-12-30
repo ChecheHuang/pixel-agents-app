@@ -61,6 +61,8 @@ pub struct AgentState {
     /// 被方案的用量上限擋下來，在等重置。開始新的一輪、或重置時間到了就清掉。不存檔。
     pub usage_limit: Option<UsageLimitHit>,
     pub had_tools_in_turn: bool,
+    /// 這一輪到目前為止，最後一個指令（Bash／PowerShell）是失敗的。後面有指令成功就清掉。不存檔。
+    pub last_command_failed: bool,
     /// 角色的來源標籤（啟動時所在資料夾的名字）。
     pub directory_name: Option<String>,
     /// 我們開的 agent 在哪個資料夾跑（完整路徑）；外部 agent 沒有。前端靠它找 repo，不能用名稱反查：資料夾會同名。
@@ -143,6 +145,7 @@ impl AgentState {
             permission_sent: false,
             usage_limit: None,
             had_tools_in_turn: false,
+            last_command_failed: false,
             directory_name: None,
             launch_path: None,
             last_data_at: 0,

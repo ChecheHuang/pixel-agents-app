@@ -26,6 +26,8 @@ import { TerminalConnection } from '../terminal/terminalClient.js';
 import { isTypingInTerminal } from '../terminal/terminalDom.js';
 import { terminalLinkOpener } from '../terminal/terminalLinks.js';
 import { attachTouchInput } from '../terminal/touchInput.js';
+import { attachTypingKeys } from '../typing/typingKeys.js';
+import { isWorkshop } from '../workshopHost.js';
 
 interface TerminalPaneProps {
   agentId: number;
@@ -159,6 +161,8 @@ export function TerminalPane({
     const detachClipboard = attachClipboardInput(term, {
       isActive: () => isActiveRef.current,
     });
+    // 「跟著敲」與「打字火焰」只在工坊有（TypingHands、TypingFlames）
+    const detachTypingKeys = isWorkshop ? attachTypingKeys({ host, agentId }) : null;
     registerInputRef.current?.(agentId, {
       send: (data) => connection.write(data),
       cols: () => term.cols,
@@ -246,6 +250,7 @@ export function TerminalPane({
       if (verifyFrame !== null) cancelAnimationFrame(verifyFrame);
       detachTouch();
       detachClipboard();
+      detachTypingKeys?.();
       detachIme?.();
       observer.disconnect();
       registerInputRef.current?.(agentId, null);

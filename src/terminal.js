@@ -96,6 +96,11 @@
     return canvas;
   };
 
+  const removeAvatar = (screen) => {
+    screen.querySelector(`.${AVATAR_CLASS}`)?.remove();
+    window.__paAvatarMood?.removeFromAvatar(screen);
+  };
+
   // 透明底：終端機可能有背景圖，實心底色會變成一個色塊；吉祥物的字另外藏起來
   const drawAvatar = ({ canvas, source }) => {
     const ctx = canvas.getContext('2d');
@@ -180,7 +185,7 @@
     const source = line < 0 ? null : avatarSource();
     const index = source && isShownWide(xtermEl) ? line - buffer.viewportY : -1;
     if (index < 0 || index >= terminal.rows) {
-      screen.querySelector(`.${AVATAR_CLASS}`)?.remove();
+      removeAvatar(screen);
       avatarPlaced.delete(terminal);
       return setClip({ canvases, clip: '' });
     }
@@ -196,6 +201,7 @@
     const top = Math.round(index * cellHeight);
     if (canvas.style.top !== `${top}px`) canvas.style.top = `${top}px`;
     refreshAvatar({ canvas, source, isResized });
+    window.__paAvatarMood?.placeOnAvatar({ terminal, screen, avatar: canvas, top });
     // 整張畫布扣掉吉祥物那一塊（evenodd：外框與內框之間才畫）
     setClip({ canvases, clip: `path(evenodd, "M0 0H${screen.clientWidth}V${screen.clientHeight}H0Z M0 ${top}H${width}V${top + height}H0Z")` });
   };
@@ -205,6 +211,8 @@
     if (renderWatched.has(terminal)) return;
     renderWatched.add(terminal);
     terminal.onRender(() => {
+      // 過去各輪的表情（avatar-mood.js）跟頭像在不在畫面上無關
+      window.__paAvatarMood?.onRender({ terminal, screenKey: screenKeyOf(terminal) });
       // 輸出中每格畫面都會到這裡：沒有吉祥物、畫面上也沒留著頭像的（普通終端機、吉祥物捲走的 Claude）什麼都不必做
       if (!avatarPlaced.has(terminal) && logoLineOf(terminal) < 0) return;
       const xtermEl = terminal.element;
@@ -222,6 +230,7 @@
       const terminal = findTerminal(xtermEl) ?? xtermEl.closest('.pa-shell-host')?.__paTerminal;
       if (!terminal) return;
       watchRenders(terminal);
+      window.__paAvatarMood?.tick(terminal);
       return placeAvatarOnCanvas({ xtermEl, screen, canvases, terminal });
     }
     const rowsEl = xtermEl.querySelector('.xterm-rows');
@@ -231,10 +240,11 @@
     const index = logoRowIndex(rows);
     const terminal = findTerminal(xtermEl);
     if (index < 0 || !source || !terminal || !isShownWide(xtermEl)) {
-      screen.querySelector(`.${AVATAR_CLASS}`)?.remove();
+      removeAvatar(screen);
       if (terminal) avatarPlaced.delete(terminal);
       return;
     }
+    window.__paAvatarMood?.tick(terminal);
     // 之後這個終端機改用畫布繪製時，留下來的頭像要靠這個記號才會被收掉
     avatarPlaced.add(terminal);
     const cellHeight = rows[index].getBoundingClientRect().height;
@@ -249,6 +259,7 @@
     const top = `${rowsEl.offsetTop + rows[index].offsetTop}px`;
     if (canvas.style.top !== top) canvas.style.top = top;
     refreshAvatar({ canvas, source, isResized });
+    window.__paAvatarMood?.placeOnAvatar({ terminal, screen, avatar: canvas, top: parseFloat(top) });
     hideMascotGlyphs(rows.slice(index, index + LOGO_ROWS));
   };
 

@@ -30,6 +30,8 @@ pub enum AgentEvent {
     },
     ToolEnd {
         tool_id: String,
+        /// 結束的是主 agent 跑的指令（Claude 的 Bash／PowerShell）才有值：true＝失敗。其他工具、子 agent 的指令、使用者中斷都是 None。
+        command_failed: Option<bool>,
     },
     TurnEnd {
         /// true：agent 停下來等使用者（Notification(idle_prompt)），顯示「等待輸入」；否則是「完成」。

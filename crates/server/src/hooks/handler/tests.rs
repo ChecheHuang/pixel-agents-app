@@ -545,6 +545,24 @@ fn post_tool_use_and_failure_end_the_hook_tool() {
     }
 }
 
+#[test]
+fn a_turn_is_reported_failed_only_when_its_last_command_failed() {
+    // (這一輪跑過的指令成不成功, 結束時該不該送)
+    let cases: [(&[bool], bool); 4] = [(&[], false), (&[true], false), (&[true, false], true), (&[false, true], false)];
+    for (commands, expected) in cases {
+        let mut h = harness();
+        h.add(test_agent(1, ""));
+        h.register("sess-1", 1);
+        for succeeded in commands {
+            let name = if *succeeded { "PostToolUse" } else { "PostToolUseFailure" };
+            h.send(json!({ "hook_event_name": name, "session_id": "sess-1", "tool_name": "Bash", "tool_input": { "command": "x" } }));
+        }
+        h.send(json!({ "hook_event_name": "Stop", "session_id": "sess-1" }));
+        assert_eq!(!of_type(&h.messages(), "agentTurnFailed").is_empty(), expected, "{commands:?}");
+        assert!(!h.agent(1).last_command_failed);
+    }
+}
+
 struct SubagentCase {
     spawn: bool,
     team_name: Option<&'static str>,

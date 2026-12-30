@@ -11,6 +11,7 @@ import {
 } from '../../constants.js';
 import { unlockAudio } from '../../notificationSound.js';
 import { transport } from '../../transport/index.js';
+import { isPowerSaving } from '../../workshopHost.js';
 import { furnitureAt } from '../editor/editorActions.js';
 import { buildEditorRenderState } from '../editor/editorRenderState.js';
 import type { EditorState, SelectionButton } from '../editor/editorState.js';
@@ -140,6 +141,9 @@ export function OfficeCanvas({
 
     const loop = startGameLoop(canvas, {
       update: (dt) => {
+        officeState.isPoseless = isPowerSaving();
+        // 終端機佔滿、辦公室沒有寬度：沒人看得到，小劇場就收掉
+        if (officeState.playingSkit && canvas.clientWidth === 0) officeState.stopSkit();
         officeState.update(dt);
       },
       render: (ctx) => {
@@ -193,7 +197,9 @@ export function OfficeCanvas({
           w,
           h,
           officeState.tileMap,
-          officeState.furniture,
+          officeState.decor.length > 0
+            ? [...officeState.furniture, ...officeState.decor]
+            : officeState.furniture,
           officeState.getCharacters(),
           zoom,
           panRef.current.x,

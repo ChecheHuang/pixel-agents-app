@@ -34,6 +34,21 @@
 
   const app = () => window.__pixelAgentsApp;
 
+  // 別的腳本要在辦公室上疊會動的東西時跟這個迴圈共用（office-fun.js 的碎念泡泡、office-ball.js 的球），不另開一條：
+  // 辦公室看不到、省電模式時這個迴圈本來就停。只在真的有東西要畫的時候登記，畫完就取消。
+  // draw 收到 { ctx, map, dpr, dt, container, characters, followers }；errands：agentId → 小怪獸這一格該去的位置（不跟主人，例如追球）
+  const layers = new Set();
+  const errands = new Map();
+  window.__paOfficeFrame = Object.freeze({
+    add: (draw) => {
+      layers.add(draw);
+      return () => layers.delete(draw);
+    },
+    errands,
+    // 小怪獸平常站在主人的哪裡
+    homeOf: (character) => ({ x: character.x + SIDE_OFFSET_X, y: character.y + FEET_OFFSET_Y }),
+  });
+
   const readAssignments = () => {
     try {
       return JSON.parse(localStorage.getItem(ASSIGN_KEY) ?? '{}');
@@ -110,6 +125,8 @@
   };
 
   const step = ({ follower, character, dt }) => {
+    const errand = errands.get(character.id);
+    if (errand) return { ...follower, ...errand, isFlipped: errand.x === follower.x ? follower.isFlipped : errand.x < follower.x, time: follower.time + dt };
     const target = { x: character.x + SIDE_OFFSET_X, y: character.y + FEET_OFFSET_Y };
     const isFar = Math.hypot(target.x - follower.x, target.y - follower.y) > TELEPORT_DISTANCE;
     const ratio = Math.min(1, dt * FOLLOW_RATE);
@@ -186,8 +203,9 @@
       const previous = followers.get(character.id) ?? { pet: petOf(character.id), x: character.x + SIDE_OFFSET_X, y: character.y + FEET_OFFSET_Y, isFlipped: false, time: 0 };
       const follower = step({ follower: previous, character, dt });
       followers.set(character.id, follower);
-      draw({ ctx, map, follower, motion: motionOf({ character, props }), dpr });
+      draw({ ctx, map, follower, motion: errands.has(character.id) ? 'working' : motionOf({ character, props }), dpr });
     });
+    layers.forEach((drawLayer) => drawLayer({ ctx, map, dpr, dt, container, characters, followers }));
   };
 
   const start = () => {

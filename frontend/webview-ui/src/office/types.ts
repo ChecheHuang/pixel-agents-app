@@ -175,6 +175,14 @@ export interface Blinker {
   blinkShut: number;
 }
 
+/** The small things an idle character does now and then (engine/characterPoses.ts). */
+export type MotionKind =
+  'stretch' | 'yawn' | 'coffee' | 'lookAround' | 'hop' | 'cheer' | 'heart' | 'note';
+
+/** What a character does while it plays in a skit (engine/skits.ts). */
+export type ActKind =
+  'gather' | 'point' | 'nod' | 'startle' | 'dash' | 'innocent' | 'sneak' | 'peek' | 'slink';
+
 export interface Character extends Blinker {
   id: number;
   state: CharacterState;
@@ -242,6 +250,18 @@ export interface Character extends Blinker {
    *  focus. Rendered translucent. Teammates and sub-agents are never headless —
    *  clicking them reaches their lead's / parent's terminal. */
   isHeadless?: boolean;
+
+  // -- Poses (engine/characterPoses.ts) --
+  /** What it signals to the user: a raised hand (waiting for an answer) or a held head. */
+  gesture?: 'raiseHand' | 'holdHead' | null;
+  /** Seconds left of holding its head after a turn whose last command failed. */
+  turnFailedSec?: number;
+  /** Drives the gesture's rocking. */
+  gestureSec?: number;
+  /** A small idle animation being played, or null. */
+  motion?: { kind: MotionKind; elapsedSec: number } | null;
+  /** Its part in the skit being played, or null; the skit moves it meanwhile. */
+  act?: { kind: ActKind; elapsedSec: number; isPointingLeft: boolean } | null;
 
   // -- Agent Teams --
   /** Team name this agent belongs to */

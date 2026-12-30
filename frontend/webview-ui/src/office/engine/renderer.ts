@@ -43,8 +43,10 @@ import {
   VOID_TILE_DASH_PATTERN,
   VOID_TILE_OUTLINE_COLOR,
 } from '../../constants.js';
+import { isPowerSaving } from '../../workshopHost.js';
 import type { SelectionButton } from '../editor/editorState.js';
 import { getColorizedFloorSprite, hasFloorSprites, WALL_COLOR } from '../floorTiles.js';
+import { areLightsOff, isAsleep } from '../lights.js';
 import { mapOffset } from '../projection.js';
 import {
   getCarpetJunctionSprite,
@@ -52,6 +54,7 @@ import {
   hasCarpetSprites,
 } from '../sprites/carpetTiles.js';
 import { getPetSprites } from '../sprites/petSpriteData.js';
+import { sleepingSprite } from '../sprites/sleepingPose.js';
 import { getCachedSprite, getOutlineSprite } from '../sprites/spriteCache.js';
 import { BUBBLE_HEART_SPRITE, getCharacterSprites } from '../sprites/spriteData.js';
 import type {
@@ -64,11 +67,13 @@ import type {
   SpriteData,
   TileType as TileTypeVal,
 } from '../types.js';
-import { CharacterState, TILE_SIZE, TileType } from '../types.js';
+import { CharacterState, Direction, TILE_SIZE, TileType } from '../types.js';
 import { getWallInstances, hasWallSprites, wallColorToHex } from '../wallTiles.js';
+import { type Pose, poseOf } from './characterPoses.js';
 import { getCharacterSprite } from './characters.js';
 import type { DrawTarget } from './frameRecorder.js';
 import { renderMatrixEffect } from './matrixEffect.js';
+import { renderNight } from './night.js';
 import { getPetSpriteData } from './petEntity.js';
 import type {
   ButtonBounds,
@@ -351,6 +356,38 @@ interface ZDrawable {
   draw: (ctx: DrawTarget) => void;
 }
 
+interface PosedDrawing {
+  pose: Pose;
+  /** Where the character's sprite goes at rest. */
+  x: number;
+  y: number;
+  cached: HTMLCanvasElement;
+  zoom: number;
+}
+
+/** Shift and squash everything drawn next, around the character's feet. */
+function moveToPose(ctx: DrawTarget, { pose, x, y, cached, zoom }: PosedDrawing): void {
+  const feetX = x + cached.width / 2;
+  const feetY = y + cached.height;
+  ctx.translate(feetX + pose.dx * zoom, feetY + pose.dy * zoom);
+  ctx.scale(pose.scaleX, pose.scaleY);
+  ctx.translate(-feetX, -feetY);
+}
+
+/** A character in a pose, with its arms and props over it. */
+function drawPosed(ctx: DrawTarget, drawing: PosedDrawing & { alpha: number }): void {
+  const { pose, x, y, cached, zoom, alpha } = drawing;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  moveToPose(ctx, drawing);
+  ctx.drawImage(cached, x, y);
+  for (const prop of pose.props) {
+    ctx.globalAlpha = alpha * prop.alpha;
+    ctx.drawImage(getCachedSprite(prop.sprite, zoom), x + prop.x * zoom, y + prop.y * zoom);
+  }
+  ctx.restore();
+}
+
 /** @internal */
 export function renderScene(
   ctx: DrawTarget,
@@ -394,7 +431,11 @@ export function renderScene(
   // Characters
   for (const ch of characters) {
     const sprites = getCharacterSprites(ch.palette, ch.repeat, ch.blinkShut > 0);
-    const spriteData = getCharacterSprite(ch, sprites);
+    // 舉手、抱頭與閒著的小動作（characterPoses.ts）；睡著的不做
+    const isSleeping = isAsleep(ch);
+    const pose = isSleeping ? null : poseOf(ch, sprites.walk[Direction.DOWN][1]);
+    const facing = pose?.dir === undefined ? ch : { ...ch, dir: pose.dir };
+    const spriteData = isSleeping ? sleepingSprite(ch) : getCharacterSprite(facing, sprites);
     const cached = getCachedSprite(spriteData, zoom);
     // Sitting offset: shift character down when seated so they visually sit in the chair
     const sittingOffset = ch.state === CharacterState.TYPE ? CHARACTER_SITTING_OFFSET_PX : 0;
@@ -443,6 +484,7 @@ export function renderScene(
         draw: (c) => {
           c.save();
           c.globalAlpha = outlineAlpha;
+          if (pose) moveToPose(c, { pose, x: drawX, y: drawY, cached, zoom });
           c.drawImage(outlineCached, olDrawX, olDrawY);
           c.restore();
         },
@@ -452,6 +494,10 @@ export function renderScene(
     drawables.push({
       zY: charZY,
       draw: (c) => {
+        if (pose) {
+          drawPosed(c, { pose, x: drawX, y: drawY, cached, zoom, alpha });
+          return;
+        }
         if (alpha === 1) {
           c.drawImage(cached, drawX, drawY);
           return;
@@ -923,6 +969,20 @@ export function renderFrame(
   // Pet heart bubbles (canvas overlay pass)
   if (pets && pets.length > 0) {
     renderPetBubbles(ctx, pets, offsetX, offsetY, zoom);
+  }
+
+  // 關燈了：蓋在整間辦公室上（編輯格局時不蓋，不然看不清楚在擺什麼）
+  if (areLightsOff() && !editor) {
+    renderNight({
+      ctx,
+      canvas: { width: canvasWidth, height: canvasHeight },
+      map: { cols, rows },
+      offset: { x: offsetX, y: offsetY },
+      zoom,
+      characters,
+      now: performance.now(),
+      isStill: isPowerSaving(),
+    });
   }
 
   // Area labels (above bubbles + characters, below editor overlays)

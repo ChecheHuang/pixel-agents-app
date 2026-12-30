@@ -75,6 +75,14 @@ export const BUBBLE_VERTICAL_OFFSET_PX = 24;
 export const FALLBACK_FLOOR_COLOR = '#808080';
 
 // ── Rendering - Overlay Colors (canvas, not CSS) ─────────────
+/** 關燈後蓋在辦公室上的顏色（engine/night.ts）：全暗，與桌燈由內到外的三圈。 */
+export const NIGHT_DARK_COLOR = 'rgba(7, 10, 28, 0.72)';
+export const DESK_LAMP_COLORS = [
+  'rgba(255, 214, 130, 0.2)',
+  'rgba(60, 40, 24, 0.3)',
+  'rgba(24, 20, 34, 0.52)',
+] as const;
+export const SNORE_COLOR = '#cfd6ff';
 export const SEAT_OWN_COLOR = 'rgba(0, 127, 212, 0.35)';
 export const SEAT_AVAILABLE_COLOR = 'rgba(0, 200, 80, 0.35)';
 export const SEAT_BUSY_COLOR = 'rgba(220, 50, 50, 0.35)';
@@ -837,3 +845,45 @@ export const MUSIC_SHEET_SETTLE_MS = 220;
 export const MUSIC_SHEET_EASE = 'cubic-bezier(0.2, 0.8, 0.2, 1)';
 /** Gap between the player's bar and the version label riding above it. */
 export const MUSIC_VERSION_GAP_PX = 6;
+
+// ── Character poses (office/engine/characterPoses.ts) ────────
+/** How long a character holds its head after a turn whose last command failed (or until the next turn). */
+export const TURN_FAILED_POSE_SEC = 300;
+/** Raised hand / held head: how long each of the two rocking frames lasts. */
+export const GESTURE_ROCK_SEC = 0.5;
+export const POSE_COLORS = {
+  outline: '#2a1c18',
+  /** Used when the character's own colours cannot be read off its sprite. */
+  skin: '#e9a384',
+  sleeve: '#4a5a7a',
+  cup: '#f4f0e6',
+  cupShade: '#c9c2b2',
+  coffee: '#6b4226',
+  steam: '#ffffffb0',
+  heart: '#ff6b8f',
+  heartLight: '#ffc0d0',
+  note: '#8fd0ff',
+  yawn: '#ffffffd0',
+  eyeOutline: '#2a2438',
+  eyeWhite: '#fff6e8',
+  bulb: '#ffe066',
+  bulbLight: '#fffbe0',
+  bulbBase: '#9aa3b5',
+  alarm: '#ff5a5a',
+  sweat: '#7cc8ff',
+  sweatLight: '#e4f6ff',
+} as const;
+
+// ── Office skits (office/engine/skits.ts) ────────────────────
+/** 裝忙演多久（沒被發現的話）。 */
+export const SKIT_BUSY_SEC = 16;
+/** 裝忙時多久換另一個人指螢幕。 */
+export const SKIT_TAKE_TURNS_SEC = 2.4;
+/** 被發現時愣住跳一下多久，接著才衝回座位。 */
+export const SKIT_STARTLE_SEC = 0.35;
+/** 衝回座位後坐好冒冷汗多久。 */
+export const SKIT_INNOCENT_SEC = 1.6;
+/** 忙的那位一直沒停，偷看這麼久也會自己走開。 */
+export const SKIT_PEEK_SEC = 14;
+/** 走這麼久還到不了定點就不演了。 */
+export const SKIT_GATHER_MAX_SEC = 25;

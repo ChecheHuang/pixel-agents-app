@@ -1407,6 +1407,15 @@ fn main() {
                     .initialization_script(include_str!("terminal-bg.js"))
                     .initialization_script(include_str!("agent-status.js"))
                     .initialization_script(include_str!("pets.js"))
+                    // 辦公室小互動：角色碎念與小動作、節慶佈置、丟球（計算與台詞在 calc，要先載入）
+                    .initialization_script(include_str!("office-fun-calc.js"))
+                    .initialization_script(include_str!("office-fun.js"))
+                    .initialization_script(include_str!("office-fun-editor.js"))
+                    .initialization_script(include_str!("office-decor.js"))
+                    .initialization_script(include_str!("office-ball.js"))
+                    // 終端機頭像的表情與摸頭（terminal.js 畫好頭像後叫它；台詞與開關借 office-fun 的）
+                    .initialization_script(include_str!("avatar-mood-calc.js"))
+                    .initialization_script(include_str!("avatar-mood.js"))
                     .initialization_script(include_str!("agent-control.js"))
                     .initialization_script(include_str!("folder-picker.js"))
                     // 截圖標註（Snipaste 式）：內建瀏覽器與頁面面板的 ✂ 共用

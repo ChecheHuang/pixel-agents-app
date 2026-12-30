@@ -85,6 +85,10 @@ pub enum ServerMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         awaiting_input: Option<bool>,
     },
+    /// 這一輪做完了，但最後一個指令是失敗的（緊接在這一輪結束的 agentStatus waiting 後面送）。辦公室的角色會抱頭。
+    AgentTurnFailed {
+        id: AgentId,
+    },
     /// 被方案的用量上限擋下來，在等重置（緊接在 agentStatus idle 後面送）。之後任何一則 agentStatus 都代表不是了。
     AgentUsageLimited {
         id: AgentId,
@@ -328,6 +332,7 @@ impl ServerMessage {
             Self::AgentSelected { .. } => "agentSelected",
             Self::ExistingAgents { .. } => "existingAgents",
             Self::AgentStatus { .. } => "agentStatus",
+            Self::AgentTurnFailed { .. } => "agentTurnFailed",
             Self::AgentUsageLimited { .. } => "agentUsageLimited",
             Self::AgentToolStart { .. } => "agentToolStart",
             Self::AgentToolDone { .. } => "agentToolDone",
@@ -985,6 +990,7 @@ mod tests {
             ServerMessage::UsageLimits { provider_id: "claude".into(), five_hour: None, seven_day: None, updated_at: None },
             ServerMessage::AgentStatus { id: 1, status: AgentActivityStatus::Waiting, awaiting_input: Some(false) },
             ServerMessage::AgentUsageLimited { id: 1, resets_at: Some(5) },
+            ServerMessage::AgentTurnFailed { id: 1 },
         ];
         for message in samples {
             assert_eq!(to_value(&message)["type"], message.type_name());

@@ -446,7 +446,7 @@
   const GROUPS = [
     {
       title: '外觀與版面',
-      keys: ['一律顯示名稱', '顯示區域', '顯示啟動目錄', '音樂播放器', 'data-pa-toolbar-summary', 'data-pa-toolbar-row', 'data-pa-power-save', 'data-pa-smooth', 'data-pa-dock-bg-row', 'data-pa-combo-layout', '新增'],
+      keys: ['一律顯示名稱', '顯示區域', '顯示啟動目錄', '音樂播放器', 'data-pa-toolbar-summary', 'data-pa-toolbar-row', 'data-pa-power-save', 'data-pa-smooth', 'data-pa-dock-bg-row', 'data-pa-combo-layout', 'data-pa-office-fun', '新增'],
     },
     {
       title: '通知與連線',
@@ -695,6 +695,16 @@
     return row;
   };
 
+  // 辦公室互動（小手、打字特效、碎念、小劇場、摸頭…）的開關與台詞都在它自己的視窗，這裡只負責打開
+  const createOfficeFunRow = (template) => {
+    const row = template.cloneNode(false);
+    row.setAttribute('data-pa-office-fun', 'true');
+    row.append(Object.assign(document.createElement('span'), { textContent: '辦公室互動（開關、台詞、打字特效）' }));
+    row.title = '打字時的小手與特效、角色碎念與小動作、節慶佈置、裝忙偷看、頭像表情與摸頭';
+    row.addEventListener('click', () => window.__paOfficeFunEditor.open());
+    return row;
+  };
+
   // 出問題時給開發者看的資料（app_log.rs）：版本、系統、claude 在哪裡、最近的 log
   const createDiagnosticsRow = (template) => {
     const row = template.cloneNode(false);
@@ -743,7 +753,7 @@
     if (template?.parentElement?.querySelector(`[${ROW_ATTRIBUTE}]`)) return applyGroups(template.parentElement);
     if (!template) return;
     // 放在面板所有列的最後面
-    template.parentElement.append(createNewWindowRow(template), createRow(template), ...(window.__paLine ? [window.__paLine.settingsRow(template)] : []), ...(window.__paLan ? [window.__paLan.settingsRow(template)] : []), ...(window.__paPhonePush ? [window.__paPhonePush.settingsRow(template)] : []), ...(window.__paUpdate ? [window.__paUpdate.settingsRow(template)] : []), ...(window.__paNode ? [window.__paNode.settingsRow(template)] : []), createHtmlRow(template), createAdvisorRow(template), createCodingStyleRow(template), createIdeBridgeRow(template), createTemplateRow(template), createClearTemplateRow(template), createVoiceKeyRow(template), ...(window.__paToolbar ? createToolbarRows(template) : []), createPowerRow(template), createSmoothRow(template), createDockBackgroundRow(template), createDesktopNotifyRow(template), createDesktopElicitRow(template), ...(IS_WINDOWS ? [createDesktopSendToastRow(template), createAttentionBadgeRow(template)] : []), createAttentionBubbleRow(template), ...(IS_WINDOWS ? [createRecordSystemRow(template), createRecordMicRow(template)] : []));
+    template.parentElement.append(createNewWindowRow(template), ...(window.__paOfficeFunEditor ? [createOfficeFunRow(template)] : []), createRow(template), ...(window.__paLine ? [window.__paLine.settingsRow(template)] : []), ...(window.__paLan ? [window.__paLan.settingsRow(template)] : []), ...(window.__paPhonePush ? [window.__paPhonePush.settingsRow(template)] : []), ...(window.__paUpdate ? [window.__paUpdate.settingsRow(template)] : []), ...(window.__paNode ? [window.__paNode.settingsRow(template)] : []), createHtmlRow(template), createAdvisorRow(template), createCodingStyleRow(template), createIdeBridgeRow(template), createTemplateRow(template), createClearTemplateRow(template), createVoiceKeyRow(template), ...(window.__paToolbar ? createToolbarRows(template) : []), createPowerRow(template), createSmoothRow(template), createDockBackgroundRow(template), createDesktopNotifyRow(template), createDesktopElicitRow(template), ...(IS_WINDOWS ? [createDesktopSendToastRow(template), createAttentionBadgeRow(template)] : []), createAttentionBubbleRow(template), ...(IS_WINDOWS ? [createRecordSystemRow(template), createRecordMicRow(template)] : []));
     const panel = template.parentElement;
     panel.append(...COMBOS.map((combo) => createComboRow({ template, panel, combo })), ...(window.__paToolbar ? [createToolbarSummaryRow({ template, panel })] : []), ...(window.__paSettingsBackup ? [createBackupRow(template)] : []), createDiagnosticsRow(template));
     if (window.__paToolbar) arrangeToolbarRows(panel);

@@ -619,11 +619,15 @@ export function useExtensionMessages(
         });
         os.setAgentActive(id, status === 'active');
         os.setUsageLimit(id, undefined);
+        // 閒置一分鐘的「等待輸入」不算新的一輪：抱頭的繼續抱
+        if (msg.awaitingInput !== true) os.setTurnFailed(id, false);
         setUsageLimited((prev) => omitKey(prev, id));
         if (status === 'waiting') {
           os.showWaitingBubble(id, msg.awaitingInput === true);
           playDoneSound();
         }
+      } else if (msg.type === 'agentTurnFailed') {
+        os.setTurnFailed(msg.id as number, true);
       } else if (msg.type === 'agentUsageLimited') {
         const id = msg.id as number;
         const limit = { resetsAt: msg.resetsAt as number | undefined };
@@ -917,6 +921,11 @@ export function useExtensionMessages(
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [getOfficeState]);
+
+  // The office tells who is waiting for the user from the same rows the labels use.
+  useEffect(() => {
+    getOfficeState().agentTools = agentTools;
+  }, [agentTools, getOfficeState]);
 
   // Idle sub-agent characters between their turns: when every tracked tool row
   // for a sub is done, stop its typing animation (a later subagentToolStart

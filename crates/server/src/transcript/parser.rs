@@ -435,7 +435,11 @@ fn process_user_record(world: &mut World, user: UserRecord<'_>) {
 fn new_turn(world: &mut World, ctx: Ctx) {
     cancel_waiting_timer(world, ctx.target());
     clear_agent_activity(world, ctx.target());
-    ctx.with(world, |agent, _| agent.had_tools_in_turn = false);
+    ctx.with(world, |agent, _| {
+        agent.had_tools_in_turn = false;
+        // 上一輪被使用者中斷時沒有 Stop 來清：不能算到這一輪頭上
+        agent.last_command_failed = false;
+    });
 }
 
 /// 一個 tool_result。

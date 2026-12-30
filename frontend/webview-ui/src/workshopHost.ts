@@ -2,6 +2,8 @@
 // In a plain browser — the phone, a shared link — there is no host and these stay null, so a
 // feature that needs one simply is not offered.
 
+import type { GitReader } from './offWork.js';
+
 type Invoke = (command: string, args?: Record<string, unknown>) => Promise<unknown>;
 
 const invoke: Invoke | null =
@@ -29,6 +31,30 @@ export const createFolder: (() => Promise<string | null>) | null = invoke
  *  chat-tools script tells them apart and lists them as one group; nowhere else has them. */
 export const isChatFolder = (path: string): boolean =>
   (window as { __paIsChatFolder?: (path: string) => boolean }).__paIsChatFolder?.(path) ?? false;
+
+/** The workshop's power-save switch (its ticker script): decorative animation holds still. */
+export const isPowerSaving = (): boolean =>
+  (window as { __paPowerSave?: { isOn: () => boolean } }).__paPowerSave?.isOn() ?? false;
+
+/** Git status through the workshop's Rust commands; null where there is no host. */
+export const gitReader: GitReader | null = invoke
+  ? {
+      status: (dir) =>
+        invoke('git_status', { dir, known: null }) as ReturnType<GitReader['status']>,
+      repos: (dir) => invoke('git_repos', { dir }) as ReturnType<GitReader['repos']>,
+    }
+  : null;
+
+interface AgentFolderScript {
+  launchedDirectoryOf?: (agentId: number) => string | null | undefined;
+  directoryOf?: (agentId: number) => string | null;
+}
+
+/** The folder an agent works in, as the workshop's scripts know it; null when unknown. */
+export const agentFolderOf = (agentId: number): string | null => {
+  const app = (window as { __pixelAgentsApp?: AgentFolderScript }).__pixelAgentsApp;
+  return app?.launchedDirectoryOf?.(agentId) ?? app?.directoryOf?.(agentId) ?? null;
+};
 
 /** True inside the workshop: the buttons whose menus its scripts own are drawn only there. */
 export const isWorkshop = invoke !== null;

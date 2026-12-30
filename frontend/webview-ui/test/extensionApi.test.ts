@@ -25,6 +25,7 @@ const actions: ExtensionActions = {
   closeAgent: () => {},
   selectAgent: () => {},
   showFolders: () => {},
+  toggleLights: () => {},
 };
 
 const office = {

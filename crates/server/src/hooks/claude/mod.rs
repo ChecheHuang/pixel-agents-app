@@ -119,6 +119,16 @@ fn is_true(value: Option<&Value>) -> bool {
     value == Some(&Value::Bool(true))
 }
 
+/// 跑指令的工具：讀檔、搜尋失敗很常見又無傷大雅，不算「指令失敗」。
+const COMMAND_TOOLS: [&str; 2] = ["Bash", "PowerShell"];
+
+/// 這次結束的指令有沒有失敗；不是主 agent 的指令就是 None。子 agent 的 hook 共用主 agent 的 session、多帶 `agent_id`，
+/// 它的失敗不算在主 agent 頭上；使用者自己中斷的（`is_interrupt`）也不是出事。
+fn command_failed(raw: &Map<String, Value>, event_name: &str) -> Option<bool> {
+    let is_command = raw.get("tool_name").and_then(Value::as_str).is_some_and(|name| COMMAND_TOOLS.contains(&name));
+    (is_command && !raw.contains_key("agent_id") && !is_true(raw.get("is_interrupt"))).then_some(event_name == "PostToolUseFailure")
+}
+
 /// Claude 的原始 hook 內容只在這裡讀；下游只看正規化後的 [`AgentEvent`]。
 /// PreToolUse 的 tool id 是合成的 `hook-<時間>`（真的 id 之後從對話紀錄來）；PostToolUse／SubagentStop 回
 /// [`CURRENT_TOOL_ID`]。`now_ms` 是產生合成 id 用的時間（照 TS 用 Date.now()）。
@@ -137,7 +147,7 @@ pub fn normalize_claude_hook_event(raw: &Map<String, Value>, now_ms: u128) -> Op
                 input: Some(input),
             }
         }
-        "PostToolUse" | "PostToolUseFailure" => AgentEvent::ToolEnd { tool_id: current() },
+        "PostToolUse" | "PostToolUseFailure" => AgentEvent::ToolEnd { tool_id: current(), command_failed: command_failed(raw, event_name) },
         "Stop" => AgentEvent::TurnEnd { awaiting_input: None },
         "SubagentStart" => {
             let agent_type = raw_str(raw, "agent_type").unwrap_or_else(|| "unknown".to_owned());

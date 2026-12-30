@@ -70,6 +70,8 @@ export interface ExtensionActions {
   selectAgent(agentId: number): void;
   /** Show the sidebar's folder panel, closing the terminal that folds it away. */
   showFolders(): void;
+  /** The office's light switch: on → the "before you leave" list first; off → on at once. */
+  toggleLights(): void;
 }
 
 /** What a list row stands for: a conversation row, or a Directory row. */

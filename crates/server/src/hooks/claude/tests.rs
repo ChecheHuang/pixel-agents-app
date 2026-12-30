@@ -67,9 +67,27 @@ fn pre_tool_use_becomes_a_tool_start() {
 }
 
 #[test]
+fn only_the_main_agents_own_commands_report_success_or_failure() {
+    let failed_of = |extra: serde_json::Value| {
+        let mut raw = json!({ "hook_event_name": "PostToolUseFailure", "session_id": "s", "tool_name": "Bash" });
+        raw.as_object_mut().expect("物件").extend(extra.as_object().expect("物件").clone());
+        match event(raw) {
+            AgentEvent::ToolEnd { command_failed, .. } => command_failed,
+            other => panic!("應該是 ToolEnd：{other:?}"),
+        }
+    };
+    assert_eq!(failed_of(json!({})), Some(true));
+    assert_eq!(failed_of(json!({ "tool_name": "PowerShell" })), Some(true));
+    assert_eq!(failed_of(json!({ "hook_event_name": "PostToolUse" })), Some(false));
+    assert_eq!(failed_of(json!({ "tool_name": "Read" })), None);
+    assert_eq!(failed_of(json!({ "agent_id": "sub-1" })), None);
+    assert_eq!(failed_of(json!({ "is_interrupt": true })), None);
+}
+
+#[test]
 fn ends_stops_and_notifications() {
     for name in ["PostToolUse", "PostToolUseFailure"] {
-        assert_eq!(event(json!({ "hook_event_name": name, "session_id": "s" })), AgentEvent::ToolEnd { tool_id: "current".into() });
+        assert_eq!(event(json!({ "hook_event_name": name, "session_id": "s" })), AgentEvent::ToolEnd { tool_id: "current".into(), command_failed: None });
     }
     assert_eq!(event(json!({ "hook_event_name": "Stop", "session_id": "s" })), AgentEvent::TurnEnd { awaiting_input: None });
     assert_eq!(event(json!({ "hook_event_name": "PermissionRequest", "session_id": "s" })), AgentEvent::PermissionRequest);

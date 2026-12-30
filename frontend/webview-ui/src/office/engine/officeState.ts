@@ -10,8 +10,11 @@ import {
   MAX_PET_ID_LENGTH,
   PET_HIT_HALF_WIDTH,
   PET_HIT_HEIGHT,
+  TURN_FAILED_POSE_SEC,
   WAITING_BUBBLE_DURATION_SEC,
 } from '../../constants.js';
+import { onTypingKey } from '../../typing/typingKeys.js';
+import { waitingKindOf } from '../agentActivity.js';
 import { contextUsedShare } from '../contextGauge.js';
 import { getAnimationFrames, getCatalogEntry, getOnStateType } from '../layout/furnitureCatalog.js';
 import {
@@ -23,24 +26,36 @@ import {
 } from '../layout/layoutSerializer.js';
 import { findPath, getWalkableTiles, isWalkable } from '../layout/tileMap.js';
 import { pairWorkstations } from '../layout/workstations.js';
+import { areLightsOff } from '../lights.js';
 import { getPetCount, getPetName } from '../sprites/petSpriteData.js';
 import { getLoadedCharacterCount } from '../sprites/spriteData.js';
 import type {
   Character,
   FurnitureInstance,
+  MotionKind,
   OfficeLayout,
   Pet,
   PlacedFurniture,
   PlacedPet,
   Seat,
   TileType as TileTypeVal,
+  ToolActivity,
 } from '../types.js';
 import { CharacterState, Direction, PetState, TILE_SIZE } from '../types.js';
 import { tickBlink } from './blink.js';
-import { createCharacter, restInChair, updateCharacter, updateHelper } from './characters.js';
+import { canPlayMotion, tickPose } from './characterPoses.js';
+import {
+  createCharacter,
+  restInChair,
+  updateActor,
+  updateCharacter,
+  updateHelper,
+} from './characters.js';
 import { advanceMatrixEffect, startMatrixEffect } from './matrixEffectState.js';
 import { createPet, updatePet } from './petEntity.js';
 import { anchorTile, closestFreeSeat } from './seatPlacement.js';
+import type { Skit, SkitKind, SkitStage } from './skits.js';
+import { castSkit, catchSkit, endSkit, stepSkit } from './skits.js';
 
 /** Whether a character sits in a chair: helpers stand by their lead, and a
  *  departing character is leaving. */
@@ -85,6 +100,17 @@ export class OfficeState {
   pets: Pet[] = [];
   /** Accumulated time for furniture animation frame cycling */
   furnitureAnimTimer = 0;
+  /** Each agent's tool rows (the UI's own list), read to tell who is waiting for the user. */
+  agentTools: Readonly<Record<number, readonly ToolActivity[]>> = {};
+  /** Seasonal decorations on the walls, drawn with the furniture but no part of the layout: the
+   *  workshop's office-decor script sets them. */
+  decor: FurnitureInstance[] = [];
+  /** No gestures or idle motions at all (power save). */
+  isPoseless = false;
+  /** The skit being played (skits.ts), or null; at most one at a time. */
+  private skit: Skit | null = null;
+  /** Stops listening for the user typing at the ones pretending to work. */
+  private stopWatchingTyping: (() => void) | null = null;
   private _selectedAgentId: number | null = null;
   private readonly selectionListeners = new Set<(id: number | null) => void>();
   get selectedAgentId(): number | null {
@@ -144,6 +170,8 @@ export class OfficeState {
   /** Rebuild all derived state from a new layout. Reassigns existing characters.
    *  @param shift Optional pixel shift to apply when grid expands left/up */
   rebuildFromLayout(layout: OfficeLayout, shift?: { col: number; row: number }): void {
+    // 位子要重排了，演到一半的先收掉
+    this.stopSkit();
     this.layout = layout;
     this.tileMap = layoutToTileMap(layout);
     this.seats = layoutToSeats(layout.furniture);
@@ -837,6 +865,84 @@ export class OfficeState {
     }
   }
 
+  /** The turn just ended on a failed command: hold its head for a while. False = not (any more). */
+  setTurnFailed(id: number, hasFailed: boolean): void {
+    const ch = this.characters.get(id);
+    if (ch) ch.turnFailedSec = hasFailed ? TURN_FAILED_POSE_SEC : 0;
+  }
+
+  /** Play a small idle motion once; returns whether it started (canPlayMotion says who may). */
+  playMotion(id: number, kind: MotionKind): boolean {
+    const ch = this.characters.get(id);
+    if (!ch || this.isPoseless || areLightsOff() || !canPlayMotion(ch)) return false;
+    ch.motion = { kind, elapsedSec: 0 };
+    return true;
+  }
+
+  /** What the skits need to know about the office right now. */
+  private skitStage(): SkitStage {
+    return {
+      characters: this.characters,
+      seats: this.seats,
+      seatWorkstations: this.seatWorkstations,
+      walkableTiles: this.walkableTiles,
+      tileMap: this.tileMap,
+      blockedTiles: this.blockedTiles,
+      isWaiting: (ch) => this.waitingKind(ch) !== null,
+      roll: Math.random,
+    };
+  }
+
+  private waitingKind(ch: Character): 'question' | 'permission' | null {
+    return waitingKindOf({ tools: this.agentTools[ch.id] ?? [], bubbleType: ch.bubbleType });
+  }
+
+  /** Keep the skit's next step; when it is over, stop listening for keys too. */
+  private setSkit(skit: Skit | null): void {
+    this.skit = skit;
+    if (skit) return;
+    this.stopWatchingTyping?.();
+    this.stopWatchingTyping = null;
+  }
+
+  /** The skit being played, or null. */
+  get playingSkit(): SkitKind | null {
+    return this.skit?.kind ?? null;
+  }
+
+  /** Start a skit; returns whether it started (nobody free, nowhere to stand, lights off… → false). */
+  startSkit(kind: SkitKind): boolean {
+    if (this.skit || this.isPoseless || areLightsOff()) return false;
+    const skit = castSkit(kind, this.skitStage());
+    this.setSkit(skit);
+    if (skit?.kind === 'busy') {
+      const stops = skit.members.map(({ id }) =>
+        onTypingKey({ agentId: id, listener: () => this.catchSkit(id) }),
+      );
+      this.stopWatchingTyping = () => stops.forEach((stop) => stop());
+    }
+    return skit !== null;
+  }
+
+  /** The user is looking at this agent (its terminal came up, or they type in it): if it is
+   *  pretending to work, both of them jump and dash back to their seats. */
+  catchSkit(id: number): void {
+    if (this.skit) this.skit = catchSkit(this.skit, { stage: this.skitStage(), id });
+  }
+
+  /** Break the skit off quietly. */
+  stopSkit(): void {
+    if (!this.skit) return;
+    endSkit(this.skit, this.skitStage());
+    this.setSkit(null);
+  }
+
+  private updateSkit(dt: number): void {
+    if (!this.skit) return;
+    if (this.isPoseless || areLightsOff()) this.stopSkit();
+    else this.setSkit(stepSkit(this.skit, { stage: this.skitStage(), dt }));
+  }
+
   /** Stopped by the plan's usage limit; undefined = not (any more). */
   setUsageLimit(id: number, usageLimit: { resetsAt?: number } | undefined): void {
     const ch = this.characters.get(id);
@@ -862,7 +968,10 @@ export class OfficeState {
   private litWorkstations(): Set<string> {
     const lit = new Set<string>();
     for (const ch of this.characters.values()) {
-      if (!ch.isActive || !ch.seatId || ch.state !== CharacterState.TYPE || ch.matrixEffect) {
+      // 裝忙的那兩個也會把螢幕打開
+      const isPretending = ch.act?.kind === 'point' || ch.act?.kind === 'nod';
+      const isWorking = ch.isActive || isPretending;
+      if (!isWorking || !ch.seatId || ch.state !== CharacterState.TYPE || ch.matrixEffect) {
         continue;
       }
       const seat = this.seats.get(ch.seatId);
@@ -1121,6 +1230,8 @@ export class OfficeState {
       this.rebuildFurnitureInstances();
     }
 
+    this.updateSkit(dt);
+
     const toDelete: number[] = [];
     for (const ch of this.characters.values()) {
       tickBlink(ch, dt, ch.state === CharacterState.TYPE);
@@ -1144,12 +1255,22 @@ export class OfficeState {
           this.tileMap,
           this.blockedTiles,
         );
+      } else if (ch.act) {
+        updateActor(ch, dt);
       } else {
         // Temporarily unblock own seat so character can pathfind to it
         this.withOwnSeatUnblocked(ch, () =>
           updateCharacter(ch, dt, this.walkableTiles, this.seats, this.tileMap, this.blockedTiles),
         );
       }
+
+      tickPose(ch, {
+        dt,
+        waitingKind: this.waitingKind(ch),
+        isPoseless: this.isPoseless,
+        isBedtime: areLightsOff(),
+        isGestureless: globalThis.document?.documentElement.dataset.paReactions === 'off',
+      });
 
       // Tick bubble timer for waiting bubbles
       if (ch.bubbleType === 'waiting') {

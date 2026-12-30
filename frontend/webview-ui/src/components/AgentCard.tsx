@@ -18,9 +18,11 @@ import {
   contextTooltip,
   useAgentContextUsed,
 } from '../office/contextGauge.js';
+import { isWorkshop } from '../workshopHost.js';
 import type { CardVariant, CloseMode } from './cardBar.js';
 import { CharacterMugShot } from './CharacterMugShot.js';
 import { STATUS_DOT } from './statusDot.js';
+import { TypingHands } from './TypingHands.js';
 import { Button } from './ui/Button.js';
 import { PixelIcon } from './ui/PixelIcon.js';
 
@@ -126,6 +128,8 @@ export function AgentCard({
         repeat={appearance.repeat}
         cropTop={CARD_MUGSHOT_CROP_TOP_ROW}
       />
+      {/* 放在大頭照後面：工坊的腳本把卡片裡第一個 canvas 當成大頭照。 */}
+      {isWorkshop && variant === 'active' && <TypingHands agentId={agentId} />}
       {/* Close on top, status dot at the bottom, both centred over the
           same column beside the mug shot. */}
       <div className="flex flex-col items-center justify-between shrink-0">
