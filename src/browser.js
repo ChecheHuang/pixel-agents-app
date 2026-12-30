@@ -493,7 +493,7 @@
     }
     html[data-pa-browser-docked] #${SPLITTER_ID} {
       display: block; position: fixed; z-index: 45; top: 0; bottom: 0; right: var(--pa-browser-dock-w); width: ${SPLITTER_PX}px; cursor: col-resize;
-      background: linear-gradient(to right, transparent 3px, var(--color-border, #4a4a6a) 3px, var(--color-border, #4a4a6a) 5px, transparent 5px);
+      background: linear-gradient(to right, transparent 3px, color-mix(in srgb, var(--color-text, #e0e0f0) 30%, transparent) 3px, color-mix(in srgb, var(--color-text, #e0e0f0) 30%, transparent) 5px, transparent 5px);
     }
     html[data-pa-browser-docked] #${SPLITTER_ID}:hover { background: var(--color-accent-bright, #8b7bff); }
     /* 放大：#root 拿回整個寬度，辦公室與對話側欄收起來，終端機排到最右邊；瀏覽器（原生 webview）在頭像列與終端機中間 */

@@ -85,7 +85,7 @@
     #${PANEL_ID} .pa-git-body { flex: 1; min-height: 0; display: flex; pointer-events: none; }
     /* 側欄（最左）全高、直線分隔線全高；最右邊的檢視只佔上面一段（高度由停靠區決定），下面空出來給終端機 */
     #${PANEL_ID} .pa-git-body > * { pointer-events: auto; background: var(--color-bg, #1e1e2e); }
-    #${PANEL_ID} .pa-git-body > .pa-git-splitter { background: var(--pa-git-line); }
+    #${PANEL_ID} .pa-git-body > .pa-git-splitter { background: color-mix(in srgb, var(--color-text, #e0e0f0) 30%, transparent); }
     /* 透出背景（ticker.js 的 __paDockBackground）：面板底色改成半透明，後面那張背景圖與天氣看得到，字仍然清楚 */
     :root[data-pa-dock-bg="on"] #${PANEL_ID} .pa-git-header,
     :root[data-pa-dock-bg="on"] #${PANEL_ID} .pa-git-body > *:not(.pa-git-splitter) { background: color-mix(in srgb, var(--color-bg, #1e1e2e) 66%, transparent); }
@@ -348,13 +348,13 @@
     #${PANEL_ID} .pa-git-tree-counts .pa-git-stat-del { margin-left: 0; }
     #${PANEL_ID} .pa-git-tree-file .pa-git-letter { margin-left: auto; }
     /* 可拖曳的分隔線：看得到的是 4px，::before 把可以抓的範圍往兩邊多放寬一點 */
-    #${PANEL_ID} .pa-git-splitter { flex: none; position: relative; z-index: 1; background: var(--pa-git-line); touch-action: none; }
+    #${PANEL_ID} .pa-git-splitter { flex: none; position: relative; z-index: 1; background: color-mix(in srgb, var(--color-text, #e0e0f0) 30%, transparent); touch-action: none; }
     #${PANEL_ID} .pa-git-splitter::before { content: ''; position: absolute; }
     #${PANEL_ID} .pa-git-splitter[data-axis="x"] { width: 4px; cursor: col-resize; }
     #${PANEL_ID} .pa-git-splitter[data-axis="x"]::before { inset: 0 -3px; }
     #${PANEL_ID} .pa-git-splitter[data-axis="y"] { height: 4px; cursor: row-resize; }
     #${PANEL_ID} .pa-git-splitter[data-axis="y"]::before { inset: -3px 0; }
-    #${PANEL_ID} .pa-git-splitter:hover, #${PANEL_ID} .pa-git-splitter[data-dragging="true"] { background: var(--color-accent-bright, #8b7bff); }
+    #${PANEL_ID} .pa-git-splitter:hover, #${PANEL_ID} .pa-git-splitter[data-dragging="true"] { background: var(--color-accent-bright, #8b7bff); box-shadow: 0 0 0 1px var(--color-accent-bright, #8b7bff); }
 
     /* 載入中的小轉圈、通知（成功／一般／錯誤，可帶「復原」「重試」按鈕） */
     @keyframes pa-git-spin { to { transform: rotate(360deg); } }
@@ -579,9 +579,9 @@
     /* ---- 停靠區：終端機上方的面板（git-dock.js）---- */
     #${PANEL_ID} { border-bottom: 0; }
     /* 49：在跳出視窗的遮罩（z-index 50）底下，設定等視窗打開時這條線不會壓在上面 */
-    #pa-dock-splitter { position: fixed; z-index: 49; background: var(--pa-git-line); cursor: row-resize; touch-action: none; }
+    #pa-dock-splitter { position: fixed; z-index: 49; background: color-mix(in srgb, var(--color-text, #e0e0f0) 30%, transparent); cursor: row-resize; touch-action: none; }
     #pa-dock-splitter::before { content: ''; position: absolute; inset: -3px 0; }
-    #pa-dock-splitter:hover, #pa-dock-splitter[data-dragging="true"] { background: var(--color-accent-bright, #8b7bff); }
+    #pa-dock-splitter:hover, #pa-dock-splitter[data-dragging="true"] { background: var(--color-accent-bright, #8b7bff); box-shadow: 0 0 0 1px var(--color-accent-bright, #8b7bff); }
   `;
 
   window.__paGitStyle = { build };

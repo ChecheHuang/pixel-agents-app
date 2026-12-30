@@ -67,8 +67,8 @@
     }
     .${HOST_CLASS}[data-split="true"] .pa-sh-pane-close { display: block; }
     .${HOST_CLASS} .pa-sh-pane-close:hover { opacity: 1; }
-    .${DIVIDER_CLASS} { position: fixed; z-index: 41; display: none; width: ${DIVIDER_SIZE}px; cursor: col-resize; background: var(--color-border, #4a4a6a); }
-    .${DIVIDER_CLASS}:hover, .${DIVIDER_CLASS}[data-dragging="true"] { background: var(--color-accent-bright, #8b7bff); }
+    .${DIVIDER_CLASS} { position: fixed; z-index: 41; display: none; width: ${DIVIDER_SIZE}px; cursor: col-resize; background: color-mix(in srgb, var(--color-text, #e0e0f0) 30%, transparent); }
+    .${DIVIDER_CLASS}:hover, .${DIVIDER_CLASS}[data-dragging="true"] { background: var(--color-accent-bright, #8b7bff); box-shadow: 0 0 0 1px var(--color-accent-bright, #8b7bff); }
     /* 看的是 shell 時，終端機右下角那排按鈕（語音、送出、HTML、BMAD、ask-me）是給 Claude 用的，先藏起來 */
     body[data-pa-shell-active="true"] #pa-voice-fab, body[data-pa-shell-active="true"] #pa-voice-send,
     body[data-pa-shell-active="true"] #pa-html-ask,

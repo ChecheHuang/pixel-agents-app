@@ -73,7 +73,7 @@ export function TerminalDrawer({
           {/* Drag handle over the left edge. App owns the gesture so it can
               resize the office region in lockstep. */}
           <div
-            className="absolute top-0 left-0 bottom-0 z-40 cursor-col-resize hover:bg-accent"
+            className="absolute top-0 left-0 bottom-0 z-40 cursor-col-resize border-l-2 border-text/30 hover:border-l-4 hover:border-accent-bright active:border-l-4 active:border-accent-bright"
             style={{ width: TERMINAL_DRAWER_RESIZE_HANDLE_PX }}
             onMouseDown={onResizeStart}
             title="拖曳調整大小"
