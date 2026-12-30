@@ -40,6 +40,12 @@ const WINDOWS_ONLY_BROWSER_TOOLS: &[&str] =
 const DENIED: &str = "使用者拒絕了（或沒有在時間內回應），沒有執行。請不要重試，先問使用者要不要做。";
 
 pub fn definitions() -> Value {
+    let all = all_definitions();
+    Value::Array(if cfg!(windows) { all } else { without_windows_only(all) })
+}
+
+/// 所有平台合起來的完整清單；給這台用的是 `definitions`
+fn all_definitions() -> Vec<Value> {
     let base = json!([
         {
             "name": "list_agents",
@@ -193,7 +199,7 @@ pub fn definitions() -> Value {
     all.extend(phone::definitions());
     all.extend(desktop::definitions());
     all.extend(images::definitions());
-    Value::Array(if cfg!(windows) { all } else { without_windows_only(all) })
+    all
 }
 
 fn is_windows_only(name: &str) -> bool {
@@ -874,7 +880,8 @@ mod eval_grant_tests {
 
     #[test]
     fn windows_only_tools_are_left_out_on_other_platforms() {
-        let Value::Array(all) = definitions() else { panic!("工具清單不是陣列") };
+        // 要拿完整清單：definitions() 在別的平台已經濾過了
+        let all = all_definitions();
         let names = |tools: &[Value]| tools.iter().filter_map(|tool| tool["name"].as_str().map(str::to_owned)).collect::<Vec<_>>();
         let everything = names(&all);
         // 清單裡每個名字都要真的有這個工具：改名的話這裡會抓到
