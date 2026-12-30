@@ -1201,6 +1201,7 @@ fn main() {
             create_project_folder,
             create_chat_folder,
             character_maker::character_sheet,
+            character_maker::character_head,
             character_maker::character_accept,
             character_maker::character_import,
             character_maker::character_export,
@@ -1451,6 +1452,7 @@ fn main() {
                     .initialization_script(include_str!("git.js"))
                     .initialization_script(include_str!("page-links.js"))
                     .initialization_script(include_str!("voice-field.js"))
+                    .initialization_script(include_str!("drag-lift.js"))
                     .initialization_script(include_str!("voice-input.js"))
                     .initialization_script(include_str!("conversation-delete.js"))
                     .initialization_script(include_str!("external-agents.js"))

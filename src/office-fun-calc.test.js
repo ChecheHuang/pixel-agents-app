@@ -156,3 +156,20 @@ test('裝飾只掛在夠長的牆正面，像素都在範圍裡', () => {
     assert.ok(strip.sprite.every((row) => row.length === 3 * calc.TILE));
   });
 });
+
+test('下班小結：同一天累加、跨日歸零、照輪數排序', () => {
+  const first = calc.addTurn({ tally: null, day: '2026-12-30', folder: 'shop' });
+  const second = calc.addTurn({ tally: calc.addTurn({ tally: first, day: '2026-12-30', folder: 'blog' }), day: '2026-12-30', folder: 'blog' });
+  assert.deepEqual(calc.tallyOf({ tally: second, day: '2026-12-30' }), { total: 3, busiest: [{ name: 'blog', turns: 2 }, { name: 'shop', turns: 1 }] });
+  assert.equal(calc.tallyOf({ tally: second, day: '2026-12-31' }), null);
+  assert.deepEqual(calc.addTurn({ tally: second, day: '2026-12-31', folder: 'shop' }).folders, { shop: 1 });
+});
+
+test('小人嚮導：一天一句、講過不再講、關掉的功能不提', () => {
+  const all = () => true;
+  const day = '2026-12-30';
+  assert.equal(calc.nextTip({ seen: [], lastDay: null, day, isOn: all }).id, 'look');
+  assert.equal(calc.nextTip({ seen: ['look'], lastDay: day, day, isOn: all }), null);
+  assert.equal(calc.nextTip({ seen: ['look', 'folderLook'], lastDay: null, day, isOn: () => false }).id, 'terminal');
+  assert.equal(calc.nextTip({ seen: calc.TIPS.map(({ id }) => id), lastDay: null, day, isOn: all }), null);
+});

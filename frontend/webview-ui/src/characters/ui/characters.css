@@ -930,6 +930,10 @@
   gap: 4px;
   align-content: center;
 }
+.chv-add-menu button {
+  white-space: nowrap;
+  padding-inline: 2px;
+}
 .chv-desk .chv-imageview {
   grid-row: stage;
   grid-column: stage-start / wardrobe-end;
@@ -949,4 +953,31 @@
 }
 .chv-imageview canvas {
   image-rendering: pixelated;
+}
+
+/* 拖曳排序中：抓起來的複製品跟著游標，原位留一個虛線空格 */
+[data-roster-index] {
+  cursor: grab;
+}
+.chv-rail[data-dragging],
+.chv-rail[data-dragging] * {
+  cursor: grabbing;
+  user-select: none;
+}
+.chv-card[data-lifted] {
+  border: 2px dashed var(--color-accent);
+  background: transparent;
+}
+.chv-card[data-lifted] > * {
+  visibility: hidden;
+}
+.chv-card-ghost {
+  position: fixed;
+  z-index: 3000;
+  margin: 0;
+  pointer-events: none;
+  border-color: var(--color-accent);
+  transform: scale(1.12) rotate(4deg);
+  box-shadow: 0 14px 28px rgba(0, 0, 0, 0.55);
+  transition: transform 120ms ease-out;
 }

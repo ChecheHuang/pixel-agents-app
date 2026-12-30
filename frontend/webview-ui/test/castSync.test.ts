@@ -151,6 +151,17 @@ describe('CastStore sync with the server', () => {
 });
 
 describe('CastStore edits', () => {
+  it('move reorders the roster and keeps the edited character current', () => {
+    const { store, drafted } = setup();
+    store.add(named('C'));
+    store.select(0);
+    store.move(0, 2);
+    expect(drafted()).toEqual(['B', 'C', 'A']);
+    expect(store.getState().current).toBe(2);
+    store.move(0, 9);
+    expect(drafted()).toEqual(['B', 'C', 'A']);
+  });
+
   it('add stops at MAX_CHARACTER_PROFILES and says how many fit', () => {
     const { store, drafted } = setup();
     const many = Array.from({ length: MAX_CHARACTER_PROFILES }, (_, i) => named(`N${i}`)[0]);

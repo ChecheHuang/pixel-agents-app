@@ -12,6 +12,7 @@ import { castStore } from '../castStore.js';
 import { ArmedButton } from './ArmedButton.js';
 import { type CastActions, useCastActions } from './castActions.js';
 import type { SpriteView } from './pixelCanvas.js';
+import { useRosterDrag } from './rosterDrag.js';
 import { SpriteCanvas } from './SpriteCanvas.js';
 import { useStudio } from './studio.js';
 import { ViewButton } from './ViewButton.js';
@@ -77,15 +78,18 @@ export interface RosterSlots {
 export function RosterPane({ slots }: { slots?: RosterSlots }) {
   const { renderer, cast, dpr } = useStudio();
   const actions = useCastActions();
+  const dragCard = useRosterDrag();
   return (
     <section className="chv-box chv-roster" aria-label="角色名單">
       <h2>角色名單</h2>
       <div className="chv-rail">
         {cast.profiles.map((p, i) => (
           <div
-            key={i}
+            key={p.id ?? i}
             className="chv-card"
             aria-current={!slots?.isImageSelected && i === cast.current}
+            title="拖曳可以換順序"
+            {...dragCard(i)}
           >
             <button
               type="button"

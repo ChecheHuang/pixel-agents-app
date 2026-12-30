@@ -272,7 +272,37 @@
       return { sprite, x: col * TILE, y: (row - 1) * TILE + WALL_TOP_PX, zY: (row + 1) * TILE + 0.5 };
     });
 
+  // ---- 下班小結 ----
+  const dayKeyOf = (date) => `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`;
+  // 記一輪做完；跨日就重新算起
+  const addTurn = ({ tally, day, folder }) => {
+    const folders = tally?.day === day ? tally.folders : {};
+    return { day, folders: { ...folders, [folder]: (folders[folder] ?? 0) + 1 } };
+  };
+  const TOP_FOLDERS = 3;
+  // 今天的戰績；今天還沒做完任何一輪就是 null
+  const tallyOf = ({ tally, day }) => {
+    if (tally?.day !== day) return null;
+    const rows = Object.entries(tally.folders).map(([name, turns]) => ({ name, turns }));
+    return { total: rows.reduce((sum, { turns }) => sum + turns, 0), busiest: rows.sort((a, b) => b.turns - a.turns).slice(0, TOP_FOLDERS) };
+  };
+
+  // ---- 小人嚮導 ----
+  // needs：那個功能的開關名字，關掉了就不提
+  const TIPS = [
+    { id: 'look', line: '右鍵角色卡，可以幫我換造型' },
+    { id: 'folderLook', line: '資料夾按右鍵，能固定誰上班' },
+    { id: 'panel', needs: 'actionPanel', line: '右邊按鈕可以請我喝咖啡' },
+    { id: 'petting', needs: 'petting', line: '點終端機的頭像可以摸摸我' },
+    { id: 'terminal', line: '按 Ctrl+` 能收起終端機' },
+    { id: 'settings', line: '嫌我們吵？左下角設定能關' },
+  ];
+  // 一天最多一句、講過的不再講
+  const nextTip = ({ seen, lastDay, day, isOn }) =>
+    lastDay === day ? null : (TIPS.find(({ id, needs }) => !seen.includes(id) && (!needs || isOn(needs))) ?? null);
+
   const calc = {
+    dayKeyOf, addTurn, tallyOf, TIPS, nextTip,
     FESTIVALS, FESTIVAL_CATEGORIES, TRIGGERS, CATEGORIES, MAX_LINE_LENGTH, MAX_LINES, RANGES, FESTIVAL_DAYS, TILE, DECOR_HEIGHT,
     festivalOn, settingsOf, defaultSettings, parseSettings, parseLines, linesOf, idleLines, pickOne, pickLine, waitMsOf, canChat,
     ballAt, startGame, stepGame, wallRuns, outlined, decorPixels, decorInstances,

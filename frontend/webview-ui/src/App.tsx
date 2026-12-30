@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
+import { addHeadCharacter, previewHeadCharacter } from './characters/headCharacter.js';
 import { CharactersView } from './characters/ui/CharactersView.js';
 import {
   AddCharacterCard,
@@ -513,6 +514,12 @@ function App() {
         pickLook: setLookAgentId,
         openCharacters,
         showNewImageCharacter,
+        previewHeadCharacter,
+        addHeadCharacter: async (input) => {
+          await addHeadCharacter(input);
+          setImageSelection(null);
+          openCharacters();
+        },
         pickFolderLook: setLookFolderPath,
         shuffleLooks,
       },
@@ -1043,7 +1050,7 @@ function App() {
           phone={isMobile}
           onClose={closeCharacters}
           images={{
-            slots: (close) => ({
+            slots: {
               cards: (
                 <ImageCards
                   directories={externalAssetDirectories}
@@ -1057,12 +1064,11 @@ function App() {
                     setImageSelection(null);
                     build();
                   }}
-                  onLeave={close}
                 />
               ),
               onPickProfile: () => setImageSelection(null),
               isImageSelected: imageSelection !== null,
-            }),
+            },
             view: <ImagePreview directories={externalAssetDirectories} selected={imageSelection} />,
           }}
         />

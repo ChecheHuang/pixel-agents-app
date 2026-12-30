@@ -79,10 +79,23 @@ export interface ExtensionActions {
   openCharacters(): void;
   /** Open the roster on the image character just added. */
   showNewImageCharacter(): void;
+  /** A head drawn for the wardrobe body, dressed: the sheet as a data URL. */
+  previewHeadCharacter(input: HeadInput): Promise<string>;
+  /** Add that head on a wardrobe body to the roster, and open the roster on it. */
+  addHeadCharacter(input: HeadInput): Promise<void>;
   /** Choose the character that agents launched in this folder wear. */
   pickFolderLook(path: string): void;
   /** Give every agent in the office a random different character. */
   shuffleLooks(): void;
+}
+
+/** A head drawn for the wardrobe body (characters/headCharacter.ts). */
+export interface HeadInput {
+  /** The 128×96 part sheet as a PNG data URL. */
+  url: string;
+  /** Skin (fur) colour, so the body matches the head. */
+  skinHex: string;
+  label: string;
 }
 
 /** What a list row stands for: a conversation row, or a Directory row. */

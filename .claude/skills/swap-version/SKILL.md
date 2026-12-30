@@ -12,7 +12,7 @@ description: 工坊（pixel-agents-app）改完功能後，讓使用者在正式
 1. `cargo test --bins`（有改純計算時），再 `cargo build`。改 JS 也要重編（`include_str!`）。
 2. 開 `target\debug\pixel-agents-app.exe`：
    ```powershell
-   $env:PIXEL_AGENTS_APP_PORT = '3100'; Start-Process .\target\debug\pixel-agents-app.exe -PassThru
+   $env:PIXEL_AGENTS_APP_PORT = '3100'; $env:PIXEL_AGENTS_DEV_BACKGROUND = '1'; Start-Process conhost.exe -ArgumentList '--headless', (Resolve-Path .\target\debug\pixel-agents-app.exe)
    ```
    開發版預設用 3199（自己開一個 server，不碰正式版）；這裡明確設成 3100，才會連進正式版的 server、看到同一批 session。
    開發版主視窗標題是「工坊（開發版）」，正式版是「工坊」，兩個同時開也分得出來。用 `(Get-Process -Id <pid>).MainWindowTitle` 確認標題。

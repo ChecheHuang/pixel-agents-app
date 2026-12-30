@@ -76,10 +76,13 @@
     };
     row.append(text, box);
     show();
-    Promise.resolve(read()).then((saved) => {
-      state.isOn = Boolean(saved);
-      show();
-    });
+    // 別的地方改了同一個設定時，呼叫端可以叫這一列重讀
+    row.paRefresh = () =>
+      Promise.resolve(read()).then((saved) => {
+        state.isOn = Boolean(saved);
+        show();
+      });
+    row.paRefresh();
     row.addEventListener('click', async () => {
       const next = !state.isOn;
       try {
@@ -293,48 +296,17 @@
       row.querySelectorAll('[data-pa-toolbar-move]').forEach((arrow) => arrow.setAttribute('aria-disabled', String(isEdge[arrow.getAttribute('data-pa-toolbar-move')])));
     });
   };
-  // 拖曳排序：用 pointer 事件（HTML5 拖放會被工坊的拖檔案進視窗接走）。移動超過這麼多才算拖，不然是點一下勾選
-  const DRAG_START_PX = 6;
-  const toolbarRowAt = ({ x, y }) => document.elementFromPoint(x, y)?.closest(`[${TOOLBAR_ROW_ATTRIBUTE}]`) ?? null;
-  // 把 name 挪到 target 現在的位置（__paToolbar.move 一次只能挪一格）
-  const moveToolbarTo = ({ name, target }) => {
-    const names = window.__paToolbar.buttons.map((button) => button.name);
-    const steps = names.indexOf(target) - names.indexOf(name);
-    Array.from({ length: Math.abs(steps) }).forEach(() => window.__paToolbar.move({ name, delta: Math.sign(steps) }));
-  };
-  const makeToolbarRowDraggable = ({ row, name }) => {
-    const drag = { isDragging: false };
-    // 拖完放開會多一個 click，不能讓它切換勾選
-    row.addEventListener(
-      'click',
-      (event) => {
-        if (!drag.isDragging) return;
-        drag.isDragging = false;
-        event.stopImmediatePropagation();
-      },
-      true,
-    );
-    row.addEventListener('pointerdown', (start) => {
-      if (start.button !== 0 || start.target.closest('[data-pa-toolbar-move]')) return;
-      drag.isDragging = false;
-      const onMove = (event) => {
-        if (!drag.isDragging && Math.abs(event.clientY - start.clientY) < DRAG_START_PX) return;
-        drag.isDragging = true;
-        row.setAttribute('data-pa-dragging', 'true');
-        const target = toolbarRowAt({ x: event.clientX, y: event.clientY });
-        if (!target || target === row) return;
-        moveToolbarTo({ name, target: target.getAttribute(TOOLBAR_ROW_ATTRIBUTE) });
+  // 抓起來拖曳排序（drag-lift.js）
+  const makeToolbarRowDraggable = ({ row, name }) =>
+    window.__paLiftDrag?.attach({
+      element: row,
+      items: () => [...row.parentElement.querySelectorAll(`:scope > [${TOOLBAR_ROW_ATTRIBUTE}]`)],
+      move: (target) => {
+        window.__paToolbar.moveTo({ name, target: target.getAttribute(TOOLBAR_ROW_ATTRIBUTE) });
         arrangeToolbarRows(row.parentElement);
-      };
-      const onUp = () => {
-        window.removeEventListener('pointermove', onMove);
-        window.removeEventListener('pointerup', onUp);
-        row.removeAttribute('data-pa-dragging');
-      };
-      window.addEventListener('pointermove', onMove);
-      window.addEventListener('pointerup', onUp);
+      },
+      ignore: '[data-pa-toolbar-move]',
     });
-  };
   const createToolbarRows = (template) =>
     window.__paToolbar.buttons.map(({ name, label }) => {
       const row = createCheckRow({
@@ -489,27 +461,70 @@
   const TAB_KEY = 'pixel-agents-app:settings-tab';
   const GROUPS = [
     {
-      title: '外觀與版面',
-      keys: ['一律顯示名稱', '顯示區域', '顯示啟動目錄', '音樂播放器', 'data-pa-toolbar-summary', 'data-pa-toolbar-row', 'data-pa-power-save', 'data-pa-smooth', 'data-pa-dock-bg-row', 'data-pa-combo-layout', 'data-pa-office-fun', 'data-pa-character', '新增'],
+      title: '🎨 外觀',
+      sections: [
+        { title: '主題與版面', keys: ['data-pa-appearance', 'data-pa-toolbar-summary', 'data-pa-toolbar-row', 'data-pa-dock-bg-row', 'data-pa-combo-layout'] },
+        { title: '辦公室顯示', keys: ['一律顯示名稱', '顯示區域', '音樂播放器'] },
+        { title: '角色', keys: ['data-pa-character', '新增', 'data-pa-asset-directory'] },
+        { title: '效能', keys: ['data-pa-smooth', 'data-pa-power-save'] },
+      ],
     },
     {
-      title: '通知與連線',
-      keys: ['音效通知', 'data-pa-attention-badge', 'data-pa-attention-bubble', 'data-pa-desktop-notify', 'data-pa-desktop-elicit', 'data-pa-line', 'data-pa-lan', 'data-pa-phone-push'],
+      title: '🧸 辦公室互動',
+      sections: [
+        { title: '打字時', keys: ['data-pa-switch-hands', 'data-pa-switch-flames'] },
+        { title: '小人', keys: ['data-pa-switch-chatter', 'data-pa-switch-motions', 'data-pa-switch-reactions', 'data-pa-switch-pretendbusy', 'data-pa-switch-peeking', 'data-pa-switch-guide'] },
+        { title: '辦公室裡', keys: ['data-pa-switch-actionpanel', 'data-pa-switch-festival', 'data-pa-switch-lightswitch', 'data-pa-switch-daytally'] },
+        { title: '看終端機時', keys: ['data-pa-switch-avatarmood', 'data-pa-switch-petting', 'data-pa-switch-cardalive', 'data-pa-switch-officewindow'] },
+        { title: '更多', keys: ['data-pa-office-fun'] },
+      ],
     },
     {
-      title: 'Agent 與對話',
-      keys: ['data-pa-project-roots', '監看所有工作階段', '即時偵測 agent 狀態', '用量條', 'data-pa-advisor-mode', 'data-pa-coding-style', 'data-pa-html-proactive', 'data-pa-combo-template', 'data-pa-voice-hotkey'],
+      title: '🤖 Agent 與對話',
+      sections: [
+        { title: '資料夾與工作階段', keys: ['data-pa-project-roots', '顯示啟動目錄', '監看所有工作階段', '即時偵測 agent 狀態', '用量條'] },
+        { title: '新開的 agent', keys: ['data-pa-advisor-mode', 'data-pa-coding-style', 'data-pa-html-proactive', 'data-pa-combo-template'] },
+        { title: '語音輸入', keys: ['data-pa-voice-hotkey'] },
+      ],
     },
-    { title: '工具與整合', keys: ['data-pa-new-window', 'data-pa-ide-bridge', 'data-pa-install-mcp', 'data-pa-combo-record', 'data-pa-update', 'data-pa-node'] },
-    // 會讓 Claude 不問就動手的開關放最底下，避免夾在外觀選項裡被誤點
-    { title: '進階', keys: ['除錯檢視', '略過權限確認', 'data-pa-desktop-send-toast', 'data-pa-settings-backup', 'data-pa-diagnostics'] },
+    {
+      title: '🔔 通知',
+      sections: [
+        { title: '在這台電腦', keys: ['音效通知', 'data-pa-attention-badge', 'data-pa-attention-bubble'] },
+        { title: 'Claude Desktop', keys: ['data-pa-desktop-notify', 'data-pa-desktop-elicit'] },
+      ],
+    },
+    {
+      title: '📱 手機與整合',
+      sections: [
+        { title: '手機', keys: ['data-pa-line', 'data-pa-lan', 'data-pa-phone-push'] },
+        { title: '其他程式', keys: ['data-pa-ide-bridge', 'data-pa-install-mcp', 'data-pa-node'] },
+      ],
+    },
+    {
+      title: '🧰 系統',
+      sections: [
+        { title: '一般', keys: ['data-pa-new-window', 'data-pa-shortcuts', 'data-pa-combo-record'] },
+        { title: '維護', keys: ['data-pa-update', 'data-pa-settings-backup', 'data-pa-diagnostics'] },
+      ],
+    },
+    // 會讓 Claude 不問就動手的開關獨立一類放最底下，避免夾在其他選項裡被誤點
+    { title: '⚠️ 進階', sections: [{ title: '不再先問你', keys: ['略過權限確認', 'data-pa-desktop-send-toast'] }, { title: '除錯', keys: ['除錯檢視'] }] },
   ];
-  const DEFAULT_GROUP_INDEX = 3;
+  // 類內的順序＝小節裡列出的順序
+  const keysOf = ({ sections }) => sections.flatMap(({ keys }) => keys);
+  // 沒列到的新列歸到「系統」最後
+  const DEFAULT_GROUP_INDEX = 5;
+  const SECTION_ATTRIBUTE = 'data-pa-section-heading';
   const readActiveTab = () => {
     const saved = Number(localStorage.getItem(TAB_KEY));
     return Number.isInteger(saved) && saved >= 0 && saved < GROUPS.length ? saved : 0;
   };
   const view = { tab: readActiveTab(), isToolbarOpen: false };
+  // panel 是捲動的設定清單；搜尋框在它那一層外面，分類清單在左邊那一格
+  const bodyOf = (panel) => panel.parentElement;
+  const searchInputOf = (panel) => bodyOf(panel).parentElement.querySelector(`:scope > [${SEARCH_ATTRIBUTE}] input`);
+  const navSlotOf = (panel) => bodyOf(panel).querySelector(':scope > [data-pa-settings-nav-slot]');
   const selectTab = ({ panel, group }) => {
     view.tab = group;
     try {
@@ -518,14 +533,14 @@
       // 存不了就這次有效，下次回到第一類
     }
     // 搜尋中點分類：清掉搜尋，看那一類
-    const input = panel.querySelector(`:scope > [${SEARCH_ATTRIBUTE}] input`);
+    const input = searchInputOf(panel);
     if (input?.value) {
       input.value = '';
       applySearch({ panel, query: '' });
     }
     refreshVisibility(panel);
   };
-  const isSearching = (panel) => Boolean(panel.querySelector(`:scope > [${SEARCH_ATTRIBUTE}] input`)?.value.trim());
+  const isSearching = (panel) => Boolean(searchInputOf(panel)?.value.trim());
   // 不在目前分類的列藏起來；工具列按鈕的各列只在展開摘要列時出現；搜尋中一律全部列出（才找得到別類的設定），並顯示各類標題
   const refreshVisibility = (panel) => {
     const isFiltering = isSearching(panel);
@@ -534,21 +549,23 @@
       .forEach((row) => {
         const isOtherTab = Number(row.getAttribute(GROUP_ATTRIBUTE)) !== view.tab;
         const isFoldedToolbar = row.hasAttribute(TOOLBAR_ROW_ATTRIBUTE) && !view.isToolbarOpen;
-        row.toggleAttribute(COLLAPSED_ATTRIBUTE, !isFiltering && (isOtherTab || isFoldedToolbar));
+        // 搜尋中小節標題收起來（列出來的是跨分類的結果，只留分類標題）
+        const isHidden = isFiltering ? row.hasAttribute(SECTION_ATTRIBUTE) : isOtherTab || isFoldedToolbar;
+        row.toggleAttribute(COLLAPSED_ATTRIBUTE, isHidden);
       });
     panel.querySelectorAll(`:scope > [${HEADING_ATTRIBUTE}]`).forEach((heading) => heading.toggleAttribute(COLLAPSED_ATTRIBUTE, !isFiltering));
-    panel.querySelectorAll(`:scope > [${NAV_ATTRIBUTE}] button`).forEach((button, group) =>
+    navSlotOf(panel).querySelectorAll('button').forEach((button, group) =>
       setIfChanged({ node: button, name: 'aria-selected', value: String(!isFiltering && group === view.tab) }),
     );
     panel.querySelector(`:scope > [${TOOLBAR_SUMMARY_ATTRIBUTE}]`)?.setAttribute('aria-expanded', String(view.isToolbarOpen || isFiltering));
   };
-  const isChrome = (row) => row.hasAttribute(SEARCH_ATTRIBUTE) || row.hasAttribute(HEADING_ATTRIBUTE) || row.hasAttribute(NAV_ATTRIBUTE) || row.classList.contains('sticky') || row.tagName === 'INPUT';
+  const isChrome = (row) => row.hasAttribute(SEARCH_ATTRIBUTE) || row.hasAttribute(HEADING_ATTRIBUTE) || row.hasAttribute(SECTION_ATTRIBUTE) || row.tagName === 'INPUT';
   const nativeLabelOf = (row) => (row.firstElementChild?.textContent || row.textContent).trim().replace(/\s*[x✓]$/, '').trim();
   // 這一列在哪一類、類內第幾個
   const placeOf = (row) => {
     const keys = [...row.getAttributeNames().filter((name) => name.startsWith('data-pa-')), nativeLabelOf(row)];
-    const found = GROUPS.flatMap(({ keys: groupKeys }, group) => groupKeys.map((key, position) => ({ key, group, position }))).find(({ key }) => keys.includes(key));
-    return found ?? { group: DEFAULT_GROUP_INDEX, position: GROUPS[DEFAULT_GROUP_INDEX].keys.length };
+    const found = GROUPS.flatMap((entry, group) => keysOf(entry).map((key, position) => ({ key, group, position }))).find(({ key }) => keys.includes(key));
+    return found ?? { group: DEFAULT_GROUP_INDEX, position: keysOf(GROUPS[DEFAULT_GROUP_INDEX]).length };
   };
   const setIfChanged = ({ node, name, value }) => {
     if (node.getAttribute(name) !== value) node.setAttribute(name, value);
@@ -567,7 +584,7 @@
   };
   // 左欄的分類清單
   const ensureNav = (panel) => {
-    if (panel.querySelector(`:scope > [${NAV_ATTRIBUTE}]`)) return;
+    if (navSlotOf(panel).firstElementChild) return;
     const nav = document.createElement('div');
     nav.setAttribute(NAV_ATTRIBUTE, 'true');
     nav.setAttribute('role', 'tablist');
@@ -589,11 +606,28 @@
         return button;
       }),
     );
-    panel.append(nav);
-    // 黏在標題列與搜尋框下面（跟搜尋框一樣，sticky 從面板內距內側算起）
-    const search = panel.querySelector(`:scope > [${SEARCH_ATTRIBUTE}]`);
-    const header = panel.querySelector(':scope > .sticky');
-    nav.style.top = `${(header?.offsetHeight ?? 0) + (search?.offsetHeight ?? 0) - parseFloat(getComputedStyle(panel).paddingTop)}px`;
+    navSlotOf(panel).append(nav);
+  };
+  // 小節標題：那一節一列都沒有（平台不支援）就不放
+  const applySections = ({ panel, group, sections }) => {
+    const rows = [...panel.querySelectorAll(`:scope > [${GROUP_ATTRIBUTE}="${group}"]:not([${SECTION_ATTRIBUTE}])`)];
+    const present = new Set(rows.map((row) => placeOf(row).position));
+    sections.reduce((first, { title, keys }, index) => {
+      const id = `${group}-${index}`;
+      const existing = panel.querySelector(`:scope > [${SECTION_ATTRIBUTE}="${id}"]`);
+      if (keys.every((_, offset) => !present.has(first + offset))) {
+        existing?.remove();
+        return first + keys.length;
+      }
+      const heading = existing ?? Object.assign(document.createElement('div'), { textContent: title });
+      if (!existing) {
+        heading.setAttribute(SECTION_ATTRIBUTE, id);
+        heading.setAttribute(GROUP_ATTRIBUTE, String(group));
+        panel.append(heading);
+      }
+      setOrder({ node: heading, order: (group + 1) * GROUP_ORDER_STEP + first * 2 - 1 });
+      return first + keys.length;
+    }, 0);
   };
   const applyGroups = (panel) => {
     setIfChanged({ node: panel, name: 'data-pa-grouped', value: 'true' });
@@ -601,9 +635,12 @@
     [...panel.children].filter((row) => !isChrome(row)).forEach((row) => {
       const { group, position } = placeOf(row);
       setIfChanged({ node: row, name: GROUP_ATTRIBUTE, value: String(group) });
-      setOrder({ node: row, order: (group + 1) * GROUP_ORDER_STEP + position });
+      setOrder({ node: row, order: (group + 1) * GROUP_ORDER_STEP + position * 2 });
     });
-    GROUPS.forEach((_, group) => setOrder({ node: ensureHeading({ panel, group }), order: (group + 1) * GROUP_ORDER_STEP - 1 }));
+    GROUPS.forEach((entry, group) => {
+      setOrder({ node: ensureHeading({ panel, group }), order: (group + 1) * GROUP_ORDER_STEP - 2 });
+      applySections({ panel, group, sections: entry.sections });
+    });
     refreshCombos(panel);
     refreshVisibility(panel);
   };
@@ -611,7 +648,7 @@
   const updateHeadings = (panel) =>
     panel.querySelectorAll(`:scope > [${HEADING_ATTRIBUTE}]`).forEach((heading) => {
       const group = heading.getAttribute(HEADING_ATTRIBUTE);
-      const hasVisibleRow = [...panel.querySelectorAll(`:scope > [${GROUP_ATTRIBUTE}="${group}"]`)].some((row) => !row.hasAttribute(FILTERED_ATTRIBUTE) && !row.hasAttribute(MERGED_ATTRIBUTE));
+      const hasVisibleRow = [...panel.querySelectorAll(`:scope > [${GROUP_ATTRIBUTE}="${group}"]:not([${SECTION_ATTRIBUTE}])`)].some((row) => !row.hasAttribute(FILTERED_ATTRIBUTE) && !row.hasAttribute(MERGED_ATTRIBUTE));
       heading.toggleAttribute(FILTERED_ATTRIBUTE, !hasVisibleRow);
     });
   const applySearch = ({ panel, query }) => {
@@ -622,18 +659,14 @@
     refreshVisibility(panel);
   };
   const ensureSearch = (panel) => {
-    if (panel.querySelector(`:scope > [${SEARCH_ATTRIBUTE}]`)) return;
-    const header = panel.querySelector(':scope > .sticky');
+    if (searchInputOf(panel)) return;
     const box = document.createElement('div');
     box.setAttribute(SEARCH_ATTRIBUTE, 'true');
-    // 標題列是 sticky，搜尋框黏在它正下方，捲動時一直看得到。
-    // sticky 的位置從面板內距（padding）內側算起，標題列要往上貼齊面板邊緣（見 CHECK_STYLE），所以搜尋框也要少算一個內距
-    box.style.top = `${(header?.offsetHeight ?? 0) - parseFloat(getComputedStyle(panel).paddingTop)}px`;
     const input = Object.assign(document.createElement('input'), { type: 'search', placeholder: '搜尋設定（例如：錄影、通知、省電）' });
     input.setAttribute('aria-label', '搜尋設定');
     input.addEventListener('input', () => applySearch({ panel, query: input.value }));
     box.append(input);
-    (header ?? panel.firstElementChild)?.after(box);
+    bodyOf(panel).before(box);
   };
 
   // ---- 合併列：同一件事拆成好幾列的，合成一列 ----
@@ -743,11 +776,44 @@
   const createOfficeFunRow = (template) => {
     const row = template.cloneNode(false);
     row.setAttribute('data-pa-office-fun', 'true');
-    row.append(Object.assign(document.createElement('span'), { textContent: '辦公室互動（開關、台詞、打字特效）' }));
-    row.title = '打字時的小手與特效、角色碎念與小動作、節慶佈置、裝忙偷看、頭像表情與摸頭';
+    row.append(Object.assign(document.createElement('span'), { textContent: '台詞、時機、打字特效種類與預覽…' }));
+    row.title = '角色台詞、多久講一次、打字特效種類，右邊可以預覽';
     row.addEventListener('click', () => window.__paOfficeFunEditor.open());
     return row;
   };
+
+  // 辦公室互動的每個開關直接列在設定裡（點了馬上生效），台詞與預覽仍在另一個視窗
+  const OFFICE_SWITCH_ATTRIBUTE = 'data-pa-office-switch';
+  const createOfficeSwitchRows = (template) =>
+    [...window.__paOfficeFunEditor.SWITCHES, { name: 'flames', title: '打字特效（火焰、小花、愛心、貓掌…）' }].map(({ name, title }) =>
+      {
+        const row = createCheckRow({
+          template,
+          attribute: OFFICE_SWITCH_ATTRIBUTE,
+          label: title.split('（')[0],
+          title,
+          read: () => window.__paOfficeFun.isOn(name),
+          write: async (isOn) => window.__paOfficeFun.setSwitch({ name, isOn }),
+        });
+        row.setAttribute(`data-pa-switch-${name.toLowerCase()}`, 'true');
+        return row;
+      });
+  // 指令面板或互動視窗改了開關：開著的設定面板跟著更新
+  window.addEventListener('pa-office-fun-changed', () => document.querySelectorAll(`[${OFFICE_SWITCH_ATTRIBUTE}]`).forEach((row) => row.paRefresh?.()));
+
+  // 按了打開別的視窗的列
+  const createActionRow = ({ template, attribute, label, title, run }) => {
+    const row = template.cloneNode(false);
+    row.setAttribute(attribute, 'true');
+    row.append(Object.assign(document.createElement('span'), { textContent: label }));
+    row.title = title;
+    row.addEventListener('click', run);
+    return row;
+  };
+  const createAppearanceRow = (template) =>
+    createActionRow({ template, attribute: 'data-pa-appearance', label: '主題與背景…', title: '配色主題、辦公室與終端機的背景圖', run: () => document.querySelector('.pa-office-appearance')?.click() });
+  const createShortcutsRow = (template) =>
+    createActionRow({ template, attribute: 'data-pa-shortcuts', label: '快捷鍵一覽…', title: '所有快捷鍵', run: () => window.__paPalette?.showShortcuts() });
 
   const createCharacterRow = (template) => {
     const row = template.cloneNode(false);
@@ -806,7 +872,7 @@
     if (template?.parentElement?.querySelector(`[${ROW_ATTRIBUTE}]`)) return applyGroups(template.parentElement);
     if (!template) return;
     // 放在面板所有列的最後面
-    template.parentElement.append(createNewWindowRow(template), ...(window.__paOfficeFunEditor ? [createOfficeFunRow(template)] : []), ...(window.__paCharacterMaker ? [createCharacterRow(template)] : []), createRow(template), ...(window.__paLine ? [window.__paLine.settingsRow(template)] : []), ...(window.__paLan ? [window.__paLan.settingsRow(template)] : []), ...(window.__paPhonePush ? [window.__paPhonePush.settingsRow(template)] : []), ...(window.__paUpdate ? [window.__paUpdate.settingsRow(template)] : []), ...(window.__paNode ? [window.__paNode.settingsRow(template)] : []), createHtmlRow(template), createAdvisorRow(template), createCodingStyleRow(template), createIdeBridgeRow(template), createTemplateRow(template), createClearTemplateRow(template), createVoiceKeyRow(template), ...(window.__paToolbar ? createToolbarRows(template) : []), createPowerRow(template), createSmoothRow(template), createDockBackgroundRow(template), createDesktopNotifyRow(template), createDesktopElicitRow(template), ...(IS_WINDOWS ? [createDesktopSendToastRow(template), createAttentionBadgeRow(template)] : []), createAttentionBubbleRow(template), ...(IS_WINDOWS ? [createRecordSystemRow(template), createRecordMicRow(template)] : []));
+    template.parentElement.append(createAppearanceRow(template), createShortcutsRow(template), createNewWindowRow(template), ...(window.__paOfficeFunEditor ? [...createOfficeSwitchRows(template), createOfficeFunRow(template)] : []), ...(window.__paCharacterMaker ? [createCharacterRow(template)] : []), createRow(template), ...(window.__paLine ? [window.__paLine.settingsRow(template)] : []), ...(window.__paLan ? [window.__paLan.settingsRow(template)] : []), ...(window.__paPhonePush ? [window.__paPhonePush.settingsRow(template)] : []), ...(window.__paUpdate ? [window.__paUpdate.settingsRow(template)] : []), ...(window.__paNode ? [window.__paNode.settingsRow(template)] : []), createHtmlRow(template), createAdvisorRow(template), createCodingStyleRow(template), createIdeBridgeRow(template), createTemplateRow(template), createClearTemplateRow(template), createVoiceKeyRow(template), ...(window.__paToolbar ? createToolbarRows(template) : []), createPowerRow(template), createSmoothRow(template), createDockBackgroundRow(template), createDesktopNotifyRow(template), createDesktopElicitRow(template), ...(IS_WINDOWS ? [createDesktopSendToastRow(template), createAttentionBadgeRow(template)] : []), createAttentionBubbleRow(template), ...(IS_WINDOWS ? [createRecordSystemRow(template), createRecordMicRow(template)] : []));
     const panel = template.parentElement;
     panel.append(...COMBOS.map((combo) => createComboRow({ template, panel, combo })), ...(window.__paToolbar ? [createToolbarSummaryRow({ template, panel })] : []), ...(window.__paSettingsBackup ? [createBackupRow(template)] : []), createDiagnosticsRow(template));
     if (window.__paToolbar) arrangeToolbarRows(panel);
@@ -826,23 +892,21 @@
       font-family: var(--pa-font) !important;
     }
     [data-pa-grouped] > button, [data-pa-grouped] > label, [data-pa-grouped] > div > button { font-size: var(--pa-font-size-title) !important; }
-    /* 標題列黏住時貼齊面板上緣：不然面板上內距（p-4＝4px）那一條縫會看到往上捲的字 */
-    [data-pa-grouped] > .sticky { top: -4px; }
-    [data-pa-collapsed], [data-pa-merged] { display: none !important; }
-    /* 左邊分類、右邊內容：面板加寬、固定高度（換分類時不跳動），列都放右欄，標題列與搜尋框橫跨兩欄 */
-    [data-pa-grouped] {
-      display: grid; grid-template-columns: 132px minmax(0, 1fr); grid-auto-rows: max-content; align-content: start;
-      width: min(680px, 100%); height: min(620px, 100%); box-sizing: border-box;
+    [data-pa-grouped] > [data-pa-section-heading] {
+      margin: 10px 8px 2px; padding-bottom: 3px; font-size: var(--pa-font-size-small); color: var(--color-accent-bright, #8b7bff);
+      border-bottom: 1px solid var(--color-border, #4a4a6a);
     }
-    [data-pa-grouped] > * { grid-column: 2; }
-    [data-pa-grouped] > .sticky, [data-pa-grouped] > [data-pa-settings-search] { grid-column: 1 / -1; }
+    [data-pa-grouped] > [data-pa-collapsed] { display: none !important; }
+    [data-pa-collapsed], [data-pa-merged] { display: none !important; }
+    /* 左邊分類、右邊內容：只有右邊清單捲動，列不能被壓扁 */
+    [data-pa-grouped] > * { flex-shrink: 0; }
     [data-pa-settings-nav] {
-      grid-column: 1; grid-row: 3 / span 200; align-self: start; position: sticky;
+      width: 196px; height: 100%; overflow-y: auto; box-sizing: border-box;
       display: flex; flex-direction: column; gap: 2px; padding: 4px 8px 4px 0; margin-right: 8px; border-right: 1px solid var(--color-border, #4a4a6a);
     }
     [data-pa-settings-nav] button {
-      text-align: left; padding: 8px 10px !important; cursor: pointer; border: 0; background: transparent; color: var(--color-text-muted, #ffffffb3);
-      font-family: var(--pa-font) !important; font-size: var(--pa-font-size-small) !important;
+      text-align: left; white-space: nowrap; padding: 8px 10px !important; cursor: pointer; border: 0; background: transparent; color: var(--color-text-muted, #ffffffb3);
+      font-family: var(--pa-font) !important; font-size: var(--pa-font-size-title) !important;
     }
     [data-pa-settings-nav] button:hover { background: var(--color-panel-hover, #ffffff14); color: var(--color-text, #ffffffe6); }
     [data-pa-settings-nav] button[aria-selected="true"] { color: var(--color-text, #fff); background: var(--color-btn-bg, #2a2a3e); box-shadow: inset 3px 0 0 var(--color-accent-bright, #8b7bff); }
@@ -865,12 +929,11 @@
     /* 工具列按鈕展開後的各列：往右縮排，看得出是摘要列底下的 */
     [data-pa-grouped] > [data-pa-toolbar-row] { padding-left: 24px !important; }
     [data-pa-grouped] > [data-pa-toolbar-row] { cursor: grab; user-select: none; touch-action: none; }
-    [data-pa-grouped] > [data-pa-toolbar-row][data-pa-dragging] { cursor: grabbing; outline: 2px dashed var(--color-accent-bright, #8b7bff); outline-offset: -2px; }
     [data-pa-toolbar-controls] { display: flex; align-items: center; gap: 4px; }
     [data-pa-toolbar-move] { padding: 0 5px; cursor: pointer; font-size: 12px; line-height: 1; opacity: .75; }
     [data-pa-toolbar-move]:hover { opacity: 1; }
     [data-pa-toolbar-move][aria-disabled="true"] { opacity: .25; cursor: default; }
-    [data-pa-settings-search] { position: sticky; z-index: 9; padding: 4px 10px 8px; background: var(--color-bg, #1e1e2e); }
+    [data-pa-settings-search] { flex: none; padding: 4px 10px 8px; }
     [data-pa-settings-search] input {
       width: 100%; box-sizing: border-box; min-height: 28px; padding: 4px 8px; font-family: var(--pa-font) !important; font-size: var(--pa-font-size-small) !important;
       color: var(--color-text, #ffffffe6); background: var(--color-bg-dark, #00000040); border: 1px solid var(--color-border, #4a4a6a); outline: none;

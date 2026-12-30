@@ -18,6 +18,18 @@ interface OffWorkListProps {
   directories: readonly Directory[];
 }
 
+const MEDALS = ['🥇', '🥈', '🥉'];
+
+interface DayTally {
+  total: number;
+  busiest: { name: string; turns: number }[];
+}
+
+function todayTally(): DayTally | null {
+  const host = window as { __paOfficeFun?: { todayTally?: () => DayTally | null } };
+  return host.__paOfficeFun?.todayTally?.() ?? null;
+}
+
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="mb-12">
@@ -60,6 +72,8 @@ function OffWorkList({ officeState, agentTools, directories }: OffWorkListProps)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // 打開時讀一次；沒有工坊、關掉了、今天還沒做完任何一輪都是 null
+  const [tally] = useState(() => todayTally());
   const { waiting, running } = agentLines({
     characters: officeState.getCharacters(),
     tools: agentTools,
@@ -98,6 +112,13 @@ function OffWorkList({ officeState, agentTools, directories }: OffWorkListProps)
         <Section title="還在跑（關燈後會繼續）">
           {running.map(({ id, detail }) => (
             <Row key={id} name={nameOf(id)} detail={detail} />
+          ))}
+        </Section>
+      )}
+      {tally && (
+        <Section title={`今天的戰績：做完 ${tally.total} 輪 🎉`}>
+          {tally.busiest.map(({ name, turns }, index) => (
+            <Row key={name} name={`${MEDALS[index]} ${name}`} detail={`${turns} 輪`} />
           ))}
         </Section>
       )}

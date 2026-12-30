@@ -20,6 +20,8 @@
     peeking: 'pixel-agents-app:office-peeking',
     lightSwitch: 'pixel-agents-app:office-light-switch',
     // 這兩個畫在終端機的頭像上（avatar-mood.js）
+    dayTally: 'pixel-agents-app:office-day-tally',
+    guide: 'pixel-agents-app:office-guide',
     avatarMood: 'pixel-agents-app:avatar-mood',
     petting: 'pixel-agents-app:avatar-petting',
     actionPanel: 'pixel-agents-app:office-action-panel',
@@ -42,6 +44,11 @@
     { id: 'snow', title: '❄️ 下雪' },
   ]);
   const BUBBLE_SEC = 5;
+  const TIP_SEC = 9;
+  // 開著多久看一次要不要給提示（今天給過了就什麼都不做）
+  const TIP_MINUTES = { from: 2, to: 6 };
+  const TALLY_KEY = 'pixel-agents-app:day-tally';
+  const GUIDE_KEY = 'pixel-agents-app:guide-seen';
   // 事件（做完一輪、開關燈）的台詞：上一句之後至少隔這麼久，好幾個 agent 接連做完也只講一句
   const EVENT_COOLDOWN_MS = 120_000;
   // 剛做完時頭上有「✓」泡泡（前端顯示 2 秒）：等它收掉再講
@@ -142,11 +149,11 @@
     const transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
     if (bubble.node.style.transform !== transform) bubble.node.style.transform = transform;
   };
-  const showBubble = ({ agentId, line }) => {
+  const showBubble = ({ agentId, line, seconds = BUBBLE_SEC }) => {
     dropBubble();
     // 台詞是使用者打的字：只當純文字
     const node = Object.assign(document.createElement('div'), { className: BUBBLE_CLASS, textContent: line });
-    state.bubble = { agentId, node, leftSec: BUBBLE_SEC, stopDrawing: window.__paOfficeFrame.add(followSpeaker) };
+    state.bubble = { agentId, node, leftSec: seconds, stopDrawing: window.__paOfficeFrame.add(followSpeaker) };
   };
 
   // ---- 誰可以 ----
@@ -189,6 +196,33 @@
     if (mover) office.playMotion?.(mover.id, calc.pickOne({ items: IDLE_MOTIONS, roll: Math.random() }));
   };
   const skitKindsOn = () => Object.keys(SKIT_KINDS).filter((name) => state.switches[name]).map((name) => SKIT_KINDS[name]);
+  const readJson = (key) => {
+    try {
+      return JSON.parse(readItem(key) ?? 'null');
+    } catch {
+      return null;
+    }
+  };
+  // 小人嚮導：找一個閒著的角色講一句沒講過的提示；沒人有空就等下一次
+  const giveTip = () => {
+    const office = visibleOffice();
+    if (!office || areLightsOff() || state.bubble) return;
+    const day = calc.dayKeyOf(new Date());
+    const { seen = [], lastDay = null } = readJson(GUIDE_KEY) ?? {};
+    const tip = calc.nextTip({ seen, lastDay, day, isOn: (name) => state.switches[name] });
+    const speaker = tip && calc.pickOne({ items: idleCharacters(office), roll: Math.random() });
+    if (!speaker) return;
+    localStorage.setItem(GUIDE_KEY, JSON.stringify({ seen: [...seen, tip.id], lastDay: day }));
+    showBubble({ agentId: speaker.id, line: tip.line, seconds: TIP_SEC });
+  };
+  // 下班小結：照專案資料夾名稱記今天做完幾輪
+  const countTurn = (agentId) => {
+    const path = app().directoryOf?.(agentId) ?? app().launchedDirectoryOf?.(agentId);
+    const folder = path?.split(/[\\/]/).filter(Boolean).pop() ?? '其他';
+    localStorage.setItem(TALLY_KEY, JSON.stringify(calc.addTurn({ tally: readJson(TALLY_KEY), day: calc.dayKeyOf(new Date()), folder })));
+  };
+  const todayTally = () => (state.switches.dayTally ? calc.tallyOf({ tally: readJson(TALLY_KEY), day: calc.dayKeyOf(new Date()) }) : null);
+
   // 隨機先試一種，湊不成（沒人閒著、沒人在忙）就試另一種；都不行就等下一次
   const playSkit = () => {
     const office = visibleOffice();
@@ -214,6 +248,7 @@
   const scheduleAll = () => {
     schedule({ name: 'chatter', isOn: state.switches.chatter, minutes: state.settings.chatMinutes, task: chatIdly });
     schedule({ name: 'motions', isOn: state.switches.motions, minutes: state.settings.motionMinutes, task: moveIdly });
+    schedule({ name: 'guide', isOn: state.switches.guide, minutes: TIP_MINUTES, task: giveTip });
     schedule({ name: 'skits', isOn: skitKindsOn().length > 0, minutes: SKIT_MINUTES, task: playSkit });
   };
 
@@ -222,7 +257,9 @@
   // awaitingInput 是 false 才是「剛做完一輪」：重新連線補送的狀態沒帶這個欄位，閒置提醒是 true
   const onMessage = (message) => {
     if (message.type !== 'agentStatus' || message.status !== 'waiting' || message.awaitingInput !== false) return;
-    if (isStartingUp() || areLightsOff()) return;
+    if (isStartingUp()) return;
+    if (state.switches.dayTally) countTurn(message.id);
+    if (areLightsOff()) return;
     if (state.switches.motions) setTimeout(() => visibleOffice()?.playMotion?.(message.id, 'cheer'), CHEER_DELAY_MS);
     if (state.switches.chatter) setTimeout(() => !areLightsOff() && speakForEvent({ id: 'turnDone', agentId: message.id }), TURN_DONE_DELAY_MS);
   };
@@ -274,6 +311,8 @@
     switchCommand({ name: 'lightSwitch', title: '辦公室裡燈的開關按鈕', keywords: 'light 燈 下班 按鈕' }),
     switchCommand({ name: 'avatarMood', title: '頭像表情（終端機裡的笑臉、汗、舉手）', keywords: 'avatar mood 頭像 表情 笑臉 汗 舉手 終端機' }),
     switchCommand({ name: 'petting', title: '摸頭（點終端機裡的頭像）', keywords: 'pet avatar 摸頭 頭像 愛心 終端機' }),
+    switchCommand({ name: 'guide', title: '小人嚮導（一天一句小提示）', keywords: 'tip guide 提示 教學 嚮導' }),
+    switchCommand({ name: 'dayTally', title: '下班清單裡的今日戰績', keywords: 'tally 下班 小結 戰績 統計' }),
     switchCommand({ name: 'chatter', title: '角色碎念', keywords: 'chatter 台詞 泡泡 說話' }),
     switchCommand({ name: 'motions', title: '角色小動作（伸懶腰、喝咖啡…）', keywords: 'motion 動作 動畫 跳' }),
     switchCommand({ name: 'pretendBusy', title: '兩個角色湊在一起裝忙', keywords: 'skit busy 裝忙 小劇場 指指點點 摸魚' }),
@@ -293,6 +332,7 @@
     setEffectKind: (id) => localStorage.setItem(EFFECT_KEY, id),
     setSwitch,
     festivalNow,
+    todayTally,
     onChange: (listener) => listeners.push(listener),
   });
 

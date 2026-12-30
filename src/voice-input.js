@@ -140,6 +140,11 @@
     isOn: isToolbarButtonOn,
     set: setToolbarButton,
     move: moveToolbarButton,
+    // 把 name 挪到 target 現在的位置（move 一次只能挪一格）
+    moveTo: ({ name, target }) => {
+      const steps = toolbarOrder.names.indexOf(target) - toolbarOrder.names.indexOf(name);
+      Array.from({ length: Math.abs(steps) }).forEach(() => moveToolbarButton({ name, delta: Math.sign(steps) }));
+    },
   };
 
   // ---- 快捷鍵（可自訂）----
@@ -573,6 +578,22 @@
     input.focus();
   };
 
+  // 按住按鈕拖可以直接換順序（drag-lift.js）；每顆只掛一次
+  const draggableButtons = new WeakSet();
+  const makeButtonDraggable = ({ name, node, buttonOf }) => {
+    if (draggableButtons.has(node) || !window.__paLiftDrag) return;
+    draggableButtons.add(node);
+    window.__paLiftDrag.attach({
+      element: node,
+      items: () => Object.values(buttonOf).filter((other) => other.style.display !== 'none'),
+      move: (target) => {
+        const [targetName] = Object.entries(buttonOf).find(([, other]) => other === target);
+        window.__paToolbar.moveTo({ name, target: targetName });
+        placeToggle();
+      },
+    });
+  };
+
   // 浮在正在顯示的終端機的右下角（Claude 的輸入框在最下面，麥克風就在旁邊）；沒有終端機顯示（辦公室畫面）就藏起來
   const placeToggle = () => {
     const xterm = visibleXterm();
@@ -629,6 +650,7 @@
       applyChromeStatus();
     }
     const buttonOf = { voice: button, send: sendButton, html: htmlButton, ask: askButton, bmad: bmadButton, browser: browserButton, chrome: chromeAskButton };
+    Object.entries(buttonOf).forEach(([name, node]) => makeButtonDraggable({ name, node, buttonOf }));
     // 瀏覽器角色的畫面有自己的對話列（browser-select.js），這幾顆按鈕會蓋住它，所以藏起來
     const isBrowserAgent = /^瀏覽器( \d+)?$/.test(app().agentNameOf?.(shownAgentId()) ?? '');
     // 檔案／Git 模式把終端機藏起來時（git-dock.js 設 visibility），檢視會拉到最底，按鈕會蓋住頁面對話列的「送出」

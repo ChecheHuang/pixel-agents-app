@@ -1,7 +1,7 @@
 // 執行：node --test src/character-image-calc.test.js
 const test = require('node:test');
 const assert = require('node:assert');
-const { removeBackground, boundsOf, paletteOf, sheetFrom } = require('./character-image-calc.js');
+const { removeBackground, boundsOf, paletteOf, sheetFrom, permissionOnScreen, headSheetFrom } = require('./character-image-calc.js');
 
 // 白底上一個紅框，框裡是白色
 const picture = () => {
@@ -42,4 +42,35 @@ test('排成 112×96，站立格腳底貼齊格子下緣且不超出格子', () 
 test('整張都是底色回 null', () => {
   const image = { width: 4, height: 4, data: new Uint8ClampedArray(64).fill(255) };
   assert.strictEqual(sheetFrom({ image, tolerance: 30, colorCount: 8, hasOutline: true }), null);
+});
+
+test('認得畫家正在等核准，舊的問句與一般輸出不算', () => {
+  const asking = ['之前的輸出', '──────────────', ' Bash command', '   node draw.js', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No'];
+  assert.strictEqual(permissionOnScreen(asking), 'Bash command\nnode draw.js\nDo you want to proceed?');
+  assert.strictEqual(permissionOnScreen(['畫好了', 'Do you want to see it?']), null);
+  assert.strictEqual(permissionOnScreen([...asking, ...Array.from({ length: 12 }, (_, i) => `輸出 ${i}`)]), null);
+});
+
+
+test('三顆頭排成 8 格 × 3 排，毛色取正面最多的亮色', () => {
+  const image = { width: 48, height: 16, data: new Uint8ClampedArray(48 * 16 * 4) };
+  const fill = (left, color) => {
+    for (let y = 0; y < 16; y += 1) for (let x = left; x < left + 16; x += 1) image.data.set(color, (y * 48 + x) * 4);
+  };
+  fill(0, [240, 150, 60, 255]);
+  fill(16, [10, 10, 10, 255]);
+  const { sheet, skinHex } = headSheetFrom(image);
+  assert.equal(skinHex, '#f0963c');
+  assert.deepEqual([sheet.width, sheet.height], [128, 96]);
+  const alphaAt = (x, y) => sheet.data[(y * 128 + x) * 4 + 3];
+  assert.equal(alphaAt(0, 1), 0); // 正面站立的頭從第 2 列開始
+  assert.equal(alphaAt(0, 2), 255);
+  assert.equal(alphaAt(3 * 16, 6), 0); // 打字時低頭
+  assert.equal(alphaAt(3 * 16, 7), 255);
+  assert.equal(alphaAt(0, 32 + 2), 255); // 背面在第二排
+  assert.equal(alphaAt(0, 64 + 3), 0); // 側面沒畫就是空的
+});
+
+test('頭的尺寸不對就說明要多大', () => {
+  assert.match(headSheetFrom({ width: 16, height: 16, data: new Uint8ClampedArray(16 * 16 * 4) }).error, /48×16/);
 });

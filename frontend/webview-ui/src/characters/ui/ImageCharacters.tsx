@@ -118,19 +118,9 @@ export function ImageCards(props: ImageProps) {
 }
 
 /** 「＋ 新增角色」：按了先問要怎麼做 */
-export function AddCharacterCard({
-  onBuild,
-  onLeave,
-}: {
-  onBuild: () => void;
-  onLeave: () => void;
-}) {
+export function AddCharacterCard({ onBuild }: { onBuild: () => void }) {
   const [isOpen, setIsOpen] = useState(false);
   const maker = characterMaker;
-  const leaveFor = (action: () => void) => () => {
-    onLeave();
-    action();
-  };
   if (!isOpen || !maker)
     return (
       <button
@@ -150,10 +140,10 @@ export function AddCharacterCard({
       <ViewButton title="用衣櫥的部件自己組" onClick={choose(onBuild)}>
         自己捏
       </ViewButton>
-      <ViewButton title="打一句描述，請 Claude 畫（會用到 token）" onClick={leaveFor(maker.draw)}>
+      <ViewButton title="打一句描述，請 Claude 畫（會用到 token）" onClick={choose(maker.draw)}>
         請 Claude 畫
       </ViewButton>
-      <ViewButton title="選一張本機圖片轉成小人（不花 token）" onClick={leaveFor(maker.fromImage)}>
+      <ViewButton title="選一張本機圖片轉成小人（不花 token）" onClick={choose(maker.fromImage)}>
         從圖片轉
       </ViewButton>
     </div>

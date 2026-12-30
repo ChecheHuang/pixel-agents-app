@@ -44,9 +44,9 @@ import { Wardrobe } from './Wardrobe.js';
 interface CharactersViewProps {
   phone: boolean;
   onClose: () => void;
-  /** 工坊的圖片角色；close 會先問有沒有沒儲存的變更 */
+  /** 工坊的圖片角色 */
   images?: {
-    slots: (close: () => void) => RosterSlots;
+    slots: RosterSlots;
     /** 蓋住預覽與衣櫥的那一塊；沒選圖片角色時是空的 */
     view: ReactNode;
   };
@@ -323,7 +323,7 @@ export function CharactersView({ phone, onClose, images }: CharactersViewProps) 
                     <PixelIcon name="close" />
                   </Button>
                 </header>
-                <RosterPane slots={images?.slots(requestClose)} />
+                <RosterPane slots={images?.slots} />
                 <Stage scales={scales} ref={desk.stage} />
                 <Wardrobe />
                 {images?.view}

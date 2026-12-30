@@ -99,6 +99,7 @@
     "allow-browser-prefer",
     "allow-pick-html-template",
     "allow-character-sheet",
+    "allow-character-head",
     "allow-character-accept",
     "allow-character-import",
     "allow-character-export",

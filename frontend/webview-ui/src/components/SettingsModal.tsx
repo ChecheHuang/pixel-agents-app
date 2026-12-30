@@ -87,152 +87,169 @@ export function SettingsModal({
 
   return (
     <>
-      <Modal isOpen={isOpen} onClose={onClose} title="設定">
-        <MenuItem
-          onClick={() => {
-            onExportLayout();
-            onClose();
-          }}
-        >
-          匯出格局
-        </MenuItem>
-        <MenuItem
-          onClick={() => {
-            // Open the native file picker; the import is applied in onChange below.
-            fileInputRef.current?.click();
-          }}
-        >
-          匯入格局
-        </MenuItem>
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="application/json"
-          className="hidden"
-          onChange={(e) => {
-            const file = e.target.files?.[0];
-            // Reset the value so re-selecting the same file fires change again.
-            e.target.value = '';
-            if (file) {
-              onImportLayout(file);
-              onClose();
-            }
-          }}
-        />
-        {/* Browser has no native directory picker, so accept a typed absolute path. */}
-        <div className="flex items-center gap-4 py-4 px-10">
-          <input
-            type="text"
-            value={assetDirDraft}
-            placeholder="素材資料夾的絕對路徑"
-            onChange={(e) => setAssetDirDraft(e.target.value)}
-            className="flex-1 min-w-0 text-xs py-2 px-4 bg-bg border-2 border-border rounded-none text-text"
-          />
-          <Button
-            variant="default"
-            size="sm"
-            onClick={() => {
-              const path = assetDirDraft.trim();
-              if (!path) return;
-              transport.send({ type: 'addExternalAssetDirectory', path });
-              setAssetDirDraft('');
-            }}
-            className="shrink-0"
-          >
-            新增
-          </Button>
-        </div>
-        {externalAssetDirectories.map((dir) => (
-          <div key={dir} className="flex items-center justify-between py-4 px-10 gap-8">
-            <span
-              className="text-xs text-text-muted overflow-hidden text-ellipsis whitespace-nowrap"
-              title={dir}
+      {/* 只有右邊清單捲動：標題、左欄分類（工坊放進 nav 那一格）都固定，不用 sticky */}
+      <Modal
+        isOpen={isOpen}
+        onClose={onClose}
+        title="設定"
+        className="flex flex-col w-[820px] h-[680px] overflow-hidden!"
+      >
+        <div className="flex flex-1 min-h-0" data-pa-settings-body>
+          <div className="shrink-0" data-pa-settings-nav-slot />
+          <div className="flex-1 min-w-0 overflow-y-auto" data-pa-settings-list>
+            <MenuItem
+              onClick={() => {
+                onExportLayout();
+                onClose();
+              }}
             >
-              {dir.split(/[/\\]/).pop() ?? dir}
-            </span>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => transport.send({ type: 'removeExternalAssetDirectory', path: dir })}
-              className="shrink-0"
+              匯出格局
+            </MenuItem>
+            <MenuItem
+              onClick={() => {
+                // Open the native file picker; the import is applied in onChange below.
+                fileInputRef.current?.click();
+              }}
             >
-              x
-            </Button>
-          </div>
-        ))}
-        <Checkbox
-          label="音效通知"
-          checked={soundLocal}
-          onChange={() => {
-            const newVal = !isSoundEnabled();
-            setSoundEnabled(newVal);
-            setSoundLocal(newVal);
-            transport.send({ type: 'setSoundEnabled', enabled: newVal });
-          }}
-        />
-        <Checkbox
-          label="音樂播放器"
-          title="辦公室收音機的播放器，在辦公室下方"
-          checked={!radio.hidden}
-          onChange={() => officeRadio.setHidden(!radio.hidden)}
-        />
-        <Checkbox
-          label="監看所有工作階段"
-          checked={watchAllSessions}
-          onChange={onToggleWatchAllSessions}
-        />
-        <Checkbox
-          label="即時偵測 agent 狀態"
-          checked={hooksInstalled}
-          onChange={onToggleHooksEnabled}
-        />
-        {usageBridge && (
-          <>
-            <Checkbox
-              label="用量條"
-              title={`左上角顯示 ${usageBridge.providerName} 方案的每週與 5 小時用量`}
-              checked={usageBridge.installed}
-              onChange={() => {
-                if (usagePending) return;
-                if (usageBridge.installed) setUsageBars(false);
-                else setConfirmUsageBars(true);
+              匯入格局
+            </MenuItem>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="application/json"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                // Reset the value so re-selecting the same file fires change again.
+                e.target.value = '';
+                if (file) {
+                  onImportLayout(file);
+                  onClose();
+                }
               }}
             />
-            {usageBridge.error && (
-              <div className="px-10 pb-4 text-xs text-status-error">{usageBridge.error}</div>
+            {/* Browser has no native directory picker, so accept a typed absolute path. */}
+            <div className="flex items-center gap-4 py-4 px-10">
+              <input
+                type="text"
+                value={assetDirDraft}
+                placeholder="素材資料夾的絕對路徑"
+                onChange={(e) => setAssetDirDraft(e.target.value)}
+                className="flex-1 min-w-0 text-xs py-2 px-4 bg-bg border-2 border-border rounded-none text-text"
+              />
+              <Button
+                variant="default"
+                size="sm"
+                onClick={() => {
+                  const path = assetDirDraft.trim();
+                  if (!path) return;
+                  transport.send({ type: 'addExternalAssetDirectory', path });
+                  setAssetDirDraft('');
+                }}
+                className="shrink-0"
+              >
+                新增
+              </Button>
+            </div>
+            {externalAssetDirectories.map((dir) => (
+              <div
+                key={dir}
+                data-pa-asset-directory
+                className="flex items-center justify-between py-4 px-10 gap-8"
+              >
+                <span
+                  className="text-xs text-text-muted overflow-hidden text-ellipsis whitespace-nowrap"
+                  title={dir}
+                >
+                  {dir.split(/[/\\]/).pop() ?? dir}
+                </span>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() =>
+                    transport.send({ type: 'removeExternalAssetDirectory', path: dir })
+                  }
+                  className="shrink-0"
+                >
+                  x
+                </Button>
+              </div>
+            ))}
+            <Checkbox
+              label="音效通知"
+              checked={soundLocal}
+              onChange={() => {
+                const newVal = !isSoundEnabled();
+                setSoundEnabled(newVal);
+                setSoundLocal(newVal);
+                transport.send({ type: 'setSoundEnabled', enabled: newVal });
+              }}
+            />
+            <Checkbox
+              label="音樂播放器"
+              title="辦公室收音機的播放器，在辦公室下方"
+              checked={!radio.hidden}
+              onChange={() => officeRadio.setHidden(!radio.hidden)}
+            />
+            <Checkbox
+              label="監看所有工作階段"
+              checked={watchAllSessions}
+              onChange={onToggleWatchAllSessions}
+            />
+            <Checkbox
+              label="即時偵測 agent 狀態"
+              checked={hooksInstalled}
+              onChange={onToggleHooksEnabled}
+            />
+            {usageBridge && (
+              <>
+                <Checkbox
+                  label="用量條"
+                  title={`左上角顯示 ${usageBridge.providerName} 方案的每週與 5 小時用量`}
+                  checked={usageBridge.installed}
+                  onChange={() => {
+                    if (usagePending) return;
+                    if (usageBridge.installed) setUsageBars(false);
+                    else setConfirmUsageBars(true);
+                  }}
+                />
+                {usageBridge.error && (
+                  <div className="px-10 pb-4 text-xs text-status-error">{usageBridge.error}</div>
+                )}
+              </>
             )}
-          </>
-        )}
-        <Checkbox
-          label="一律顯示名稱"
-          checked={alwaysShowOverlay}
-          onChange={onToggleAlwaysShowOverlay}
-        />
-        {showAreasAvailable && (
-          <Checkbox label="顯示區域" checked={showAreas} onChange={onToggleShowAreas} />
-        )}
-        {/* Permission posture, set once instead of per launch: while on, the host
+            <Checkbox
+              label="一律顯示名稱"
+              checked={alwaysShowOverlay}
+              onChange={onToggleAlwaysShowOverlay}
+            />
+            {showAreasAvailable && (
+              <Checkbox label="顯示區域" checked={showAreas} onChange={onToggleShowAreas} />
+            )}
+            {/* Permission posture, set once instead of per launch: while on, the host
           adds the CLI's skip-permissions flag to every agent it launches. */}
-        <Checkbox
-          label={
-            <span className="flex items-center gap-4">
-              略過權限確認
-              <PixelIcon name="warning" />
-            </span>
-          }
-          checked={bypassPermissions}
-          onChange={onToggleBypassPermissions}
-        />
-        {/* The host's own Directories in the launch drawer, named for what each
+            <Checkbox
+              label={
+                <span className="flex items-center gap-4">
+                  略過權限確認
+                  <PixelIcon name="warning" />
+                </span>
+              }
+              checked={bypassPermissions}
+              onChange={onToggleBypassPermissions}
+            />
+            {/* The host's own Directories in the launch drawer, named for what each
           host contributes: VS Code its workspace folders, standalone the
           directory the server was started from. */}
-        <Checkbox
-          label="顯示啟動目錄"
-          checked={showHostDirectories}
-          onChange={onToggleShowHostDirectories}
-        />
-        <ProjectRootsField {...projectRoots} />
-        <Checkbox label="除錯檢視" checked={isDebugMode} onChange={onToggleDebugMode} />
+            <Checkbox
+              label="顯示啟動目錄"
+              checked={showHostDirectories}
+              onChange={onToggleShowHostDirectories}
+            />
+            <ProjectRootsField {...projectRoots} />
+            <Checkbox label="除錯檢視" checked={isDebugMode} onChange={onToggleDebugMode} />
+          </div>
+        </div>
       </Modal>
       {usageBridge && (
         <Modal

@@ -9,6 +9,8 @@ use crate::{chats, platform, CHATS_DIR};
 
 /// agent 要把圖畫在對話資料夾的這個位置
 const SHEET: &str = "assets/characters/char_0.png";
+/// 「只畫頭」模式畫的三顆頭；排成部件圖是前端的事
+const HEADS: &str = "assets/characters/head.png";
 /// 收下的角色放這裡，一隻一個素材資料夾（server 只會解碼新加的資料夾）
 const CAST_DIR: &str = "characters";
 const MAX_SHEET_BYTES: u64 = 512 * 1024;
@@ -58,6 +60,23 @@ fn read_sheet(folder: &Path) -> Result<Option<Vec<u8>>, String> {
 pub async fn character_sheet(folder: String) -> Result<Option<String>, String> {
     let sheet = read_sheet(Path::new(&folder))?;
     Ok(sheet.map(|bytes| format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))))
+}
+
+/// 「只畫頭」畫好的圖（data URL）；還沒畫好回 None。尺寸由前端檢查
+#[tauri::command]
+pub async fn character_head(folder: String) -> Result<Option<String>, String> {
+    let folder = PathBuf::from(folder);
+    if !chats::is_chat_folder(&app_dir()?.join(CHATS_DIR), &folder) {
+        return Err("只能讀對話資料夾裡的角色圖".to_string());
+    }
+    let file = folder.join(HEADS);
+    let Ok(meta) = std::fs::metadata(&file) else { return Ok(None) };
+    if meta.len() > MAX_SHEET_BYTES {
+        return Err("角色圖太大了".to_string());
+    }
+    let bytes = std::fs::read(&file).map_err(|e| format!("讀不到角色圖：{e}"))?;
+    png_size(&bytes).ok_or("head.png 不是 PNG 圖檔")?;
+    Ok(Some(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))))
 }
 
 /// 收下：複製成一個素材資料夾，回傳它的路徑（前端再請 server 加進素材資料夾清單）

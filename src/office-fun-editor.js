@@ -46,7 +46,7 @@
   // 分三段顯示，每段裡的順序照 SWITCHES
   const SECTIONS = [
     { title: '打字時', names: ['hands'] },
-    { title: '辦公室裡', names: ['reactions', 'lightSwitch', 'chatter', 'motions', 'pretendBusy', 'peeking', 'festival', 'actionPanel'] },
+    { title: '辦公室裡', names: ['reactions', 'lightSwitch', 'chatter', 'motions', 'pretendBusy', 'peeking', 'festival', 'actionPanel', 'guide', 'dayTally'] },
     { title: '對話區（終端機）', names: ['avatarMood', 'petting'] },
     { title: '看終端機／檔案時', names: ['cardAlive', 'officeWindow'] },
   ];
@@ -59,7 +59,7 @@
     root.querySelector('.pa-ol-caption').textContent = window.__paOfficeFunPreview.play({ name, screen, effect });
   };
   const previewButton = (name) => ui().button({ text: '▶ 看一下', title: '在右邊演一次給你看', onClick: () => preview(name) });
-  const withPreview = (row, name) => make('div', { className: 'pa-ol-item' }, ['actionPanel', 'cardAlive', 'officeWindow'].includes(name) ? [row] : [row, previewButton(name)]);
+  const withPreview = (row, name) => make('div', { className: 'pa-ol-item' }, ['actionPanel', 'cardAlive', 'officeWindow', 'dayTally', 'guide'].includes(name) ? [row] : [row, previewButton(name)]);
 
   const checkbox = (text) => {
     const input = make('input', { type: 'checkbox' });
@@ -86,6 +86,8 @@
     { name: 'officeWindow', title: '辦公室小窗（浮在角落、可拖曳，預設關）' },
     { name: 'actionPanel', title: '辦公室右側的動作面板（按一下叫小人跳一下、集合、丟球…）' },
     { name: 'festival', title: '節慶佈置與節日台詞' },
+    { name: 'guide', title: '小人嚮導（一天最多一句小提示，講過的不再講）' },
+    { name: 'dayTally', title: '下班小結（關燈清單列出今天各專案做完幾輪）' },
   ];
   // 每組兩個數字欄位：設定裡的欄位名、上下限、前後的說明字
   const NUMBER_GROUPS = [
@@ -207,5 +209,5 @@
     form.body.querySelector('input')?.focus();
   };
 
-  window.__paOfficeFunEditor = Object.freeze({ open });
+  window.__paOfficeFunEditor = Object.freeze({ open, SWITCHES });
 })();

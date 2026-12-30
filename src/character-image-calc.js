@@ -171,7 +171,68 @@
     return sheet;
   };
 
-  const api = Object.freeze({ removeBackground, boundsOf, paletteOf, shrink, outlined, sheetFrom });
+  // ---- 畫家的終端機畫面：是不是正在等人核准 ----
+  const QUESTION = /Do you want to\b/;
+  const FIRST_CHOICE = /1\.\s*Yes\b/;
+  const RULE = /^\s*[╭╰─╌━┄-]{10,}/;
+  // 問句要靠近畫面最下面才算「現在正在問」，往上捲過的舊問句不算
+  const NEAR_BOTTOM = 8;
+  const CONTEXT_LINES = 14;
+  // 畫面上的文字行 → 它要做什麼（給使用者看過再核准）；沒有在問就是 null
+  const permissionOnScreen = (lines) => {
+    const shown = lines.map((line) => line.replace(/[│┃]/g, '').trimEnd()).filter((line) => line.trim());
+    const at = shown.findLastIndex((line) => QUESTION.test(line));
+    if (at < 0 || at < shown.length - NEAR_BOTTOM) return null;
+    if (!shown.slice(at + 1, at + 4).some((line) => FIRST_CHOICE.test(line))) return null;
+    const above = shown.slice(Math.max(0, at - CONTEXT_LINES), at);
+    const detail = above.slice(above.findLastIndex((line) => RULE.test(line)) + 1);
+    return [...detail, shown[at]].map((line) => line.trim()).join('\n');
+  };
+
+  // ---- 只畫頭 ----
+  // 畫家給 48×16：正面、背面、朝右三顆 16×16 的頭。頭在各影格的高度量自現成髮型
+  const HEAD = 16;
+  const HEAD_COLS = 8;
+  const HEAD_Y = [
+    [2, 3, 2, 7, 7, 7, 8, 7], // 面向下
+    [2, 3, 2, 2, 2, 2, 3, 2], // 面向上
+    [3, 2, 3, 3, 3, 3, 4, 3], // 面向右
+  ];
+  // 比這個亮度低的是外框與眼睛，不拿來當毛色
+  const DARK_LUMA = 90;
+
+  // 身體要染成跟頭一樣的顏色：正面那顆最常出現的亮色
+  const skinOf = (head) => {
+    const count = new Map();
+    for (let y = 0; y < HEAD; y += 1) {
+      for (let x = 0; x < HEAD; x += 1) {
+        const [r, g, b, a] = pixelAt(head, x, y);
+        if (a < OPAQUE || 0.299 * r + 0.587 * g + 0.114 * b < DARK_LUMA) continue;
+        const hex = `#${[r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+        count.set(hex, (count.get(hex) ?? 0) + 1);
+      }
+    }
+    return [...count].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+  };
+
+  // 回 { sheet: 128×96, skinHex }；尺寸不對或整張空白回錯誤說明
+  const headSheetFrom = (image) => {
+    if (image.width !== HEAD * 3 || image.height !== HEAD) return { error: `head.png 是 ${image.width}×${image.height}，要 48×16` };
+    const sheet = blank({ width: HEAD_COLS * HEAD, height: ROWS * FRAME_H });
+    HEAD_Y.forEach((ys, row) => {
+      ys.forEach((top, col) => {
+        for (let y = 0; y < HEAD; y += 1) {
+          for (let x = 0; x < HEAD; x += 1) {
+            if (isSolid(image, row * HEAD + x, y)) put(sheet, col * HEAD + x, row * FRAME_H + top + y, pixelAt(image, row * HEAD + x, y));
+          }
+        }
+      });
+    });
+    const skinHex = skinOf(image);
+    return skinHex ? { sheet, skinHex } : { error: 'head.png 的正面是空白的' };
+  };
+
+  const api = Object.freeze({ removeBackground, boundsOf, paletteOf, shrink, outlined, sheetFrom, permissionOnScreen, headSheetFrom });
   if (typeof module !== 'undefined') module.exports = api;
   else window.__paCharacterImage = api;
 })();

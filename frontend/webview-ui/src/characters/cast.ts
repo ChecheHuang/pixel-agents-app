@@ -311,6 +311,17 @@ export class CastStore {
     return fits.length;
   }
 
+  /** Move a profile to another place in the roster; the edited one stays the edited one. */
+  move(from: number, to: number): void {
+    const cast = this.openDraft();
+    const { length } = cast.profiles;
+    if (from === to || from < 0 || from >= length || to < 0 || to >= length) return;
+    const profiles = [...cast.profiles];
+    profiles.splice(to, 0, ...profiles.splice(from, 1));
+    const current = profiles.indexOf(cast.profiles[this.state.current]);
+    this.commit({ profiles, items: cast.items, current: Math.max(0, current) });
+  }
+
   remove(index: number): void {
     const cast = this.openDraft();
     if (cast.profiles.length < 2) return;
