@@ -3513,7 +3513,7 @@ dependencies = [
 
 [[package]]
 name = "pixel-agents-app"
-version = "0.10.35"
+version = "0.10.36"
 dependencies = [
  "arboard",
  "base64 0.22.1",
