@@ -5,12 +5,12 @@
   const build = ({ TOGGLE_ID, PANEL_ID, MENU_CLASS, MIN_PANE_WIDTH, ROW_HEIGHT, GRAPH_WIDTH_VAR, AUTHOR_WIDTH_VAR, HEADER_HEIGHT, UI_FONT, MONO_FONT }) => `
     /* 終端機右上角的兩顆按鈕（停靠區收起時） */
     #pa-dock-pills { position: fixed; z-index: 50; display: none; gap: 6px; }
-    #${TOGGLE_ID}, #pa-files-toggle, #pa-pages-toggle, #pa-shell-toggle {
+    #${TOGGLE_ID}, #pa-files-toggle, #pa-pages-toggle, #pa-shell-toggle, #pa-open-folder {
       height: 26px; padding: 0 10px; cursor: pointer;
       font: 13px system-ui, sans-serif; color: var(--color-text, #ffffffe6); opacity: .75;
       background: var(--color-btn-bg, #2a2a3e); border: 1px solid var(--color-border, #4a4a6a);
     }
-    #${TOGGLE_ID}:hover, #pa-files-toggle:hover, #pa-pages-toggle:hover, #pa-shell-toggle:hover { opacity: 1; background: var(--color-panel-hover, #3a3a52); }
+    #${TOGGLE_ID}:hover, #pa-files-toggle:hover, #pa-pages-toggle:hover, #pa-shell-toggle:hover, #pa-open-folder:hover { opacity: 1; background: var(--color-panel-hover, #3a3a52); }
     #pa-dock-pills[data-compact="true"] .pa-pill-label { display: none; }
     #pa-dock-pills[data-compact="true"] { gap: 3px; }
     #pa-dock-pills[data-compact="true"] button { padding: 0 4px; }

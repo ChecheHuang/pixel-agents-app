@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-character-accept"
+description = "Enables the character_accept command without any pre-configured scope."
+commands.allow = ["character_accept"]
+
+[[permission]]
+identifier = "deny-character-accept"
+description = "Denies the character_accept command without any pre-configured scope."
+commands.deny = ["character_accept"]

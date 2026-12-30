@@ -17,7 +17,7 @@ export function SaveButton() {
       title={cast.dirty ? '把變更存進角色名單（⌘S）' : '沒有未儲存的變更'}
       onClick={save}
     >
-      {cast.dirty ? '儲存' : 'Saved'}
+      {cast.dirty ? '儲存' : '已儲存'}
     </ViewButton>
   );
 }

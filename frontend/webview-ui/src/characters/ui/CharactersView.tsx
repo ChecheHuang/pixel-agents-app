@@ -7,6 +7,7 @@
 import './characters.css';
 import './characters.phone.css';
 
+import type { ReactNode } from 'react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { Button } from '../../components/ui/Button.js';
@@ -27,7 +28,7 @@ import { castStore, useCast } from '../castStore.js';
 import { FRAME_COUNT, SHEET_H, SHEET_W } from '../sheet.js';
 import { type ColorKey, type TabKey, tabPiece, TABS, wornPieces } from '../slots.js';
 import { FRAME_H, useCanvasSnapping } from './pixelCanvas.js';
-import { HistoryButtons, PhoneDock, RosterPane } from './Roster.js';
+import { HistoryButtons, PhoneDock, RosterPane, type RosterSlots } from './Roster.js';
 import { SaveButton } from './SaveButton.js';
 import { Stage, type StageScales } from './Stage.js';
 import {
@@ -43,6 +44,12 @@ import { Wardrobe } from './Wardrobe.js';
 interface CharactersViewProps {
   phone: boolean;
   onClose: () => void;
+  /** 工坊的圖片角色；close 會先問有沒有沒儲存的變更 */
+  images?: {
+    slots: (close: () => void) => RosterSlots;
+    /** 蓋住預覽與衣櫥的那一塊；沒選圖片角色時是空的 */
+    view: ReactNode;
+  };
 }
 
 function useStatus() {
@@ -82,7 +89,7 @@ function isTextEntry(target: EventTarget | null): boolean {
   return target.tagName === 'INPUT' && (target as HTMLInputElement).type !== 'range';
 }
 
-export function CharactersView({ phone, onClose }: CharactersViewProps) {
+export function CharactersView({ phone, onClose, images }: CharactersViewProps) {
   const store = useCast();
   // the view shows and edits the draft (the saved list until the first change)
   const cast = useMemo(() => ({ ...store, profiles: store.draft ?? store.profiles }), [store]);
@@ -316,9 +323,10 @@ export function CharactersView({ phone, onClose }: CharactersViewProps) {
                     <PixelIcon name="close" />
                   </Button>
                 </header>
-                <RosterPane />
+                <RosterPane slots={images?.slots(requestClose)} />
                 <Stage scales={scales} ref={desk.stage} />
                 <Wardrobe />
+                {images?.view}
                 <footer className="chv-foot">
                   <SaveButton />
                 </footer>

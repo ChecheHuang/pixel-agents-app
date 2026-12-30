@@ -1,4 +1,5 @@
-// 丟球跟寵物玩（指令面板「丟球給寵物追」）：球從畫面下方飛進辦公室，離落點最近的小怪獸（pets.js）追過去、叼回主人身邊。
+// 丟球跟寵物玩：辦公室裡一位小人把球丟出去（選到誰就誰丟，沒選就隨機），牠的小怪獸（pets.js）追過去叼回來；
+// 丟的人沒有小怪獸時，換離落點最近的那隻。
 // 只有使用者丟的時候才跑，借 pets.js 的迴圈畫，玩完就取消登記。不記次數、不算分數
 (() => {
   if (location.hostname !== '127.0.0.1') return;
@@ -17,7 +18,7 @@
   const HEART_Y = -16;
 
   const app = () => window.__pixelAgentsApp;
-  const state = { game: null, stopDrawing: null, timer: null };
+  const state = { game: null, stopDrawing: null, timer: null, throwerId: null };
 
   const finish = () => {
     if (state.game) window.__paOfficeFrame.errands.delete(state.game.agentId);
@@ -53,12 +54,16 @@
   };
   const newGame = ({ characters, followers }) => {
     const { officeState } = app().officeView().props;
-    const { cols, rows } = officeState.getLayout();
     const tile = calc.pickOne({ items: officeState.walkableTiles, roll: Math.random() });
     if (!tile) return null;
     const to = { x: (tile.col + 0.5) * TILE, y: (tile.row + 1) * TILE };
-    const owner = chooseOwner({ characters, followers, to });
-    return owner && calc.startGame({ agentId: owner.id, from: { x: (cols * TILE) / 2, y: rows * TILE }, to });
+    const people = characters.filter((character) => !character.isSubagent);
+    const thrower = people.find(({ id }) => id === state.throwerId) ?? calc.pickOne({ items: people, roll: Math.random() });
+    if (!thrower) return null;
+    const owner = followers.has(thrower.id) ? thrower : chooseOwner({ characters, followers, to });
+    // 丟的人跟著比個手勢（正在忙就不動）
+    officeState.playMotion?.(thrower.id, 'cheer');
+    return owner && calc.startGame({ agentId: owner.id, from: { x: thrower.x, y: thrower.y }, to });
   };
 
   const draw = ({ ctx, map, dpr, dt, characters, followers }) => {
@@ -83,9 +88,10 @@
     if (game.phase === 'happy') paint({ ctx, map, dpr, rows: HEART, colors: HEART_COLORS, x: pet.x, y: pet.y + HEART_Y - Math.round(game.happySec * 4) });
   };
 
-  const throwBall = () => {
+  const throwBall = ({ agentId = null } = {}) => {
     // 上一顆還沒玩完就換這一顆
     finish();
+    state.throwerId = agentId;
     state.stopDrawing = window.__paOfficeFrame.add(draw);
     state.timer = setTimeout(() => {
       finish();

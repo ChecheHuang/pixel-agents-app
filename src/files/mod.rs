@@ -249,6 +249,14 @@ pub async fn files_reveal(dir: String, path: String) -> Result<(), String> {
         .map_err(|e| e.to_string())?
 }
 
+/// 用系統的檔案總管打開這個資料夾本身（files_reveal 是開上一層並選取）
+#[tauri::command]
+pub async fn files_open_folder(dir: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || crate::pages::open_folder(Path::new(&dir)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 fn extension_of(name: &str) -> String {
     Path::new(name).extension().and_then(|ext| ext.to_str()).unwrap_or_default().to_ascii_lowercase()
 }

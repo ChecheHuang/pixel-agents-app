@@ -25,6 +25,7 @@ import { STATUS_DOT } from './statusDot.js';
 import { TypingHands } from './TypingHands.js';
 import { Button } from './ui/Button.js';
 import { PixelIcon } from './ui/PixelIcon.js';
+import { CARD_MOOD_ICON, useCardMood } from './useCardMood.js';
 
 /** How a given agent's character looks, for the tab mug shot. */
 export interface AgentAppearance {
@@ -93,6 +94,7 @@ export function AgentCard({
   onClose,
 }: AgentCardProps) {
   const contextUsed = useAgentContextUsed(agentId);
+  const mood = useCardMood({ agentId, status });
   // Read while rendering: the card re-renders when its agent's share moves.
   const contextReading = contextUsed === null ? null : agentContextReading(agentId);
   const contextLine = contextReading ? `\n${contextTooltip(contextReading)}` : '';
@@ -121,6 +123,7 @@ export function AgentCard({
       title={`${label ? cardTooltip(label) : `Agent ${agentId}`}${contextLine}${external ? EXTERNAL_CARD_HINT : ''}`}
       // The host page finds an agent's card by it (badges, drag and drop).
       data-pa-agent-id={agentId}
+      data-pa-mood={mood ?? undefined}
       style={roomBelow === 0 ? undefined : { marginBottom: roomBelow }}
     >
       <CharacterMugShot
@@ -128,6 +131,11 @@ export function AgentCard({
         repeat={appearance.repeat}
         cropTop={CARD_MUGSHOT_CROP_TOP_ROW}
       />
+      {mood && (
+        <span className="pa-card-mood" aria-hidden="true">
+          {CARD_MOOD_ICON[mood]}
+        </span>
+      )}
       {/* 放在大頭照後面：工坊的腳本把卡片裡第一個 canvas 當成大頭照。 */}
       {isWorkshop && variant === 'active' && <TypingHands agentId={agentId} />}
       {/* Close on top, status dot at the bottom, both centred over the

@@ -35,6 +35,7 @@ import {
 } from './pixelCanvas.js';
 import { type EditorTool, useStudio } from './studio.js';
 import { ViewButton } from './ViewButton.js';
+import { DIRECTION_ZH } from './zh.js';
 
 /** The editor canvas's view: one frame (sized like any frame; drawn by hand below). */
 const FRAME_VIEW: SpriteView = { kind: 'frame', facing: 'down', frame: 0 };
@@ -272,9 +273,10 @@ export function PixelEditor() {
     <div className="chv-editor">
       <div className="chv-ed-head">
         <div>
-          <h2>Edit {pieceLabel}</h2>
+          <h2>編輯 {pieceLabel}</h2>
           <div className="chv-ed-frame">
-            Frame <b>{FRAME_NAMES[ed.frame % FRAMES_PER_ROW]}</b> · facing <b>{ROW_NAMES[row]}</b>
+            影格 <b>{FRAME_NAMES[ed.frame % FRAMES_PER_ROW]}</b> · 面向{' '}
+            <b>{DIRECTION_ZH[ROW_NAMES[row]]}</b>
           </div>
         </div>
         {phone ? (

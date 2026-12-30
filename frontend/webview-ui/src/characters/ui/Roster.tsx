@@ -4,6 +4,7 @@
  * cards, New, Edit/Done and a More sheet.
  */
 
+import type { ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 
 import { PixelIcon } from '../../components/ui/PixelIcon.js';
@@ -14,6 +15,7 @@ import type { SpriteView } from './pixelCanvas.js';
 import { SpriteCanvas } from './SpriteCanvas.js';
 import { useStudio } from './studio.js';
 import { ViewButton } from './ViewButton.js';
+import { nameZh } from './zh.js';
 
 const FRONT: SpriteView = { kind: 'frame', facing: 'down', frame: 0 };
 
@@ -62,7 +64,17 @@ export function HistoryButtons() {
   );
 }
 
-export function RosterPane() {
+/** 工坊加進名單的東西：圖片角色的卡片、自己的「新增」卡片 */
+export interface RosterSlots {
+  cards: ReactNode;
+  addCard: (build: () => void) => ReactNode;
+  /** 選了一般角色：取消圖片角色的選取 */
+  onPickProfile: () => void;
+  /** 正在看圖片角色：一般角色不框起來 */
+  isImageSelected: boolean;
+}
+
+export function RosterPane({ slots }: { slots?: RosterSlots }) {
   const { renderer, cast, dpr } = useStudio();
   const actions = useCastActions();
   return (
@@ -70,20 +82,27 @@ export function RosterPane() {
       <h2>角色名單</h2>
       <div className="chv-rail">
         {cast.profiles.map((p, i) => (
-          <div key={i} className="chv-card" aria-current={i === cast.current}>
+          <div
+            key={i}
+            className="chv-card"
+            aria-current={!slots?.isImageSelected && i === cast.current}
+          >
             <button
               type="button"
               className="chv-card-pick"
               aria-label={`編輯 ${p.name || `character ${i}`}`}
-              onClick={() => castStore.select(i)}
+              onClick={() => {
+                slots?.onPickProfile();
+                castStore.select(i);
+              }}
             >
               <SpriteCanvas sheet={renderer.sheet(p)} view={FRONT} scale={2} dpr={dpr} />
-              <span className="chv-card-file">char_{i}</span>
+              <span className="chv-card-file">角色 {i + 1}</span>
             </button>
             <input
-              value={p.name ?? ''}
+              value={nameZh(p.name)}
               placeholder="名稱"
-              aria-label={`char_${i} 的名稱`}
+              aria-label={`角色 ${i + 1} 的名稱`}
               onChange={(e) => {
                 const name = e.target.value;
                 castStore.updateAt(i, (draft) => {
@@ -95,7 +114,7 @@ export function RosterPane() {
               <button
                 type="button"
                 className="chv-card-x"
-                aria-label={`移除 char_${i}`}
+                aria-label={`移除角色 ${i + 1}`}
                 onClick={() => actions.remove(i)}
               >
                 <PixelIcon name="close" scale={1} />
@@ -103,9 +122,14 @@ export function RosterPane() {
             )}
           </div>
         ))}
-        <button type="button" className="chv-card chv-card-add" onClick={actions.add}>
-          + 新增角色
-        </button>
+        {slots?.cards}
+        {slots ? (
+          slots.addCard(actions.add)
+        ) : (
+          <button type="button" className="chv-card chv-card-add" onClick={actions.add}>
+            + 新增角色
+          </button>
+        )}
       </div>
       <div className="chv-roster-actions">
         {ROSTER_ACTIONS.map((action) => (
@@ -138,7 +162,7 @@ function MoreSheet({ onClose }: { onClose: () => void }) {
       <label className="chv-more-name">
         <span>名稱</span>
         <input
-          value={profile.name ?? ''}
+          value={nameZh(profile.name)}
           placeholder="名稱"
           onChange={(e) => {
             const name = e.target.value;
@@ -220,7 +244,7 @@ export function PhoneDock() {
               type="button"
               className="chv-mcard"
               aria-current={i === cast.current}
-              aria-label={`編輯 ${p.name || `char_${i}`}`}
+              aria-label={`編輯 ${nameZh(p.name) || `角色 ${i + 1}`}`}
               onClick={() => {
                 if (i === cast.current) return;
                 castStore.select(i);
@@ -228,7 +252,7 @@ export function PhoneDock() {
               }}
             >
               <SpriteCanvas sheet={renderer.sheet(p)} view={FRONT} scale={1.5} dpr={dpr} />
-              <span>{p.name || `char_${i}`}</span>
+              <span>{nameZh(p.name) || `角色 ${i + 1}`}</span>
             </button>
           ))}
         </div>
@@ -257,7 +281,7 @@ export function PhoneDock() {
             }}
           >
             <PixelIcon name={editing ? 'check' : 'pencil'} />
-            <span>{editing ? '完成' : 'Edit'}</span>
+            <span>{editing ? '完成' : '編輯'}</span>
           </button>
           <button
             type="button"

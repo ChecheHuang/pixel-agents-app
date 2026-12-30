@@ -104,13 +104,13 @@
       write: (enabled) => invoke('set_html_proactive', { enabled }),
     });
 
-  // 省額度模式：開著時新開的 agent 用 Sonnet 做事、卡住才請教 Opus（Claude Code 的 advisor）；只影響之後新開的 agent
+  // 省額度模式：開著時新開的 agent 用 Sonnet、思考強度 medium；只影響之後新開的 agent
   const createAdvisorRow = (template) =>
     createCheckRow({
       template,
       attribute: 'data-pa-advisor-mode',
       label: '省額度模式',
-      title: '勾：之後新開的 Claude 用 Sonnet 做事，遇到難題才請教 Opus（顧問），思考強度設 medium，並關掉閒置時的下一句建議與回顧，比較省額度（需要 Claude Code v2.1.260 以上）。不勾：沿用你自己 ~/.claude 的模型設定。已經開著的 agent 不受影響',
+      title: '勾：之後新開的 Claude 用 Sonnet，思考強度設 medium，並關掉閒置時的下一句建議與回顧，比較省額度。難的任務可以在那個 agent 一開始就打 /model opus。不勾：沿用你自己 ~/.claude 的模型設定。已經開著的 agent 不受影響',
       read: () => invoke('advisor_mode'),
       write: (enabled) => invoke('set_advisor_mode', { enabled }),
     });
@@ -267,8 +267,9 @@
     createCheckRow({
       template,
       attribute: 'data-pa-attention-bubble',
-      label: '螢幕右下角跳提醒泡泡',
-      title: '勾：工坊不在前面時，agent 問問題、等核准或做完了，螢幕右下角（工作列上方）跳一個小對話框，點了切過去，8 秒後自己收起來',
+      // Mac 版沒有螢幕角落的獨立小視窗，泡泡畫在工坊視窗裡
+      label: IS_WINDOWS ? '螢幕右下角跳提醒泡泡' : '視窗右下角跳提醒泡泡',
+      title: IS_WINDOWS ? '勾：工坊不在前面時，agent 問問題、等核准或做完了，螢幕右下角（工作列上方）跳一個小對話框，點了切過去，8 秒後自己收起來' : '勾：agent 問問題、等核准或做完了，工坊視窗右下角跳一個小對話框，點了切過去，8 秒後自己收起來',
       read: () => window.__paAttention?.isBubbleOn() ?? true,
       write: (enabled) => window.__paAttention?.setBubble(enabled),
     });
@@ -292,13 +293,55 @@
       row.querySelectorAll('[data-pa-toolbar-move]').forEach((arrow) => arrow.setAttribute('aria-disabled', String(isEdge[arrow.getAttribute('data-pa-toolbar-move')])));
     });
   };
+  // 拖曳排序：用 pointer 事件（HTML5 拖放會被工坊的拖檔案進視窗接走）。移動超過這麼多才算拖，不然是點一下勾選
+  const DRAG_START_PX = 6;
+  const toolbarRowAt = ({ x, y }) => document.elementFromPoint(x, y)?.closest(`[${TOOLBAR_ROW_ATTRIBUTE}]`) ?? null;
+  // 把 name 挪到 target 現在的位置（__paToolbar.move 一次只能挪一格）
+  const moveToolbarTo = ({ name, target }) => {
+    const names = window.__paToolbar.buttons.map((button) => button.name);
+    const steps = names.indexOf(target) - names.indexOf(name);
+    Array.from({ length: Math.abs(steps) }).forEach(() => window.__paToolbar.move({ name, delta: Math.sign(steps) }));
+  };
+  const makeToolbarRowDraggable = ({ row, name }) => {
+    const drag = { isDragging: false };
+    // 拖完放開會多一個 click，不能讓它切換勾選
+    row.addEventListener(
+      'click',
+      (event) => {
+        if (!drag.isDragging) return;
+        drag.isDragging = false;
+        event.stopImmediatePropagation();
+      },
+      true,
+    );
+    row.addEventListener('pointerdown', (start) => {
+      if (start.button !== 0 || start.target.closest('[data-pa-toolbar-move]')) return;
+      drag.isDragging = false;
+      const onMove = (event) => {
+        if (!drag.isDragging && Math.abs(event.clientY - start.clientY) < DRAG_START_PX) return;
+        drag.isDragging = true;
+        row.setAttribute('data-pa-dragging', 'true');
+        const target = toolbarRowAt({ x: event.clientX, y: event.clientY });
+        if (!target || target === row) return;
+        moveToolbarTo({ name, target: target.getAttribute(TOOLBAR_ROW_ATTRIBUTE) });
+        arrangeToolbarRows(row.parentElement);
+      };
+      const onUp = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        row.removeAttribute('data-pa-dragging');
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+    });
+  };
   const createToolbarRows = (template) =>
     window.__paToolbar.buttons.map(({ name, label }) => {
       const row = createCheckRow({
         template,
         attribute: `data-pa-toolbar-${name}`,
         label,
-        title: '工具列按鈕。勾：終端機右下角顯示這顆按鈕。不勾：隱藏，其他按鈕自動靠右補位。清單由上到下＝畫面由左到右，用右邊的 ▲▼ 調順序',
+        title: '工具列按鈕。勾：終端機右下角顯示這顆按鈕。不勾：隱藏，其他按鈕自動靠右補位。清單由上到下＝畫面由左到右，直接上下拖曳或用右邊的 ▲▼ 調順序',
         read: () => window.__paToolbar.isOn(name),
         write: (isOn) => window.__paToolbar.set({ name, isOn }),
       });
@@ -322,6 +365,7 @@
       // 勾選方塊（createCheckRow 放在最後一個）移進右邊這組，跟箭頭排在一起
       controls.append(...arrows, row.lastElementChild);
       row.append(controls);
+      makeToolbarRowDraggable({ row, name });
       return row;
     });
 
@@ -446,7 +490,7 @@
   const GROUPS = [
     {
       title: '外觀與版面',
-      keys: ['一律顯示名稱', '顯示區域', '顯示啟動目錄', '音樂播放器', 'data-pa-toolbar-summary', 'data-pa-toolbar-row', 'data-pa-power-save', 'data-pa-smooth', 'data-pa-dock-bg-row', 'data-pa-combo-layout', 'data-pa-office-fun', '新增'],
+      keys: ['一律顯示名稱', '顯示區域', '顯示啟動目錄', '音樂播放器', 'data-pa-toolbar-summary', 'data-pa-toolbar-row', 'data-pa-power-save', 'data-pa-smooth', 'data-pa-dock-bg-row', 'data-pa-combo-layout', 'data-pa-office-fun', 'data-pa-character', '新增'],
     },
     {
       title: '通知與連線',
@@ -705,6 +749,15 @@
     return row;
   };
 
+  const createCharacterRow = (template) => {
+    const row = template.cloneNode(false);
+    row.setAttribute('data-pa-character', 'true');
+    row.append(Object.assign(document.createElement('span'), { textContent: '🎭 角色名單（換角色、畫新角色）' }));
+    row.title = '看全部角色、編輯、請 Claude 畫或從圖片轉';
+    row.addEventListener('click', () => window.__pixelAgents.getActions()?.openCharacters());
+    return row;
+  };
+
   // 出問題時給開發者看的資料（app_log.rs）：版本、系統、claude 在哪裡、最近的 log
   const createDiagnosticsRow = (template) => {
     const row = template.cloneNode(false);
@@ -753,7 +806,7 @@
     if (template?.parentElement?.querySelector(`[${ROW_ATTRIBUTE}]`)) return applyGroups(template.parentElement);
     if (!template) return;
     // 放在面板所有列的最後面
-    template.parentElement.append(createNewWindowRow(template), ...(window.__paOfficeFunEditor ? [createOfficeFunRow(template)] : []), createRow(template), ...(window.__paLine ? [window.__paLine.settingsRow(template)] : []), ...(window.__paLan ? [window.__paLan.settingsRow(template)] : []), ...(window.__paPhonePush ? [window.__paPhonePush.settingsRow(template)] : []), ...(window.__paUpdate ? [window.__paUpdate.settingsRow(template)] : []), ...(window.__paNode ? [window.__paNode.settingsRow(template)] : []), createHtmlRow(template), createAdvisorRow(template), createCodingStyleRow(template), createIdeBridgeRow(template), createTemplateRow(template), createClearTemplateRow(template), createVoiceKeyRow(template), ...(window.__paToolbar ? createToolbarRows(template) : []), createPowerRow(template), createSmoothRow(template), createDockBackgroundRow(template), createDesktopNotifyRow(template), createDesktopElicitRow(template), ...(IS_WINDOWS ? [createDesktopSendToastRow(template), createAttentionBadgeRow(template)] : []), createAttentionBubbleRow(template), ...(IS_WINDOWS ? [createRecordSystemRow(template), createRecordMicRow(template)] : []));
+    template.parentElement.append(createNewWindowRow(template), ...(window.__paOfficeFunEditor ? [createOfficeFunRow(template)] : []), ...(window.__paCharacterMaker ? [createCharacterRow(template)] : []), createRow(template), ...(window.__paLine ? [window.__paLine.settingsRow(template)] : []), ...(window.__paLan ? [window.__paLan.settingsRow(template)] : []), ...(window.__paPhonePush ? [window.__paPhonePush.settingsRow(template)] : []), ...(window.__paUpdate ? [window.__paUpdate.settingsRow(template)] : []), ...(window.__paNode ? [window.__paNode.settingsRow(template)] : []), createHtmlRow(template), createAdvisorRow(template), createCodingStyleRow(template), createIdeBridgeRow(template), createTemplateRow(template), createClearTemplateRow(template), createVoiceKeyRow(template), ...(window.__paToolbar ? createToolbarRows(template) : []), createPowerRow(template), createSmoothRow(template), createDockBackgroundRow(template), createDesktopNotifyRow(template), createDesktopElicitRow(template), ...(IS_WINDOWS ? [createDesktopSendToastRow(template), createAttentionBadgeRow(template)] : []), createAttentionBubbleRow(template), ...(IS_WINDOWS ? [createRecordSystemRow(template), createRecordMicRow(template)] : []));
     const panel = template.parentElement;
     panel.append(...COMBOS.map((combo) => createComboRow({ template, panel, combo })), ...(window.__paToolbar ? [createToolbarSummaryRow({ template, panel })] : []), ...(window.__paSettingsBackup ? [createBackupRow(template)] : []), createDiagnosticsRow(template));
     if (window.__paToolbar) arrangeToolbarRows(panel);
@@ -811,6 +864,8 @@
     [data-pa-combo-part][hidden] { display: none; }
     /* 工具列按鈕展開後的各列：往右縮排，看得出是摘要列底下的 */
     [data-pa-grouped] > [data-pa-toolbar-row] { padding-left: 24px !important; }
+    [data-pa-grouped] > [data-pa-toolbar-row] { cursor: grab; user-select: none; touch-action: none; }
+    [data-pa-grouped] > [data-pa-toolbar-row][data-pa-dragging] { cursor: grabbing; outline: 2px dashed var(--color-accent-bright, #8b7bff); outline-offset: -2px; }
     [data-pa-toolbar-controls] { display: flex; align-items: center; gap: 4px; }
     [data-pa-toolbar-move] { padding: 0 5px; cursor: pointer; font-size: 12px; line-height: 1; opacity: .75; }
     [data-pa-toolbar-move]:hover { opacity: 1; }

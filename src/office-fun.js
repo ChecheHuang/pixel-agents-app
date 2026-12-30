@@ -22,6 +22,10 @@
     // 這兩個畫在終端機的頭像上（avatar-mood.js）
     avatarMood: 'pixel-agents-app:avatar-mood',
     petting: 'pixel-agents-app:avatar-petting',
+    actionPanel: 'pixel-agents-app:office-action-panel',
+    // 看終端機／檔案時用的兩個，畫在前端（components/officeExtras.ts 讀同樣的鍵）
+    cardAlive: 'pixel-agents-app:card-alive',
+    officeWindow: 'pixel-agents-app:office-window',
     // 這兩個畫在前端（typing/typingEffects.ts 讀同樣的鍵，改名要兩邊一起改）
     hands: 'pixel-agents-app:typing-hands',
     flames: 'pixel-agents-app:typing-flames',
@@ -56,6 +60,8 @@
   const SKIT_MINUTES = { from: 8, to: 20 };
   // 開關的名字 → 前端 officeState.startSkit 的種類
   const SKIT_KINDS = { pretendBusy: 'busy', peeking: 'peek' };
+  // 這些要自己打開，其他預設開
+  const DEFAULT_OFF = ['officeWindow'];
   const IDLE_MOTIONS = ['stretch', 'yawn', 'coffee', 'lookAround', 'hop', 'heart', 'note'];
 
   const app = () => window.__pixelAgentsApp;
@@ -72,7 +78,7 @@
   };
   const readAll = () => ({
     settings: calc.parseSettings(readItem(SETTINGS_KEY)),
-    switches: Object.fromEntries(Object.entries(SWITCH_KEYS).map(([name, key]) => [name, readItem(key) !== '0'])),
+    switches: Object.fromEntries(Object.entries(SWITCH_KEYS).map(([name, key]) => [name, DEFAULT_OFF.includes(name) ? readItem(key) === '1' : readItem(key) !== '0'])),
   });
   // 讀一次放著，存檔時換新（別的視窗存的由 storage 事件通知）
   const state = { ...readAll(), lastLine: null, lastSpokeAt: -Infinity, bubble: null, timers: {} };
@@ -90,6 +96,7 @@
     stopSkitTurnedOff();
     scheduleAll();
     listeners.forEach((listener) => listener());
+    window.dispatchEvent(new Event('pa-office-fun-changed'));
   };
   // 存不進去（空間滿了）就丟出去讓呼叫端告訴使用者
   const saveSettings = (settings) => {
@@ -271,6 +278,8 @@
     switchCommand({ name: 'motions', title: '角色小動作（伸懶腰、喝咖啡…）', keywords: 'motion 動作 動畫 跳' }),
     switchCommand({ name: 'pretendBusy', title: '兩個角色湊在一起裝忙', keywords: 'skit busy 裝忙 小劇場 指指點點 摸魚' }),
     switchCommand({ name: 'peeking', title: '偷看正在忙的角色', keywords: 'skit peek 偷看 小劇場 眼睛 👀' }),
+    switchCommand({ name: 'cardAlive', title: '角色卡小人的表情（舉手、抱頭、打瞌睡）', keywords: 'card 角色卡 表情 睡覺' }),
+    switchCommand({ name: 'officeWindow', title: '辦公室小窗（看終端機時浮在角落）', keywords: 'window pip 小窗 浮動 監視 看小人' }),
     switchCommand({ name: 'festival', title: '節慶佈置', keywords: 'festival 節日 過年 端午 中秋 聖誕 元旦 裝飾' }),
   ];
 

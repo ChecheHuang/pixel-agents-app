@@ -405,6 +405,7 @@
       title: nameOf(agentId),
       items: [
         menuItem({ text: '✏ 取名字', onClick: rename }),
+        menuItem({ text: '🎭 換造型…', title: '換這個 agent 在辦公室和卡片上的像素小人', onClick: () => window.__pixelAgents.getActions()?.pickLook(agentId) }),
         menuItem({
           text: '➜ 傳給…',
           title: canHandOff ? '傳訊息給另一個 agent：問一句，或把它最後的成果交接過去（也可以直接把頭像拖到另一個頭像上）' : '這個 agent 沒有終端機可以讀',

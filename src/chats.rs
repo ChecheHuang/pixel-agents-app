@@ -203,7 +203,7 @@ fn is_same_folder(a: &Path, b: &Path) -> bool {
 }
 
 /// 要刪的路徑是不是 chats 底下的一個對話資料夾（不能是 chats 本身、更深的地方或別處）
-fn is_chat_folder(root: &Path, folder: &Path) -> bool {
+pub(crate) fn is_chat_folder(root: &Path, folder: &Path) -> bool {
     let is_named = folder.file_name().and_then(|name| name.to_str()).is_some_and(|name| !name.is_empty() && name != "." && name != "..");
     is_named && folder.parent().is_some_and(|parent| is_same_folder(parent, root))
 }

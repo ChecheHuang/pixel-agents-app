@@ -72,7 +72,7 @@
   // 兩顆進入按鈕：離名字按鈕的距離、找不到名字按鈕時離終端機左上角的距離
   const TOGGLE_GAP = 8;
   // 三顆切換鈕完整文字的寬度；名字按鈕到用量條的空隙比這小就改成只顯示圖示
-  const PILLS_FULL_WIDTH = 330;
+  const PILLS_FULL_WIDTH = 430;
   const TOGGLE_EDGE_GAP = 8;
   // 圖譜
   const ROW_HEIGHT = 30;
@@ -3075,6 +3075,14 @@
   // 工具列上的切換鈕：檔案／Git（亮著的那顆再點一次就收起，回到終端機滿版）；回傳 { container, git, files }
   // 這個 session 的 shell 要開在哪個資料夾：pixel-agents 知道的專案資料夾，不然就是小程式開它時用的資料夾
   const shellDirOf = (agentId) => app().directoryOf?.(agentId) ?? app().launchedDirectoryOf?.(agentId) ?? null;
+  const openFolderOf = (agentId) => {
+    const dir = shellDirOf(agentId);
+    const failed = (error) => window.__paUi.notice({ title: '打不開這個資料夾', lines: [window.__paUi.friendlyError(error)] });
+    if (!dir) return failed('還不知道這個 agent 的工作資料夾');
+    window.__TAURI_INTERNALS__.invoke('files_open_folder', { dir }).catch(failed);
+  };
+  app().openFolderOf = openFolderOf;
+
   const pillsOf = () => {
     const existing = document.getElementById(PILLS_ID);
     if (existing) return { container: existing, git: document.getElementById(TOGGLE_ID), files: document.getElementById(FILES_TOGGLE_ID) };
@@ -3089,6 +3097,9 @@
       const xterm = visibleXterm();
       if (xterm) window.__paShellPanel?.openFor({ agentId: shown(), xterm, dir: shellDirOf(shown()) });
     });
+    const folder = element({ tag: 'button', attributes: { id: 'pa-open-folder', type: 'button', title: '用檔案總管打開這個 agent 的工作資料夾' } });
+    folder.append(pillText({ icon: '📂', label: '開資料夾' }));
+    folder.addEventListener('click', () => openFolderOf(shown()));
     files.append(pillText({ icon: '📁', label: '檔案' }));
     git.append(pillText({ icon: '⎇', label: 'Git' }));
     // 亮著的那顆（sync 標的 aria-pressed）再點一次＝收起；檔案那顆在「頁面」「技能」頁籤時也算亮著
@@ -3096,7 +3107,7 @@
     files.addEventListener('click', () => toggleDock({ button: files, id: 'files' }));
     git.addEventListener('click', () => toggleDock({ button: git, id: 'git' }));
     container.style.display = 'none';
-    container.append(files, git, shell);
+    container.append(files, git, shell, folder);
     document.body.append(container);
     return { container, git, files };
   };

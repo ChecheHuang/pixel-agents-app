@@ -1019,3 +1019,27 @@
   color: var(--color-accent-bright);
   border-color: var(--color-accent-bright);
 }
+
+/* 角色卡的表情：舉手、抱頭時跳三下就停，不一直耗電 */
+.pa-card-mood {
+  position: absolute;
+  top: -6px;
+  left: -2px;
+  font-size: 14px;
+  line-height: 1;
+  pointer-events: none;
+}
+[data-pa-mood='raise'] > canvas:first-of-type,
+[data-pa-mood='head'] > canvas:first-of-type,
+[data-pa-mood='raise'] > .pa-card-mood,
+[data-pa-mood='head'] > .pa-card-mood {
+  animation: pa-card-hop 0.5s steps(3) 3;
+}
+@keyframes pa-card-hop {
+  50% {
+    transform: translateY(-4px);
+  }
+}
+[data-pa-mood='sleep'] > canvas:first-of-type {
+  opacity: 0.6;
+}

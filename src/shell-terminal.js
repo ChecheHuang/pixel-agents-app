@@ -49,6 +49,10 @@
     }
     /* 字型跟指令面板、對話清單一樣用 --pa-font（好讀的系統字型），不用像素字型 */
     #${POPOVER_ID}, #${POPOVER_ID} * { font-family: var(--pa-font) !important; }
+    #${POPOVER_ID} .pa-shell-looks { display: flex; flex-wrap: wrap; gap: 4px; max-width: 300px; padding: 2px 10px 8px; }
+    #${POPOVER_ID} .pa-shell-looks button { min-width: 40px; height: 40px; padding: 2px; cursor: pointer; background: transparent; color: inherit; border: 2px solid transparent; font: 12px var(--pa-font); }
+    #${POPOVER_ID} .pa-shell-looks button[aria-pressed="true"] { border-color: var(--color-accent-bright, #8b7bff); background: var(--color-panel-hover, #3a3a52); }
+    #${POPOVER_ID} .pa-shell-looks canvas { width: 32px; height: 32px; image-rendering: pixelated; }
     #${POPOVER_ID} .pa-shell-title { color: var(--color-text-muted, #ffffff80); font-size: var(--pa-font-size-small, 13px); padding: 2px 10px 6px; }
     #${POPOVER_ID} .pa-shell-item {
       display: block; width: 100%; padding: 7px 12px; box-sizing: border-box; cursor: pointer;
@@ -118,7 +122,7 @@
   // 這支程式開出來的 Claude 在哪個資料夾（不在「+」清單裡的資料夾，pixel-agents 那邊查不到）
   const launchedDirectories = new Map();
   app().launchedDirectoryOf = (agentId) => launchedDirectories.get(agentId) ?? null;
-  const launchClaude = ({ directory, name }) =>
+  const launchClaude = ({ directory, name, palette }) =>
     new Promise((resolve, reject) => {
       const props = toolbarProps();
       if (!props) return reject(new Error('找不到啟動按鈕'));
@@ -133,7 +137,7 @@
         pendingLaunches.delete(pending);
       };
       pendingLaunches.add(pending);
-      props.onLaunch(directory);
+      props.onLaunch(directory, palette);
       const deadline = Date.now() + NAME_WAIT_MS;
       const poll = () => {
         // 先看失敗：一啟動就結束的 agent 可能還在清單上
@@ -176,9 +180,11 @@
   };
 
   // 選好資料夾就開一個 Claude agent：選單馬上關起來（不必等新 agent 出現），要再開就再按一次「+」。失敗才跳說明
+  // 「+」選單最上面挑的小人；沒挑是 undefined（自動分配），每次打開選單都回到自動
+  const chosen = { palette: undefined };
   const launchAgent = ({ directory }) => {
     closePopover();
-    launchClaude({ directory, name: nameOf(directory) }).catch((error) => window.__paUi.notice({ title: '開不了 agent', lines: [String(error?.message ?? error)] }));
+    launchClaude({ directory, name: nameOf(directory), palette: chosen.palette }).catch((error) => window.__paUi.notice({ title: '開不了 agent', lines: [String(error?.message ?? error)] }));
   };
 
   // ---- 資料夾名稱：跟左邊「依資料夾」同一個名字（pixel-agents 存的資料夾名稱，改名走 agent-info.js 的 renameDirectory） ----
@@ -257,7 +263,27 @@
   // 資料夾選單。anchor：按鈕；placement：'above' 開在按鈕上方（工具列在畫面底部）、'beside' 開在按鈕右邊（頭像欄在畫面左邊）；
   // launch：選好資料夾後做什麼；branch：給了的話，能開獨立分支的資料夾右邊多一顆「獨立分支」，按了做什麼；isListed：哪些資料夾要列出來；extras：排在最下面的其他動作（{ text, title, onClick }）。
   // 其他資料夾從「所有資料夾」去左邊的面板找
-  const openPopover = ({ anchor, heading, placement, launch, branch = null, isListed, extras = [] }) => {
+  // 一排小人：第一顆「自動」，點誰就框起來誰
+  const lookPicker = () => {
+    const row = Object.assign(document.createElement('div'), { className: 'pa-shell-looks' });
+    const shots = window.__pixelAgents?.characterMugshots?.() ?? [];
+    const choices = [undefined, ...shots.map((_, index) => index)];
+    const buttons = choices.map((palette) => {
+      const button = Object.assign(document.createElement('button'), { type: 'button', title: palette === undefined ? '自動分配' : `叫第 ${palette + 1} 個小人出來` });
+      button.setAttribute('aria-label', button.title);
+      button.setAttribute('aria-pressed', String(chosen.palette === palette));
+      button.append(palette === undefined ? '自動' : shots[palette]);
+      button.addEventListener('click', () => {
+        chosen.palette = palette;
+        buttons.forEach((each, index) => each.setAttribute('aria-pressed', String(choices[index] === palette)));
+      });
+      return button;
+    });
+    row.append(...buttons);
+    return row;
+  };
+
+  const openPopover = ({ anchor, heading, placement, launch, branch = null, isListed, extras = [], looks = false }) => {
     const props = toolbarProps();
     if (!props) return;
     const popover = document.createElement('div');
@@ -307,7 +333,7 @@
       closePopover();
       window.__pixelAgents?.getActions()?.showFolders();
     });
-    popover.append(title, ...items, showAll, ...extraItems);
+    popover.append(title, ...(looks ? [lookPicker()] : []), ...items, showAll, ...extraItems);
     document.body.append(popover);
     const rect = anchor.getBoundingClientRect();
     if (placement === 'above') {
@@ -467,7 +493,8 @@
         }
       },
     };
-    togglePopover({ anchor: button, heading: '在哪個資料夾開 agent？', placement: 'beside', launch: launchAgent, branch: window.__paWorktree?.launch, isListed: (directory) => !window.__paIsChatFolder?.(directory.path), extras: [otherFolderItem, shellItem] });
+    chosen.palette = undefined;
+    togglePopover({ looks: true, anchor: button, heading: '在哪個資料夾開 agent？', placement: 'beside', launch: launchAgent, branch: window.__paWorktree?.launch, isListed: (directory) => !window.__paIsChatFolder?.(directory.path), extras: [otherFolderItem, shellItem] });
   };
   const BUTTON_ACTIONS = {
     [AVATAR_ADD_ID]: openAgentMenu,

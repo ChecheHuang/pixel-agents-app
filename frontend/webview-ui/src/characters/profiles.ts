@@ -161,7 +161,7 @@ export function randomize(r: CharacterRenderer, p: CharacterProfile): void {
 export function tabSummary(w: Wardrobe, p: CharacterProfile, tab: TabKey): string {
   switch (tab) {
     case 'body':
-      return `Chest: ${partLabel(w, 'body', p.body)}`;
+      return partLabel(w, 'body', p.body);
     case 'eyes': {
       const { label } = eyeShape(p);
       return p.colors?.eyes || p.colors?.lashes ? `${label}, recoloured` : label;

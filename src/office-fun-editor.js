@@ -4,6 +4,7 @@
   if (location.hostname !== '127.0.0.1') return;
 
   const calc = window.__paOfficeFunCalc;
+  const SCREEN_ID = 'pa-office-screen';
   const ROOT_ID = 'pa-office-lines';
   const fun = () => window.__paOfficeFun;
   const ui = () => window.__paUi;
@@ -13,7 +14,7 @@
     #${ROOT_ID} { position: fixed; inset: 0; z-index: 1999; display: flex; align-items: center; justify-content: center; background: #0006; }
     #${ROOT_ID}, #${ROOT_ID} * { font-family: var(--pa-font) !important; font-size: var(--pa-font-size); box-sizing: border-box; }
     #${ROOT_ID} .pa-ol-box {
-      width: min(640px, calc(100vw - 32px)); max-height: 86vh; display: flex; flex-direction: column; gap: 10px; padding: 14px 16px;
+      width: min(1000px, calc(100vw - 32px)); max-height: 86vh; display: flex; flex-direction: column; gap: 10px; padding: 14px 16px;
       color: var(--color-text, #ffffffe6); background: var(--color-bg, #1e1e2e); border: 2px solid var(--color-border, #4a4a6a); box-shadow: 4px 4px 0 var(--color-shadow, #0008);
     }
     #${ROOT_ID} h3 { margin: 0; font-size: var(--pa-font-size-title) !important; }
@@ -28,6 +29,12 @@
     #${ROOT_ID} select { min-height: 28px; color: inherit; background: var(--color-bg, #1e1e2e); border: 1px solid var(--color-border, #4a4a6a); padding: 2px 8px; }
     #${ROOT_ID} textarea { width: 100%; min-height: 96px; line-height: 1.5; resize: vertical; }
     #${ROOT_ID} :is(input, textarea):focus { outline: 2px solid var(--color-accent-bright, #8b7bff); outline-offset: -1px; }
+    #${ROOT_ID} .pa-ol-split { display: flex; gap: 14px; min-height: 0; flex: 1; }
+    #${ROOT_ID} .pa-ol-split > .pa-ol-body { flex: 1; min-width: 0; }
+    #${ROOT_ID} .pa-ol-side { display: flex; flex-direction: column; gap: 8px; width: 320px; flex: none; text-align: center; }
+    #${ROOT_ID} #${SCREEN_ID} { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; width: 320px; height: 240px; overflow: hidden; background: #14141f; border: 1px solid #3a3a55; border-radius: 8px; }
+    @media (max-width: 800px) { #${ROOT_ID} .pa-ol-side { display: none; } }
+    #${ROOT_ID} .pa-ol-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
     #${ROOT_ID} .pa-ol-buttons { display: flex; gap: 8px; }
     #${ROOT_ID} .pa-ol-buttons > :first-child { margin-right: auto; }
   `;
@@ -36,6 +43,24 @@
     node.append(...children);
     return node;
   };
+  // 分三段顯示，每段裡的順序照 SWITCHES
+  const SECTIONS = [
+    { title: '打字時', names: ['hands'] },
+    { title: '辦公室裡', names: ['reactions', 'lightSwitch', 'chatter', 'motions', 'pretendBusy', 'peeking', 'festival', 'actionPanel'] },
+    { title: '對話區（終端機）', names: ['avatarMood', 'petting'] },
+    { title: '看終端機／檔案時', names: ['cardAlive', 'officeWindow'] },
+  ];
+
+  // 在右側小舞台演一段
+  const preview = (name, effect) => {
+    const root = document.getElementById(ROOT_ID);
+    const screen = root?.querySelector(`#${SCREEN_ID}`);
+    if (!screen) return;
+    root.querySelector('.pa-ol-caption').textContent = window.__paOfficeFunPreview.play({ name, screen, effect });
+  };
+  const previewButton = (name) => ui().button({ text: '▶ 看一下', title: '在右邊演一次給你看', onClick: () => preview(name) });
+  const withPreview = (row, name) => make('div', { className: 'pa-ol-item' }, ['actionPanel', 'cardAlive', 'officeWindow'].includes(name) ? [row] : [row, previewButton(name)]);
+
   const checkbox = (text) => {
     const input = make('input', { type: 'checkbox' });
     return { input, row: make('label', {}, [input, make('span', { textContent: text })]) };
@@ -57,6 +82,9 @@
     { name: 'motions', title: '角色小動作（伸懶腰、喝咖啡、做完一輪跳一下…）' },
     { name: 'pretendBusy', title: '裝忙（兩個閒著的角色湊到同一張桌子，被你發現就散開）' },
     { name: 'peeking', title: '偷看（閒著的角色躡手躡腳去看正在忙的角色）' },
+    { name: 'cardAlive', title: '角色卡小人的表情（舉手、抱頭、打瞌睡）' },
+    { name: 'officeWindow', title: '辦公室小窗（浮在角落、可拖曳，預設關）' },
+    { name: 'actionPanel', title: '辦公室右側的動作面板（按一下叫小人跳一下、集合、丟球…）' },
     { name: 'festival', title: '節慶佈置與節日台詞' },
   ];
   // 每組兩個數字欄位：設定裡的欄位名、上下限、前後的說明字
@@ -67,13 +95,18 @@
   ];
 
   const EFFECT_OFF = 'off';
-  const close = () => document.getElementById(ROOT_ID)?.remove();
+  const close = () => {
+    window.__paOfficeFunPreview?.stop();
+    document.getElementById(ROOT_ID)?.remove();
+  };
 
   const buildForm = () => {
     const switches = SWITCHES.map(({ name, title }) => ({ name, ...checkbox(title) }));
     const numbers = NUMBER_GROUPS.map((group) => ({ ...group, inputs: group.fields.map((_, index) => numberInput({ name: `${group.name}（${index + 1}）`, min: group.range.min, max: group.range.max })) }));
     const effect = make('select', {}, [...fun().EFFECT_KINDS, { id: EFFECT_OFF, title: '🚫 關閉' }].map(({ id, title }) => make('option', { value: id, textContent: title })));
     effect.setAttribute('aria-label', '打字特效的樣式');
+    // 還沒儲存的樣式也能先看
+    const previewEffect = ui().button({ text: '▶ 看一下', title: '在右邊演一次給你看', onClick: () => effect.value !== EFFECT_OFF && preview('flames', effect.value) });
     const categories = calc.CATEGORIES.map(({ id, title }) => {
       const textarea = make('textarea', { spellcheck: false, placeholder: '一行一句；清空就不講話' });
       textarea.setAttribute('aria-label', `${title}的台詞`);
@@ -94,8 +127,12 @@
     const isFestival = ({ id }) => calc.FESTIVAL_CATEGORIES.some((festival) => festival.id === id);
     const blockOf = ({ row, textarea }) => make('div', {}, [row, textarea]);
     const body = make('div', { className: 'pa-ol-body' }, [
-      ...switches.map(({ row }) => row),
-      numbersRow(['打字特效', effect]),
+      ...SECTIONS.flatMap(({ title, names }) => [
+        make('h4', { textContent: title }),
+        ...names.map((name) => withPreview(switches.find((item) => item.name === name).row, name)),
+        ...(title === '打字時' ? [make('div', { className: 'pa-ol-item' }, [numbersRow(['打字特效', effect]), previewEffect])] : []),
+      ]),
+      make('h4', { textContent: '多久一次' }),
       ...numbers.map(({ inputs, words }) => numbersRow([words[0], inputs[0], words[1], inputs[1], words[2]])),
       make('h4', { textContent: '什麼時候講、講什麼' }),
       ...categories.filter((category) => !isFestival(category)).map(blockOf),
@@ -143,7 +180,13 @@
     const box = make('div', { className: 'pa-ol-box' }, [
       make('h3', { textContent: '辦公室互動設定' }),
       make('div', { className: 'pa-ol-hint', textContent: `一行一句，每句最多 ${calc.MAX_LINE_LENGTH} 個字、每類最多 ${calc.MAX_LINES} 句。清空某一類就代表那一類不講話。只存在這台電腦。` }),
-      form.body,
+      make('div', { className: 'pa-ol-split' }, [
+        form.body,
+        make('div', { className: 'pa-ol-side' }, [
+          make('div', { id: SCREEN_ID }),
+          make('div', { className: 'pa-ol-caption', textContent: '按左邊的「▶ 看一下」，在這裡演給你看。' }),
+        ]),
+      ]),
       make('div', { className: 'pa-ol-buttons' }, [
         ui().button({ text: '還原預設', title: '把預設的台詞與設定填回來（按儲存才生效）', onClick: restore }),
         ui().button({ text: '取消', onClick: cancel }),

@@ -23,16 +23,7 @@ export const FRAME_H = CHAR_FRAME_H;
 /** Frames per sheet row, and the rows (facings). */
 export const FRAMES_PER_ROW = CHAR_FRAMES_PER_ROW;
 export const ROW_NAMES = CHARACTER_DIRECTIONS;
-export const FRAME_NAMES = [
-  'walk1',
-  'walk2',
-  'walk3',
-  'type1',
-  'type2',
-  'read1',
-  'read2',
-  'seated',
-];
+export const FRAME_NAMES = ['走路1', '走路2', '走路3', '打字1', '打字2', '看書1', '看書2', '坐著'];
 /** The front walk1 face, for the eye shape cards. */
 export const FACE = { x: 2, y: 11, w: 12, h: 7 } as const;
 

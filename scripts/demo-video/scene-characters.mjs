@@ -1,0 +1,42 @@
+// 角色互動：動作面板叫小人做動作 → 等你的人舉手 → 換造型 → 角色名單
+import { makeStage, sleep } from './lib.mjs';
+import { closeAll, launch, showOffice, rename, button, card } from './crew.mjs';
+const s = await makeStage('characters'); const { page } = s;
+await page.run(`document.querySelector('.chv-close')?.click()`);
+await closeAll(page);
+await sleep(2500);
+const ids = [];
+for (const name of ['shop', 'blog', 'notes', 'weather']) {
+  const id = await launch(page, name);
+  await rename(page, { id, name });
+  ids.push(id);
+}
+await showOffice(page, { selected: ids[0] });
+const action = (text) => button(text, `document.getElementById('pa-office-actions')`);
+await s.start();
+s.cam({ x: 960, y: 540, zoom: 1.25 });
+s.say('小人不只會工作，也有戲', 'Your agents have a life of their own');
+await sleep(900);
+await s.click(action('應援'), { ms: 700 });
+await sleep(1700);
+await s.click(action('喝咖啡'), { ms: 450 });
+await sleep(1500);
+await s.click(action('集合'), { ms: 450 });
+await sleep(2600);
+s.cam({ zoom: 1, ms: 600 });
+s.say('誰在等你，會舉手', 'Whoever waits for you raises a hand');
+await page.run(`window.__pixelAgents.getOffice().officeState.showPermissionBubble(${ids[1]})`);
+await sleep(2400);
+await page.run(`window.__pixelAgents.getOffice().officeState.clearPermissionBubble(${ids[1]})`);
+s.say('右鍵，換成你喜歡的樣子', 'Right-click to change the look');
+await s.click(card(ids[2]), { button: 'right', ms: 600 });
+await sleep(700);
+await s.click(button('換造型'), { ms: 500 });
+await sleep(1200);
+await s.click(`document.querySelector('button[aria-label="角色 2"]')`, { ms: 500 });
+await sleep(1500);
+s.say('自己捏、請 Claude 畫，或用圖片轉', 'Build one, ask Claude, or convert an image');
+await page.run(`window.__pixelAgents.getActions().openCharacters()`);
+await sleep(2800);
+await s.stop();
+await page.run(`document.querySelector('.chv-close')?.click()`);

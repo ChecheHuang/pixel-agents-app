@@ -7,6 +7,7 @@ mod app_port;
 mod backend;
 mod bmad;
 mod bundled_archive;
+mod character_maker;
 mod chats;
 mod claude_sessions;
 mod desktop_capture;
@@ -175,10 +176,10 @@ async fn set_theme(app: AppHandle, theme: String) -> Result<(), String> {
 /// language 是 Claude Code 內建設定（系統提示要求用這個語言回覆）；思考語言由 plugin 的 SessionStart hook 要求
 const CLAUDE_SETTINGS_FILE: &str = "claude-settings.json";
 const CLAUDE_LANGUAGE: &str = "Traditional Chinese (Taiwan)";
-/// 設定面板「省額度模式」存檔：開著時新開的 agent 主模型用 Sonnet，卡住時請教 Opus（Claude Code 的 advisor，需要 v2.1.260 以上）
+/// 設定面板「省額度模式」存檔：開著時新開的 agent 用 Sonnet、思考強度 medium。
+/// 檔名與指令名的 advisor 是舊稱（以前還會請教 Opus，Claude Code 已棄用 advisor）；改名會讓使用者存的開關與設定備份失效
 const ADVISOR_MODE_FILE: &str = "advisor-mode";
 const ADVISOR_MAIN_MODEL: &str = "sonnet";
-const ADVISOR_MODEL: &str = "opus";
 const ADVISOR_EFFORT_LEVEL: &str = "medium";
 
 fn is_advisor_mode() -> bool {
@@ -238,7 +239,6 @@ fn claude_settings_json(theme: &str) -> String {
     // --settings 的優先順序高於使用者的 ~/.claude/settings.json，所以只影響小程式開的 agent；關著時不指定，沿用使用者自己的模型
     if is_advisor_mode() {
         settings["model"] = serde_json::json!(ADVISOR_MAIN_MODEL);
-        settings["advisorModel"] = serde_json::json!(ADVISOR_MODEL);
         // thinking token 算輸出 token；medium 對一般寫程式夠用。idle compaction 刻意保留（使用者認為重要）
         settings["effortLevel"] = serde_json::json!(ADVISOR_EFFORT_LEVEL);
         // 閒置時 Claude Code 會自己送請求產生「下一句建議」與「回來時的一行回顧」，省額度模式下關掉
@@ -1200,6 +1200,10 @@ fn main() {
             existing_directories,
             create_project_folder,
             create_chat_folder,
+            character_maker::character_sheet,
+            character_maker::character_accept,
+            character_maker::character_import,
+            character_maker::character_export,
             chats::chat_list,
             chats::chat_move,
             chats::chat_delete,
@@ -1257,6 +1261,7 @@ fn main() {
             files::files_watch,
             files::files_delete,
             files::files_reveal,
+            files::files_open_folder,
             files::files_sheet,
             git::git_stage,
             git::git_unstage,
@@ -1411,6 +1416,10 @@ fn main() {
                     .initialization_script(include_str!("office-fun-calc.js"))
                     .initialization_script(include_str!("office-fun.js"))
                     .initialization_script(include_str!("office-fun-editor.js"))
+                    .initialization_script(include_str!("office-fun-preview.js"))
+                    .initialization_script(include_str!("office-actions.js"))
+                    .initialization_script(include_str!("character-image-calc.js"))
+                    .initialization_script(include_str!("character-maker.js"))
                     .initialization_script(include_str!("office-decor.js"))
                     .initialization_script(include_str!("office-ball.js"))
                     // 終端機頭像的表情與摸頭（terminal.js 畫好頭像後叫它；台詞與開關借 office-fun 的）

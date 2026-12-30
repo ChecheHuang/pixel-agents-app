@@ -248,6 +248,7 @@
         : [
             menuItem({ text: '📖 瀏覽檔案（不開 agent）', onClick: () => browseFolder(path) }),
             menuItem({ text: '📂 在檔案總管顯示', onClick: () => revealFolder(path) }),
+            menuItem({ text: '🎭 固定角色…', onClick: () => { closeMenu(); window.__pixelAgents?.getActions()?.pickFolderLook(listedDirectories().find((entry) => folderKey(entry.path) === folderKey(path))?.path ?? path); } }),
           ]),
       menuItem({ text: '🏷 編輯標籤…', onClick: () => editTags({ path, anchor }) }),
       menuItem({ text: '✏️ 重新命名…', onClick: () => renameFolder({ path, title, anchor }) }),

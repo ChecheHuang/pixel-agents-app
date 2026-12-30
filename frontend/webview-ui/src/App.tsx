@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { CharactersView } from './characters/ui/CharactersView.js';
+import {
+  AddCharacterCard,
+  ImageCards,
+  ImagePreview,
+  type ImageSelection,
+} from './characters/ui/ImageCharacters.js';
 import { AgentCardBar } from './components/AgentCardBar.js';
 import { BottomToolbar } from './components/BottomToolbar.js';
 import { ConnectionIndicator } from './components/ConnectionIndicator.js';
@@ -9,7 +15,9 @@ import { DirectoryModal } from './components/DirectoryModal.js';
 import { EditActionBar } from './components/EditActionBar.js';
 import { LightSwitch } from './components/LightSwitch.js';
 import { LoadingScene } from './components/LoadingScene.js';
+import { LookPickerDialog } from './components/LookPickerDialog.js';
 import { MigrationNotice } from './components/MigrationNotice.js';
+import { OfficeWindow } from './components/OfficeWindow.js';
 import { OffWorkDialog } from './components/OffWorkDialog.js';
 import { SettingsModal } from './components/SettingsModal.js';
 import { TerminalDrawer } from './components/TerminalDrawer.js';
@@ -41,13 +49,14 @@ import { OfficeCanvas } from './office/components/OfficeCanvas.js';
 import { ToolOverlay } from './office/components/ToolOverlay.js';
 import { EditorState } from './office/editor/editorState.js';
 import { EditorToolbar } from './office/editor/EditorToolbar.js';
-import { OfficeState } from './office/engine/officeState.js';
 import { exportLayoutToFile } from './office/layout/exportLayout.js';
 import { isRotatable } from './office/layout/furnitureCatalog.js';
 import { migrateLayoutColors } from './office/layout/layoutSerializer.js';
 import { turnLightsOff, turnLightsOn } from './office/lights.js';
+import { getOfficeState, officeStateRef } from './office/officeStateInstance.js';
 import { overlayProjection } from './office/projection.js';
 import { getPetCount } from './office/sprites/petSpriteData.js';
+import { getLoadedCharacterCount } from './office/sprites/spriteData.js';
 import { EditTool, type OfficeLayout, TILE_SIZE } from './office/types.js';
 import { isE2E } from './runtime.js';
 import { installTestHooks } from './testHooks.js';
@@ -57,20 +66,12 @@ import { useUsageBridge } from './usage/useUsageBridge.js';
 import { isWorkshop } from './workshopHost.js';
 
 // Game state lives outside React — updated imperatively by message handlers
-const officeStateRef = { current: null as OfficeState | null };
 const editorState = new EditorState();
 
 // Test-only observability hooks (message/sound logs, addAgent wrapper, selectAgent).
 // Installed only under the e2e harness so they never patch prototypes or grow
 // unbounded logs in a real user's session.
 if (isE2E) installTestHooks(officeStateRef);
-
-function getOfficeState(): OfficeState {
-  if (!officeStateRef.current) {
-    officeStateRef.current = new OfficeState();
-  }
-  return officeStateRef.current;
-}
 
 function App() {
   const editor = useEditorActions(getOfficeState, editorState);
@@ -140,7 +141,15 @@ function App() {
     setIsSettingsOpen(false);
     setIsCharactersOpen(true);
   }, []);
-  const closeCharacters = useCallback(() => setIsCharactersOpen(false), []);
+  const [imageSelection, setImageSelection] = useState<ImageSelection>(null);
+  const closeCharacters = useCallback(() => {
+    setIsCharactersOpen(false);
+    setImageSelection(null);
+  }, []);
+  const showNewImageCharacter = useCallback(() => {
+    setImageSelection('newest');
+    openCharacters();
+  }, [openCharacters]);
   const [isDebugMode, setIsDebugMode] = useState(false);
   const [alwaysShowOverlay, setAlwaysShowOverlay] = useState(false);
 
@@ -216,6 +225,47 @@ function App() {
     if (isLightsOff) turnLightsOn();
     else setIsLeaving(true);
   }, [isLightsOff]);
+
+  // 換造型：哪個 agent 正在挑
+  const [lookAgentId, setLookAgentId] = useState<number | null>(null);
+  const applyLook = useCallback(
+    (palette: number) => {
+      if (lookAgentId === null) return;
+      const office = getOfficeState();
+      office.setAgentLook(lookAgentId, palette, 0);
+      transport.send({ type: 'saveAgentSeats', seats: office.getPersistableSeats() });
+      setLookAgentId(null);
+    },
+    [lookAgentId],
+  );
+
+  // 全員隨機換裝：角色夠用時不重複
+  const shuffleLooks = useCallback(() => {
+    const office = getOfficeState();
+    const agents = Array.from(office.characters.values()).filter((ch) => !ch.isSubagent);
+    const count = getLoadedCharacterCount();
+    const deck = Array.from({ length: count }, (_, palette) => ({ palette, key: Math.random() }))
+      .sort((a, b) => a.key - b.key)
+      .map(({ palette }) => palette);
+    agents.forEach((ch, i) => office.setAgentLook(ch.id, deck[i % deck.length], 0));
+    transport.send({ type: 'saveAgentSeats', seats: office.getPersistableSeats() });
+  }, []);
+
+  // 資料夾固定角色：存進資料夾的預設角色，之後在那裡開的 agent 就穿它
+  const [lookFolderPath, setLookFolderPath] = useState<string | null>(null);
+  const lookFolder = directories.find((d) => d.path === lookFolderPath);
+  const saveFolderLook = (characters: number[]) => {
+    if (lookFolder)
+      transport.send({
+        type: 'saveDirectory',
+        name: lookFolder.name,
+        path: lookFolder.path,
+        previousPath: lookFolder.path,
+        characters,
+        characterOrder: 'priority',
+      });
+    setLookFolderPath(null);
+  };
 
   // Sync alwaysShowOverlay from persisted settings
   useEffect(() => {
@@ -460,6 +510,11 @@ function App() {
         selectAgent: handleCardSelect,
         showFolders,
         toggleLights,
+        pickLook: setLookAgentId,
+        openCharacters,
+        showNewImageCharacter,
+        pickFolderLook: setLookFolderPath,
+        shuffleLooks,
       },
       { officeState: getOfficeState(), zoom, panRef },
     );
@@ -483,6 +538,9 @@ function App() {
     handleCardSelect,
     showFolders,
     toggleLights,
+    openCharacters,
+    showNewImageCharacter,
+    shuffleLooks,
   ]);
 
   // The conversation search: open (and where it looks) or null.
@@ -950,8 +1008,64 @@ function App() {
         roomy={isMobile}
       />
 
+      <LookPickerDialog
+        isOpen={lookAgentId !== null}
+        onAddNew={() => {
+          setLookAgentId(null);
+          openCharacters();
+        }}
+        current={
+          lookAgentId === null
+            ? null
+            : (getOfficeState().characters.get(lookAgentId)?.palette ?? null)
+        }
+        onPick={applyLook}
+        onClose={() => setLookAgentId(null)}
+      />
+
+      {isWorkshop && <OfficeWindow />}
+
+      <LookPickerDialog
+        isOpen={lookFolder !== undefined}
+        title={`${lookFolder?.name ?? ''}：固定角色`}
+        current={lookFolder?.characters?.[0] ?? null}
+        onPick={(palette) => saveFolderLook([palette])}
+        onAuto={() => saveFolderLook([])}
+        onAddNew={() => {
+          setLookFolderPath(null);
+          openCharacters();
+        }}
+        onClose={() => setLookFolderPath(null)}
+      />
+
       {isCharactersOpen && !officeReadOnly && (
-        <CharactersView phone={isMobile} onClose={closeCharacters} />
+        <CharactersView
+          phone={isMobile}
+          onClose={closeCharacters}
+          images={{
+            slots: (close) => ({
+              cards: (
+                <ImageCards
+                  directories={externalAssetDirectories}
+                  selected={imageSelection}
+                  onSelect={setImageSelection}
+                />
+              ),
+              addCard: (build) => (
+                <AddCharacterCard
+                  onBuild={() => {
+                    setImageSelection(null);
+                    build();
+                  }}
+                  onLeave={close}
+                />
+              ),
+              onPickProfile: () => setImageSelection(null),
+              isImageSelected: imageSelection !== null,
+            }),
+            view: <ImagePreview directories={externalAssetDirectories} selected={imageSelection} />,
+          }}
+        />
       )}
 
       <SettingsModal

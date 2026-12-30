@@ -14,6 +14,26 @@ export const pickFolder: (() => Promise<string | null>) | null = invoke
   ? async () => ((await invoke('pick_folder')) as string | null) ?? null
   : null;
 
+interface CharacterMakerScript {
+  open: () => void;
+  openImage: () => void;
+}
+
+/** 工坊的畫角色視窗（src/character-maker.js）；沒有工坊時是 null。 */
+export const characterMaker: { draw: () => void; fromImage: () => void } | null = invoke
+  ? {
+      draw: () =>
+        (window as { __paCharacterMaker?: CharacterMakerScript }).__paCharacterMaker?.open(),
+      fromImage: () =>
+        (window as { __paCharacterMaker?: CharacterMakerScript }).__paCharacterMaker?.openImage(),
+    }
+  : null;
+
+/** 收下的圖片角色原圖（data URL），匯出分享用；沒有工坊時是 null。 */
+export const exportImageCharacter: ((directory: string) => Promise<string>) | null = invoke
+  ? async (directory) => (await invoke('character_export', { directory })) as string
+  : null;
+
 interface FolderPickerScript {
   createFolder?: () => Promise<{ path: string } | null>;
 }

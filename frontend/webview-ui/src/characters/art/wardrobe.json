@@ -3,7 +3,7 @@
     "body": [
       {
         "id": "flat",
-        "label": "Flat",
+        "label": "平胸",
         "swaps": {
           "Pale": {
             "#493e38": "#705e56",
@@ -45,7 +45,7 @@
       },
       {
         "id": "bust",
-        "label": "Bust",
+        "label": "有胸",
         "swaps": {
           "Pale": {
             "#493e38": "#705e56",
@@ -249,7 +249,7 @@
       },
       {
         "id": "tshirt",
-        "label": "T-Shirt",
+        "label": "T 恤",
         "neutral": true,
         "swaps": {
           "Original": {
@@ -458,7 +458,7 @@
       },
       {
         "id": "dress",
-        "label": "Dress",
+        "label": "洋裝",
         "neutral": true,
         "swaps": {
           "Red": {
@@ -525,7 +525,7 @@
       },
       {
         "id": "parted",
-        "label": "Parted",
+        "label": "旁分",
         "neutral": true,
         "swaps": {
           "White": {
@@ -579,7 +579,7 @@
       },
       {
         "id": "mop",
-        "label": "Mop",
+        "label": "蓬蓬頭",
         "neutral": true,
         "swaps": {
           "Original": {
@@ -594,7 +594,7 @@
       },
       {
         "id": "bob",
-        "label": "Bob",
+        "label": "鮑伯頭",
         "neutral": true,
         "swaps": {
           "Original": {
@@ -666,7 +666,7 @@
       },
       {
         "id": "side_swept",
-        "label": "Side-swept",
+        "label": "側瀏海",
         "neutral": true,
         "swaps": {
           "Original": {
@@ -678,7 +678,7 @@
       },
       {
         "id": "shoulder_length",
-        "label": "Shoulder-length",
+        "label": "及肩",
         "neutral": true,
         "swaps": {
           "Original": {
@@ -694,7 +694,7 @@
     "hat": [
       {
         "id": "badge_cap",
-        "label": "Badge cap",
+        "label": "徽章帽",
         "neutral": true,
         "swaps": {
           "Original": {
@@ -742,7 +742,7 @@
     "necklace": [
       {
         "id": "necklace",
-        "label": "With coin",
+        "label": "附墜飾",
         "swaps": {
           "Silver": {
             "#6b4a12": "#4e535a",
@@ -769,7 +769,7 @@
       },
       {
         "id": "necklace_chain",
-        "label": "Chain only",
+        "label": "只有鍊子",
         "swaps": {
           "Silver": {
             "#6b4a12": "#4e535a",
@@ -909,7 +909,7 @@
     "watch": [
       {
         "id": "watch",
-        "label": "Left",
+        "label": "左邊",
         "swaps": {
           "Silver": {
             "#6b4a12": "#4e535a",
@@ -936,7 +936,7 @@
       },
       {
         "id": "watch_right",
-        "label": "Right",
+        "label": "右邊",
         "swaps": {
           "Silver": {
             "#6b4a12": "#4e535a",
@@ -963,7 +963,7 @@
       },
       {
         "id": "watch_both",
-        "label": "Both",
+        "label": "兩個都要",
         "swaps": {
           "Silver": {
             "#6b4a12": "#4e535a",
@@ -1194,11 +1194,11 @@
           "hex": "#8d2d27"
         },
         {
-          "label": "Shoulder-length",
+          "label": "及肩",
           "hex": "#b04e26"
         },
         {
-          "label": "Side-swept",
+          "label": "側瀏海",
           "hex": "#342218"
         },
         {
@@ -1214,7 +1214,7 @@
           "hex": "#cc741d"
         },
         {
-          "label": "Mop",
+          "label": "蓬蓬頭",
           "hex": "#8f6439"
         },
         {
@@ -6648,11 +6648,11 @@
           "hex": "#8d2d27"
         },
         {
-          "label": "Shoulder-length",
+          "label": "及肩",
           "hex": "#b04e26"
         },
         {
-          "label": "Side-swept",
+          "label": "側瀏海",
           "hex": "#342218"
         },
         {
@@ -6668,7 +6668,7 @@
           "hex": "#cc741d"
         },
         {
-          "label": "Mop",
+          "label": "蓬蓬頭",
           "hex": "#8f6439"
         },
         {
@@ -7506,11 +7506,11 @@
           "hex": "#2a3240"
         },
         {
-          "label": "Tortoise",
+          "label": "玳瑁",
           "hex": "#6b3b1c"
         },
         {
-          "label": "Aviator",
+          "label": "飛行員",
           "hex": "#c99a2e"
         },
         {
@@ -7604,11 +7604,11 @@
           "hex": "#2a3240"
         },
         {
-          "label": "Tortoise",
+          "label": "玳瑁",
           "hex": "#6b3b1c"
         },
         {
-          "label": "Aviator",
+          "label": "飛行員",
           "hex": "#c99a2e"
         },
         {

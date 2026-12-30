@@ -6,7 +6,7 @@ import { CHARACTER_PROFILE_VERSION, type CharacterProfile } from './characterPro
  */
 const CAST: readonly Omit<CharacterProfile, 'v'>[] = [
   {
-    name: 'Suit',
+    name: '西裝',
     body: 'flat',
     eyeShape: 'plain',
     under: 'basic',
@@ -21,7 +21,7 @@ const CAST: readonly Omit<CharacterProfile, 'v'>[] = [
     },
   },
   {
-    name: 'Dress',
+    name: '洋裝',
     body: 'bust',
     eyeShape: 'lashes',
     utop: 'basic',
@@ -34,7 +34,7 @@ const CAST: readonly Omit<CharacterProfile, 'v'>[] = [
     },
   },
   {
-    name: 'Spike',
+    name: '刺蝟頭',
     body: 'flat',
     eyeShape: 'plain',
     under: 'basic',
@@ -50,7 +50,7 @@ const CAST: readonly Omit<CharacterProfile, 'v'>[] = [
     },
   },
   {
-    name: 'Aura',
+    name: '阿歐拉',
     body: 'bust',
     eyeShape: 'plain',
     utop: 'basic',
@@ -66,7 +66,7 @@ const CAST: readonly Omit<CharacterProfile, 'v'>[] = [
     },
   },
   {
-    name: 'Tidy',
+    name: '整齊',
     body: 'bust',
     eyeShape: 'lashes',
     utop: 'basic',
@@ -82,7 +82,7 @@ const CAST: readonly Omit<CharacterProfile, 'v'>[] = [
     },
   },
   {
-    name: 'Bob',
+    name: '鮑伯',
     body: 'flat',
     eyeShape: 'plain',
     under: 'basic',

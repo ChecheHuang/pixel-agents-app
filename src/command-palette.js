@@ -92,7 +92,18 @@
   const needsOf = (command) => NEEDS[command.group] ?? '現在畫面上沒有這個入口';
 
   // group 只用來在清單右邊標示類別；shortcut 會出現在清單與「快捷鍵一覽」
+  // 終端機正在顯示的那個，沒有就用辦公室裡選到的
+  const currentAgentId = () => {
+    const state = window.__pixelAgents?.getState();
+    return state?.shownAgentId ?? state?.focusedAgentId ?? null;
+  };
+
   const STATIC_COMMANDS = [
+    { id: 'open-folder', group: '檔案', title: '用檔案總管打開這個 agent 的資料夾', keywords: 'explorer finder 資料夾 根目錄 開啟', isAvailable: () => currentAgentId() !== null && Boolean(window.__pixelAgentsApp?.openFolderOf), run: () => window.__pixelAgentsApp.openFolderOf(currentAgentId()) },
+    { id: 'change-look', group: '外觀', title: '換造型（目前這個 agent 的小人）', keywords: 'character 角色 換角色 小人 造型 skin', isAvailable: () => currentAgentId() !== null, run: () => window.__pixelAgents.getActions()?.pickLook(currentAgentId()) },
+    { id: 'shuffle-looks', group: '外觀', title: '🎲 全員隨機換裝', keywords: 'character 角色 換裝 造型 隨機 shuffle', isAvailable: () => currentAgentId() !== null, run: () => window.__pixelAgents.getActions()?.shuffleLooks() },
+    { id: 'roster', group: '外觀', title: '角色名單（看全部角色、編輯）', keywords: 'character 角色 名冊 編輯 roster', isAvailable: () => Boolean(window.__pixelAgents?.getActions()), run: () => window.__pixelAgents.getActions()?.openCharacters() },
+    { id: 'new-character', group: '外觀', title: '請 Claude 畫一個新角色', keywords: 'character 角色 素材 換角色 畫', isAvailable: () => Boolean(window.__paCharacterMaker), run: () => window.__paCharacterMaker.open() },
     { id: 'chat', group: '開新的', title: '新對話（不用選資料夾）', keywords: 'chat 聊天 💬', ...clickOf('#pa-avatar-chat') },
     { id: 'shell', group: '開新的', title: '開終端機（不跑 Claude）', keywords: 'shell bash powershell >_', isAvailable: () => Boolean(window.__paOpenShellMenu && visible('#pa-avatar-add')), run: () => window.__paOpenShellMenu() },
     { id: 'browser', group: '開新的', title: '打開瀏覽器視窗（開一個新分頁）', keywords: 'browser 網頁 chrome 分頁 🌐', isAvailable: () => Boolean(window.__paBrowserApi), run: () => window.__paBrowserApi.newTab().catch((error) => ui().notice({ title: '開不了瀏覽器', lines: [String(error)] })) },

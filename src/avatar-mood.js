@@ -30,7 +30,7 @@
     .${MARKS_CLASS} { z-index: 5; }
     .pa-mood { position: absolute; left: 0; top: 0; image-rendering: pixelated; background-size: 100% 100%; pointer-events: none; }
     .pa-pet-hit { position: absolute; top: 0; pointer-events: auto; cursor: pointer; }
-    .xterm .pa-pet-line {
+    :is(.xterm, .pa-mood-demo) .pa-pet-line {
       position: absolute; top: 4px; width: max-content; max-width: 260px; padding: 4px 10px; box-sizing: border-box;
       font-family: var(--pa-font) !important; font-size: 13px; line-height: 1.4; overflow-wrap: anywhere;
       color: #2a2438; background: #fff6e8; border: 2px solid #2a2438; border-radius: 12px 12px 12px 3px;
@@ -300,7 +300,33 @@
     if (terminal) recordOf(terminal).hasScrolledUp = true;
   };
 
-  window.__paAvatarMood = Object.freeze({ onRender, tick, placeOnAvatar, removeFromAvatar });
+  // 設定裡的預覽：同一套圖貼在示範頭像上。容器被清掉時計時器自己停
+  const DEMO_MOOD_MS = 1500;
+  const demo = ({ container, avatar, kind }) => {
+    const layer = Object.assign(document.createElement('div'), { className: LAYER_CLASS });
+    const frame = document.createElement('div');
+    frame.className = 'pa-mood-demo';
+    Object.assign(frame.style, { position: 'relative', width: `${avatar.width}px`, height: `${avatar.height}px`, margin: '70px 0 0 40px', alignSelf: 'flex-start' });
+    layer.style.width = `${avatar.width}px`;
+    frame.append(avatar, layer);
+    container.replaceChildren(frame);
+    if (kind === 'pet') {
+      avatar.style.cursor = 'pointer';
+      avatar.addEventListener('click', () => pet({ layer, avatar, width: avatar.width }));
+      return pet({ layer, avatar, width: avatar.width });
+    }
+    const badge = layer.appendChild(makeMood());
+    const moods = ['happy', 'sweat', 'hand'];
+    const show = (index) => {
+      if (!badge.isConnected) return;
+      const name = moods[index % moods.length];
+      paint({ node: badge, name, x: avatar.width - imageOf(name).width, y: 0 });
+      setTimeout(() => show(index + 1), DEMO_MOOD_MS);
+    };
+    show(0);
+  };
+
+  window.__paAvatarMood = Object.freeze({ onRender, tick, placeOnAvatar, removeFromAvatar, demo });
 
   const start = () => {
     document.head.append(Object.assign(document.createElement('style'), { textContent: STYLE }));

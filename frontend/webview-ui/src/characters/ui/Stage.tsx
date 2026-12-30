@@ -33,6 +33,7 @@ import {
   type SpriteView,
 } from './pixelCanvas.js';
 import { useStudio } from './studio.js';
+import { ANIM_ZH, DIRECTION_ZH } from './zh.js';
 
 type Anim = keyof typeof CHARACTER_ANIM_MS;
 const ANIMS: readonly Anim[] = ['walk', 'type', 'read'];
@@ -50,6 +51,7 @@ export interface StageScales {
 function Segmented<T extends string>(props: {
   label: string;
   options: readonly T[];
+  names: Record<string, string>;
   value: T;
   onChange: (value: T) => void;
 }) {
@@ -62,7 +64,7 @@ function Segmented<T extends string>(props: {
           aria-pressed={props.value === option}
           onClick={() => props.onChange(option)}
         >
-          {option[0].toUpperCase() + option.slice(1)}
+          {props.names[option]}
         </button>
       ))}
     </div>
@@ -140,7 +142,7 @@ function Preview({ anim, facing, scales }: { anim: Anim; facing: Facing; scales:
               }}
               aria-hidden
             />
-            <figcaption>{dir}</figcaption>
+            <figcaption>{DIRECTION_ZH[dir]}</figcaption>
           </figure>
         ))}
       </div>
@@ -230,7 +232,7 @@ function ExportSheet({ fixedScale }: { fixedScale: number | null }) {
   return (
     <div className="chv-sheetbox">
       <h2>
-        Export sheet · {SHEET_W} × {SHEET_H}
+        匯出的精靈圖 · {SHEET_W} × {SHEET_H}
       </h2>
       <div className="chv-sheet-wrap" ref={wrapRef}>
         <div
@@ -244,7 +246,7 @@ function ExportSheet({ fixedScale }: { fixedScale: number | null }) {
               {name}
             </div>
           ))}
-          <div className="chv-sheet-row">{ROW_NAMES[0]}</div>
+          <div className="chv-sheet-row">{DIRECTION_ZH[ROW_NAMES[0]]}</div>
           <canvas
             ref={canvas}
             onClick={onClick}
@@ -253,7 +255,7 @@ function ExportSheet({ fixedScale }: { fixedScale: number | null }) {
           />
           {ROW_NAMES.slice(1).map((name) => (
             <div key={name} className="chv-sheet-row">
-              {name}
+              {DIRECTION_ZH[name]}
             </div>
           ))}
           <div className="chv-sheet-note">
@@ -274,8 +276,14 @@ export function Stage({ scales, ref }: { scales: StageScales; ref?: React.Ref<HT
     <section ref={ref} className="chv-box chv-stage" aria-label="預覽">
       <div className="chv-pin">
         <div className="chv-stage-top">
-          <Segmented label="動畫" options={ANIMS} value={anim} onChange={setAnim} />
-          <Segmented label="朝向" options={FACINGS} value={facing} onChange={setFacing} />
+          <Segmented label="動畫" options={ANIMS} names={ANIM_ZH} value={anim} onChange={setAnim} />
+          <Segmented
+            label="朝向"
+            options={FACINGS}
+            names={DIRECTION_ZH}
+            value={facing}
+            onChange={setFacing}
+          />
           {phone && (
             <Button
               variant="ghost"

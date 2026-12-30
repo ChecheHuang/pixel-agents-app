@@ -23,6 +23,7 @@ import { offeredParts } from '../items.js';
 import { setColor, setPart } from '../profiles.js';
 import { ACCESSORIES, colorArt, type ColorKey, type ColorPicker } from '../slots.js';
 import { useStudio } from './studio.js';
+import { colorZh } from './zh.js';
 
 type Channel = 'h' | 's' | 'b' | 'c';
 const range = (k: Channel, cv: CharacterColor): [number, number] =>
@@ -260,6 +261,8 @@ function ChoiceRow(props: {
   );
 }
 
+const EYE_ROWS_ZH: Record<string, string> = { top: '上面', bottom: '下面', both: '兩格' };
+
 export function ColorPanel({ picker }: { picker: ColorPicker }) {
   const { renderer, profile, edit, pickerOpen, setPickerOpen, cast } = useStudio();
   const key: ColorKey = picker.key;
@@ -335,8 +338,8 @@ export function ColorPanel({ picker }: { picker: ColorPicker }) {
             type="button"
             className="chv-sw"
             style={sq.hex ? { background: sq.hex } : undefined}
-            title={sq.label}
-            aria-label={`${picker.label} ${sq.label}`}
+            title={colorZh(sq.label)}
+            aria-label={`${picker.label} ${colorZh(sq.label)}`}
             aria-pressed={sq.pressed}
             onClick={() => choose(sq.value())}
           />
@@ -359,8 +362,8 @@ export function ColorPanel({ picker }: { picker: ColorPicker }) {
           label="顏色套用於"
           options={EYE_ROWS.map((rows) => ({
             id: rows,
-            label: rows[0].toUpperCase() + rows.slice(1),
-            title: `Colour the ${rows === 'both' ? 'whole eye' : `${rows} pixel of each eye`} in every frame`,
+            label: EYE_ROWS_ZH[rows],
+            title: `每一格的${rows === 'both' ? '整顆眼睛' : `眼睛${EYE_ROWS_ZH[rows]}那一格`}都上色`,
             pressed: (profile.eyeRows ?? DEFAULT_EYE_ROWS) === rows,
             onClick: () =>
               edit((p) => {

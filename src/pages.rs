@@ -620,6 +620,17 @@ pub async fn page_reveal(path: String) -> Result<(), String> {
 }
 
 /// 開檔案總管（Mac 是 Finder）並選到這個檔案
+pub(crate) fn open_folder(dir: &Path) -> Result<(), String> {
+    // 只開資料夾：傳檔案進來 explorer 會直接執行它
+    if !dir.is_dir() {
+        return Err("找不到這個資料夾".to_string());
+    }
+    let program = if cfg!(windows) { "explorer" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    // explorer 不認正斜線
+    let target = if cfg!(windows) { dir.to_string_lossy().replace('/', "\\").into() } else { dir.as_os_str().to_owned() };
+    std::process::Command::new(program).arg(target).spawn().map(drop).map_err(|e| format!("打不開資料夾：{e}"))
+}
+
 pub(crate) fn reveal_in_folder(page: &Path) -> Result<(), String> {
     #[cfg(windows)]
     let mut command = {

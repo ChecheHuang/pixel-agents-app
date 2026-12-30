@@ -37,6 +37,14 @@ You can also download an installer from [Releases](https://github.com/ChecheHuan
 
 Every character in the office is one Claude agent. Click a character or its avatar card to jump into that agent's terminal. Cards show the agent's name and status, and a speech bubble tells you when an agent is done, asking a question, or waiting for a permission.
 
+The office is alive: characters raise a hand (waiting for you), hold their head (something failed), mutter, stretch, pretend to be busy together or peek at a colleague; there are holiday decorations and a lights-off button. Everything can be switched off, and **▶ 看一下** in the settings previews it. While you look at a terminal or files, avatar cards still show moods, and there is an optional draggable office window.
+
+### Make the characters yours
+
+In the character roster, build one, ask Claude to draw one, or turn a local image into a pixel character (image conversion uses no tokens). Pick who shows up in the **＋** menu, change looks any time, give a folder its own character, shuffle everyone, and export a character to share.
+
+![Characters cheer, drink coffee and gather on request, raise a hand when waiting, and change looks from a right click](docs/media/demo-characters.en.gif)
+
 ### Agents hand work to each other
 
 When one finishes, press **🤝 交給…** (Hand to…) to send its result and a note from you to the next one. Agents can also ask each other directly; you confirm before a message is sent.
@@ -51,7 +59,7 @@ Run several agents on one project, each on its own branch (git worktree), then m
 
 ### A browser your agents can drive
 
-Open several browsers, each with tabs and your logged-in state. Agents operate them through MCP, in the background by default so they do not interrupt you. You can also box-select a region or pick a DOM element and send it to an agent together with your message. When a task needs the logins or extensions in your own Chrome, press 🔍 and choose **用我的 Chrome** (Use my Chrome).
+Tabs are grouped by agent and keep your logged-in state; show the browser in its own window or in the right column. Agents operate them through MCP, in the background by default so they do not interrupt you. You can also box-select a region or pick a DOM element and send it to an agent together with your message. When a task needs the logins or extensions in your own Chrome, press 🔍 and choose **用我的 Chrome** (Use my Chrome).
 
 ![Claude testing a sign-in form by itself in the built-in browser](docs/media/demo-browser.en.gif)
 
@@ -72,7 +80,7 @@ Share a page and people can read it and comment on it. Comments come back to you
 <details>
 <summary><b>Files and Git, like VS Code</b></summary>
 
-Switch between **Claude only**, **Files**, and **Git**. Browse a read-only file tree with syntax highlighting, Markdown/HTML/image/Word/Excel previews, and see changes, side-by-side diffs, commits, and a branch graph. Click a line number in a diff to leave a comment, then paste all comments into Claude at once. Drag files into the terminal to paste their paths. **🛡 Security check** in the Git panel asks the Claude you are looking at to review the current changes, look for XSS, or audit the whole repo; reports go to `.security-reports/` in that repo, which git ignores.
+Switch to **Files** or **Git** (press the lit button again to go back to the terminal). Browse a read-only file tree with syntax highlighting, Markdown/HTML/image/Word/Excel previews, and see changes, side-by-side diffs, commits, and a branch graph. Click a line number in a diff to leave a comment, then paste all comments into Claude at once. Drag files into the terminal to paste their paths. **🛡 Security check** in the Git panel asks the Claude you are looking at to review the current changes, look for XSS, or audit the whole repo; reports go to `.security-reports/` in that repo, which git ignores.
 
 ![Two repos in one folder: review a diff, commit, and open a Git Graph for each](docs/media/demo-git.en.gif)
 
@@ -139,11 +147,15 @@ Screenshots and generated images open right in the app. Compare before and after
   <img src="docs/media/computer-use.png" alt="The Computer use panel: a master switch, a countdown note, and a box to hand a task to an agent" width="320">
 
 - **Public URLs**: share an HTML page or forward a local port through a Cloudflare quick tunnel, no account needed.
-- **BMAD role launcher**: one click to start a BMAD agent role in a project.
+- **BMAD roles**: the bundled role skills are installed for your user, and 🎭 at the bottom right of a terminal brings them into the current chat.
+- **Folders**: **📂** opens an agent's folder in your file manager, you can browse a folder without starting an agent, and **＋** can pick any folder on the computer.
+- **Git extras**: resolve merge conflicts, filter branches, search commits, fetch, and switch repos from the Git Graph.
+- **Housekeeping**: search and pin past chats and pages, compact a chat, resume chats after a restart, one-click updates, export settings, drag to reorder toolbar buttons.
+- **Away from the desk**: LINE remote control and push notifications (ntfy or LINE).
 - **Claude Desktop link**: install the bundled MCP server so Claude Desktop can see each agent's status and read its terminal.
 - **Screen recording** (Windows): record the built-in browser to MP4.
 - **Low idle cost**: idle browser tabs are suspended, polling stops when the window is hidden, and there is a power-saving mode.
-- 8 color themes (including light), page zoom, and system notifications.
+- 14 color themes (including light), page zoom, and system notifications.
 
   <img src="docs/media/appearance.png" alt="The appearance menu: color themes and photo backgrounds" width="240">
 

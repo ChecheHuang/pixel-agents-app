@@ -14,6 +14,7 @@ import { forgetConversations } from './conversations/forgottenConversations.js';
 import type { DisplayNames, NamesSnapshot } from './displayNames.js';
 import { EMPTY_NAMES, sameEntries, titlesOf } from './displayNames.js';
 import type { OfficeState } from './office/engine/officeState.js';
+import type { createPreviewStage, PreviewStage } from './office/preview/previewStage.js';
 import type { ToolActivity } from './office/types.js';
 import type { GpuRenderer } from './terminal/gpuRenderer.js';
 import { attachImeTextareaReset } from './terminal/imeInput.js';
@@ -72,6 +73,16 @@ export interface ExtensionActions {
   showFolders(): void;
   /** The office's light switch: on → the "before you leave" list first; off → on at once. */
   toggleLights(): void;
+  /** Open the look picker for an agent's character. */
+  pickLook(agentId: number): void;
+  /** Open the character roster (view and edit the cast). */
+  openCharacters(): void;
+  /** Open the roster on the image character just added. */
+  showNewImageCharacter(): void;
+  /** Choose the character that agents launched in this folder wear. */
+  pickFolderLook(path: string): void;
+  /** Give every agent in the office a random different character. */
+  shuffleLooks(): void;
 }
 
 /** What a list row stands for: a conversation row, or a Directory row. */
@@ -119,6 +130,11 @@ export interface ExtensionApi {
   fixImeInput(terminal: Terminal): () => void;
   /** The office as it is drawn, or null until the app has rendered once. */
   getOffice(): OfficeView | null;
+  /** A small stage that acts out the office's extras inside `container`, without
+   *  any agent (the host's settings preview). Null until the office exists. */
+  createPreviewStage(container: HTMLElement): PreviewStage | null;
+  /** A head shot of every character, in palette order (the host's launch menu). */
+  characterMugshots(): HTMLCanvasElement[];
   /** What the list row at (or around) an element stands for, or null. */
   getElementData(element: Element): ElementData | null;
   /** Tell the UI what to call agents and conversations (displayNames.ts).
@@ -184,6 +200,9 @@ const NO_GPU_RENDERER: GpuRenderer = {
 export function createExtensionStore(
   transport: Pick<MessageTransport, 'send' | 'onMessage'>,
   createGpuRenderer: (terminal: Terminal) => GpuRenderer = () => NO_GPU_RENDERER,
+  // Wired in by extensionStore.ts: the stage draws on canvases, which tests lack
+  createStage: typeof createPreviewStage | null = null,
+  drawMugshots: () => HTMLCanvasElement[] = () => [],
 ): ExtensionStore {
   let state: ExtensionState | null = null;
   let actions: ExtensionActions | null = null;
@@ -236,6 +255,8 @@ export function createExtensionStore(
           zoom: office.zoom,
           pan: office.panRef.current,
         },
+      createPreviewStage: (container) => createStage?.({ container }) ?? null,
+      characterMugshots: drawMugshots,
       getElementData: dataAround,
       forgetConversations,
       setDisplayNames: (next) =>

@@ -26,6 +26,11 @@ const actions: ExtensionActions = {
   selectAgent: () => {},
   showFolders: () => {},
   toggleLights: () => {},
+  pickLook: () => {},
+  openCharacters: () => {},
+  showNewImageCharacter: () => {},
+  pickFolderLook: () => {},
+  shuffleLooks: () => {},
 };
 
 const office = {

@@ -925,3 +925,28 @@
     grid-template-columns: 1fr;
   }
 }
+.chv-add-menu {
+  display: grid;
+  gap: 4px;
+  align-content: center;
+}
+.chv-desk .chv-imageview {
+  grid-row: stage;
+  grid-column: stage-start / wardrobe-end;
+  z-index: 2;
+  display: grid;
+  place-content: center;
+  gap: 16px;
+  text-align: center;
+}
+.chv-imageview-row {
+  display: flex;
+  gap: 24px;
+  justify-content: center;
+}
+.chv-imageview figure {
+  margin: 0;
+}
+.chv-imageview canvas {
+  image-rendering: pixelated;
+}
