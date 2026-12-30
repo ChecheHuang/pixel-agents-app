@@ -76,7 +76,7 @@ fn title_of(file: &Path) -> String {
 /// async：會逐行讀對話紀錄找標題，不要佔主執行緒（同步的 command 會在主執行緒跑）
 #[tauri::command]
 pub async fn chat_list() -> Vec<Value> {
-    tauri::async_runtime::spawn_blocking(move || chat_list_now()).await.unwrap_or_default()
+    tauri::async_runtime::spawn_blocking(chat_list_now).await.unwrap_or_default()
 }
 
 /// chat_list 的本體：會讀檔或查系統，所以在背景執行緒跑，不佔住其他指令共用的執行緒
@@ -334,8 +334,6 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    // 路徑的寫法（反斜線、不分大小寫）只有 Windows 認得
-    #[cfg(windows)]
     #[test]
     fn pinning_adds_once_and_unpinning_removes() {
         let pins = with_pin(&[], "a", true);
@@ -344,6 +342,8 @@ mod tests {
         assert!(with_pin(&[], "a", false).is_empty());
     }
 
+    // 路徑的寫法（反斜線、不分大小寫）只有 Windows 認得
+    #[cfg(windows)]
     #[test]
     fn only_folders_directly_under_chats_can_be_deleted() {
         let root = Path::new(r"C:\Users\me\AppData\Local\pixel-agents-app\chats");

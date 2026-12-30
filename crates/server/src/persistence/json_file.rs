@@ -28,10 +28,10 @@ use crate::core::world::{RuntimeHandle, World};
 /// 同一次寫入（寫暫存檔＋rename）notify 會送好幾個事件；等這麼久沒有新事件才去看檔案。
 pub const DEBOUNCE_MS: u64 = 100;
 
-/// 暫存檔的副檔名（跟 Node 版一樣是 `<檔名>.tmp`，兩邊同時寫也只會互相覆蓋暫存檔，不會留下兩種垃圾檔）。
+/// 暫存檔的副檔名。
 const TMP_SUFFIX: &str = ".tmp";
 
-/// 寫暫存檔（`<檔名>.tmp`）再 rename，必要時建立資料夾；2 格縮排（跟 Node 的 `JSON.stringify(v, null, 2)` 相同）。
+/// 寫暫存檔（`<檔名>.<pid>.<序號>.tmp`）再 rename，必要時建立資料夾；2 格縮排（跟 Node 的 `JSON.stringify(v, null, 2)` 相同）。
 /// 失敗時不標記「自己寫的」（不然會吞掉下一次真正的外部修改）。
 pub fn write_json_atomic(path: &Path, value: &Value) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
@@ -40,7 +40,11 @@ pub fn write_json_atomic(path: &Path, value: &Value) -> std::io::Result<()> {
     let text = to_js_json(&js_key_order(value));
     let tmp = tmp_path_for(path);
     std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, path)?;
+    if let Err(error) = std::fs::rename(&tmp, path) {
+        // 檔名每次不同，留著不會被下一次蓋掉；清不掉就算了，回報原本的錯誤
+        let _ = std::fs::remove_file(&tmp);
+        return Err(error);
+    }
     mark_own_write(path);
     Ok(())
 }
@@ -94,9 +98,11 @@ fn array_index_key(key: &str) -> Option<u32> {
     key.parse::<u32>().ok().filter(|i| is_canonical && *i != u32::MAX)
 }
 
+/// 每次寫入各用各的暫存檔：正式版與開發版各有自己的 server，共用檔名時一邊會把另一邊的暫存檔 rename 走。
 fn tmp_path_for(path: &Path) -> PathBuf {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
     let mut name = path.as_os_str().to_owned();
-    name.push(TMP_SUFFIX);
+    name.push(format!(".{}.{}{TMP_SUFFIX}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
     PathBuf::from(name)
 }
 
@@ -325,6 +331,26 @@ mod tests {
         seen: Arc<Mutex<Vec<Value>>>,
     }
 
+    #[test]
+    fn concurrent_writers_to_the_same_file_all_succeed() {
+        // 正式版與開發版各有自己的 server，會同時寫 ~/.pixel-agents 底下的同一個檔
+        let dir = tempfile::tempdir().expect("暫存資料夾");
+        let file = dir.path().join("shared.json");
+        let failures: Vec<String> = std::thread::scope(|scope| {
+            let writers: Vec<_> = (0..4)
+                .map(|writer| {
+                    let file = &file;
+                    scope.spawn(move || {
+                        (0..200).filter_map(|round| write_json_atomic(file, &json!({ "writer": writer, "round": round })).err().map(|error| error.to_string())).collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            writers.into_iter().flat_map(|writer| writer.join().expect("寫入執行緒沒有 panic")).collect()
+        });
+        assert!(failures.is_empty(), "{} 次寫入失敗，例如 {:?}", failures.len(), failures.first());
+        assert_eq!(std::fs::read_dir(dir.path()).expect("列得出來").count(), 1, "暫存檔沒有留下");
+    }
+
     fn fixture() -> Fixture {
         let dir = tempfile::tempdir().expect("暫存資料夾");
         let file = dir.path().join("data.json");
@@ -483,7 +509,7 @@ mod tests {
         let file = dir.path().join("nested").join("x.json");
         write_json_atomic(&file, &json!([1])).expect("寫得進去");
         assert_eq!(std::fs::read_to_string(&file).expect("讀得到"), "[\n  1\n]");
-        assert!(!tmp_path_for(&file).exists());
+        assert_eq!(std::fs::read_dir(file.parent().expect("有上層")).expect("列得出來").count(), 1);
     }
 
     #[test]

@@ -56,7 +56,7 @@ timeout 給 600000（打包要幾分鐘）。腳本依序：
 
 ## 2. 建立 GitHub Release
 
-1. `git push`（1b 推過就不用）
+1. `git push`（1b 推過就不用），然後等 `test` 過了才建 Release：`gh run list --workflow test.yml -L 1 --json databaseId,headSha` 找到 HEAD 那次（`headSha` 要等於 `git rev-parse HEAD`），`gh run watch <id> --exit-status` 等它完成（含 Mac，約 5～8 分鐘）。**紅了就停下來**，用 `gh run view <id> --log-failed` 查出哪個測試壞了告訴使用者，由使用者決定修了重發還是照發。`cargo test --bins` 停在第一個失敗的執行檔，修掉一個可能還有下一個，修完要再看一次結果。
 2. GitHub 會把檔名裡的中文拿掉（`工坊_0.3.0_x64-setup.exe` 會變成 `_0.3.0_x64-setup.exe`），先複製成英文檔名再上傳：`Gongfang_<版本>_x64-setup.exe`、`Gongfang_<版本>_x64-portable.exe`、`Gongfang_<版本>_aarch64.dmg`（放在 `dist-windows/`）。檔名結尾不能改：`INSTALL.html` 靠 `*_x64-setup.exe`、`*_x64-portable.exe`、`*aarch64.dmg` 找檔案。
 3. 幫免安裝版簽章，有放 Mac 版時 dmg 也要簽（一鍵更新要靠它，沒附的話使用者的工坊會說「這個版本沒有附簽章」）：
 

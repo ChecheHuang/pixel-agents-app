@@ -29,6 +29,15 @@ use super::spawns::{launch_spawn, notice_order, read_completion_notices, Complet
 /// 太快送出會被 React 的批次更新吃掉，看不到那一下的動作）。
 const SUBAGENT_TOOL_DONE_DELAY_MS: u64 = TOOL_DONE_DELAY_MS;
 
+/// 設了這個環境變數才把每個工具呼叫與不認得的紀錄類型寫進 log。
+const TRANSCRIPT_LOG_ENV: &str = "PIXEL_AGENTS_LOG_TRANSCRIPT";
+
+/// 預設不寫：這些佔掉 log 的九成、把真正的錯誤擠掉，工具狀態還帶著指令開頭，而 log 會被「複製診斷資訊」貼給別人。
+fn logs_transcript() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os(TRANSCRIPT_LOG_ENV).is_some())
+}
+
 /// 認得但刻意不處理的紀錄類型（第一次看到不記 log）。
 const KNOWN_SKIPPABLE_TYPES: [&str; 3] = ["file-history-snapshot", "system", "queue-operation"];
 
@@ -311,7 +320,9 @@ fn start_tool(start: StartTool<'_>) -> bool {
     let input_map = block.get("input").and_then(Value::as_object).unwrap_or(&empty);
     let input_value = block.get("input").filter(|v| !v.is_null()).cloned().unwrap_or_else(|| Value::Object(Map::new()));
     let status = provider.format_tool_status(tool_name, Some(&input_value));
-    eprintln!("[Pixel Agents] JSONL: Agent {} - tool start: {tool_id} {status}", ctx.agent_id);
+    if logs_transcript() {
+        eprintln!("[Pixel Agents] JSONL: Agent {} - tool start: {tool_id} {status}", ctx.agent_id);
+    }
     let query = ToolCallQuery { tool_name, input: input_map };
     let team = provider.team();
     let use_jsonl_tool_events = {
@@ -498,7 +509,9 @@ fn complete_tool(world: &mut World, ctx: Ctx, tool_id: &str, result: Option<&Val
         }
     }
 
-    eprintln!("[Pixel Agents] JSONL: Agent {} - tool done: {tool_id}", ctx.agent_id);
+    if logs_transcript() {
+        eprintln!("[Pixel Agents] JSONL: Agent {} - tool done: {tool_id}", ctx.agent_id);
+    }
     let spawned_subagent = is_subagent_tool(provider, tool_name.as_deref());
     if spawned_subagent {
         ctx.with(world, |agent, bus| {
@@ -672,7 +685,7 @@ fn note_unknown_type(world: &mut World, ctx: Ctx, record_type: &str, record: &Ma
         return;
     }
     ctx.with(world, |agent, _| {
-        if agent.seen_unknown_record_types.insert(record_type.to_owned()) {
+        if agent.seen_unknown_record_types.insert(record_type.to_owned()) && logs_transcript() {
             let keys: Vec<&str> = record.keys().map(String::as_str).collect();
             eprintln!(
                 "[Pixel Agents] JSONL: Agent {} - unrecognized record type '{record_type}'. Keys: {}",
@@ -734,10 +747,12 @@ fn subagent_tools_started(world: &mut World, progress: SubagentProgress<'_>) {
                 let tool_name = block.get("name").and_then(Value::as_str).unwrap_or("");
                 let input = block.get("input").filter(|v| !v.is_null()).cloned().unwrap_or_else(|| Value::Object(Map::new()));
                 let status = provider.format_tool_status(tool_name, Some(&input));
-                eprintln!(
-                    "[Pixel Agents] Agent {} subagent tool start: {tool_id} {status} (parent: {parent_tool_id})",
-                    ctx.agent_id
-                );
+                if logs_transcript() {
+                    eprintln!(
+                        "[Pixel Agents] Agent {} subagent tool start: {tool_id} {status} (parent: {parent_tool_id})",
+                        ctx.agent_id
+                    );
+                }
                 agent.active_subagent_tool_ids.entry(parent_tool_id.to_owned()).or_default().insert(tool_id.to_owned());
                 agent
                     .active_subagent_tool_names
@@ -768,7 +783,9 @@ fn subagent_tools_done(world: &mut World, progress: SubagentProgress<'_>) {
         .collect();
     let restart = ctx.with(world, |agent, _| {
         done.iter().for_each(|tool_id| {
-            eprintln!("[Pixel Agents] Agent {} subagent tool done: {tool_id} (parent: {parent_tool_id})", ctx.agent_id);
+            if logs_transcript() {
+                eprintln!("[Pixel Agents] Agent {} subagent tool done: {tool_id} (parent: {parent_tool_id})", ctx.agent_id);
+            }
             if let Some(ids) = agent.active_subagent_tool_ids.get_mut(parent_tool_id) {
                 ids.shift_remove(tool_id);
             }

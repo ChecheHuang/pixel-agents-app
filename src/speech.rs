@@ -99,7 +99,7 @@ fn forward_event(page_event: &Value) -> Option<Value> {
 
 #[cfg(windows)]
 mod engine {
-    use super::{emit, folder_bytes, forward_event, parse_request, route_of, Route};
+    use super::{emit, forward_event, parse_request, route_of, trim_folder, Route};
     use serde_json::{json, Value};
     use std::collections::VecDeque;
     use std::io::{Read, Write};
@@ -288,6 +288,25 @@ mod engine {
             .find(|path| path.exists())
     }
 
+    fn profile_dir() -> Option<PathBuf> {
+        std::env::var_os("LOCALAPPDATA").map(|root| PathBuf::from(root).join("pixel-agents-app").join("speech-edge"))
+    }
+
+    fn trim_profile_at(profile: &std::path::Path) {
+        // 清不掉（多開的另一個小程式正在用同一個設定檔）就照舊用，下次再試
+        match trim_folder(profile, MAX_PROFILE_BYTES) {
+            Ok(Some(bytes)) => eprintln!("[speech] 語音用的 Edge 設定檔長到 {} MB，已清掉重建", bytes >> 20),
+            Ok(None) => {}
+            Err(e) => eprintln!("[speech] 語音用的 Edge 設定檔清不掉：{e}"),
+        }
+    }
+
+    pub fn trim_profile() {
+        if let Some(profile) = profile_dir() {
+            trim_profile_at(&profile);
+        }
+    }
+
     // Edge 沒在跑（第一次、被閒置收掉、被使用者關掉）就開一個，並讓網頁重新連上來
     fn ensure_edge(bridge: &Bridge) -> Result<(), String> {
         let mut state = bridge.state.lock().map_err(|e| e.to_string())?;
@@ -307,15 +326,8 @@ mod engine {
             eprintln!("[speech] 找不到 Microsoft Edge，語音輸入需要它");
             return Err(FALLBACK_ERROR.to_string());
         };
-        let profile = std::env::var_os("LOCALAPPDATA").map(|root| PathBuf::from(root).join("pixel-agents-app").join("speech-edge")).ok_or_else(|| FALLBACK_ERROR.to_string())?;
-        let profile_bytes = folder_bytes(&profile);
-        if profile_bytes > MAX_PROFILE_BYTES {
-            // 清不掉（多開的另一個小程式正在用同一個設定檔）就照舊用，下次再試
-            match std::fs::remove_dir_all(&profile) {
-                Ok(()) => eprintln!("[speech] 語音用的 Edge 設定檔長到 {} MB，已清掉重建", profile_bytes >> 20),
-                Err(e) => eprintln!("[speech] 語音用的 Edge 設定檔清不掉：{e}"),
-            }
-        }
+        let profile = profile_dir().ok_or_else(|| FALLBACK_ERROR.to_string())?;
+        trim_profile_at(&profile);
         // --disable-component-update：不讓 Edge 下載跟語音無關的元件（不關的話設定檔會長到幾百 MB）
         let child = Command::new(edge)
             .args(["--headless=new", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-sync", "--disable-component-update", "--mute-audio", "--use-fake-ui-for-media-stream"])
@@ -417,9 +429,26 @@ mod engine {
     pub fn stop(_id: u64, _cancel: bool) -> Result<(), String> {
         Ok(())
     }
+
+    pub fn trim_profile() {}
 }
 
-/// 資料夾裡所有檔案加起來多大（讀不到的當 0）。只在要開語音用的 Edge 時量一次
+/// 啟動時清掉長太大的語音設定檔：只在開語音時清的話，不用語音的人那幾百 MB 會一直留著。要掃資料夾，放背景執行緒呼叫。
+pub fn trim_profile() {
+    engine::trim_profile();
+}
+
+/// 資料夾超過上限就整個刪掉，回傳刪掉前的大小；沒超過（或不存在）回 None。
+#[cfg_attr(not(windows), allow(dead_code))]
+fn trim_folder(dir: &std::path::Path, max_bytes: u64) -> std::io::Result<Option<u64>> {
+    let bytes = folder_bytes(dir);
+    if bytes <= max_bytes {
+        return Ok(None);
+    }
+    std::fs::remove_dir_all(dir).map(|()| Some(bytes))
+}
+
+/// 資料夾裡所有檔案加起來多大（讀不到的當 0）。啟動時與要開語音用的 Edge 時各量一次
 #[cfg_attr(not(windows), allow(dead_code))]
 fn folder_bytes(dir: &std::path::Path) -> u64 {
     std::fs::read_dir(dir)
@@ -448,6 +477,18 @@ mod tests {
         assert_eq!(folder_bytes(&root), 42);
         assert_eq!(folder_bytes(&root.join("missing")), 0);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn 超過上限的資料夾才刪掉() {
+        let root = std::env::temp_dir().join(format!("pa-speech-trim-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.bin"), [0u8; 32]).unwrap();
+        assert_eq!(trim_folder(&root, 32).unwrap(), None);
+        assert!(root.exists());
+        assert_eq!(trim_folder(&root, 31).unwrap(), Some(32));
+        assert!(!root.exists());
+        assert_eq!(trim_folder(&root, 31).unwrap(), None);
     }
 
     #[test]
