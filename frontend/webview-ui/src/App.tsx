@@ -1030,7 +1030,13 @@ function App() {
         onClose={() => setLookAgentId(null)}
       />
 
-      {isWorkshop && <OfficeWindow />}
+      {isWorkshop && (
+        <OfficeWindow
+          onPick={handleClick}
+          agentTools={agentTools}
+          terminalAgentIds={terminalAvailable ? terminalAgentIds : null}
+        />
+      )}
 
       <LookPickerDialog
         isOpen={lookFolder !== undefined}

@@ -36,6 +36,9 @@
 
   const shownAgentId = () => app().terminalState().shownAgentId;
 
+  // 使用者是不是正在看工坊：開著子母畫面、人在別的程式時，「正在看的那個 agent」做完也要記下來
+  const isLooking = () => !window.__paOfficePopup || (!document.hidden && document.hasFocus());
+
   const onServerMessage = (message) => {
     if (message.type !== 'agentStatus') return;
     const agentId = Number(message.id);
@@ -44,7 +47,7 @@
       unseenDone.delete(agentId);
       return;
     }
-    if (message.status === 'waiting' && hasRun.has(agentId) && agentId !== shownAgentId()) unseenDone.add(agentId);
+    if (message.status === 'waiting' && hasRun.has(agentId) && (agentId !== shownAgentId() || !isLooking())) unseenDone.add(agentId);
   };
 
   // 每個 agent 要顯示哪一種提示（純計算）：等你回應 > 有人留言 > 做完了；留言連正在看的 agent 也顯示
@@ -354,7 +357,7 @@
     if (!app()?.waitingAgents) return;
     const shownId = shownAgentId();
     // 點進去看過了：做完的提示消失
-    if (shownId != null) unseenDone.delete(shownId);
+    if (shownId != null && isLooking()) unseenDone.delete(shownId);
     [...unseenFeedback].filter(isFeedbackSeen).forEach((id) => unseenFeedback.delete(id));
     const layer = layerOf();
     const callouts = calloutsOf({ waiting: app().waitingAgents(), feedback: unseenFeedback, done: unseenDone, shownId });
@@ -461,6 +464,9 @@
     document.addEventListener('mouseover', onHover, true);
     document.head.append(Object.assign(document.createElement('style'), { textContent: css }));
     app().onServerMessage(onServerMessage);
+    // 子母畫面的「做完了」標示跟卡片對話框用同一份紀錄
+    app().isUnseenDone = (agentId) => unseenDone.has(agentId);
+    app().markSeen = (agentId) => unseenDone.delete(agentId);
     app().notifyFeedback = (agentId) => {
       if (agentId != null) unseenFeedback.add(agentId);
     };

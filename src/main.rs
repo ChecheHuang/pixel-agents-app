@@ -44,6 +44,7 @@ mod mac_snapshot;
 mod mcp_bridge;
 mod notify;
 mod page_notice;
+mod office_window;
 mod pages;
 mod recording;
 mod recording_audio;
@@ -1238,7 +1239,7 @@ fn main() {
             browser::browser_navigate,
             browser::browser_history,
             browser::browser_report, browser::browser_close, browser::browser_groups, browser::browser_tab_new_for, browser::browser_set_owner,
-            browser::browser_pick, browser::browser_selection, browser::browser_capture, browser::browser_capture_region, browser::browser_prefer, browser::browser_sessions, downloads::download_reveal, browser::browser_tab_close, browser::browser_popout, browser::browser_popin, browser::browser_window_new_tab, browser::browser_history_panel, browser::browser_reopen_closed, browser_history::browser_history_list, browser_history::browser_history_clear, browser_history::browser_history_remove, browser_history::browser_history_exclude, browser_history::browser_history_include, browser::browser_switch_placement, browser::browser_toggle, browser::browser_dock_rect, browser::browser_dock_focus, browser::browser_dock_cover, browser::browser_placement_state, browser::browser_window_show, browser::browser_window_state, browser::browser_pop_send, browser::browser_pop_owner, browser::browser_pop_chat, browser::browser_pop_annotate, browser::browser_pop_annotating, browser::browser_describe_point, browser::browser_record_start, browser::browser_record_stop, recording::browser_record_status, browser::browser_countdown, claude_sessions::claude_live_sessions, claude_sessions::external_focus, claude_sessions::external_hosts, attention::attention_badge, attention::attention_show_main, attention::attention_bubble, attention::attention_bubble_detail, attention::attention_open, attention::attention_close,
+            browser::browser_pick, browser::browser_selection, browser::browser_capture, browser::browser_capture_region, browser::browser_prefer, browser::browser_sessions, downloads::download_reveal, browser::browser_tab_close, browser::browser_popout, browser::browser_popin, browser::browser_window_new_tab, browser::browser_history_panel, browser::browser_reopen_closed, browser_history::browser_history_list, browser_history::browser_history_clear, browser_history::browser_history_remove, browser_history::browser_history_exclude, browser_history::browser_history_include, browser::browser_switch_placement, browser::browser_toggle, browser::browser_dock_rect, browser::browser_dock_focus, browser::browser_dock_cover, browser::browser_placement_state, browser::browser_window_show, browser::browser_window_state, browser::browser_pop_send, browser::browser_pop_owner, browser::browser_pop_chat, browser::browser_pop_annotate, browser::browser_pop_annotating, browser::browser_describe_point, browser::browser_record_start, browser::browser_record_stop, recording::browser_record_status, browser::browser_countdown, claude_sessions::claude_live_sessions, claude_sessions::external_focus, claude_sessions::external_hosts, attention::attention_badge, attention::attention_show_main, attention::attention_bubble, attention::attention_bubble_detail, attention::attention_open, attention::attention_close, office_window::office_window_aspect,
             conversations::delete_conversation,
             git::git_status,
             git::git_repos,
@@ -1386,6 +1387,10 @@ fn main() {
                     .maximized(true)
                     // 主視窗帶著幾乎所有的高權限指令：只能停在 app 自己的頁面，不能被導到別的網址（見 is_app_navigation）
                     .on_navigation(is_app_navigation)
+                    .on_new_window({
+                        let app = app.handle().clone();
+                        move |url, features| office_window::on_new_window(&app, url, features)
+                    })
                     .on_page_load(move |_, payload| {
                         if payload.event() == tauri::webview::PageLoadEvent::Finished {
                             // 收的那頭（open_office）結束後就沒人收了，送不出去是正常的
@@ -1534,6 +1539,7 @@ fn main() {
             window.on_window_event(move |event| {
                 if let WindowEvent::Destroyed = event {
                     browser::close_with_main(&for_close);
+                    office_window::close(&for_close);
                 }
             });
             webview_memory::lower_if_left_in_background(app.handle());

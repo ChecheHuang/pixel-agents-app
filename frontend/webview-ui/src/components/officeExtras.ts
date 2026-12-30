@@ -21,3 +21,8 @@ function useStored(key: string) {
 export const useCardAlive = () => useStored('pixel-agents-app:card-alive') !== '0';
 /** 預設關 */
 export const useOfficeWindowOn = () => useStored('pixel-agents-app:office-window') === '1';
+
+export const toggleOfficeWindow = (isOn: boolean) =>
+  (
+    window as { __paOfficeFun?: { setSwitch: (s: { name: string; isOn: boolean }) => void } }
+  ).__paOfficeFun?.setSwitch({ name: 'officeWindow', isOn });

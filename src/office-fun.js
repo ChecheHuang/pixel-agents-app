@@ -22,6 +22,10 @@
     // 這兩個畫在終端機的頭像上（avatar-mood.js）
     dayTally: 'pixel-agents-app:office-day-tally',
     guide: 'pixel-agents-app:office-guide',
+    paperPlane: 'pixel-agents-app:office-paper-plane',
+    catVisitor: 'pixel-agents-app:office-cat',
+    lift: 'pixel-agents-app:office-lift',
+    snack: 'pixel-agents-app:office-snack',
     avatarMood: 'pixel-agents-app:avatar-mood',
     petting: 'pixel-agents-app:avatar-petting',
     actionPanel: 'pixel-agents-app:office-action-panel',
@@ -67,6 +71,11 @@
   const SKIT_MINUTES = { from: 8, to: 20 };
   // 開關的名字 → 前端 officeState.startSkit 的種類
   const SKIT_KINDS = { pretendBusy: 'busy', peeking: 'peek' };
+  // 貓隔多久來一次
+  const CAT_MINUTES = { from: 20, to: 45 };
+  // 三點那時辦公室看不到、沒人閒著：過一會再試
+  const SNACK_RETRY_MS = 5 * 60_000;
+  const SNACK_KEY = 'pixel-agents-app:office-snack-day';
   // 這些要自己打開，其他預設開
   const DEFAULT_OFF = ['officeWindow'];
   const IDLE_MOTIONS = ['stretch', 'yawn', 'coffee', 'lookAround', 'hop', 'heart', 'note'];
@@ -95,6 +104,7 @@
     const { dataset } = document.documentElement;
     dataset.paReactions = state.switches.reactions ? 'on' : 'off';
     dataset.paLightButton = state.switches.lightSwitch ? 'on' : 'off';
+    dataset.paLift = state.switches.lift ? 'on' : 'off';
   };
   const refresh = () => {
     Object.assign(state, readAll());
@@ -162,8 +172,7 @@
   // 看得到的辦公室；省電、看不到就是 null
   const visibleOffice = () => {
     if (window.__paPowerSave?.isOn()) return null;
-    const view = app()?.officeView?.();
-    return view && app().isOfficeVisible?.(view.container) ? view.props.officeState : null;
+    return app()?.officeStage?.()?.props.officeState ?? null;
   };
   const idleCharacters = (office) => [...office.characters.values()].filter(canChat);
 
@@ -234,8 +243,30 @@
   // 演到一半把開關關掉：當場收場
   const stopSkitTurnedOff = () => {
     const office = app()?.officeView?.()?.props.officeState;
-    if (office?.playingSkit && !skitKindsOn().includes(office.playingSkit)) office.stopSkit();
+    const allowed = [...skitKindsOn(), ...(state.switches.snack ? ['snack'] : [])];
+    if (office?.playingSkit && !allowed.includes(office.playingSkit)) office.stopSkit();
   };
+  // ---- 貓、點心、紙飛機 ----
+  const sendCat = () => Boolean(visibleOffice()?.sendCat?.());
+  const serveSnack = () => !areLightsOff() && Boolean(visibleOffice()?.startSkit?.('snack'));
+  const msUntilSnack = () => calc.msUntilSnack({ now: new Date(), lastDay: readItem(SNACK_KEY) });
+  // 一天一次：一個計時器睡到三點。電腦睡著會讓計時器晚到，醒來時過了點心時間就改排明天
+  const scheduleSnack = () => {
+    clearTimeout(state.timers.snack);
+    if (!state.switches.snack) return;
+    state.timers.snack = setTimeout(() => {
+      if (msUntilSnack() > 0) return scheduleSnack();
+      if (!serveSnack()) {
+        state.timers.snack = setTimeout(scheduleSnack, SNACK_RETRY_MS);
+        return;
+      }
+      localStorage.setItem(SNACK_KEY, calc.dayKeyOf(new Date()));
+      scheduleSnack();
+    }, msUntilSnack());
+  };
+  // 交接時（agent-handoff.js）叫：辦公室看得到才飛
+  const throwPlane = ({ from, to }) => state.switches.paperPlane && Boolean(visibleOffice()?.throwPlane?.(from, to));
+
   // 一次只排一個計時器，到了才亂數排下一次；開關關著就不排
   const schedule = ({ name, isOn, minutes, task }) => {
     clearTimeout(state.timers[name]);
@@ -250,6 +281,8 @@
     schedule({ name: 'motions', isOn: state.switches.motions, minutes: state.settings.motionMinutes, task: moveIdly });
     schedule({ name: 'guide', isOn: state.switches.guide, minutes: TIP_MINUTES, task: giveTip });
     schedule({ name: 'skits', isOn: skitKindsOn().length > 0, minutes: SKIT_MINUTES, task: playSkit });
+    schedule({ name: 'cat', isOn: state.switches.catVisitor, minutes: CAT_MINUTES, task: sendCat });
+    scheduleSnack();
   };
 
   // ---- 事件 ----
@@ -298,6 +331,22 @@
       run: () => window.__paOfficeBall.throwBall(),
     },
     {
+      id: 'office-cat-now',
+      group: '辦公室',
+      title: '🐱 叫貓咪來',
+      keywords: 'cat 貓 訪客 鍵盤 辦公室',
+      isAvailable: () => true,
+      run: () => sendCat() || window.__paUi.notice({ title: '貓咪現在不來', lines: ['要有角色正在位子上忙（而且辦公室看得到、燈開著）牠才會進來。'] }),
+    },
+    {
+      id: 'office-snack-now',
+      group: '辦公室',
+      title: '🍮 現在發點心',
+      keywords: 'snack pudding 點心 布丁 下午茶 辦公室',
+      isAvailable: () => true,
+      run: () => serveSnack() || window.__paUi.notice({ title: '點心發不出去', lines: ['要有閒著的角色（而且辦公室看得到、燈開著、沒在演別的小劇場）。'] }),
+    },
+    {
       id: 'office-lines',
       group: '辦公室',
       title: '辦公室互動設定（開關、角色台詞、時機、節日）',
@@ -318,9 +367,36 @@
     switchCommand({ name: 'pretendBusy', title: '兩個角色湊在一起裝忙', keywords: 'skit busy 裝忙 小劇場 指指點點 摸魚' }),
     switchCommand({ name: 'peeking', title: '偷看正在忙的角色', keywords: 'skit peek 偷看 小劇場 眼睛 👀' }),
     switchCommand({ name: 'cardAlive', title: '角色卡小人的表情（舉手、抱頭、打瞌睡）', keywords: 'card 角色卡 表情 睡覺' }),
-    switchCommand({ name: 'officeWindow', title: '辦公室小窗（看終端機時浮在角落）', keywords: 'window pip 小窗 浮動 監視 看小人' }),
+    switchCommand({ name: 'officeWindow', title: '子母畫面（辦公室浮在最上層）', keywords: 'window pip 子母畫面 辦公室 小窗 浮動 監視 看小人' }),
+    switchCommand({ name: 'paperPlane', title: '交接時丟紙飛機', keywords: 'paper plane 紙飛機 交接 傳話' }),
+    switchCommand({ name: 'catVisitor', title: '貓咪訪客', keywords: 'cat 貓 訪客 鍵盤' }),
+    switchCommand({ name: 'lift', title: '拎起小人（按住拖曳）', keywords: 'lift drag 拎 抓 拖 暈' }),
+    switchCommand({ name: 'snack', title: '下午三點的點心時間', keywords: 'snack 點心 布丁 下午茶' }),
     switchCommand({ name: 'festival', title: '節慶佈置', keywords: 'festival 節日 過年 端午 中秋 聖誕 元旦 裝飾' }),
   ];
+
+  // 右上角那排（ui-kit.js 的 __paTopbar）放一顆開關辦公室視窗的按鈕；樣式跟手機、收件匣那幾顆一樣
+  const WINDOW_BUTTON_ID = 'pa-office-window-button';
+  const WINDOW_BUTTON_STYLE = `
+    #${WINDOW_BUTTON_ID} { display: flex; align-items: center; gap: 4px; height: 28px; min-width: 28px; padding: 0 6px; box-sizing: border-box; cursor: pointer;
+      font-size: var(--pa-font-size-small); color: var(--color-text, #ffffffe6); background: var(--color-btn-bg, #2a2a3e); border: 1px solid var(--color-border, #4a4a6a); }
+    #${WINDOW_BUTTON_ID}:hover { background: var(--color-panel-hover, #3a3a52); }
+    #${WINDOW_BUTTON_ID}:focus-visible { outline: 2px solid var(--color-accent-bright, #8b7bff); outline-offset: 1px; }
+    #${WINDOW_BUTTON_ID}[aria-pressed="true"] { border-color: var(--color-accent-bright, #8b7bff); }
+  `;
+  const addWindowButton = () => {
+    const button = Object.assign(document.createElement('button'), { id: WINDOW_BUTTON_ID, type: 'button', textContent: '⧉' });
+    const show = () => {
+      const isOn = state.switches.officeWindow;
+      button.setAttribute('aria-pressed', String(isOn));
+      button.title = isOn ? '關掉子母畫面' : '子母畫面：把辦公室浮在最上層';
+      button.setAttribute('aria-label', button.title);
+    };
+    button.addEventListener('click', () => setSwitch({ name: 'officeWindow', isOn: !state.switches.officeWindow }));
+    listeners.push(show);
+    show();
+    window.__paTopbar.add({ button, order: 0, label: '子母畫面' });
+  };
 
   window.__paOfficeFun = Object.freeze({
     commands,
@@ -333,11 +409,13 @@
     setSwitch,
     festivalNow,
     todayTally,
+    throwPlane,
     onChange: (listener) => listeners.push(listener),
   });
 
   const start = () => {
-    document.head.append(Object.assign(document.createElement('style'), { textContent: STYLE }));
+    document.head.append(Object.assign(document.createElement('style'), { textContent: STYLE + WINDOW_BUTTON_STYLE }));
+    addWindowButton();
     window.addEventListener('storage', ({ key }) => (key === SETTINGS_KEY || Object.values(SWITCH_KEYS).includes(key)) && refresh());
     window.__paPowerSave?.onChange((isOn) => isOn && dropBubble());
     window.__pixelAgents?.onMessage(onMessage);

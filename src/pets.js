@@ -132,6 +132,7 @@
     const ratio = Math.min(1, dt * FOLLOW_RATE);
     return {
       ...follower,
+      lift: 0,
       x: isFar ? target.x : follower.x + (target.x - follower.x) * ratio,
       y: isFar ? target.y : follower.y + (target.y - follower.y) * ratio,
       // 往左走時面向左
@@ -146,7 +147,8 @@
     const phase = (follower.time % spec.hopSec) / spec.hopSec;
     const hop = spec.hop * Math.sin(phase * Math.PI);
     const left = map.x(follower.x - SPRITE_W / 2) * dpr;
-    const top = map.y(follower.y - SPRITE_H - Math.round(hop)) * dpr;
+    // lift：追球時一跳一跳（office-ball.js）
+    const top = map.y(follower.y - SPRITE_H - Math.round(hop) - (follower.lift ?? 0)) * dpr;
     drawSprite({ ctx, pet: follower.pet, frame: motion === 'idle' ? 0 : frame, left, top, px: map.px * dpr, isFlipped: follower.isFlipped });
     if (motion !== 'idle') return;
     // 打瞌睡：z 慢慢往上飄
@@ -160,19 +162,25 @@
 
   const clearPets = () => document.querySelectorAll(`.${CANVAS_CLASS}`).forEach((canvas) => canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height));
   // 辦公室畫面真的看得到（還沒出現、被終端機／工作區蓋住、視窗不在前景都不算）
-  const visibleOffice = () => {
-    const view = app().officeView?.();
-    return view && app().isOfficeVisible?.(view.container) ? view : null;
+  const visibleOffice = () => app().officeStage?.() ?? null;
+
+  // 彈出的視窗用它自己的 rAF：app 收起來時主畫面的不會跑
+  const frameHost = () => (window.__paOfficePopup && !window.__paOfficePopup.closed ? window.__paOfficePopup : window);
+  const nextFrame = () => {
+    loop.host = frameHost();
+    loop.host.requestAnimationFrame(tick);
   };
 
-  const tick = (now) => {
+  const tick = () => {
+    // 兩個視窗的 rAF 時間起點不同，一律用主畫面的時鐘
+    const now = performance.now();
     // 省電模式：清掉小怪獸、迴圈停下來；關掉省電時重新開始
     if (window.__paPowerSave?.isOn()) {
       loop.isRunning = false;
       clearPets();
       return;
     }
-    if (now - (loop.last || 0) < FRAME_MS) return void requestAnimationFrame(tick);
+    if (now - (loop.last || 0) < FRAME_MS) return void nextFrame();
     const dt = Math.min(MAX_FRAME_SEC, (now - (loop.last || now)) / MS_PER_SEC);
     const view = visibleOffice();
     // 辦公室看不到：整個迴圈停下來，不是每一格醒來查一次（小怪獸停在原地，回來時由 wake 重新開始、接著走）
@@ -181,12 +189,15 @@
       return;
     }
     loop.last = now;
-    requestAnimationFrame(tick);
+    nextFrame();
     const { container, props, map } = view;
+    // 換地方畫了（彈出、收回）：舊的那層清掉，不留最後一格
+    if (loop.container && loop.container !== container) loop.container.querySelector(`:scope > .${CANVAS_CLASS}`)?.remove();
+    loop.container = container;
     const rect = container.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return;
     const canvas = canvasOf(container);
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = container.ownerDocument.defaultView?.devicePixelRatio || 1;
     const width = Math.round(rect.width * dpr);
     const height = Math.round(rect.height * dpr);
     if (canvas.width !== width) canvas.width = width;
@@ -215,9 +226,10 @@
     document.head.append(style);
     app().onSessionsChange(onSessionsChange);
     const wake = () => {
-      if (loop.isRunning || window.__paPowerSave?.isOn() || !visibleOffice()) return;
+      // 排著下一格的視窗被關掉了，那一格不會來：當成停了
+      if ((loop.isRunning && !loop.host?.closed) || window.__paPowerSave?.isOn() || !visibleOffice()) return;
       loop.isRunning = true;
-      requestAnimationFrame(tick);
+      nextFrame();
     };
     wake();
     // 迴圈停著的時候：畫面有變動訊號才看辦公室是不是回來了，沒訊號時慢慢保底（見 ticker.js 的 __paOnUiChange）

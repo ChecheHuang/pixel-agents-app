@@ -6,16 +6,21 @@ import {
   PET_FOLLOW_RECALC_INTERVAL_SEC,
   PET_IDLE_FRAME_DURATION_SEC,
   PET_IDLE_SEQUENCE,
+  PET_NAP_CHANCE,
+  PET_NAP_MAX_SEC,
+  PET_NAP_MIN_SEC,
   PET_WALK_FRAME_DURATION_SEC,
   PET_WALK_SEQUENCE,
   PET_WALK_SPEED_PX_PER_SEC,
   PET_WANDER_PAUSE_MAX_SEC,
   PET_WANDER_PAUSE_MIN_SEC,
+  PET_ZOOMIES_SPEED,
 } from '../../constants.js';
 import { findPath, isWalkable } from '../layout/tileMap.js';
 import type { PetSpriteFrames } from '../sprites/petSpriteData.js';
 import type { Character, Pet, SpriteData, TileType as TileTypeVal } from '../types.js';
 import { Direction, PetState, TILE_SIZE } from '../types.js';
+import { tickPetTricks } from './petPlay.js';
 
 /** Inclusive-min / exclusive-max random float */
 function randomRange(min: number, max: number): number {
@@ -117,7 +122,8 @@ function movePetAlongPath(pet: Pet, dt: number): void {
   const nextTile = pet.path[0];
   pet.dir = directionBetween(pet.tileCol, pet.tileRow, nextTile.col, nextTile.row);
 
-  pet.moveProgress += (PET_WALK_SPEED_PX_PER_SEC / TILE_SIZE) * dt;
+  const pace = pet.zoomies ? PET_ZOOMIES_SPEED : 1;
+  pet.moveProgress += ((PET_WALK_SPEED_PX_PER_SEC * pace) / TILE_SIZE) * dt;
 
   const fromCenter = tileCenter(pet.tileCol, pet.tileRow);
   const toCenter = tileCenter(nextTile.col, nextTile.row);
@@ -174,6 +180,14 @@ export function updatePet(
   tileMap: TileTypeVal[][],
   blockedTiles: Set<string>,
 ): void {
+  if (tickPetTricks(pet, dt)) return;
+  // 開心到滿場跑：一趟接一趟
+  if (pet.state === PetState.IDLE && pet.zoomies) {
+    pet.zoomies -= 1;
+    const goal = walkableTiles[Math.floor(Math.random() * walkableTiles.length)];
+    if (goal) sendPet(pet, goal, tileMap, blockedTiles);
+    return;
+  }
   switch (pet.state) {
     case PetState.IDLE: {
       updateIdleAnimation(pet, dt);
@@ -196,6 +210,13 @@ export function updatePet(
           pet.frameTimer = 0;
           break;
         }
+      }
+
+      if (Math.random() > 1 - PET_NAP_CHANCE) {
+        pet.napSec = randomRange(PET_NAP_MIN_SEC, PET_NAP_MAX_SEC);
+        pet.dir = Direction.DOWN;
+        pet.wanderTimer = randomRange(PET_WANDER_PAUSE_MIN_SEC, PET_WANDER_PAUSE_MAX_SEC);
+        break;
       }
 
       // Else pick a random walkable tile (not own) and try to walk there
@@ -305,6 +326,23 @@ export function updatePet(
       break;
     }
   }
+}
+
+/** Run over to see something (the thrown ball). Finishes the step it is on first, so no jump. */
+export function sendPet(
+  pet: Pet,
+  goal: { col: number; row: number },
+  tileMap: TileTypeVal[][],
+  blockedTiles: Set<string>,
+): void {
+  const stepping = pet.moveProgress > 0 ? pet.path[0] : undefined;
+  const from = stepping ?? { col: pet.tileCol, row: pet.tileRow };
+  const rest = findPath(from.col, from.row, goal.col, goal.row, tileMap, blockedTiles);
+  if (rest.length === 0) return;
+  pet.path = stepping ? [stepping, ...rest] : rest;
+  pet.state = PetState.WALK;
+  pet.followTargetId = null;
+  pet.napSec = 0;
 }
 
 /**

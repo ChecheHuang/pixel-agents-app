@@ -534,7 +534,23 @@
       const props = container && overlayPropsOf(container);
       return props ? { container, props, map: screenMapper({ container, props }) } : null;
     };
+    // 看得到辦公室的地方：大畫面；大畫面被蓋住時是辦公室小窗（pets.js、office-fun.js 用）
+    app().officeStage = () => {
+      const view = app().officeView();
+      if (!view) return null;
+      // 彈出的視窗優先：使用者在看那一個（app 收起來時也一樣）
+      const popped = window.__paOfficePopup?.document.querySelector('[data-office-window-view]');
+      if (!popped && document.hidden) return null;
+      if (!popped && isOfficeVisible(view.container)) return view;
+      const wrap = popped ?? document.querySelector('[data-office-window-view]');
+      if (!wrap) return null;
+      const [left, top, width] = ['left', 'top', 'width'].map((name) => Number(wrap.dataset[name]));
+      const px = wrap.clientWidth / width;
+      return { container: wrap, props: view.props, map: { px, x: (worldX) => (worldX - left) * px, y: (worldY) => (worldY - top) * px } };
+    };
     app().waitingKindOf = statusOf;
+    // 辦公室視窗的「?」「!」用同一套像素圖
+    app().bubbleSvg = bubbleSvg;
     app().agentNameOf = nameOf;
     // 顯示用的資料夾名（跟卡片第二行一樣；外部 agent 取左邊清單的）。查對話紀錄、找 VS Code 視窗要用原始的 directoryNameOf
     app().folderLabelOf = folderOf;

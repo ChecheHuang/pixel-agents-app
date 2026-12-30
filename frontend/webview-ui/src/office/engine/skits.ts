@@ -7,12 +7,15 @@
  */
 
 import {
+  GLANCE_SEC,
   SKIT_BUSY_SEC,
   SKIT_GATHER_MAX_SEC,
   SKIT_INNOCENT_SEC,
   SKIT_PEEK_SEC,
   SKIT_STARTLE_SEC,
   SKIT_TAKE_TURNS_SEC,
+  SNACK_MAX_MEMBERS,
+  SNACK_SEC,
 } from '../../constants.js';
 import { findPath, isWalkable } from '../layout/tileMap.js';
 import type { ActKind, Character, Seat, TileType } from '../types.js';
@@ -20,7 +23,7 @@ import { CharacterState, Direction, TILE_SIZE } from '../types.js';
 import { canPlayMotion } from './characterPoses.js';
 import { restInChair } from './characters.js';
 
-export type SkitKind = 'busy' | 'peek';
+export type SkitKind = 'busy' | 'peek' | 'snack';
 
 type Tile = { col: number; row: number };
 
@@ -128,7 +131,7 @@ const canAct = (stage: SkitStage, ch: Character): boolean =>
   canPlayMotion(ch) && !ch.bubbleType && !stage.isWaiting(ch);
 
 /** 正坐在自己位子上忙的人才值得偷看。 */
-function isBusyAtDesk(stage: SkitStage, ch: Character | undefined): boolean {
+export function isBusyAtDesk(stage: SkitStage, ch: Character | undefined): boolean {
   if (!ch?.isActive || ch.isSubagent || ch.matrixEffect || ch.gesture || ch.usageLimit)
     return false;
   const seat = ownSeat(stage, ch);
@@ -221,9 +224,49 @@ function castPeek(stage: SkitStage): Skit | null {
   return null;
 }
 
+// 隔開站：角色和格子一樣寬，站相鄰的格子會疊成一團
+const AROUND = [
+  { col: 0, row: 0 },
+  { col: 2, row: 0 },
+  { col: -2, row: 0 },
+  { col: 4, row: 0 },
+  { col: 1, row: 2 },
+  { col: -1, row: 2 },
+];
+
+/** 走去這塊空地的人，一格一位。 */
+function gatherAround(stage: SkitStage, center: Tile, idle: readonly Character[]): Visit[] {
+  return AROUND.reduce<Visit[]>((found, offset) => {
+    if (found.length >= SNACK_MAX_MEMBERS) return found;
+    const spot = { col: center.col + offset.col, row: center.row + offset.row };
+    const visitors = idle.filter((ch) => !found.some((visit) => visit.ch === ch));
+    const visit = closestVisit(stage, { visitors, spots: [spot] });
+    return visit ? [...found, visit] : found;
+  }, []);
+}
+
+/**
+ * 下午點心：閒著的人聚到同一塊空地。先找站得下所有人的地方，找不到再將就兩個人
+ * （只有一位閒著就自己吃）。
+ */
+function castSnack(stage: SkitStage): Skit | null {
+  const idle = [...stage.characters.values()].filter((ch) => canAct(stage, ch));
+  if (idle.length === 0) return null;
+  const centers = fromRandom(stage.walkableTiles, stage.roll());
+  for (const need of [Math.min(SNACK_MAX_MEMBERS, idle.length), Math.min(2, idle.length)]) {
+    for (const center of centers) {
+      const visits = gatherAround(stage, center, idle);
+      if (visits.length < need) continue;
+      const members = visits.map((visit) => setOff(visit, 'gather'));
+      return { kind: 'snack', phase: 'gather', elapsedSec: 0, hostId: members[0].id, members };
+    }
+  }
+  return null;
+}
+
 /** 開演：挑人、出發；湊不齊人或沒地方站就回 null，什麼都不動。 */
 export const castSkit = (kind: SkitKind, stage: SkitStage): Skit | null =>
-  kind === 'busy' ? castBusy(stage) : castPeek(stage);
+  ({ busy: castBusy, peek: castPeek, snack: castSnack })[kind](stage);
 
 // ── 演 ──────────────────────────────────────────────────────────
 
@@ -350,13 +393,21 @@ function stepLeaving(skit: Skit, stage: SkitStage): Skit | null {
   return members.length > 0 ? { ...skit, members } : null;
 }
 
-/** 到定點了：面向螢幕（或偷看的對象）開演。 */
+/** 到定點了：面向螢幕（或偷看的對象）開演；吃點心的面向大家，忙的人聞到回頭看一眼。 */
 function takePlaces(skit: Skit, stage: SkitStage): Skit {
   const facing = ownSeat(stage, stage.characters.get(skit.hostId)!)?.facingDir;
   for (const { id } of skit.members) {
     const ch = stage.characters.get(id)!;
-    stand(stage, ch, facing);
+    stand(stage, ch, skit.kind === 'snack' ? Direction.DOWN : facing);
     if (skit.kind === 'peek') act(ch, 'peek');
+    if (skit.kind === 'snack') act(ch, 'eat');
+  }
+  if (skit.kind === 'snack') {
+    for (const ch of stage.characters.values()) {
+      if (!isBusyAtDesk(stage, ch)) continue;
+      ch.glanceSec = GLANCE_SEC;
+      ch.glanceDir = Direction.DOWN;
+    }
   }
   return enter(skit, 'perform');
 }
@@ -404,10 +455,11 @@ export function stepSkit(
   if (skit.kind === 'peek') {
     return skit.elapsedSec < SKIT_PEEK_SEC ? skit : headHome(skit, stage);
   }
-  if (skit.elapsedSec >= SKIT_BUSY_SEC) {
+  if (skit.elapsedSec >= (skit.kind === 'snack' ? SNACK_SEC : SKIT_BUSY_SEC)) {
     endSkit(skit, stage);
     return null;
   }
+  if (skit.kind === 'snack') return skit;
   pretendToWork(skit, stage);
   return skit;
 }

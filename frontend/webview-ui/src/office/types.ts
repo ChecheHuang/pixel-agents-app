@@ -181,7 +181,18 @@ export type MotionKind =
 
 /** What a character does while it plays in a skit (engine/skits.ts). */
 export type ActKind =
-  'gather' | 'point' | 'nod' | 'startle' | 'dash' | 'innocent' | 'sneak' | 'peek' | 'slink';
+  | 'gather'
+  | 'point'
+  | 'nod'
+  | 'startle'
+  | 'dash'
+  | 'innocent'
+  | 'sneak'
+  | 'peek'
+  | 'slink'
+  | 'held'
+  | 'dizzy'
+  | 'eat';
 
 export interface Character extends Blinker {
   id: number;
@@ -263,6 +274,13 @@ export interface Character extends Blinker {
   /** Its part in the skit being played, or null; the skit moves it meanwhile. */
   act?: { kind: ActKind; elapsedSec: number; isPointingLeft: boolean } | null;
 
+  /** Picked up with the mouse: drawn over everything. */
+  isHeld?: boolean;
+  /** Seconds left turning round to look at something (snack time). */
+  glanceSec?: number;
+  /** Which way that look goes; default: toward the front. */
+  glanceDir?: Direction;
+
   // -- Agent Teams --
   /** Team name this agent belongs to */
   teamName?: string;
@@ -291,6 +309,15 @@ export type PetState = (typeof PetState)[keyof typeof PetState];
 
 /** Runtime pet (mutated by FSM tick). */
 export interface Pet {
+  /** Tricks (engine/petPlay.ts): seconds left napping / in the air / spinning. */
+  napSec?: number;
+  hopSec?: number;
+  spinSec?: number;
+  /** Clicks in quick succession, and how long the streak still counts. */
+  pokes?: number;
+  pokeSec?: number;
+  /** Excited dashes left to run. */
+  zoomies?: number;
   /** Stable identifier; matches PlacedPet.id in the layout. */
   id: string;
   /** Display name from sprite manifest (e.g. "Claudio", "Gitcat"). */

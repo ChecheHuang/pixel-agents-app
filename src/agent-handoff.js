@@ -125,6 +125,7 @@
   const linkState = { links: [] };
   const addLink = ({ from, to }) => {
     linkState.links = [...linkState.links, { from, to, at: Date.now(), isReceiverRunning: false }].slice(-MAX_LINKS);
+    window.__paOfficeFun?.throwPlane({ from, to });
     return true;
   };
   // 接手的 agent 開始跑就記下來；跑完（回到 waiting）才算交接完。送出時它如果本來就在跑，這一條只能等點卡片或逾時

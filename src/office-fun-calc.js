@@ -134,25 +134,45 @@
   const canChat = ({ character, waitingKind }) =>
     !character.isSubagent && !character.isActive && !character.bubbleType && !character.usageLimit && !character.matrixEffect && !character.gesture && !character.turnFailedSec && !waitingKind;
 
-  // ---- 丟球：球飛出去、寵物追、叼回主人身邊 ----
+  // ---- 丟球：球飛出去彈幾下、寵物追（偶爾沒接好又滾走）、叼回主人身邊蹭一蹭；其他寵物跟著追 ----
   const FLIGHT_SEC = 0.9;
   const FLIGHT_LIFT = 36;
-  const BOUNCE_SEC = 0.35;
-  const BOUNCE_LIFT = 8;
+  // 落地後越彈越低
+  const BOUNCES = [{ sec: 0.35, lift: 12 }, { sec: 0.26, lift: 6 }, { sec: 0.18, lift: 3 }];
+  const ROLL_SEC = 0.6;
   const CHASE_SPEED = 95;
   const RETURN_SPEED = 60;
+  const RIVAL_SPEED = 75;
+  // 跟在後面的寵物彼此隔多開
+  const RIVAL_GAP_PX = 10;
+  const HOP_SEC = 0.3;
+  const HOP_PX = 4;
+  const NUZZLE_SEC = 0.4;
+  const NUZZLE_PX = 3;
   const REACH_PX = 4;
   // 開心一下再結束
-  const HAPPY_SEC = 1.2;
+  const HAPPY_SEC = 1.6;
   // 保險：寵物一直追不到就收掉
   const GAME_MAX_SEC = 25;
 
-  // 球現在的地面位置（x、y）與離地高度（lift）
-  const ballAt = ({ from, to, elapsedSec }) => {
+  const bounceLift = (sinceLanded) => {
+    let left = sinceLanded;
+    for (const { sec, lift } of BOUNCES) {
+      if (left < sec) return lift * Math.sin((Math.PI * left) / sec);
+      left -= sec;
+    }
+    return 0;
+  };
+  const between = ({ from, to, ratio }) => ({ x: from.x + (to.x - from.x) * ratio, y: from.y + (to.y - from.y) * ratio });
+  // 球現在的地面位置（x、y）與離地高度（lift）；rolledAt 有值代表沒接好、正從 from 滾到 to
+  const ballAt = ({ from, to, elapsedSec, rolledAt = null }) => {
+    if (rolledAt !== null) {
+      const ratio = Math.min(1, (elapsedSec - rolledAt) / ROLL_SEC);
+      return { ...between({ from, to, ratio: 1 - (1 - ratio) ** 2 }), lift: 0, isLanded: true };
+    }
     const flight = Math.min(1, elapsedSec / FLIGHT_SEC);
-    const bounce = (elapsedSec - FLIGHT_SEC) / BOUNCE_SEC;
-    const lift = flight < 1 ? FLIGHT_LIFT * Math.sin(Math.PI * flight) : bounce < 1 ? BOUNCE_LIFT * Math.sin(Math.PI * bounce) : 0;
-    return { x: from.x + (to.x - from.x) * flight, y: from.y + (to.y - from.y) * flight, lift, isLanded: flight === 1 };
+    const lift = flight < 1 ? FLIGHT_LIFT * Math.sin(Math.PI * flight) : bounceLift(elapsedSec - FLIGHT_SEC);
+    return { ...between({ from, to, ratio: flight }), lift, isLanded: flight === 1 };
   };
   const moveToward = ({ from, to, distance }) => {
     const gap = Math.hypot(to.x - from.x, to.y - from.y);
@@ -160,22 +180,41 @@
     return { x: from.x + ((to.x - from.x) * distance) / gap, y: from.y + ((to.y - from.y) * distance) / gap };
   };
   const isNear = ({ a, b }) => Math.hypot(a.x - b.x, a.y - b.y) <= REACH_PX;
-  const startGame = ({ agentId, from, to }) => ({ agentId, from, to, phase: 'chase', elapsedSec: 0, happySec: 0 });
-  // 推進一格：回傳新的這一局與寵物該去的位置；結束了回 null。pet：寵物現在的位置，home：主人身邊
+  const hopAt = (elapsedSec) => Math.round(Math.abs(Math.sin((Math.PI * elapsedSec) / HOP_SEC)) * HOP_PX);
+  // slipTo：第一次沒接好時球滾去的地方；null 是一次就接到
+  const startGame = ({ agentId, from, to, slipTo = null }) => ({ agentId, from, to, slipTo, rolledAt: null, phase: 'chase', elapsedSec: 0, chasedSec: 0, happySec: 0 });
+  // 推進一格：回傳新的這一局與寵物該去的位置（lift 是跳起來多高）；結束了回 null。pet：寵物現在的位置，home：主人身邊
   const stepGame = ({ game, dt, pet, home }) => {
     const elapsedSec = game.elapsedSec + dt;
-    if (!pet || !home || elapsedSec > GAME_MAX_SEC) return null;
-    const ball = ballAt({ ...game, elapsedSec });
+    // 只算寵物追的時間：球可能先在地上等了很久才有寵物有空
+    const chasedSec = game.chasedSec + dt;
+    if (!pet || !home || chasedSec > GAME_MAX_SEC) return null;
+    const next = { ...game, elapsedSec, chasedSec };
+    const hopping = (point) => ({ ...point, lift: hopAt(elapsedSec) });
     if (game.phase === 'chase') {
-      const phase = ball.isLanded && isNear({ a: pet, b: ball }) ? 'return' : 'chase';
-      return { ...game, elapsedSec, phase, target: moveToward({ from: pet, to: ball, distance: CHASE_SPEED * dt }) };
+      const ball = ballAt(next);
+      const target = hopping(moveToward({ from: pet, to: ball, distance: CHASE_SPEED * dt }));
+      // isHeld：球還叼在辦公室的狗嘴裡，追到了也先搶不下來
+      if (game.isHeld || !ball.isLanded || !isNear({ a: pet, b: ball })) return { ...next, target };
+      if (!game.slipTo) return { ...next, phase: 'return', target };
+      return { ...next, from: { x: ball.x, y: ball.y }, to: game.slipTo, slipTo: null, rolledAt: elapsedSec, target };
     }
     if (game.phase === 'return') {
       const phase = isNear({ a: pet, b: home }) ? 'happy' : 'return';
-      return { ...game, elapsedSec, phase, target: moveToward({ from: pet, to: home, distance: RETURN_SPEED * dt }) };
+      return { ...next, phase, target: hopping(moveToward({ from: pet, to: home, distance: RETURN_SPEED * dt })) };
     }
     const happySec = game.happySec + dt;
-    return happySec > HAPPY_SEC ? null : { ...game, elapsedSec, happySec, target: { x: pet.x, y: pet.y } };
+    if (happySec > HAPPY_SEC) return null;
+    // 在主人腳邊左右蹭
+    const x = home.x + Math.round(Math.sin((2 * Math.PI * happySec) / NUZZLE_SEC) * NUZZLE_PX);
+    return { ...next, happySec, target: { x, y: home.y, lift: 0 } };
+  };
+  // 沒搶到的寵物：排隊跟在叼球的（或正在追的）那隻後面
+  const rivalStep = ({ rival, leader, place, elapsedSec, dt }) => {
+    const side = rival.x < leader.x ? -1 : 1;
+    const behind = { x: leader.x + side * RIVAL_GAP_PX * (place + 1), y: leader.y };
+    const point = moveToward({ from: rival, to: behind, distance: RIVAL_SPEED * dt });
+    return { ...point, lift: isNear({ a: rival, b: behind }) ? 0 : hopAt(elapsedSec + (place + 1) * (HOP_SEC / 3)) };
   };
 
   // ---- 節慶佈置：掛在牆上的一條裝飾 ----
@@ -274,6 +313,17 @@
 
   // ---- 下班小結 ----
   const dayKeyOf = (date) => `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`;
+
+  // ---- 下午點心 ----
+  const SNACK_HOURS = { from: 15, to: 16 };
+  // 離下一次可以發點心還有多久：今天還沒發、正在點心時間內是 0；lastDay 是上次發的那天（dayKeyOf）
+  const msUntilSnack = ({ now, lastDay }) => {
+    const isServed = lastDay === dayKeyOf(now);
+    if (!isServed && now.getHours() >= SNACK_HOURS.from && now.getHours() < SNACK_HOURS.to) return 0;
+    const isStillAhead = !isServed && now.getHours() < SNACK_HOURS.from;
+    const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + (isStillAhead ? 0 : 1), SNACK_HOURS.from);
+    return next - now;
+  };
   // 記一輪做完；跨日就重新算起
   const addTurn = ({ tally, day, folder }) => {
     const folders = tally?.day === day ? tally.folders : {};
@@ -302,10 +352,10 @@
     lastDay === day ? null : (TIPS.find(({ id, needs }) => !seen.includes(id) && (!needs || isOn(needs))) ?? null);
 
   const calc = {
-    dayKeyOf, addTurn, tallyOf, TIPS, nextTip,
+    dayKeyOf, msUntilSnack, addTurn, tallyOf, TIPS, nextTip,
     FESTIVALS, FESTIVAL_CATEGORIES, TRIGGERS, CATEGORIES, MAX_LINE_LENGTH, MAX_LINES, RANGES, FESTIVAL_DAYS, TILE, DECOR_HEIGHT,
     festivalOn, settingsOf, defaultSettings, parseSettings, parseLines, linesOf, idleLines, pickOne, pickLine, waitMsOf, canChat,
-    ballAt, startGame, stepGame, wallRuns, outlined, decorPixels, decorInstances,
+    ballAt, startGame, stepGame, rivalStep, wallRuns, outlined, decorPixels, decorInstances,
   };
   if (typeof module === 'object' && module.exports) module.exports = calc;
   else window.__paOfficeFunCalc = calc;

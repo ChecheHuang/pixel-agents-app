@@ -46,9 +46,9 @@
   // 分三段顯示，每段裡的順序照 SWITCHES
   const SECTIONS = [
     { title: '打字時', names: ['hands'] },
-    { title: '辦公室裡', names: ['reactions', 'lightSwitch', 'chatter', 'motions', 'pretendBusy', 'peeking', 'festival', 'actionPanel', 'guide', 'dayTally'] },
+    { title: '辦公室裡', names: ['reactions', 'lightSwitch', 'chatter', 'motions', 'pretendBusy', 'peeking', 'paperPlane', 'catVisitor', 'lift', 'snack', 'festival', 'actionPanel', 'guide', 'dayTally'] },
     { title: '對話區（終端機）', names: ['avatarMood', 'petting'] },
-    { title: '看終端機／檔案時', names: ['cardAlive', 'officeWindow'] },
+    { title: '看終端機／檔案時', names: ['cardAlive'] },
   ];
 
   // 在右側小舞台演一段
@@ -59,7 +59,7 @@
     root.querySelector('.pa-ol-caption').textContent = window.__paOfficeFunPreview.play({ name, screen, effect });
   };
   const previewButton = (name) => ui().button({ text: '▶ 看一下', title: '在右邊演一次給你看', onClick: () => preview(name) });
-  const withPreview = (row, name) => make('div', { className: 'pa-ol-item' }, ['actionPanel', 'cardAlive', 'officeWindow', 'dayTally', 'guide'].includes(name) ? [row] : [row, previewButton(name)]);
+  const withPreview = (row, name) => make('div', { className: 'pa-ol-item' }, ['actionPanel', 'cardAlive', 'dayTally', 'guide', 'paperPlane', 'catVisitor', 'lift', 'snack'].includes(name) ? [row] : [row, previewButton(name)]);
 
   const checkbox = (text) => {
     const input = make('input', { type: 'checkbox' });
@@ -82,8 +82,11 @@
     { name: 'motions', title: '角色小動作（伸懶腰、喝咖啡、做完一輪跳一下…）' },
     { name: 'pretendBusy', title: '裝忙（兩個閒著的角色湊到同一張桌子，被你發現就散開）' },
     { name: 'peeking', title: '偷看（閒著的角色躡手躡腳去看正在忙的角色）' },
+    { name: 'paperPlane', title: '紙飛機（agent 交接或傳話時丟給對方）' },
+    { name: 'catVisitor', title: '貓咪訪客（偶爾來趴在鍵盤上，點一下才走）' },
+    { name: 'lift', title: '拎起小人（按住拖曳，放下會暈一下）' },
+    { name: 'snack', title: '下午點心（三點閒著的聚在一起吃布丁）' },
     { name: 'cardAlive', title: '角色卡小人的表情（舉手、抱頭、打瞌睡）' },
-    { name: 'officeWindow', title: '辦公室小窗（浮在角落、可拖曳，預設關）' },
     { name: 'actionPanel', title: '辦公室右側的動作面板（按一下叫小人跳一下、集合、丟球…）' },
     { name: 'festival', title: '節慶佈置與節日台詞' },
     { name: 'guide', title: '小人嚮導（一天最多一句小提示，講過的不再講）' },

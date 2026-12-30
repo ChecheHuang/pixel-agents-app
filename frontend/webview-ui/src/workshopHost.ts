@@ -9,6 +9,16 @@ type Invoke = (command: string, args?: Record<string, unknown>) => Promise<unkno
 const invoke: Invoke | null =
   (window as { __TAURI_INTERNALS__?: { invoke?: Invoke } }).__TAURI_INTERNALS__?.invoke ?? null;
 
+/** 把工坊視窗叫到前面並開那個 agent（在彈出的辦公室視窗點人時，工坊可能縮著或被蓋住）。 */
+export const showAgentInWorkshop: ((agentId: number) => void) | null = invoke
+  ? (agentId) => void invoke('attention_show_main', { agentId })
+  : null;
+
+/** 彈出的辦公室視窗縮放時要維持的長寬比（寬 ÷ 高）。 */
+export const lockOfficeWindowAspect: ((aspect: number) => void) | null = invoke
+  ? (aspect) => void invoke('office_window_aspect', { aspect })
+  : null;
+
 /** The system's folder dialog; resolves null when cancelled. Null itself where there is no host. */
 export const pickFolder: (() => Promise<string | null>) | null = invoke
   ? async () => ((await invoke('pick_folder')) as string | null) ?? null

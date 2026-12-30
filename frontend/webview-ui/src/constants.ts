@@ -887,3 +887,65 @@ export const SKIT_INNOCENT_SEC = 1.6;
 export const SKIT_PEEK_SEC = 14;
 /** 走這麼久還到不了定點就不演了。 */
 export const SKIT_GATHER_MAX_SEC = 25;
+
+// ── 紙飛機、貓、拎起小人、下午點心（engine/visitors.ts、skits.ts）──
+export const PLANE_SEC = 1.4;
+export const PLANE_ARC_PX = 28;
+/** 紙飛機在頭的高度飛（角色座標往上）。 */
+export const PLANE_HEAD_LIFT_PX = 22;
+export const CAT_SPEED_PX_PER_SEC = 34;
+export const CAT_LIE_SEC = 25;
+export const CAT_HOP_SEC = 0.4;
+export const CAT_HOP_PX = 3;
+/** 拎著的時候游標在角色頭上：腳底在游標下面這麼多。 */
+export const CARRY_FEET_BELOW_POINTER_PX = 20;
+export const DIZZY_SEC = 2;
+export const SNACK_SEC = 14;
+export const SNACK_MAX_MEMBERS = 4;
+export const GLANCE_SEC = 2.5;
+export const VISITOR_COLORS = {
+  plane: { k: '#3b4766', w: '#ffffff', g: '#cfd8ea' },
+  cat: {
+    k: '#3a2418',
+    o: '#f5a043',
+    s: '#d9772a',
+    e: '#2a1a12',
+    W: '#ffffff',
+    p: '#ff9fb0',
+    w: '#fff1dc',
+  },
+  snore: { z: '#cfd8ff' },
+  pudding: { k: '#3b4766', c: '#8a4f2a', y: '#ffe27a', e: '#2a1a12', r: '#ff9fb0', w: '#ffffff' },
+} as const;
+/** 按住小人拖超過這麼多（CSS 像素）才算拎起來，不然是點一下。 */
+export const LIFT_DRAG_THRESHOLD_PX = 5;
+/** watchPoint 每格呼叫；停了之後過這麼久頭轉回去。 */
+export const WATCH_HOLD_SEC = 0.3;
+
+// ── 辦公室寵物的花樣（engine/petPlay.ts）──
+export const PET_NAP_CHANCE = 0.12;
+export const PET_NAP_MIN_SEC = 20;
+export const PET_NAP_MAX_SEC = 45;
+export const PET_HOP_SEC = 0.4;
+export const PET_HOP_PX = 7;
+export const PET_SPIN_SEC = 1;
+export const PET_POKES_FOR_ZOOMIES = 3;
+export const PET_POKE_WINDOW_SEC = 1.5;
+export const PET_ZOOMIES_RUNS = 4;
+export const PET_ZOOMIES_SPEED = 2;
+export const PET_PLAY_PAUSE_MIN_SEC = 30;
+export const PET_PLAY_PAUSE_MAX_SEC = 80;
+export const PET_PLAY_ROUNDS = 2;
+export const PET_PLAY_TIMEOUT_SEC = 30;
+/** 寵物離球多近（像素）算碰到。 */
+export const PET_BALL_REACH_PX = 14;
+/** 用前腳撥球（不叼）的寵物。 */
+export const PET_BATTING_NAMES: readonly string[] = ['Gitcat'];
+export const SNORE_SEC = 2;
+export const SNORE_HEIGHT_PX = 18;
+export const SNORE_RISE_PX = 6;
+
+// ── 子母畫面的「做完了」標示（OfficeWindowLabels.tsx）──
+export const DONE_GREEN = '#3ccf6e';
+export const DONE_INK = '#181828';
+export const DONE_CHECK = '#ffffff';

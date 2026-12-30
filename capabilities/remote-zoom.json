@@ -170,6 +170,7 @@
     "allow-external-hosts",
     "allow-attention-badge",
     "allow-attention-show-main",
+    "allow-office-window-aspect",
     "allow-attention-bubble",
     "allow-attention-bubble-detail",
     "allow-git-status",

@@ -75,6 +75,7 @@ import type { DrawTarget } from './frameRecorder.js';
 import { renderMatrixEffect } from './matrixEffect.js';
 import { renderNight } from './night.js';
 import { getPetSpriteData } from './petEntity.js';
+import { petLift } from './petPlay.js';
 import type {
   ButtonBounds,
   ButtonGeometry,
@@ -83,6 +84,7 @@ import type {
   RotateButtonBounds,
 } from './selectionButtons.js';
 import { buttonGeometry, placeSelectionButtons, restingBounds } from './selectionButtons.js';
+import type { Overlay } from './visitors.js';
 
 // ── Settings ────────────────────────────────────────────────────
 
@@ -446,7 +448,10 @@ export function renderScene(
     // Sort characters by bottom of their tile (not center) so they render
     // in front of same-row furniture (e.g. chairs) but behind furniture
     // at lower rows (e.g. desks, bookshelves that occlude from below).
-    const charZY = ch.y + TILE_SIZE / 2 + CHARACTER_Z_SORT_OFFSET;
+    // 拎在手上的畫在最上面
+    const charZY = ch.isHeld
+      ? Number.MAX_SAFE_INTEGER
+      : ch.y + TILE_SIZE / 2 + CHARACTER_Z_SORT_OFFSET;
 
     // Headless agents (adopted, no terminal to focus) render translucent while
     // the "Display headless as ghosts" setting is on.
@@ -519,7 +524,7 @@ export function renderScene(
     const cached = getCachedSprite(spriteData, zoom);
     // Anchor at bottom-center at (pet.x, pet.y) — round to integer device pixels
     const drawX = Math.round(offsetX + pet.x * zoom - cached.width / 2);
-    const drawY = Math.round(offsetY + pet.y * zoom - cached.height);
+    const drawY = Math.round(offsetY + (pet.y - petLift(pet)) * zoom - cached.height);
 
     // Z-sort key: matches the chair/character "row boundary" formula.
     // pet.y is the pixel center, so + TILE_SIZE/2 lifts us to the row's bottom edge.
@@ -907,6 +912,7 @@ export function renderFrame(
   showAreas?: boolean,
   activeAreaLabel?: string | null,
   pets?: Pet[],
+  overlays: readonly Overlay[] = [],
 ): { offsetX: number; offsetY: number } {
   // Clear
   ctx.clearRect(0, 0, canvasWidth, canvasHeight);
@@ -964,6 +970,11 @@ export function renderFrame(
     hoveredId,
     pets ?? [],
   );
+
+  // 紙飛機、貓（visitors.ts）：蓋在家具與角色上面
+  for (const { sprite, x, y } of overlays) {
+    ctx.drawImage(getCachedSprite(sprite, zoom), offsetX + x * zoom, offsetY + y * zoom);
+  }
 
   // Character speech bubbles render in ToolOverlay (DOM, above the labels).
   // Pet heart bubbles (canvas overlay pass)

@@ -1,21 +1,25 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 import {
+  DIZZY_SEC,
   POSE_COLORS,
   SKIT_BUSY_SEC,
   SKIT_GATHER_MAX_SEC,
   SKIT_INNOCENT_SEC,
   SKIT_PEEK_SEC,
   SKIT_STARTLE_SEC,
+  SNACK_SEC,
 } from '../src/constants.js';
 import { PEEK_EYES, poseOf } from '../src/office/engine/characterPoses.js';
 import { OfficeState } from '../src/office/engine/officeState.js';
+import { createPet } from '../src/office/engine/petEntity.js';
+import { isAsleep, petLift, pokePet, tickPetTricks } from '../src/office/engine/petPlay.js';
 import { spotsBehind, spotsBeside } from '../src/office/engine/skits.js';
 import type { LoadedAssetData } from '../src/office/layout/furnitureCatalog.js';
 import { buildDynamicCatalog } from '../src/office/layout/furnitureCatalog.js';
 import { turnLightsOff, turnLightsOn } from '../src/office/lights.js';
 import type { ActKind, Character, OfficeLayout, SpriteData } from '../src/office/types.js';
-import { CharacterState, Direction, TILE_SIZE, TileType } from '../src/office/types.js';
+import { CharacterState, Direction, PetState, TILE_SIZE, TileType } from '../src/office/types.js';
 import { emitTypingKey } from '../src/typing/typingKeys.js';
 
 type CatalogAsset = LoadedAssetData['catalog'][number];
@@ -386,5 +390,77 @@ describe('演技', () => {
     expect(new Set(PEEK_EYES.flat())).toEqual(
       new Set(['', POSE_COLORS.eyeOutline, POSE_COLORS.eyeWhite]),
     );
+  });
+});
+
+describe('下午點心', () => {
+  it('閒著的聚在一起吃，忙的人回頭看一眼，吃完回座位', () => {
+    const { office, people } = officeWith({ agents: 3, busy: [3] });
+    const [first, second, busy] = people;
+    expect(office.startSkit('snack')).toBe(true);
+    runUntil(office, () => [first, second].every(({ act }) => act?.kind === 'eat'));
+    expect([first.dir, second.dir]).toEqual([Direction.DOWN, Direction.DOWN]);
+    expect(busy.glanceSec).toBeGreaterThan(0);
+    runUntil(office, () => office.playingSkit === null, SNACK_SEC + 1);
+    runUntil(office, () => [first, second].every((ch) => isSeated(office, ch)));
+  });
+});
+
+describe('拎起小人', () => {
+  it('拎著跟游標走，放下暈一下，再走回自己的座位', () => {
+    const { office, people } = officeWith({ agents: 1 });
+    const [ch] = people;
+    expect(office.liftCharacter(ch.id)).toBe(true);
+    office.carryCharacter(ch.id, 20, 20);
+    run(office, 1);
+    expect([ch.x, ch.act?.kind]).toEqual([20, 'held']);
+    office.dropCharacter(ch.id);
+    expect([ch.isHeld, ch.act?.kind]).toEqual([false, 'dizzy']);
+    run(office, DIZZY_SEC + FRAME_SEC);
+    expect(ch.act).toBeNull();
+    runUntil(office, () => isSeated(office, ch));
+  });
+});
+
+describe('看球', () => {
+  it('閒著的轉頭看，忙的不理', () => {
+    const { office, people } = officeWith({ agents: 2, busy: [2] });
+    const [idle, busy] = people;
+    office.watchPoint(idle.x - 200, idle.y);
+    expect(idle.glanceDir).toBe(Direction.LEFT);
+    expect(busy.glanceSec ?? 0).toBe(0);
+    run(office, 1);
+    expect(idle.glanceSec).toBe(0);
+  });
+});
+
+describe('丟球時的辦公室寵物', () => {
+  it('跑去落點旁邊，叼回來時冒愛心', () => {
+    const { office } = officeWith({ agents: 1 });
+    const [goal] = office.walkableTiles;
+    const far = office.walkableTiles[office.walkableTiles.length - 1];
+    const pet = createPet('p', 0, far.col, far.row);
+    office.pets.push(pet);
+    office.petsNotice((goal.col + 0.5) * TILE_SIZE, (goal.row + 1) * TILE_SIZE);
+    const gap = () => Math.abs(pet.tileCol - goal.col) + Math.abs(pet.tileRow - goal.row);
+    runUntil(office, () => pet.state === PetState.IDLE && gap() === 1, 30);
+    office.petsCheer();
+    expect(pet.bubbleType).toBe('heart');
+  });
+});
+
+describe('寵物的花樣', () => {
+  it('點一下叫醒並跳起來；連點三下開心到轉圈跑', () => {
+    const pet = createPet('p', 0, 1, 1);
+    pet.napSec = 10;
+    pokePet(pet);
+    expect(isAsleep(pet)).toBe(false);
+    tickPetTricks(pet, 0.2);
+    expect(petLift(pet)).toBeGreaterThan(0);
+    pokePet(pet);
+    expect(pet.zoomies ?? 0).toBe(0);
+    pokePet(pet);
+    expect(pet.zoomies).toBeGreaterThan(0);
+    expect(pet.spinSec).toBeGreaterThan(0);
   });
 });

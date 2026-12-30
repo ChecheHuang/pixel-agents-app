@@ -719,7 +719,7 @@ fn open_popup(app: &AppHandle, url: &tauri::Url, features: tauri::webview::NewWi
 
 /// 網頁自己 window.close()（登入完常這樣）：WebView2 只關掉網頁，外框視窗要我們關
 #[cfg(windows)]
-fn close_with_page(window: &tauri::WebviewWindow<Wry>) {
+pub(crate) fn close_with_page(window: &tauri::WebviewWindow<Wry>) {
     use webview2_com::WindowCloseRequestedEventHandler;
     let frame = window.clone();
     let _ = window.with_webview(move |platform| {

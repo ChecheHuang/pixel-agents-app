@@ -1,17 +1,22 @@
 import { chooseLook } from '../../../../core/src/paletteUtils.js';
 import {
+  CARRY_FEET_BELOW_POINTER_PX,
   CHARACTER_HIT_HALF_WIDTH,
   CHARACTER_HIT_HEIGHT,
   CHARACTER_SITTING_OFFSET_PX,
   DISMISS_BUBBLE_FAST_FADE_SEC,
+  DIZZY_SEC,
   FURNITURE_ANIM_INTERVAL_SEC,
   INACTIVE_SEAT_TIMER_MIN_SEC,
   INACTIVE_SEAT_TIMER_RANGE_SEC,
   MAX_PET_ID_LENGTH,
+  PET_BALL_REACH_PX,
+  PET_BATTING_NAMES,
   PET_HIT_HALF_WIDTH,
   PET_HIT_HEIGHT,
   TURN_FAILED_POSE_SEC,
   WAITING_BUBBLE_DURATION_SEC,
+  WATCH_HOLD_SEC,
 } from '../../constants.js';
 import { onTypingKey } from '../../typing/typingKeys.js';
 import { waitingKindOf } from '../agentActivity.js';
@@ -52,10 +57,22 @@ import {
   updateHelper,
 } from './characters.js';
 import { advanceMatrixEffect, startMatrixEffect } from './matrixEffectState.js';
-import { createPet, updatePet } from './petEntity.js';
+import { createPet, sendPet, updatePet } from './petEntity.js';
+import { isAsleep, newPetPlay, pokePet, stepPetPlay } from './petPlay.js';
 import { anchorTile, closestFreeSeat } from './seatPlacement.js';
 import type { Skit, SkitKind, SkitStage } from './skits.js';
-import { castSkit, catchSkit, endSkit, stepSkit } from './skits.js';
+import { castSkit, catchSkit, endSkit, isBusyAtDesk, stepSkit } from './skits.js';
+import type { Cat, Overlay, Plane } from './visitors.js';
+import {
+  catOverlay,
+  comeIn,
+  hasLanded,
+  isOnCat,
+  planeOverlay,
+  shoo,
+  snoreOverlay,
+  stepCat,
+} from './visitors.js';
 
 /** Whether a character sits in a chair: helpers stand by their lead, and a
  *  departing character is leaving. */
@@ -111,6 +128,10 @@ export class OfficeState {
   private skit: Skit | null = null;
   /** Stops listening for the user typing at the ones pretending to work. */
   private stopWatchingTyping: (() => void) | null = null;
+  private planes: Plane[] = [];
+  private petPlay = newPetPlay();
+  private petClock = 0;
+  private cat: Cat | null = null;
   private _selectedAgentId: number | null = null;
   private readonly selectionListeners = new Set<(id: number | null) => void>();
   get selectedAgentId(): number | null {
@@ -943,6 +964,196 @@ export class OfficeState {
     else this.setSkit(stepSkit(this.skit, { stage: this.skitStage(), dt }));
   }
 
+  /** One agent hands work to another: a paper plane flies over. False = not shown. */
+  throwPlane(fromId: number, toId: number): boolean {
+    const from = this.characters.get(fromId);
+    if (!from || !this.characters.has(toId) || fromId === toId) return false;
+    if (this.isPoseless || areLightsOff()) return false;
+    this.planes.push({ from: { x: from.x, y: from.y }, toId, elapsedSec: 0 });
+    return true;
+  }
+
+  /** A cat walks in and lies down on the keyboard of someone busy. False = none is. */
+  sendCat(): boolean {
+    if (this.cat || this.isPoseless || areLightsOff()) return false;
+    const stage = this.skitStage();
+    const busy = [...this.characters.values()].filter((ch) => isBusyAtDesk(stage, ch));
+    const sitter = busy[Math.floor(Math.random() * busy.length)];
+    const seat = sitter?.seatId ? this.seats.get(sitter.seatId) : undefined;
+    if (!seat) return false;
+    const ahead = {
+      [Direction.UP]: { col: 0, row: -1 },
+      [Direction.DOWN]: { col: 0, row: 1 },
+      [Direction.LEFT]: { col: -1, row: 0 },
+      [Direction.RIGHT]: { col: 1, row: 0 },
+    }[seat.facingDir];
+    // 趴在桌面上：腳底在那一格的中間
+    const spot = {
+      x: (seat.seatCol + ahead.col + 0.5) * TILE_SIZE,
+      y: (seat.seatRow + ahead.row + 0.5) * TILE_SIZE,
+    };
+    const mapWidth = this.layout.cols * TILE_SIZE;
+    const isNearerLeft = spot.x < mapWidth / 2;
+    const door = { x: isNearerLeft ? -TILE_SIZE : mapWidth + TILE_SIZE, y: spot.y };
+    this.cat = comeIn({ spot, door });
+    return true;
+  }
+
+  isCatAt(x: number, y: number): boolean {
+    return this.cat !== null && isOnCat(this.cat, { x, y });
+  }
+
+  /** Clicked: the cat reluctantly leaves. False = the click was not on it. */
+  shooCatAt(x: number, y: number): boolean {
+    if (!this.cat || !this.isCatAt(x, y)) return false;
+    this.cat = shoo(this.cat);
+    return true;
+  }
+
+  /** Characters with nothing to do turn their heads toward a point (the thrown ball). */
+  watchPoint(x: number, y: number): void {
+    if (this.isPoseless || areLightsOff()) return;
+    for (const ch of this.characters.values()) {
+      if (ch.isActive || ch.act || !canPlayMotion(ch)) continue;
+      const dx = x - ch.x;
+      const dy = y - ch.y;
+      ch.glanceSec = WATCH_HOLD_SEC;
+      ch.glanceDir =
+        Math.abs(dx) > Math.abs(dy)
+          ? dx < 0
+            ? Direction.LEFT
+            : Direction.RIGHT
+          : dy < 0
+            ? Direction.UP
+            : Direction.DOWN;
+    }
+  }
+
+  /** A ball lands at (x, y): the office pets run over, each to its own tile nearby. */
+  petsNotice(x: number, y: number): void {
+    if (this.isPoseless || areLightsOff()) return;
+    const goal = { col: Math.floor(x / TILE_SIZE), row: Math.floor((y - 1) / TILE_SIZE) };
+    const gapTo = (tile: { col: number; row: number }) =>
+      Math.abs(tile.col - goal.col) + Math.abs(tile.row - goal.row);
+    // 落點本身留給球，寵物站旁邊
+    const near = this.walkableTiles
+      .filter((tile) => gapTo(tile) > 0)
+      .sort((a, b) => gapTo(a) - gapTo(b));
+    this.pets.forEach((pet, index) => {
+      const tile = near[index];
+      if (tile) sendPet(pet, tile, this.tileMap, this.blockedTiles);
+    });
+  }
+
+  /** Clicked: a hop (and awake again); several in a row and it runs around. */
+  pokePet(id: string): void {
+    const pet = this.pets.find((p) => p.id === id);
+    if (pet) pokePet(pet);
+  }
+
+  /**
+   * An office pet touching the ball lying at (x, y): a cat bats it away, a dog picks it up.
+   * Sleeping pets don't care.
+   */
+  petAtBall(x: number, y: number): { id: string; x: number; y: number; isBatting: boolean } | null {
+    const pet = this.pets.find(
+      (p) => !isAsleep(p) && Math.hypot(p.x - x, p.y - y) <= PET_BALL_REACH_PX,
+    );
+    return pet
+      ? { id: pet.id, x: pet.x, y: pet.y, isBatting: PET_BATTING_NAMES.includes(pet.name) }
+      : null;
+  }
+
+  /** The dog runs off with what it picked up. */
+  petRunsOff(id: string): void {
+    const pet = this.pets.find((p) => p.id === id);
+    const goal = this.walkableTiles[Math.floor(Math.random() * this.walkableTiles.length)];
+    if (pet && goal) sendPet(pet, goal, this.tileMap, this.blockedTiles);
+  }
+
+  /** Where a pet is now (to draw what it carries). */
+  petPosition(id: string): { x: number; y: number } | null {
+    const pet = this.pets.find((p) => p.id === id);
+    return pet ? { x: pet.x, y: pet.y } : null;
+  }
+
+  /** The ball was brought back: the office pets are happy too. */
+  petsCheer(): void {
+    if (this.isPoseless || areLightsOff()) return;
+    for (const pet of this.pets) {
+      pet.bubbleType = 'heart';
+      pet.bubbleTimer = WAITING_BUBBLE_DURATION_SEC;
+    }
+  }
+
+  /** What is drawn over the office besides the characters. */
+  overlays(): Overlay[] {
+    const planes = this.planes.flatMap((plane) => {
+      const to = this.characters.get(plane.toId);
+      return to ? [planeOverlay(plane, to)] : [];
+    });
+    const snores = this.pets.filter(isAsleep).map((pet) => snoreOverlay(pet, this.petClock));
+    return [...planes, ...snores, ...(this.cat ? [catOverlay(this.cat)] : [])];
+  }
+
+  private updateVisitors(dt: number): void {
+    if (this.isPoseless || areLightsOff()) {
+      this.planes = [];
+      this.cat = null;
+      return;
+    }
+    if (this.cat) this.cat = stepCat(this.cat, dt);
+    if (this.planes.length === 0) return;
+    const flying = this.planes.map((plane) => ({ ...plane, elapsedSec: plane.elapsedSec + dt }));
+    for (const plane of flying.filter(hasLanded)) this.playMotion(plane.toId, 'heart');
+    this.planes = flying.filter((plane) => !hasLanded(plane));
+  }
+
+  /** Pick a character up with the mouse. False = this one cannot be. */
+  liftCharacter(id: number): boolean {
+    const ch = this.characters.get(id);
+    if (!ch || ch.isSubagent || ch.matrixEffect) return false;
+    this.stopSkit();
+    // 鏡頭跟著被拎的人會追著游標跑
+    if (this.cameraFollowId === id) this.breakCameraFollow();
+    Object.assign(ch, {
+      isHeld: true,
+      motion: null,
+      path: [],
+      moveProgress: 0,
+      state: CharacterState.IDLE,
+      dir: Direction.DOWN,
+      act: { kind: 'held', elapsedSec: 0, isPointingLeft: false },
+    });
+    return true;
+  }
+
+  /** Move the one being held; x, y are where the pointer is. */
+  carryCharacter(id: number, x: number, y: number): void {
+    const ch = this.characters.get(id);
+    if (!ch?.isHeld) return;
+    ch.x = x;
+    ch.y = y + CARRY_FEET_BELOW_POINTER_PX;
+  }
+
+  /** Put it down on the nearest free floor: dizzy for a moment, then back to its seat. */
+  dropCharacter(id: number): void {
+    const ch = this.characters.get(id);
+    if (!ch?.isHeld) return;
+    const tile = this.closestFreeWalkableTile(
+      Math.floor(ch.x / TILE_SIZE),
+      Math.floor(ch.y / TILE_SIZE),
+    ) ?? { col: ch.tileCol, row: ch.tileRow };
+    Object.assign(ch, {
+      isHeld: false,
+      tileCol: tile.col,
+      tileRow: tile.row,
+      x: tile.col * TILE_SIZE + TILE_SIZE / 2,
+      y: tile.row * TILE_SIZE + TILE_SIZE / 2,
+      act: { kind: 'dizzy', elapsedSec: 0, isPointingLeft: false },
+    });
+  }
+
   /** Stopped by the plan's usage limit; undefined = not (any more). */
   setUsageLimit(id: number, usageLimit: { resetsAt?: number } | undefined): void {
     const ch = this.characters.get(id);
@@ -1231,6 +1442,7 @@ export class OfficeState {
     }
 
     this.updateSkit(dt);
+    this.updateVisitors(dt);
 
     const toDelete: number[] = [];
     for (const ch of this.characters.values()) {
@@ -1257,6 +1469,10 @@ export class OfficeState {
         );
       } else if (ch.act) {
         updateActor(ch, dt);
+        if (ch.act.kind === 'dizzy' && ch.act.elapsedSec >= DIZZY_SEC) {
+          ch.act = null;
+          this.sendToSeat(ch.id);
+        }
       } else {
         // Temporarily unblock own seat so character can pathfind to it
         this.withOwnSeatUnblocked(ch, () =>
@@ -1289,6 +1505,18 @@ export class OfficeState {
     // A PC turns on when its agent sits down to work, not when the turn starts.
     const lit = this.litWorkstations();
     if (!sameSet(lit, this.litPcs)) this.rebuildFurnitureInstances(lit);
+
+    this.petClock += dt;
+    this.petPlay = stepPetPlay(
+      this.petPlay,
+      {
+        pets: this.pets,
+        walkableTiles: this.walkableTiles,
+        send: (pet, goal) => sendPet(pet, goal, this.tileMap, this.blockedTiles),
+        greet: (pet) => this.showPetBubble(pet.id),
+      },
+      dt,
+    );
 
     // ── Pet FSM ────────────────────────────────────────────────
     for (const pet of this.pets) {

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import {
   CAMERA_FOLLOW_LERP,
   CAMERA_FOLLOW_SNAP_THRESHOLD,
+  LIFT_DRAG_THRESHOLD_PX,
   OFFICE_CANVAS_TEST_ID,
   PAN_MARGIN_FRACTION,
   ZOOM_MAX,
@@ -92,6 +93,9 @@ export function OfficeCanvas({
   // Delete/rotate button bounds (updated each frame by renderer)
   const deleteButtonBoundsRef = useRef<ButtonBounds | null>(null);
   const rotateButtonBoundsRef = useRef<ButtonBounds | null>(null);
+  // A character pressed with the left button, and whether it has been lifted
+  const liftRef = useRef<{ id: number; x: number; y: number; isLifted: boolean } | null>(null);
+  const isClickAfterLiftRef = useRef(false);
   // Right-click erase dragging
   const isEraseDraggingRef = useRef(false);
   // Zoom scroll accumulator for trackpad pinch sensitivity
@@ -143,7 +147,11 @@ export function OfficeCanvas({
       update: (dt) => {
         officeState.isPoseless = isPowerSaving();
         // 終端機佔滿、辦公室沒有寬度：沒人看得到，小劇場就收掉
-        if (officeState.playingSkit && canvas.clientWidth === 0) officeState.stopSkit();
+        const isUnseen =
+          canvas.clientWidth === 0 &&
+          !document.querySelector('[data-office-window-view]') &&
+          !(window as { __paOfficePopup?: unknown }).__paOfficePopup;
+        if (officeState.playingSkit && isUnseen) officeState.stopSkit();
         officeState.update(dt);
       },
       render: (ctx) => {
@@ -215,6 +223,7 @@ export function OfficeCanvas({
           showAreas,
           activeAreaLabel,
           officeState.pets,
+          officeState.overlays(),
         );
         recorder.flush(ctx);
         offsetRef.current = { x: offsetX, y: offsetY };
@@ -311,6 +320,15 @@ export function OfficeCanvas({
       ),
     [],
   );
+
+  /** Let go of the character, if one is being held. */
+  const endLift = useCallback(() => {
+    const lift = liftRef.current;
+    liftRef.current = null;
+    if (!lift?.isLifted) return;
+    officeState.dropCharacter(lift.id);
+    isClickAfterLiftRef.current = true;
+  }, [officeState]);
 
   const handleMouseMove = useCallback(
     (e: React.MouseEvent) => {
@@ -424,6 +442,18 @@ export function OfficeCanvas({
 
       const pos = screenToWorld(e.clientX, e.clientY);
       if (!pos) return;
+      const lift = liftRef.current;
+      if (lift) {
+        const moved = Math.hypot(e.clientX - lift.x, e.clientY - lift.y);
+        if (!lift.isLifted && moved > LIFT_DRAG_THRESHOLD_PX) {
+          lift.isLifted = officeState.liftCharacter(lift.id);
+        }
+        if (lift.isLifted) {
+          officeState.carryCharacter(lift.id, pos.worldX, pos.worldY);
+          if (canvasRef.current) canvasRef.current.style.cursor = 'grabbing';
+          return;
+        }
+      }
       const hitId = officeState.getCharacterAt(pos.worldX, pos.worldY);
       // Only run pet hit-test if no character was hit (avoids redundant work).
       const petId = hitId === null ? officeState.getPetAt(pos.worldX, pos.worldY) : null;
@@ -440,6 +470,7 @@ export function OfficeCanvas({
           getSeat: (seatId) => officeState.seats.get(seatId),
           getCharacter: (id) => officeState.characters.get(id),
         });
+        if (officeState.isCatAt(pos.worldX, pos.worldY)) canvas.style.cursor = 'pointer';
       }
       officeState.hoveredAgentId = hitId;
     },
@@ -497,7 +528,15 @@ export function OfficeCanvas({
         return;
       }
 
-      if (!isEditMode) return;
+      if (!isEditMode) {
+        isClickAfterLiftRef.current = false;
+        // 工坊可以關掉「拎起小人」（office-fun.js 標在 <html> 上）
+        if (e.button !== 0 || document.documentElement.dataset.paLift === 'off') return;
+        const at = screenToWorld(e.clientX, e.clientY);
+        const id = at ? officeState.getCharacterAt(at.worldX, at.worldY) : null;
+        if (id !== null) liftRef.current = { id, x: e.clientX, y: e.clientY, isLifted: false };
+        return;
+      }
 
       // Rotate / delete buttons first. A press only sinks the button; it acts
       // on release over the same button (handleMouseUp), so sliding off cancels.
@@ -572,6 +611,7 @@ export function OfficeCanvas({
       }
 
       // A rotate / delete press ends: act if released over the same button.
+      endLift();
       if (editorState.selectionButtonPressed) {
         const pressed = editorState.selectionButtonPressed;
         editorState.selectionButtonPressed = null;
@@ -622,6 +662,7 @@ export function OfficeCanvas({
       onDeleteSelected,
       screenToWorld,
       selectionButtonAt,
+      endLift,
     ],
   );
 
@@ -631,6 +672,7 @@ export function OfficeCanvas({
     (clientX: number, clientY: number) => {
       const pos = screenToWorld(clientX, clientY);
       if (!pos) return;
+      if (officeState.shooCatAt(pos.worldX, pos.worldY)) return;
 
       const hitId = officeState.getCharacterAt(pos.worldX, pos.worldY);
       if (hitId !== null) {
@@ -663,6 +705,7 @@ export function OfficeCanvas({
       // Pet hit: toggle the heart bubble.
       const petId = officeState.getPetAt(pos.worldX, pos.worldY);
       if (petId !== null) {
+        officeState.pokePet(petId);
         const pet = officeState.pets.find((p) => p.id === petId);
         if (pet?.bubbleType) {
           officeState.dismissPetBubble(petId);
@@ -715,12 +758,18 @@ export function OfficeCanvas({
   const handleClick = useCallback(
     (e: React.MouseEvent) => {
       if (isEditMode) return; // handled by mouseDown/mouseUp
+      // 放下小人的那一下不算點它
+      if (isClickAfterLiftRef.current) {
+        isClickAfterLiftRef.current = false;
+        return;
+      }
       performTap(e.clientX, e.clientY);
     },
     [isEditMode, performTap],
   );
 
   const handleMouseLeave = useCallback(() => {
+    endLift();
     isPanningRef.current = false;
     editorState.selectionButtonHover = null;
     editorState.selectionButtonPressed = null;
@@ -740,7 +789,7 @@ export function OfficeCanvas({
         canvas.style.cursor = 'default';
       }
     }
-  }, [officeState, editorState, isEditMode]);
+  }, [officeState, editorState, isEditMode, endLift]);
 
   // Alt tapped or released with the mouse already down flips the in-flight drag
   // between move and copy without waiting for the next mouse move — the rAF

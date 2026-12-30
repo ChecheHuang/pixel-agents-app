@@ -473,8 +473,8 @@
       title: '🧸 辦公室互動',
       sections: [
         { title: '打字時', keys: ['data-pa-switch-hands', 'data-pa-switch-flames'] },
-        { title: '小人', keys: ['data-pa-switch-chatter', 'data-pa-switch-motions', 'data-pa-switch-reactions', 'data-pa-switch-pretendbusy', 'data-pa-switch-peeking', 'data-pa-switch-guide'] },
-        { title: '辦公室裡', keys: ['data-pa-switch-actionpanel', 'data-pa-switch-festival', 'data-pa-switch-lightswitch', 'data-pa-switch-daytally'] },
+        { title: '小人', keys: ['data-pa-switch-chatter', 'data-pa-switch-motions', 'data-pa-switch-reactions', 'data-pa-switch-pretendbusy', 'data-pa-switch-peeking', 'data-pa-switch-lift', 'data-pa-switch-guide'] },
+        { title: '辦公室裡', keys: ['data-pa-switch-actionpanel', 'data-pa-switch-festival', 'data-pa-switch-paperplane', 'data-pa-switch-catvisitor', 'data-pa-switch-snack', 'data-pa-switch-lightswitch', 'data-pa-switch-daytally'] },
         { title: '看終端機時', keys: ['data-pa-switch-avatarmood', 'data-pa-switch-petting', 'data-pa-switch-cardalive', 'data-pa-switch-officewindow'] },
         { title: '更多', keys: ['data-pa-office-fun'] },
       ],

@@ -6,7 +6,12 @@
  * 全部是純計算，時間由 officeState.update 餵進來；沒有姿勢的角色 `poseOf` 回 null，renderer 走原本的畫法。
  */
 
-import { GESTURE_ROCK_SEC, POSE_COLORS, SKIT_STARTLE_SEC } from '../../constants.js';
+import {
+  GESTURE_ROCK_SEC,
+  POSE_COLORS,
+  SKIT_STARTLE_SEC,
+  VISITOR_COLORS,
+} from '../../constants.js';
 import type { ActKind, Character, MotionKind, SpriteData } from '../types.js';
 import { CharacterState, Direction } from '../types.js';
 
@@ -80,6 +85,7 @@ export function tickPose(
     isGestureless?: boolean;
   },
 ): void {
+  if (ch.glanceSec) ch.glanceSec = Math.max(0, ch.glanceSec - dt);
   if (ch.turnFailedSec) ch.turnFailedSec = ch.isActive ? 0 : Math.max(0, ch.turnFailedSec - dt);
   const gesture =
     isPoseless || isGestureless
@@ -113,27 +119,24 @@ const spriteFrom = (rows: readonly string[], palette: Palette): SpriteData =>
 
 // 右手臂（h＝手、s＝袖子），每列 8 格，從角色的第 12 欄開始；左手臂是鏡像
 const ARM_COL = 12;
+// 短手臂、圓手掌；最下面三列蓋掉身側原本垂著的那隻手，舉起來才不會多出一隻
 const RAISED_ARM = {
-  top: 3,
+  top: 10,
   rows: [
-    '....h.h.',
-    '...hhhh.',
-    '...hhhh.',
-    '....hh..',
-    '....ss..',
-    '....ss..',
-    '....ss..',
-    '....ss..',
-    '....ss..',
-    '....ss..',
-    '....ss..',
-    '....ss..',
-    '....ss..',
+    '...hhh..',
+    '..hhhhh.',
+    '..hhhhh.',
+    '...hhh..',
     '...sss..',
     '...sss..',
     '..sss...',
+    '..sss...',
     '.sss....',
-    '.ss.....',
+    'sss.....',
+    'ss......',
+    'ss......',
+    'ss......',
+    'ss......',
   ],
 };
 const HEAD_ARM = {
@@ -175,14 +178,78 @@ const POINT_AHEAD_ARM = { top: 19, rows: ['sssshhh.', 'sssshh..'] };
 type ArmShape =
   | 'raiseOne'
   | 'raiseBoth'
+  | SideArm
   | 'holdHead'
   | 'pointUpRight'
   | 'pointUpLeft'
   | 'pointRight'
   | 'pointLeft';
 
+// 側身時的手臂（面向右；面向左是鏡像）：往前上方舉，不能套正面那兩隻
+const SIDE_ARM = {
+  left: 7,
+  top: 8,
+  rows: [
+    '........hhh.',
+    '.......hhhhh',
+    '.......hhhhh',
+    '........hhh.',
+    '........ss..',
+    '.......sss..',
+    '.......ss...',
+    '......sss...',
+    '.....sss....',
+    '....sss.....',
+    '...sss......',
+    '..sss.......',
+    '.sss........',
+    'sss.........',
+    'ss..........',
+    'ss..........',
+  ],
+};
+// 伸懶腰時另一隻手：往上、往前錯開一點；只畫超出臉的部分，才像在身體後面
+const FAR_ARM_SHIFT = { x: 1, y: -2 };
+const FACE_EDGE_COL = 14;
+const FAR_SLEEVE_SHADE = 0.65;
+
+type SideArm = 'sideRaiseRight' | 'sideRaiseLeft' | 'sideStretchRight' | 'sideStretchLeft';
+
+const SIDE_ARMS: Record<SideArm, { isLeft: boolean; hasFarArm: boolean }> = {
+  sideRaiseRight: { isLeft: false, hasFarArm: false },
+  sideRaiseLeft: { isLeft: true, hasFarArm: false },
+  sideStretchRight: { isLeft: false, hasFarArm: true },
+  sideStretchLeft: { isLeft: true, hasFarArm: true },
+};
+
+const isSideArm = (shape: ArmShape): shape is SideArm => shape in SIDE_ARMS;
+
+const shaded = (color: string, ratio: number): string =>
+  '#' +
+  [1, 3, 5]
+    .map((at) => Math.round(parseInt(color.slice(at, at + 2), 16) * ratio))
+    .map((value) => value.toString(16).padStart(2, '0'))
+    .join('');
+
+/** 某一格（角色座標）的顏色；沒有手臂的地方是空字串。 */
+function sideCell(
+  { isLeft, hasFarArm }: (typeof SIDE_ARMS)[SideArm],
+  { skin, sleeve }: ArmColors,
+  { x, y }: { x: number; y: number },
+): string {
+  const facingRightX = isLeft ? FRAME_W - 1 - x : x;
+  const at = (col: number, row: number) => SIDE_ARM.rows[row - SIDE_ARM.top]?.[col - SIDE_ARM.left];
+  const near = at(facingRightX, y);
+  if (near === 'h') return skin;
+  if (near === 's') return sleeve;
+  if (!hasFarArm || facingRightX < FACE_EDGE_COL) return '';
+  const far = at(facingRightX - FAR_ARM_SHIFT.x, y - FAR_ARM_SHIFT.y);
+  if (far === 'h') return skin;
+  return far === 's' ? shaded(sleeve, FAR_SLEEVE_SHADE) : '';
+}
+
 const ARMS: Record<
-  ArmShape,
+  Exclude<ArmShape, SideArm>,
   { arm: { top: number; rows: readonly string[] }; side: 'right' | 'left' | 'both' }
 > = {
   raiseOne: { arm: RAISED_ARM, side: 'right' },
@@ -202,15 +269,18 @@ export interface ArmColors {
 const ARMS_H = 32;
 
 /** 手臂的圖（寬 16 + 兩側 ARM_MARGIN），外面描一圈深色，跟角色圖的畫風一致。 */
-export function armSprite(shape: ArmShape, { skin, sleeve }: ArmColors): SpriteData {
-  const { arm, side } = ARMS[shape];
+export function armSprite(shape: ArmShape, colors: ArmColors): SpriteData {
   const width = FRAME_W + ARM_MARGIN * 2;
-  const cellAt = (x: number, y: number): string => arm.rows[y - arm.top]?.[x - ARM_COL] ?? '.';
+  const frontCell = (name: Exclude<ArmShape, SideArm>, x: number, y: number): string => {
+    const { arm, side } = ARMS[name];
+    const cellAt = (col: number): string => arm.rows[y - arm.top]?.[col - ARM_COL] ?? '.';
+    const right = side === 'left' ? '.' : cellAt(x);
+    const cell = right === '.' && side !== 'right' ? cellAt(FRAME_W - 1 - x) : right;
+    return cell === 'h' ? colors.skin : cell === 's' ? colors.sleeve : '';
+  };
   const filled = (gridX: number, y: number): string => {
     const x = gridX - ARM_MARGIN;
-    const right = side === 'left' ? '.' : cellAt(x, y);
-    const cell = right === '.' && side !== 'right' ? cellAt(FRAME_W - 1 - x, y) : right;
-    return cell === 'h' ? skin : cell === 's' ? sleeve : '';
+    return isSideArm(shape) ? sideCell(SIDE_ARMS[shape], colors, { x, y }) : frontCell(shape, x, y);
   };
   return Array.from({ length: ARMS_H }, (_, y) =>
     Array.from({ length: width }, (_, x) => {
@@ -274,6 +344,16 @@ function armProp(shape: ArmShape, colors: ArmColors, dx = 0): PoseProp {
   return { sprite, x: dx - ARM_MARGIN, y: 0, alpha: 1 };
 }
 
+/** 側身用側面的手臂，正面與背面用原本的。 */
+function armFor(
+  dir: Direction,
+  front: 'raiseOne' | 'raiseBoth',
+  side: 'sideRaise' | 'sideStretch',
+): ArmShape {
+  if (dir === Direction.LEFT) return `${side}Left`;
+  return dir === Direction.RIGHT ? `${side}Right` : front;
+}
+
 const { outline: o, cup: c, cupShade: d, coffee: k, steam: w } = POSE_COLORS;
 const CUP_BODY = ['.oooooo..', 'okkkkkooo', 'occccdo.o', 'occccdooo', 'occccdo..', '.oooooo..'];
 const CUPS: readonly SpriteData[] = [
@@ -326,10 +406,11 @@ const MOTIONS: Record<
   MotionKind,
   (at: { progress: number; ch: Character; colors: ArmColors }) => Pose
 > = {
-  stretch: ({ progress, colors }) => ({
+  stretch: ({ progress, ch, colors }) => ({
     ...REST,
     scaleY: 1 + 0.06 * hold(progress),
-    props: hold(progress) > 0.5 ? [armProp('raiseBoth', colors)] : [],
+    props:
+      hold(progress) > 0.5 ? [armProp(armFor(ch.dir, 'raiseBoth', 'sideStretch'), colors)] : [],
   }),
   yawn: ({ progress }) => ({
     ...REST,
@@ -398,11 +479,43 @@ const SWEAT = spriteFrom(['..o..', '.oso.', 'oslso', 'ossso', '.ooo.'], {
   l: POSE_COLORS.sweatLight,
 });
 
+const PUDDING = spriteFrom(
+  [
+    '....kkkk....',
+    '...kcccck...',
+    '..kcccccck..',
+    '..kycycyyk..',
+    '.kyyyyyyyyk.',
+    '.kyeyyyyeyk.',
+    '.kryyeeyyrk.',
+    'kkyyyyyyyykk',
+    'kwwwwwwwwwwk',
+    '.kkkkkkkkkk.',
+  ],
+  VISITOR_COLORS.pudding,
+);
+/** 暈的時候在頭上繞的星星。 */
+const STAR = spriteFrom(['.y.', 'yyy', '.y.'], { y: POSE_COLORS.bulb });
+const STAR_ORBIT = { x: 7, y: 3, rx: 7, ry: 2, turnsPerSec: 1.2, count: 3 };
+function circlingStars(elapsedSec: number): PoseProp[] {
+  const { x, y, rx, ry, turnsPerSec, count } = STAR_ORBIT;
+  return Array.from({ length: count }, (_, index) => {
+    const angle = 2 * Math.PI * (elapsedSec * turnsPerSec + index / count);
+    return {
+      sprite: STAR,
+      x: x + Math.round(Math.cos(angle) * rx),
+      y: y + Math.round(Math.sin(angle) * ry),
+      alpha: 1,
+    };
+  });
+}
+
 /** 每 `everySec` 秒換一次的 0／1。 */
 const beat = (elapsedSec: number, everySec: number): number =>
   Math.floor(elapsedSec / everySec) % 2;
 
 const JAB_SEC = 0.3;
+const KICK_SEC = 0.18;
 const NOD_SEC = 0.35;
 const TIPTOE_SEC = 0.28;
 const SWAY_SEC = 0.9;
@@ -433,6 +546,28 @@ const ACTS: Partial<Record<ActKind, ActPose>> = {
     const idea = elapsedSec < FLOAT_SEC ? [floating(BULB, elapsedSec / FLOAT_SEC)] : [];
     return { ...REST, props: [armProp(shape, colors, dx + jab), ...idea] };
   },
+  // 拎在半空中：身體拉長、左右晃
+  held: ({ elapsedSec }) => ({
+    ...REST,
+    dx: beat(elapsedSec, KICK_SEC) ? 1 : -1,
+    scaleX: 0.94,
+    scaleY: 1.08,
+  }),
+  dizzy: ({ elapsedSec }) => ({
+    ...REST,
+    dx: beat(elapsedSec, NOD_SEC) ? 1 : -1,
+    props: circlingStars(elapsedSec),
+  }),
+  eat: ({ elapsedSec }) => ({
+    ...REST,
+    scaleY: beat(elapsedSec, NOD_SEC) ? 0.96 : 1,
+    props: [
+      { sprite: PUDDING, x: 2, y: 19, alpha: 1 },
+      ...(elapsedSec > FLOAT_SEC
+        ? [floating(HEART, ((elapsedSec - FLOAT_SEC) % FLOAT_SEC) / FLOAT_SEC)]
+        : []),
+    ],
+  }),
   nod: ({ elapsedSec }) => ({ ...REST, scaleY: beat(elapsedSec, NOD_SEC) ? 0.95 : 1 }),
   startle: ({ elapsedSec }) => ({
     ...hopping(Math.min(1, elapsedSec / SKIT_STARTLE_SEC)),
@@ -470,14 +605,14 @@ export function poseOf(ch: Character, front: SpriteData): Pose | null {
     const rock = Math.floor((ch.gestureSec ?? 0) / GESTURE_ROCK_SEC) % 2;
     const colors = armColorsOf(front);
     return ch.gesture === 'raiseHand'
-      ? { ...REST, props: [armProp('raiseOne', colors, rock)] }
+      ? { ...REST, props: [armProp(armFor(ch.dir, 'raiseOne', 'sideRaise'), colors, rock)] }
       : { ...REST, dx: rock, props: [armProp('holdHead', colors)] };
   }
   if (ch.act) {
     const { kind, elapsedSec, isPointingLeft } = ch.act;
     return ACTS[kind]?.({ elapsedSec, isPointingLeft, ch, colors: armColorsOf(front) }) ?? null;
   }
-  if (!ch.motion) return null;
+  if (!ch.motion) return ch.glanceSec ? { ...REST, dir: ch.glanceDir ?? Direction.DOWN } : null;
   const progress = ch.motion.elapsedSec / MOTION_SEC[ch.motion.kind];
   return MOTIONS[ch.motion.kind]({ progress, ch, colors: armColorsOf(front) });
 }

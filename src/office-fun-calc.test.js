@@ -138,6 +138,24 @@ test('丟球：寵物追到落地的球、叼回主人身邊，然後結束', ()
   assert.strictEqual(calc.stepGame({ game: calc.startGame({ agentId: 1, from: home, to: home }), dt, pet: null, home }), null);
 });
 
+test('丟球：沒接好會滾走再追一次；落地會彈；跟班排在後面', () => {
+  const to = { x: 200, y: 100 };
+  const slipTo = { x: 240, y: 100 };
+  const game = calc.startGame({ agentId: 1, from: { x: 100, y: 300 }, to, slipTo });
+  const caught = calc.stepGame({ game: { ...game, elapsedSec: 2 }, dt: 0.01, pet: to, home: to });
+  assert.deepStrictEqual([caught.phase, caught.from, caught.to, caught.slipTo], ['chase', to, slipTo, null]);
+  assert.strictEqual(calc.ballAt({ ...caught, elapsedSec: caught.elapsedSec + 1 }).x, slipTo.x);
+  assert.ok(calc.ballAt({ ...game, elapsedSec: 1.07 }).lift > 5);
+  assert.strictEqual(calc.ballAt({ ...game, elapsedSec: 3 }).lift, 0);
+  // 球在地上等很久才有寵物接手：追的時間從接手開始算
+  assert.ok(calc.stepGame({ game: { ...game, elapsedSec: 60 }, dt: 0.01, pet: { x: 0, y: 0 }, home: to }));
+  // 球叼在狗嘴裡：追到了也還搶不下來
+  const held = calc.stepGame({ game: { ...game, elapsedSec: 2, slipTo: null, isHeld: true }, dt: 0.01, pet: to, home: to });
+  assert.strictEqual(held.phase, 'chase');
+  const rival = calc.rivalStep({ rival: { x: 0, y: 0 }, leader: { x: 100, y: 0 }, place: 1, elapsedSec: 0, dt: 100 });
+  assert.deepStrictEqual([rival.x, rival.y], [80, 0]);
+});
+
 test('裝飾只掛在夠長的牆正面，像素都在範圍裡', () => {
   // 0＝牆、1＝地板、255＝空：上牆 5 格，中間隔間 1 格寬
   const tiles = [0, 0, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0];
@@ -172,4 +190,13 @@ test('小人嚮導：一天一句、講過不再講、關掉的功能不提', ()
   assert.equal(calc.nextTip({ seen: ['look'], lastDay: day, day, isOn: all }), null);
   assert.equal(calc.nextTip({ seen: ['look', 'folderLook'], lastDay: null, day, isOn: () => false }).id, 'terminal');
   assert.equal(calc.nextTip({ seen: calc.TIPS.map(({ id }) => id), lastDay: null, day, isOn: all }), null);
+});
+
+test('下午點心：三點前等到三點、點心時間內馬上、發過或過了就等明天', () => {
+  const at = (hour, minute = 0) => new Date(2027, 0, 5, hour, minute);
+  const HOUR = 3_600_000;
+  assert.equal(calc.msUntilSnack({ now: at(14), lastDay: null }), HOUR);
+  assert.equal(calc.msUntilSnack({ now: at(15, 30), lastDay: null }), 0);
+  assert.equal(calc.msUntilSnack({ now: at(15, 30), lastDay: calc.dayKeyOf(at(15)) }), 23.5 * HOUR);
+  assert.equal(calc.msUntilSnack({ now: at(16), lastDay: null }), 23 * HOUR);
 });
