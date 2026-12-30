@@ -178,6 +178,8 @@ fn unregister_mark(path: &Path, id: u64) {
 /// 外部修改時在 World 執行緒上執行（拿到解析好的 JSON；驗證是呼叫端的事）。
 pub type OnExternalChange = Box<dyn Fn(&mut World, Value) + Send + Sync>;
 
+type SharedOnChange = Arc<dyn Fn(&mut World, Value) + Send + Sync>;
+
 pub struct WatchJsonFile {
     pub path: PathBuf,
     /// 只用於 log（`layout`、`character profiles`……）。
@@ -268,7 +270,7 @@ struct ChangeCheck {
     path: PathBuf,
     label: &'static str,
     runtime: RuntimeHandle,
-    on_change: Arc<dyn Fn(&mut World, Value) + Send + Sync>,
+    on_change: SharedOnChange,
     last_seen: LastSeen,
 }
 

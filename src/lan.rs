@@ -14,6 +14,7 @@
 //! - 即時取景（相機）：瀏覽器只在 https 開相機，所以同一個埠也收 https（每次現做自簽憑證，見 lan_tls.rs）；
 //!   手機按「開啟取景」後用 WebRTC 把畫面直接傳給主視窗右下角的小窗即時顯示（這裡只轉送連線資訊，見 lan_camera.rs、phone-camera.js）；
 //!   Claude 用 MCP 工具 phone_camera_snapshot 向工坊要畫面，由主視窗從正在播的影片擷取一張；phone_camera_clip 要的是一段（連拍拼圖）
+//!
 //! 一條連線一條執行緒、一次一個請求（Connection: close），跟 tunnels.rs 的小伺服器同一種寫法。
 
 use serde_json::{json, Value};

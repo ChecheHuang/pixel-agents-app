@@ -144,7 +144,7 @@ fn is_finite_number(value: &Value) -> bool {
 
 /// `/^\d+$/` 而且數字 < max。
 fn is_index_key(key: &str, max: u64) -> bool {
-    !key.is_empty() && key.bytes().all(|b| b.is_ascii_digit()) && key.parse::<u64>().map_or(false, |n| n < max)
+    !key.is_empty() && key.bytes().all(|b| b.is_ascii_digit()) && key.parse::<u64>().is_ok_and(|n| n < max)
 }
 
 fn is_character_id(id: &str) -> bool {
@@ -160,14 +160,14 @@ fn is_edit_color(text: &str) -> bool {
 fn is_character_color(value: &Value) -> bool {
     let Some(color) = value.as_object() else { return false };
     ["h", "s", "b", "c"].iter().all(|k| color.get(*k).is_some_and(is_finite_number))
-        && color.get("colorize").map_or(true, Value::is_boolean)
-        && color.get("palette").map_or(true, Value::is_string)
+        && color.get("colorize").is_none_or(Value::is_boolean)
+        && color.get("palette").is_none_or(Value::is_string)
 }
 
 fn is_character_pixel_edits(value: &Value) -> bool {
     let Some(edits) = value.as_object() else { return false };
     let Some(cells) = edits.get("cells").and_then(Value::as_object) else { return false };
-    if !edits.get("rev").map_or(true, is_finite_number) {
+    if !edits.get("rev").is_none_or(is_finite_number) {
         return false;
     }
     cells.iter().all(|(frame, pixels)| {
@@ -190,15 +190,15 @@ pub fn is_character_profile(value: &Value) -> bool {
     if !profile.get("body").is_some_and(Value::is_string) {
         return false;
     }
-    let id_ok = profile.get("id").map_or(true, |id| id.as_str().is_some_and(is_character_id));
+    let id_ok = profile.get("id").is_none_or(|id| id.as_str().is_some_and(is_character_id));
     let strings_ok = ["name", "eyeShape"]
         .into_iter()
         .chain(CHARACTER_SLOTS.into_iter().filter(|slot| *slot != "body"))
-        .all(|key| profile.get(key).map_or(true, Value::is_string));
-    let eye_rows_ok = profile.get("eyeRows").map_or(true, |rows| rows.as_str().is_some_and(|r| EYE_ROWS.contains(&r)));
-    let version_ok = profile.get("v").map_or(true, is_finite_number);
-    let colors_ok = profile.get("colors").map_or(true, |colors| is_map_of(colors, is_character_color));
-    let edits_ok = profile.get("edits").map_or(true, |edits| is_map_of(edits, is_character_pixel_edits));
+        .all(|key| profile.get(key).is_none_or(Value::is_string));
+    let eye_rows_ok = profile.get("eyeRows").is_none_or(|rows| rows.as_str().is_some_and(|r| EYE_ROWS.contains(&r)));
+    let version_ok = profile.get("v").is_none_or(is_finite_number);
+    let colors_ok = profile.get("colors").is_none_or(|colors| is_map_of(colors, is_character_color));
+    let edits_ok = profile.get("edits").is_none_or(|edits| is_map_of(edits, is_character_pixel_edits));
     id_ok && strings_ok && eye_rows_ok && version_ok && colors_ok && edits_ok
 }
 
@@ -916,7 +916,7 @@ mod tests {
         let taken_ids: Vec<&str> = taken.iter().filter_map(|p| p.get("id").and_then(Value::as_str)).collect();
         assert_eq!(taken_ids, vec!["a-1", "a", "a-2"]);
         // 補上的 id 在最後（`{ ...next, id }`），原本就有 id 的位置不變。
-        assert_eq!(parsed[0].keys().last().map(String::as_str), Some("id"));
+        assert_eq!(parsed[0].keys().next_back().map(String::as_str), Some("id"));
         assert_eq!(parsed[2].keys().next().map(String::as_str), Some("id"));
     }
 

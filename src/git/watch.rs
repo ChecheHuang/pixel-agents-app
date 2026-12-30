@@ -242,6 +242,7 @@ pub fn start<C: Fn() + Send + 'static, L: FnOnce() + Send + 'static>(watch: Watc
         while let Ok(first) = receiver.recv() {
             let rest = std::iter::from_fn(|| receiver.recv_timeout(QUIET_PERIOD).ok());
             // 用 fold 不用 any：any 一找到就停，後面的事件會被當成下一批
+            #[allow(clippy::unnecessary_fold)]
             let is_changed = std::iter::once(first).chain(rest).fold(false, |is_changed, signal| is_changed || signal == Signal::Changed);
             if drop_if_stale(&thread_root) {
                 on_lost();

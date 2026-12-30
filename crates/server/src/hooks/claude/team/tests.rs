@@ -154,7 +154,7 @@ fn rechecks_settings_only_files_later() {
     let team = provider();
     let file = dir.path().join(format!("{MATE}.jsonl"));
     let setting = json!({ "type": "agent-setting", "agentSetting": "general-purpose" });
-    write(&file, &lines(&[setting.clone()]));
+    write(&file, &lines(std::slice::from_ref(&setting)));
     assert!(discover(Discover { team: &team, root: dir.path(), lead: LEAD, team_name: Some(TEAM) }).is_empty());
     let tagged = json!({ "type": "user", "teamName": TEAM, "agentName": "late-bloomer", "message": { "role": "user", "content": "go" } });
     write(&file, &lines(&[setting, tagged]));

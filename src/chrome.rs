@@ -204,7 +204,7 @@ fn chrome_executable() -> Option<PathBuf> {
     {
         ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"]
             .iter()
-            .filter_map(|name| std::env::var_os(name))
+            .filter_map(std::env::var_os)
             .map(|root| PathBuf::from(root).join("Google").join("Chrome").join("Application").join("chrome.exe"))
             .find(|path| path.exists())
     }

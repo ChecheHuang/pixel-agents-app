@@ -41,8 +41,11 @@ fn clipped_name(name: &str) -> String {
     }
 }
 
+/// 視窗內的像素座標：(中心, 大小)
+type LocalBox = ((i32, i32), (i32, i32));
+
 /// 元件的中心與大小，換算成視窗內的像素座標（純計算）；整個在畫面外的回 None
-fn local_box(element: &UiElement, frame: &Frame) -> Option<((i32, i32), (i32, i32))> {
+fn local_box(element: &UiElement, frame: &Frame) -> Option<LocalBox> {
     let (left, top, right, bottom) = element.rect;
     let (width, height) = (right - left, bottom - top);
     let center = (left - frame.origin.0 + width / 2, top - frame.origin.1 + height / 2);
@@ -52,7 +55,7 @@ fn local_box(element: &UiElement, frame: &Frame) -> Option<((i32, i32), (i32, i3
 
 /// UI Automation 的元件整理成文字：由上而下、由左而右，每個「類型｜名稱｜(中心 x,y)｜寬×高」一行（純計算）
 fn format_ui(elements: &[UiElement], frame: &Frame, max_lines: usize) -> (String, usize) {
-    let mut rows: Vec<(((i32, i32), (i32, i32)), &UiElement)> = elements.iter().filter_map(|element| local_box(element, frame).map(|boxed| (boxed, element))).collect();
+    let mut rows: Vec<(LocalBox, &UiElement)> = elements.iter().filter_map(|element| local_box(element, frame).map(|boxed| (boxed, element))).collect();
     rows.sort_by_key(|((center, _), element)| (center.1, center.0, element.name.clone()));
     rows.dedup_by(|a, b| a.0 == b.0 && a.1.name == b.1.name);
     let total = rows.len();

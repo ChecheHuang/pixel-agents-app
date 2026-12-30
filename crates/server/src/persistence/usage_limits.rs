@@ -81,8 +81,8 @@ fn cached(world: &mut World) -> &mut Map<String, Value> {
 fn merged(request: (Option<&StoredUsage>, ReportedUsage, u64)) -> StoredUsage {
     let (previous, reported, now) = request;
     StoredUsage {
-        five_hour: reported.five_hour.or_else(|| previous.and_then(|p| p.five_hour.clone())),
-        seven_day: reported.seven_day.or_else(|| previous.and_then(|p| p.seven_day.clone())),
+        five_hour: reported.five_hour.or_else(|| previous.and_then(|p| p.five_hour)),
+        seven_day: reported.seven_day.or_else(|| previous.and_then(|p| p.seven_day)),
         updated_at: now as f64,
     }
 }
@@ -133,8 +133,8 @@ pub fn usage_limits_message(world: &mut World, provider_id: &str) -> ServerMessa
     let entry = cached(world).get(provider_id).and_then(stored_usage);
     ServerMessage::UsageLimits {
         provider_id: provider_id.to_owned(),
-        five_hour: entry.as_ref().and_then(|e| e.five_hour.clone()),
-        seven_day: entry.as_ref().and_then(|e| e.seven_day.clone()),
+        five_hour: entry.as_ref().and_then(|e| e.five_hour),
+        seven_day: entry.as_ref().and_then(|e| e.seven_day),
         updated_at: entry.map(|e| e.updated_at.max(0.0) as u64),
     }
 }

@@ -610,10 +610,8 @@ mod tests {
     #[test]
     fn converts_headings_formatting_and_escapes_text() {
         let styles = format!("<w:styles xmlns:w=\"{W_NS}\"><w:style w:styleId=\"Heading1\"><w:name w:val=\"heading 1\"/></w:style></w:styles>");
-        let body = format!(
-            "<w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:t>標題</w:t></w:r></w:p>\
-             <w:p><w:pPr><w:jc w:val=\"center\"/></w:pPr><w:r><w:rPr><w:b/><w:i w:val=\"0\"/></w:rPr><w:t>粗體</w:t></w:r><w:r><w:t>&lt;script&gt;x&lt;/script&gt;</w:t></w:r></w:p>"
-        );
+        let body = "<w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:t>標題</w:t></w:r></w:p>\
+             <w:p><w:pPr><w:jc w:val=\"center\"/></w:pPr><w:r><w:rPr><w:b/><w:i w:val=\"0\"/></w:rPr><w:t>粗體</w:t></w:r><w:r><w:t>&lt;script&gt;x&lt;/script&gt;</w:t></w:r></w:p>".to_string();
         let html = to_safe_html(&build_docx(&[("word/document.xml", document(&body).as_bytes()), ("word/styles.xml", styles.as_bytes())])).unwrap();
         assert!(html.contains("<h1>標題</h1>"));
         assert!(html.contains("<p style=\"text-align:center\"><strong>粗體</strong>&lt;script&gt;x&lt;/script&gt;</p>"), "{html}");
@@ -649,12 +647,10 @@ mod tests {
 
     #[test]
     fn embeds_images_keeps_safe_links_and_replaces_the_rest() {
-        let relationships = format!(
-            "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
+        let relationships = "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
              <Relationship Id=\"rId1\" Target=\"media/a.png\"/><Relationship Id=\"rId2\" Target=\"media/b.emf\"/>\
              <Relationship Id=\"rId3\" Target=\"https://example.com/\" TargetMode=\"External\"/>\
-             <Relationship Id=\"rId4\" Target=\"javascript:alert(1)\" TargetMode=\"External\"/></Relationships>"
-        );
+             <Relationship Id=\"rId4\" Target=\"javascript:alert(1)\" TargetMode=\"External\"/></Relationships>".to_string();
         let drawing = |id: &str| format!("<w:p><w:r><w:drawing><wp:inline><wp:extent cx=\"952500\" cy=\"952500\"/><wp:docPr id=\"1\" name=\"x\" descr=\"貓\"/><a:graphic><a:graphicData><pic:pic><pic:blipFill><a:blip r:embed=\"{id}\"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>");
         let link = |id: &str, text: &str| format!("<w:p><w:hyperlink r:id=\"{id}\"><w:r><w:t>{text}</w:t></w:r></w:hyperlink></w:p>");
         let body = format!("{}{}{}{}", drawing("rId1"), drawing("rId2"), link("rId3", "好"), link("rId4", "壞"));

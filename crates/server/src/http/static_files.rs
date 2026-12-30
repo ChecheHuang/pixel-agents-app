@@ -245,7 +245,7 @@ async fn locate(site: &StaticSite, target: &StaticTarget) -> Option<Located> {
     Some(Located { size: index_metadata.len(), modified: index_metadata.modified().ok()?, path: index })
 }
 
-fn header_str<'a>(headers: &'a HeaderMap, name: header::HeaderName) -> Option<&'a str> {
+fn header_str(headers: &HeaderMap, name: header::HeaderName) -> Option<&str> {
     headers.get(name).and_then(|value| value.to_str().ok())
 }
 

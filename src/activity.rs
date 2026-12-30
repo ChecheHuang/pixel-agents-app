@@ -144,7 +144,7 @@ fn overview_of(files: Vec<(String, u64, FileSummary)>, now_hour: u64) -> Vec<Ses
             last_active_ms,
         })
         .collect();
-    sessions.sort_by(|a, b| b.last_active_ms.cmp(&a.last_active_ms));
+    sessions.sort_by_key(|session| std::cmp::Reverse(session.last_active_ms));
     sessions.truncate(MAX_SESSIONS);
     sessions
 }

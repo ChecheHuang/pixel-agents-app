@@ -79,7 +79,7 @@ pub fn collect_directory_suggestions(request: CollectSuggestions<'_>) -> Vec<Str
         by_key.insert(path_key, (resolved, last_active));
     }
     let mut entries: Vec<(String, Option<SystemTime>)> = by_key.into_values().collect();
-    entries.sort_by(|a, b| b.1.cmp(&a.1));
+    entries.sort_by_key(|entry| std::cmp::Reverse(entry.1));
     entries.into_iter().take(DIRECTORY_SUGGESTION_LIMIT).map(|(path, _)| path).collect()
 }
 
@@ -129,7 +129,7 @@ fn recover_working_directory(session_dir: &Path) -> Option<(String, Option<Syste
 
 /// 最新的幾個非空對話紀錄，第一個讀得出 cwd 的為準。
 fn read_cwd_from(mut transcripts: Vec<TranscriptStat>) -> Option<String> {
-    transcripts.sort_by(|a, b| b.modified.cmp(&a.modified));
+    transcripts.sort_by_key(|transcript| std::cmp::Reverse(transcript.modified));
     transcripts
         .iter()
         .filter(|t| t.size > 0)

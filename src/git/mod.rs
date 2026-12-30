@@ -270,7 +270,7 @@ fn run_diff(root: &Path, path: &str, kind: &str) -> Result<String, String> {
         "untracked" => vec!["diff", "--no-index", "--no-color", "--", "/dev/null", path],
         other => return Err(format!("不認得的 diff 種類：{other}")),
     };
-    let output = run_git(&root, &args)?;
+    let output = run_git(root, &args)?;
     // --no-index 有差異時結束碼是 1，不是錯誤
     let is_ok = output.code == Some(0) || (kind == "untracked" && output.code == Some(1));
     if !is_ok {
@@ -464,7 +464,8 @@ fn log_rev_args(filter: &LogFilter) -> Result<Vec<String>, String> {
 
 /// 每個 repo 最近一次「從頭讀」的 git log：repo → (筆數, refs_fingerprint, 輸出)；滿了就整個清掉
 const MAX_CACHED_LOGS: usize = 16;
-static LOG_CACHE: Mutex<Option<HashMap<PathBuf, (usize, String, String)>>> = Mutex::new(None);
+type CachedLog = (usize, String, String);
+static LOG_CACHE: Mutex<Option<HashMap<PathBuf, CachedLog>>> = Mutex::new(None);
 
 fn cached_log(root: &Path, count: usize, fingerprint: &str) -> Option<String> {
     let cache = LOG_CACHE.lock().ok()?;
@@ -1367,7 +1368,7 @@ mod tests {
     /// git show --raw --numstat -z 的輸出：狀態與行數都從同一份讀
     #[test]
     fn parses_status_and_line_counts_from_one_output() {
-        let output = ":100644 100644 bcd9812 5aa4719 M\0src/a b.rs\0:000000 100644 0000000 1234567 A\0說明.md\0:100644 000000 1234567 0000000 D\0img.png\03\t1\tsrc/a b.rs\010\t0\t說明.md\0-\t-\timg.png\0";
+        let output = ":100644 100644 bcd9812 5aa4719 M\0src/a b.rs\0:000000 100644 0000000 1234567 A\0說明.md\0:100644 000000 1234567 0000000 D\0img.png\x003\t1\tsrc/a b.rs\x0010\t0\t說明.md\0-\t-\timg.png\0";
         assert_eq!(
             parse_raw_status(output),
             vec![("M".to_string(), "src/a b.rs".to_string()), ("A".to_string(), "說明.md".to_string()), ("D".to_string(), "img.png".to_string())]

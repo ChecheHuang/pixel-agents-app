@@ -6,6 +6,7 @@
 //! 1. 手機 POST /api/camera/offer → 存起來，同時通知主視窗（lan.rs）
 //! 2. 主視窗回 answer（Tauri 指令 phone_camera_answer）→ 存起來
 //! 3. 手機長輪詢 GET /api/camera/answer 拿到 answer，連線建立；之後影像直接在手機與主視窗之間走，不經過 Rust
+//!
 //! 一次只有一個連線（session）：手機重開取景、任一邊停止都會換 session，舊的等待會被放走。
 
 use std::{

@@ -109,7 +109,7 @@ impl HookTarget<'_> {
             self.uninstall_side_effect().await;
             return;
         }
-        match self.provider_key_job(|key| config::grant_hooks_consent(key)).await {
+        match self.provider_key_job(config::grant_hooks_consent).await {
             Ok(Ok(())) => {}
             Ok(Err(error)) => eprintln!("[Pixel Agents] 記錄 hook 同意失敗：{error}"),
             Err(stopped) => return eprintln!("[Pixel Agents] {stopped}"),

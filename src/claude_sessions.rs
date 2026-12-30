@@ -69,7 +69,7 @@ pub(crate) fn session_files() -> Vec<(u32, Value)> {
 /// [{ session, cwd }]：還在跑的 Claude
 #[tauri::command]
 pub async fn claude_live_sessions() -> Vec<Value> {
-    tauri::async_runtime::spawn_blocking(move || claude_live_sessions_now()).await.unwrap_or_default()
+    tauri::async_runtime::spawn_blocking(claude_live_sessions_now).await.unwrap_or_default()
 }
 
 /// claude_live_sessions 的本體：會讀檔或查系統，所以在背景執行緒跑，不佔住其他指令共用的執行緒

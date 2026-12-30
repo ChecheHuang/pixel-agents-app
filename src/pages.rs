@@ -801,7 +801,7 @@ mod tests {
         std::fs::write(root.join("new.html"), "<p>沒有標題</p>").unwrap();
         std::fs::write(root.join("ignore.txt"), "x").unwrap();
 
-        let pages = list_with(&[root.clone()], &Marks::default());
+        let pages = list_with(std::slice::from_ref(&root), &Marks::default());
         let titles: Vec<&str> = pages.iter().map(|p| p["title"].as_str().unwrap()).collect();
         assert_eq!(titles, vec!["new.html", "舊的"]);
     }
@@ -816,7 +816,7 @@ mod tests {
         std::fs::write(project_record(&root, "a.html"), "C:\\work\\demo-webapp\n").unwrap();
         std::fs::write(project_record(&root, "b.html"), "").unwrap();
 
-        let pages = list_with(&[root.clone()], &Marks::default());
+        let pages = list_with(std::slice::from_ref(&root), &Marks::default());
         let of = |name: &str| pages.iter().find(|p| p["name"] == name).unwrap().clone();
         assert_eq!(of("a.html")["project"], "C:\\work\\demo-webapp");
         assert_eq!(of("a.html")["isProjectChecked"], true);

@@ -283,7 +283,7 @@ mod engine {
     fn edge_path() -> Option<PathBuf> {
         ["ProgramFiles(x86)", "ProgramFiles"]
             .iter()
-            .filter_map(|name| std::env::var_os(name))
+            .filter_map(std::env::var_os)
             .map(|root| PathBuf::from(root).join(EDGE_RELATIVE_PATH))
             .find(|path| path.exists())
     }

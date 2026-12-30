@@ -113,7 +113,7 @@ fn show_without_activating(window: &tauri::WebviewWindow) {
             UI::WindowsAndMessaging::{GetWindowLongPtrW, SetWindowLongPtrW, ShowWindow, GWL_EXSTYLE, SW_SHOWNOACTIVATE, WS_EX_NOACTIVATE},
         };
         let Ok(raw) = window.hwnd() else { return };
-        let hwnd = HWND(raw.0 as *mut core::ffi::c_void);
+        let hwnd = HWND(raw.0);
         unsafe {
             let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | WS_EX_NOACTIVATE.0 as isize);

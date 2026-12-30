@@ -149,6 +149,6 @@ mod tests {
         let commits = vec![commit("a", &["z"]), commit("b", &["z"]), commit("c", &["z"])];
         // a、b、c 都是分支尖端，z 同時被三條線等著 → 但連到同一條線，所以只佔 2 條
         let (rows, _) = layout_graph(&commits, vec![]);
-        assert!(rows.iter().all(|row| row.width >= row.index + 1));
+        assert!(rows.iter().all(|row| row.width > row.index));
     }
 }

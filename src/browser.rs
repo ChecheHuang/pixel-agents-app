@@ -462,8 +462,11 @@ fn working_tabs() -> Vec<(u64, u64)> {
     awake.into_iter().filter_map(|id| Some((id, active_tab(id)?))).collect()
 }
 
+/// 邏輯像素：x, y, 寬, 高
+type ViewRect = (f64, f64, f64, f64);
+
 /// 瀏覽器擺在哪個視窗、哪一塊（邏輯像素：x, y, 寬, 高）
-fn view_area(app: &AppHandle) -> Option<(Window<Wry>, (f64, f64, f64, f64))> {
+fn view_area(app: &AppHandle) -> Option<(Window<Wry>, ViewRect)> {
     match host_placement() {
         HostPlacement::Hidden => None,
         HostPlacement::Window => {
@@ -1201,7 +1204,8 @@ fn close_group(app: &AppHandle, id: u64) -> Result<(), String> {
     // 這一組的所有分頁一起收掉
     let tabs = with_tabs(|tabs| tabs.remove(&id).map(|t| t.order)).flatten().unwrap_or_default();
     crate::browser_history::note_closed(&tabs.iter().filter_map(|&tab| closed_visit(&app, id, tab)).collect::<Vec<_>>());
-    // 一個關不掉不能讓後面的變孤兒：全部都試過，回報第一個錯誤
+    // 一個關不掉不能讓後面的變孤兒：全部都試過，回報第一個錯誤（不能用 try_fold：會停在第一個失敗）
+    #[allow(clippy::manual_try_fold)]
     let closed = tabs
         .into_iter()
         .map(|tab| {
@@ -1223,10 +1227,10 @@ fn close_group(app: &AppHandle, id: u64) -> Result<(), String> {
         targets.as_mut().map(|all| all.remove(&id));
     }
     if let Ok(mut titles) = TITLES.lock() {
-        titles.as_mut().map(|all| all.retain(|(group, _), _| *group != id));
+        if let Some(all) = titles.as_mut() { all.retain(|(group, _), _| *group != id) }
     }
     if let Ok(mut opened) = OPENED_FROM.lock() {
-        opened.as_mut().map(|all| all.retain(|(group, _), _| *group != id));
+        if let Some(all) = opened.as_mut() { all.retain(|(group, _), _| *group != id) }
     }
     // 畫面上的分頁清單要拿掉這一組；瀏覽器視窗改看別的分頁
     notify_tabs(&app, id);

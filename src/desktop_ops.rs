@@ -9,6 +9,7 @@
 //! - desktop_windows／desktop_screenshot：桌面視窗清單與截圖（desktop_capture.rs，只讀）
 //! - desktop_input：帶到前景、點擊、打字、按鍵（desktop_input.rs）；desktop_watch：等畫面變化或文字出現（desktop_watch.rs）
 //! - link_agents：agent 之間送了訊息或交接，記一筆讓卡片顯示來源與去向（頁面的名字只存在頁面裡）
+//!
 //! 另外是設定面板的「Desktop 確認位置」與卡片右鍵「交接給…」用的 tauri 指令。
 
 use serde_json::{json, Value};

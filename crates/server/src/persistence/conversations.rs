@@ -849,10 +849,10 @@ mod tests {
         }
         transcript(&fx, (&fx.work, "44444444-4444-4444-8444-444444444444", None, 1));
         let limits = HashMap::from([(fx.work.path.clone(), 2)]);
-        let listed = list(&fx, (&[fx.work.clone()], &limits, &HashMap::new()));
+        let listed = list(&fx, (std::slice::from_ref(&fx.work), &limits, &HashMap::new()));
         assert_eq!(titles(&listed[0]), vec!["t2", "t1"]);
         assert_eq!(listed[0].more, Some(true));
-        let all = list(&fx, (&[fx.work.clone()], &HashMap::new(), &HashMap::new()));
+        let all = list(&fx, (std::slice::from_ref(&fx.work), &HashMap::new(), &HashMap::new()));
         assert_eq!((titles(&all[0]), all[0].more), (vec!["t2", "t1", "t0"], None));
     }
 
@@ -865,7 +865,7 @@ mod tests {
         record_conversation_looks(RecordLooks { paths: &fx.paths, agents: store.agents() });
         let running_store = store_with(vec![running(7, S1)]);
         let live = live_conversations(running_store.agents());
-        let listed = list(&fx, (&[fx.work.clone()], &HashMap::new(), &live));
+        let listed = list(&fx, (std::slice::from_ref(&fx.work), &HashMap::new(), &live));
         let conversations = &listed[0].conversations;
         assert_eq!((conversations[0].title.as_str(), conversations[0].agent_id, conversations[0].palette), (NEW_CONVERSATION_TITLE, Some(7), Some(4)));
         assert_eq!((conversations[1].title.as_str(), conversations[1].agent_id, conversations[1].palette, conversations[1].repeat), ("past", None, Some(3), Some(2)));
@@ -1006,7 +1006,7 @@ mod tests {
         let message = conversations_loaded_message(ListConversations {
             paths: &fx.paths,
             provider: &fx.provider,
-            directories: &[fx.work.clone()],
+            directories: std::slice::from_ref(&fx.work),
             limits: &HashMap::new(),
             live: &HashMap::new(),
         });

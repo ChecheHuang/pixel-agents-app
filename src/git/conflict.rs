@@ -1,6 +1,7 @@
 //! 合併衝突：進行到一半的操作（merge、rebase、cherry-pick、revert）與檔案裡的衝突區塊。
 //! - 純計算：認出是哪一種操作、把檔案切成「一般內容／衝突區塊」、把某個區塊換成選定的那一邊
 //! - 指令：讀衝突檔、解一個區塊、整個檔案選一邊、繼續、中止
+//!
 //! 工坊沒有文字編輯器：三顆按鈕解不了的（要手動混寫）交給 agent 或外部編輯器
 
 use super::{is_safe_relative_path, repo_root, run_git, run_git_ok, signature_of};

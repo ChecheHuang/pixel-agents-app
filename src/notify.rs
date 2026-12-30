@@ -111,7 +111,7 @@ mod platform {
             .create(format!(r"SOFTWARE\Classes\AppUserModelId\{APP_USER_MODEL_ID}"))
             .map_err(|e| format!("登記通知名稱失敗：{e}"))?;
         key.set_string("DisplayName", APP_DISPLAY_NAME)
-            .and_then(|_| key.set_string("IconUri", &icon_path.to_string_lossy()))
+            .and_then(|_| key.set_string("IconUri", icon_path.to_string_lossy()))
             .map_err(|e| format!("登記通知名稱失敗：{e}"))
     }
 

@@ -109,14 +109,16 @@ fn modified_ms(metadata: &std::fs::Metadata) -> u128 {
     metadata.modified().ok().and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |since| since.as_millis())
 }
 
+/// (名字, 是資料夾, 是符號連結, 這一層自己的 .gitignore 的大小與修改時間)
+type FoundEntry = (String, bool, bool, Option<(u64, u128)>);
+
 fn read_listing(dir: &str, path: &str) -> Result<Listing, String> {
     use std::hash::{Hash, Hasher};
     let (root, target) = resolve(dir, path)?;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     // .gitignore 改了，灰色標記會變：一起算進簽章
     std::fs::metadata(root.join(IGNORE_FILE)).ok().map(|meta| (meta.len(), modified_ms(&meta))).hash(&mut hasher);
-    // (名字, 是資料夾, 是符號連結, 這一層自己的 .gitignore 的大小與修改時間)
-    let mut found: Vec<(String, bool, bool, Option<(u64, u128)>)> = std::fs::read_dir(&target)
+    let mut found: Vec<FoundEntry> = std::fs::read_dir(&target)
         .map_err(|e| format!("無法讀取資料夾：{e}"))?
         .flatten()
         .filter_map(|entry| {
