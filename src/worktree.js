@@ -115,9 +115,9 @@
 
   // 關掉 agent，等它從清單消失（Claude 程序結束、放開資料夾）
   const closeAgent = async (agentId) => {
-    const onCloseAgent = app().officeView?.()?.props.onCloseAgent;
-    if (!onCloseAgent) throw new Error('現在關不了這個 agent（辦公室畫面還沒準備好）');
-    onCloseAgent(agentId);
+    const actions = window.__pixelAgents?.getActions();
+    if (!actions) throw new Error('現在關不了這個 agent（辦公室畫面還沒準備好）');
+    actions.closeAgent(agentId);
     const deadline = Date.now() + CLOSE_WAIT_MS;
     const isGone = () => !app().terminalState().agentIds.includes(agentId);
     while (!isGone() && Date.now() < deadline) await sleep(CLOSE_POLL_MS);

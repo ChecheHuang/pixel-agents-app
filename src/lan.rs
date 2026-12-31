@@ -41,7 +41,8 @@ use pixel_agents_server::terminal::menu::{menu_of, Menu};
 const PAGE: &str = include_str!("lan-page.html");
 // 固定一個好記的埠，被佔用才讓系統挑
 const PREFERRED_PORT: u16 = 3190;
-const ACCEPT_POLL: Duration = Duration::from_millis(100);
+// 接連線失敗（例如控制代碼用完）時等一下再試，不要空轉
+const ACCEPT_RETRY: Duration = Duration::from_millis(100);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_HEAD_BYTES: usize = 8 * 1024;
@@ -73,9 +74,18 @@ const ESC: &str = "\u{1b}";
 
 struct Server {
     stop: Arc<AtomicBool>,
+    port: u16,
     url: String,
     // 綁定的那支手機的裝置碼；還沒綁就是 None
     device: Arc<Mutex<Option<String>>>,
+}
+
+impl Server {
+    /// serve 平常停在 accept 等連線：立旗標後自己連一下叫醒它，它才會結束、放掉連接埠
+    fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+        let _ = TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], self.port)), REQUEST_TIMEOUT);
+    }
 }
 
 static SERVER: Mutex<Option<Server>> = Mutex::new(None);
@@ -645,7 +655,7 @@ fn ask_main(app: &AppHandle, call: &str, args: Value, timeout: Duration) -> Resu
 
 fn close_agent(app: &AppHandle, agent_id: u64) -> Result<Value, String> {
     terminal_agent(app, agent_id)?;
-    ask_main(app, "closeAgent", json!(agent_id), SNAPSHOT_TIMEOUT)
+    ask_main(app, "closeAgent", json!(agent_id), LAUNCH_TIMEOUT)
 }
 
 fn launch(app: &AppHandle, body: &[u8]) -> Result<Value, String> {
@@ -884,11 +894,14 @@ fn serve(Serving { app, listener, token, device, stop, tls }: Serving) {
     let active = Arc::new(AtomicUsize::new(0));
     while !stop.load(Ordering::Relaxed) {
         match listener.accept() {
+            // lan_stop 叫醒的那一次
+            Ok(_) if stop.load(Ordering::Relaxed) => break,
             Ok((stream, peer)) => {
                 if !is_lan_peer(peer.ip()) || active.load(Ordering::Relaxed) >= MAX_CONNECTIONS {
                     continue;
                 }
-                let _ = stream.set_nonblocking(false);
+                // 終端機輸出與按鍵都是小封包：不要等湊滿才送
+                let _ = stream.set_nodelay(true);
                 let (app, token, device, active, tls) = (app.clone(), token.clone(), device.clone(), active.clone(), tls.clone());
                 active.fetch_add(1, Ordering::Relaxed);
                 std::thread::spawn(move || {
@@ -896,7 +909,7 @@ fn serve(Serving { app, listener, token, device, stop, tls }: Serving) {
                     active.fetch_sub(1, Ordering::Relaxed);
                 });
             }
-            Err(_) => std::thread::sleep(ACCEPT_POLL),
+            Err(_) => std::thread::sleep(ACCEPT_RETRY),
         }
     }
 }
@@ -968,7 +981,6 @@ fn start(app: AppHandle) -> Result<Value, String> {
     let ip = lan_ip()?;
     let tls = lan_tls::server_config(ip)?;
     let listener = bind()?;
-    listener.set_nonblocking(true).map_err(|e| e.to_string())?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let mut random = [0u8; TOKEN_BYTES];
     getrandom::fill(&mut random).map_err(|e| format!("產生不了連線碼：{e}"))?;
@@ -980,7 +992,7 @@ fn start(app: AppHandle) -> Result<Value, String> {
     MAILBOX.close();
     let serving = Serving { app, listener, token, device: device.clone(), stop: stop.clone(), tls };
     std::thread::spawn(move || serve(serving));
-    *slot = Some(Server { stop, url, device });
+    *slot = Some(Server { stop, port, url, device });
     status_of(slot.as_ref())
 }
 
@@ -997,7 +1009,7 @@ pub async fn lan_start(app: AppHandle) -> Result<Value, String> {
 #[tauri::command]
 pub async fn lan_stop(app: AppHandle) -> Result<(), String> {
     if let Some(server) = SERVER.lock().map_err(|e| e.to_string())?.take() {
-        server.stop.store(true, Ordering::Relaxed);
+        server.stop();
     }
     // 關掉手機連線就沒有取景了：放走手機的等待，也收掉主畫面的小窗（要等主畫面回覆，所以放到背景執行緒，不卡住指令執行緒）
     MAILBOX.close();
@@ -1007,7 +1019,7 @@ pub async fn lan_stop(app: AppHandle) -> Result<(), String> {
 /// 結束程式、或程式留在背景只等別的視窗時：關掉手機連線（不經過前端）
 pub fn shutdown() {
     if let Some(server) = SERVER.lock().ok().and_then(|mut server| server.take()) {
-        server.stop.store(true, Ordering::Relaxed);
+        server.stop();
     }
     MAILBOX.close();
 }

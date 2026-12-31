@@ -65,7 +65,7 @@ Tabs are grouped by agent and keep your logged-in state; show the browser in its
 
 ### Carry on from your phone
 
-On the same Wi-Fi, scan a QR code to see every agent on your phone. When one asks a question or needs a permission, answer with one tap.
+On the same Wi-Fi, scan a QR code to see every agent on your phone. Tap one to chat with it; when it asks a question or needs a permission, the choices sit at the bottom of the screen.
 
 ![Approving a command on the phone, and the agent on the desktop carrying on](docs/media/demo-phone.en.gif)
 

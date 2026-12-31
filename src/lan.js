@@ -38,10 +38,9 @@
     return { agentId };
   };
 
-  const closeAgent = (agentId) => {
-    const close = app()?.officeView?.()?.props.onCloseAgent;
-    if (!close) throw new Error('找不到關閉 agent 的功能');
-    close(agentId);
+  // 等它真的從清單消失才回（chat-tools.js）：手機收到成功就能回清單
+  const closeAgent = async (agentId) => {
+    await app().closeAgent(agentId);
     return { ok: true };
   };
 
