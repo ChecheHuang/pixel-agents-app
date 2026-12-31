@@ -99,7 +99,7 @@ fn forward_event(page_event: &Value) -> Option<Value> {
 
 #[cfg(windows)]
 mod engine {
-    use super::{emit, forward_event, parse_request, route_of, trim_folder, Route};
+    use super::{emit, forward_event, parse_request, profile_name, route_of, trim_folder, Route};
     use serde_json::{json, Value};
     use std::collections::VecDeque;
     use std::io::{Read, Write};
@@ -128,6 +128,10 @@ mod engine {
     // 語音用的 Edge 設定檔正常約 12 MB。以前沒關掉元件更新，Edge 會自己下載幾百 MB 跟語音無關的元件進來：
     // 超過這個大小就整個清掉重建（裡面沒有要留的東西，麥克風授權是啟動參數給的）
     const MAX_PROFILE_BYTES: u64 = 100 << 20;
+    // 一份設定檔同時只能給一個 Edge 用，第二個會馬上自己結束（結束代碼 21）。多開的工坊（或開發版）正在聽時就換下一份
+    const PROFILE_SLOTS: usize = 4;
+    // 等網頁連上來時，多久看一次 Edge 是不是已經自己結束了
+    const EXIT_CHECK_INTERVAL: Duration = Duration::from_millis(100);
 
     #[derive(Default)]
     struct State {
@@ -147,6 +151,14 @@ mod engine {
         command_added: Condvar,
         state: Mutex<State>,
         state_changed: Condvar,
+        // 啟動 Edge 到網頁連上來為止只讓一個人做：連按兩次時，後面的等前面的開好直接用
+        launching: Mutex<()>,
+    }
+
+    enum PageWait {
+        Ready,
+        EdgeExited,
+        TimedOut,
     }
 
     static BRIDGE: OnceLock<Arc<Bridge>> = OnceLock::new();
@@ -160,7 +172,7 @@ mod engine {
         let mut random = [0u8; 16];
         getrandom::fill(&mut random).map_err(|e| e.to_string())?;
         let token: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
-        let created = Arc::new(Bridge { app: app.clone(), token, port, commands: Mutex::default(), command_added: Condvar::new(), state: Mutex::default(), state_changed: Condvar::new() });
+        let created = Arc::new(Bridge { app: app.clone(), token, port, commands: Mutex::default(), command_added: Condvar::new(), state: Mutex::default(), state_changed: Condvar::new(), launching: Mutex::default() });
         // 同時被叫到兩次時只有一個會留下來；另一個的監聽埠沒人用，隨著 listener 離開作用域關掉
         let stored = BRIDGE.get_or_init(|| created.clone());
         if Arc::ptr_eq(stored, &created) {
@@ -288,8 +300,8 @@ mod engine {
             .find(|path| path.exists())
     }
 
-    fn profile_dir() -> Option<PathBuf> {
-        std::env::var_os("LOCALAPPDATA").map(|root| PathBuf::from(root).join("pixel-agents-app").join("speech-edge"))
+    fn profile_dir(slot: usize) -> Option<PathBuf> {
+        std::env::var_os("LOCALAPPDATA").map(|root| PathBuf::from(root).join("pixel-agents-app").join(profile_name(slot)))
     }
 
     fn trim_profile_at(profile: &std::path::Path) {
@@ -302,13 +314,11 @@ mod engine {
     }
 
     pub fn trim_profile() {
-        if let Some(profile) = profile_dir() {
-            trim_profile_at(&profile);
-        }
+        (0..PROFILE_SLOTS).filter_map(profile_dir).for_each(|profile| trim_profile_at(&profile));
     }
 
     // Edge 沒在跑（第一次、被閒置收掉、被使用者關掉）就開一個，並讓網頁重新連上來
-    fn ensure_edge(bridge: &Bridge) -> Result<(), String> {
+    fn ensure_edge(bridge: &Bridge, slot: usize) -> Result<(), String> {
         let mut state = bridge.state.lock().map_err(|e| e.to_string())?;
         let is_running = match state.edge.as_mut() {
             Some(child) => child.try_wait().map(|status| status.is_none()).unwrap_or(false),
@@ -326,7 +336,7 @@ mod engine {
             eprintln!("[speech] 找不到 Microsoft Edge，語音輸入需要它");
             return Err(FALLBACK_ERROR.to_string());
         };
-        let profile = profile_dir().ok_or_else(|| FALLBACK_ERROR.to_string())?;
+        let profile = profile_dir(slot).ok_or_else(|| FALLBACK_ERROR.to_string())?;
         trim_profile_at(&profile);
         // --disable-component-update：不讓 Edge 下載跟語音無關的元件（不關的話設定檔會長到幾百 MB）
         let child = Command::new(edge)
@@ -346,24 +356,52 @@ mod engine {
         Ok(())
     }
 
-    fn wait_until_page_ready(bridge: &Bridge) -> Result<(), String> {
+    fn wait_until_page_ready(bridge: &Bridge) -> Result<PageWait, String> {
         let deadline = Instant::now() + PAGE_READY_TIMEOUT;
         let mut state = bridge.state.lock().map_err(|e| e.to_string())?;
         while !state.is_page_ready {
+            // None：reaper_loop 先發現它結束、已經清掉了
+            let exit_code = match state.edge.as_mut() {
+                Some(child) => child.try_wait().map_err(|e| e.to_string())?.map(|status| status.code()),
+                None => Some(None),
+            };
+            if let Some(code) = exit_code {
+                eprintln!("[speech] Edge 還沒載入辨識網頁就結束了（代碼 {code:?}）");
+                state.edge = None;
+                return Ok(PageWait::EdgeExited);
+            }
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
                 eprintln!("[speech] 等 Edge 的辨識網頁連上來逾時");
-                return Err(FALLBACK_ERROR.to_string());
+                // 卡住的要關掉，不然下次會以為它還能用，一直等同一個
+                if let Some(mut child) = state.edge.take() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+                return Ok(PageWait::TimedOut);
             }
-            state = bridge.state_changed.wait_timeout(state, remaining).map_err(|e| e.to_string())?.0;
+            state = bridge.state_changed.wait_timeout(state, remaining.min(EXIT_CHECK_INTERVAL)).map_err(|e| e.to_string())?.0;
         }
-        Ok(())
+        Ok(PageWait::Ready)
+    }
+
+    // 從第一份設定檔開始試，被別人佔用（Edge 馬上結束）就換下一份
+    fn open_page(bridge: &Bridge) -> Result<(), String> {
+        let _launching = bridge.launching.lock().map_err(|e| e.to_string())?;
+        for slot in 0..PROFILE_SLOTS {
+            ensure_edge(bridge, slot)?;
+            match wait_until_page_ready(bridge)? {
+                PageWait::Ready => return Ok(()),
+                PageWait::EdgeExited => {}
+                PageWait::TimedOut => break,
+            }
+        }
+        Err(FALLBACK_ERROR.to_string())
     }
 
     pub fn start(app: &AppHandle, id: u64, language: &str) -> Result<(), String> {
         let bridge = bridge(app)?;
-        ensure_edge(bridge)?;
-        wait_until_page_ready(bridge)?;
+        open_page(bridge)?;
         let (sender, receiver) = mpsc::channel();
         {
             let mut state = bridge.state.lock().map_err(|e| e.to_string())?;
@@ -438,6 +476,15 @@ pub fn trim_profile() {
     engine::trim_profile();
 }
 
+/// 第幾份語音設定檔的資料夾名稱；第一份沿用原本的名字
+#[cfg_attr(not(windows), allow(dead_code))]
+fn profile_name(slot: usize) -> String {
+    if slot == 0 {
+        return "speech-edge".to_string();
+    }
+    format!("speech-edge-{}", slot + 1)
+}
+
 /// 資料夾超過上限就整個刪掉，回傳刪掉前的大小；沒超過（或不存在）回 None。
 #[cfg_attr(not(windows), allow(dead_code))]
 fn trim_folder(dir: &std::path::Path, max_bytes: u64) -> std::io::Result<Option<u64>> {
@@ -477,6 +524,12 @@ mod tests {
         assert_eq!(folder_bytes(&root), 42);
         assert_eq!(folder_bytes(&root.join("missing")), 0);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn 第一份設定檔沿用原本的名字() {
+        assert_eq!(profile_name(0), "speech-edge");
+        assert_eq!(profile_name(1), "speech-edge-2");
     }
 
     #[test]
