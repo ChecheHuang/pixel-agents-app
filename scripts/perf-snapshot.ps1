@@ -13,8 +13,9 @@ if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'Run with pwsh (PowerShell 7)
 # （以前還量「主視窗＋工作區首頁」，首頁工作區 2026-12-16 拿掉了。）
 # 每個狀態量 $samples 次取中位數（單次會差到上百 MB）：主視窗、終端機持續輸出每次都重開，背景在同一次裡連量（降記憶體要等近兩分鐘）。
 # 比的是「只算工坊＋WebView2」的數字（見 measure-perf.ps1 -Json），CPU 或記憶體比上一次多超過 15% 就在結果裡提醒；
-# 記憶體另外跟固定的基準版本比：每版只多一點時，只跟上一次比永遠不會提醒。
-# 最後一行印 RESULT {json}：rows（這次各狀態的數字）、warnings（變重的項目）、skipped（沒量到的狀態與原因）、history（紀錄檔路徑）
+# 記憶體另外跟固定的基準比：每版只多一點時，只跟上一次比永遠不會提醒。
+# 兩種都只跟「同一台電腦」的紀錄比：發布的人不只一個，不同電腦差一百多 MB，混著比會誤報、也會漏掉真的變重。
+# 最後一行印 RESULT {json}：rows（這次各狀態的數字）、warnings（變重的項目）、skipped（沒量到的狀態與原因）、uncompared（這台電腦第一次量、沒有東西可以比的狀態）、history（紀錄檔路徑）
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -26,8 +27,11 @@ $readyTimeoutSec = 90
 $settleSec = 20
 $warnRatio = 1.15
 $samples = 3
-# 記憶體的固定基準。確定要接受新的用量時才改成那個版本，並在 commit 說明原因
-$baselineVersion = '0.10.16'
+# 記憶體的固定基準：這台電腦從這一天（含）起的第一筆。確定要接受新的用量時才改日期，並在 commit 說明原因。
+# 2026-12-31 在同一台電腦交替量過，0.10.36 不比之前的基準 0.10.16 重，所以從這天重新起算
+$baselineSince = '2026-12-31'
+# 電腦代號：紀錄會公開在 repo，所以不寫電腦名稱
+$machine = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes([Environment]::MachineName))).Substring(0, 4).ToLower()
 # webview_memory.rs 的 BACKGROUND_DELAY 是 60 秒，之後記憶體還要一段時間才降完（實測 75 秒 379 MB、100 秒 165 MB）
 $backgroundWaitSec = 110
 $minimizeCommand = 6
@@ -145,31 +149,33 @@ $header = @(
   '每次發布前由 `scripts/perf-snapshot.ps1` 量開發版（debug build）10 秒。',
   '「主視窗」沒有開任何 agent；「背景」是把視窗縮到最小、降記憶體之後；「終端機持續輸出」是在隔離的家目錄開一個終端機每 30 毫秒印一列（2026-12-23 起）。',
   '「app」只算工坊與 WebView2；「全部」含它開的終端機與 agent 等子程序（server 由別的實例開著時不含）。',
+  '「電腦」是電腦名稱雜湊的前 4 碼：不同電腦的記憶體差一百多 MB，只跟同一台比。',
   '',
-  '| 日期 | 量的版本 | commit | 狀態 | app 程序數 | app CPU（核） | app 記憶體（MB） | 全部記憶體（MB） |',
-  '| --- | --- | --- | --- | --- | --- | --- | --- |'
+  '| 日期 | 量的版本 | commit | 狀態 | app 程序數 | app CPU（核） | app 記憶體（MB） | 全部記憶體（MB） | 電腦 |',
+  '| --- | --- | --- | --- | --- | --- | --- | --- | --- |'
 )
 $existing = if (Test-Path $history) { Get-Content $history -Encoding utf8 } else { $header }
-# 這個狀態最後一次的數字；給了版本就只看那個版本
-function Get-Recorded([string]$state, [string]$ofVersion) {
-  $versionPattern = if ($ofVersion) { [regex]::Escape($ofVersion) } else { '[^|]+' }
-  $line = $existing | Where-Object { $_ -match "^\| [0-9-]+ \| $versionPattern \|.*\| $([regex]::Escape($state)) \|" } | Select-Object -Last 1
-  if (-not $line) { return $null }
-  $cells = $line.Trim('|').Split('|') | ForEach-Object { $_.Trim() }
-  [pscustomobject]@{ cores = [double]$cells[5]; memory = [double]$cells[6] }
+# 這台電腦、這個狀態從某一天（含）起的紀錄，舊的在前
+function Get-Recorded([string]$state, [string]$since) {
+  $existing | Where-Object { $_ -match '^\| \d{4}-' } | ForEach-Object {
+    $cells = $_.Trim('|').Split('|') | ForEach-Object { $_.Trim() }
+    [pscustomobject]@{ date = $cells[0]; version = $cells[1]; state = $cells[3]; cores = [double]$cells[5]; memory = [double]$cells[6]; machine = $cells[8] }
+  } | Where-Object { $_.machine -eq $machine -and $_.state -eq $state -and $_.date -ge $since }
 }
 
 $warnings = @($rows | ForEach-Object {
     $now = $_.data.app
-    $baseline = Get-Recorded $_.state $baselineVersion
-    if ($baseline -and $now.memory -gt $baseline.memory * $warnRatio) { "$($_.state) 記憶體比基準 $baselineVersion 多：$($baseline.memory) → $($now.memory) MB" }
-    $previous = Get-Recorded $_.state
+    $baseline = Get-Recorded -state $_.state -since $baselineSince | Select-Object -First 1
+    if ($baseline -and $now.memory -gt $baseline.memory * $warnRatio) { "$($_.state) 記憶體比基準 $($baseline.version) 多：$($baseline.memory) → $($now.memory) MB" }
+    $previous = Get-Recorded -state $_.state | Select-Object -Last 1
     if (-not $previous) { return }
     if ($previous.memory -gt 0 -and $now.memory -gt $previous.memory * $warnRatio) { "$($_.state) 記憶體 $($previous.memory) → $($now.memory) MB" }
     if ($previous.cores -gt 0 -and $now.cores -gt $previous.cores * $warnRatio) { "$($_.state) CPU $($previous.cores) → $($now.cores) 核" }
   })
 
-$lines = $rows | ForEach-Object { "| $date | $version | $commit | $($_.state) | $($_.data.app.count) | $($_.data.app.cores) | $($_.data.app.memory) | $($_.data.total.memory) |" }
+$uncompared = @($rows | Where-Object { -not (Get-Recorded -state $_.state) } | ForEach-Object state)
+
+$lines = $rows | ForEach-Object { "| $date | $version | $commit | $($_.state) | $($_.data.app.count) | $($_.data.app.cores) | $($_.data.app.memory) | $($_.data.total.memory) | $machine |" }
 # UTF-8 無 BOM、LF 換行（專案慣例）
 $utf8 = [System.Text.UTF8Encoding]::new($false)
 [IO.File]::WriteAllText($history, ((@($existing) + $lines) -join "`n") + "`n", $utf8)
@@ -178,6 +184,7 @@ $result = [ordered]@{
   rows     = @($rows | ForEach-Object { [ordered]@{ state = $_.state; app = $_.data.app; total = $_.data.total } })
   warnings = $warnings
   skipped  = $skipped
+  uncompared = $uncompared
   history  = $history
 }
 "RESULT $($result | ConvertTo-Json -Compress -Depth 5)"
