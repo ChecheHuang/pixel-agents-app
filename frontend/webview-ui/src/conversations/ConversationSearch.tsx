@@ -1,5 +1,5 @@
 import type { UIEvent } from 'react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import type { FoundConversation } from '../../../core/src/messages.js';
 import type { TabStatus } from '../components/AgentCard.js';
@@ -12,6 +12,7 @@ import {
 } from '../constants.js';
 import { transport } from '../transport/index.js';
 import { ConversationRow, type ConversationSearchScope } from './ConversationList.js';
+import { getForgotten, subscribeForgotten } from './forgottenConversations.js';
 
 interface ConversationSearchProps {
   /** Where it searches when it opens; null = closed. */
@@ -73,6 +74,7 @@ function SearchBody({
   const [directory, setDirectory] = useState(scope.directoryPath ? scope : null);
   const [limit, setLimit] = useState(CONVERSATION_SEARCH_PAGE);
   const [answer, setAnswer] = useState<Results | null>(null);
+  const forgotten = useSyncExternalStore(subscribeForgotten, getForgotten);
   const inputRef = useRef<HTMLInputElement>(null);
   const directoryPath = directory?.directoryPath;
 
@@ -108,7 +110,10 @@ function SearchBody({
     answer && answer.query === sent && answer.directoryPath === directoryPath ? answer : null;
   const loadingMore = current !== null && current.limit !== limit;
   // A new search keeps the old results on screen until its answer comes.
-  const shown = answer?.results ?? [];
+  // One deleted from here goes at once: nothing asks the server again until the search changes.
+  const shown = (answer?.results ?? []).filter(
+    ({ conversation }) => !forgotten.sessionIds.has(conversation.sessionId),
+  );
 
   const onScroll = (e: UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget;

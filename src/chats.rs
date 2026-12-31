@@ -208,7 +208,8 @@ pub(crate) fn is_chat_folder(root: &Path, folder: &Path) -> bool {
     is_named && folder.parent().is_some_and(|parent| is_same_folder(parent, root))
 }
 
-/// 刪掉一段 💬 對話：對話資料夾和 Claude Code 的紀錄資料夾都移到資源回收筒（刪錯可以還原）。回傳移走幾個
+/// 刪掉一段 💬 對話：對話資料夾和 Claude Code 的紀錄資料夾都移到資源回收筒（刪錯可以還原）。回傳移走幾個；
+/// 本來就都不在回 0，不算失敗（不然清單裡的登記永遠拿不掉）
 #[tauri::command]
 pub async fn chat_delete(directory: String) -> Result<usize, String> {
     tauri::async_runtime::spawn_blocking(move || delete_chat_now(&directory)).await.map_err(|e| e.to_string())?
@@ -232,7 +233,7 @@ fn delete_chat_now(directory: &str) -> Result<usize, String> {
     }
     let targets: Vec<PathBuf> = [folder.clone(), projects.join(encode(&folder))].into_iter().filter(|path| path.exists()).collect();
     if targets.is_empty() {
-        return Err("找不到這段對話的資料夾".to_string());
+        return Ok(0);
     }
     trash::delete_all(&targets).map_err(|e| {
         // 有程式把資料夾當工作目錄（例如還在問「信任這個資料夾？」的 Claude、開在裡面的終端機）
