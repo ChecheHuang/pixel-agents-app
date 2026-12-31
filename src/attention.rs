@@ -18,6 +18,9 @@ const BUBBLE_MARGIN: f64 = 12.0;
 const BUBBLE_SHOW_SECONDS: u64 = 8;
 // 每跳一次泡泡加一；收起來時只收「自己那一次」的，後來又跳的不會被前一次的計時收掉
 static BUBBLE_TURN: AtomicU64 = AtomicU64::new(0);
+/// 「找現有的泡泡，沒有就開一個」一次只讓一個做。好幾個 agent 同時要跳（畫面回來時累積的一起跳）的話，
+/// 每個都會以為還沒有泡泡而各開一個同名視窗，Tauri 只記得最後一個，其他的 ✕ 與計時都關不掉、一直卡在螢幕上
+static BUBBLE_OPENING: tauri::async_runtime::Mutex<()> = tauri::async_runtime::Mutex::const_new(());
 
 /// 徽章種類 → 圖示（純計算）
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -89,7 +92,7 @@ struct WorkArea {
 
 /// 泡泡放在主視窗所在螢幕的右下角、工作列上方
 fn bubble_position(app: &AppHandle) -> Option<PhysicalPosition<i32>> {
-    let window = app.get_webview_window(crate::MAIN_WINDOW)?;
+    let window = app.get_window(crate::MAIN_WINDOW)?;
     let monitor = window.current_monitor().ok().flatten().or_else(|| window.primary_monitor().ok().flatten())?;
     let area = monitor.work_area();
     let (x, y) = bubble_corner(WorkArea { x: area.position.x, y: area.position.y, width: area.size.width, height: area.size.height }, monitor.scale_factor());
@@ -128,11 +131,13 @@ fn show_without_activating(window: &tauri::WebviewWindow) {
 /// 要用 async：同步指令跑在主執行緒，在裡面建視窗在 Windows 會卡死
 #[tauri::command]
 pub async fn attention_bubble(app: AppHandle, agent_id: u32, name: String, message: String, detail: String) -> Result<bool, String> {
-    let is_focused = app.get_webview_window(crate::MAIN_WINDOW).and_then(|window| window.is_focused().ok()).unwrap_or(false);
+    // 主視窗裡有瀏覽器的子 webview 時 get_webview_window 找不到，所以主視窗用 get_window／get_webview
+    let is_focused = app.get_window(crate::MAIN_WINDOW).and_then(|window| window.is_focused().ok()).unwrap_or(false);
     if is_focused {
         return Ok(false);
     }
     let content = json!({ "agentId": agent_id, "name": name, "message": message, "detail": detail });
+    let _opening = BUBBLE_OPENING.lock().await;
     let bubble = match app.get_webview_window(BUBBLE_LABEL) {
         Some(bubble) => bubble,
         None => {
@@ -185,7 +190,7 @@ pub async fn attention_bubble_detail(app: AppHandle, agent_id: u32, detail: Stri
 pub async fn attention_open(app: AppHandle, agent_id: u32) {
     close_bubble(&app);
     let script = format!("window.__paAttentionOpen?.({agent_id})");
-    match app.get_webview_window(crate::MAIN_WINDOW) {
+    match app.get_webview(crate::MAIN_WINDOW) {
         Some(main) => {
             let _ = main.eval(script);
         }
