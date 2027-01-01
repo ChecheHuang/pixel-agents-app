@@ -4,7 +4,7 @@
 //! DevToolsActivePort；第一次連線 Chrome 會跳出「允許」提示，多個 Claude session 共用這一條，所以只會問一次），
 //! MCP 的 chrome_* 工具經控制埠（browser.rs 的 dispatch）轉進來，畫面上的按鈕也靠 chrome_status 顯示是否連得上。
 //!
-//! 只在自己開的分頁（另開一個 Chrome 視窗、不搶焦點）操作，不碰使用者原本開著的分頁。
+//! 只在自己開的分頁（開在原本的 Chrome 視窗、背景分頁、不搶焦點）操作，不碰使用者原本開著的分頁。
 //! 讀頁面、找元素、輸入的網頁腳本跟內建瀏覽器共用（browser.rs 的 REF_PRELUDE 等），元素編號的用法完全一樣。
 
 use std::collections::HashMap;
@@ -307,13 +307,14 @@ fn forget_tab_on_error(tab: &Tab, error: String) -> String {
     format!("Chrome 分頁 {} 已經被關掉了（用 chrome_list 看還有哪些，或 chrome_open 重開）", tab.id)
 }
 
-/// 開一個新分頁（另開 Chrome 視窗、不搶使用者目前的畫面），回分頁
+/// 開一個新分頁（開在使用者原本的 Chrome 視窗、background 不切過去、不搶目前的畫面），回分頁
+/// 不另開視窗：每個任務都開新視窗會越積越多；代價是背景分頁可能被 Chrome 降速，所以下面開焦點模擬
 fn create_tab(link: &Link) -> Result<Tab, String> {
-    let created = link.call("Target.createTarget", json!({ "url": "about:blank", "newWindow": true, "background": true }), None)?;
+    let created = link.call("Target.createTarget", json!({ "url": "about:blank", "background": true }), None)?;
     let target_id = created["targetId"].as_str().ok_or("Chrome 沒回傳新分頁的編號")?.to_string();
     let attached = link.call("Target.attachToTarget", json!({ "targetId": target_id, "flatten": true }), None)?;
     let session_id = attached["sessionId"].as_str().ok_or("Chrome 沒回傳分頁的連線編號")?.to_string();
-    // 背景視窗也讓頁面以為自己有焦點，不然計時器、動畫會被降速
+    // 背景分頁也讓頁面以為自己有焦點，不然計時器、動畫會被降速
     let _ = link.call("Emulation.setFocusEmulationEnabled", json!({ "enabled": true }), Some(&session_id));
     let mut tabs = TABS.lock().map_err(|e| e.to_string())?;
     tabs.next += 1;
@@ -376,7 +377,7 @@ fn open(args: &Value) -> Result<String, String> {
         return Err(format!("打不開 {url}：{error}"));
     }
     wait_for_load(&link, &tab);
-    Ok(format!("已在你的 Chrome 開啟分頁 {}（另開的視窗，不會切走你正在看的畫面）。\n{}\n用 chrome_read 讀內容。", tab.id, tab_summary(&link, &tab)?))
+    Ok(format!("已在你的 Chrome 開啟分頁 {}（開在你原本的視窗、背景分頁，不會切走你正在看的畫面）。\n{}\n用 chrome_read 讀內容。", tab.id, tab_summary(&link, &tab)?))
 }
 
 fn read(args: &Value) -> Result<String, String> {

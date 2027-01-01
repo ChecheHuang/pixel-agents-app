@@ -19,7 +19,7 @@ pub fn definitions() -> Vec<Value> {
         json!({
             "name": "chrome_open",
             "title": "用我的 Chrome 開網址",
-            "description": "在使用者的 Chrome 開網址（也可以給搜尋字，會用 Google 搜尋），等頁面載入完。會另開一個 Chrome 視窗，不會切走使用者正在看的畫面；之後的 chrome_read、chrome_click 都在這個分頁操作。不填 tab 就用目前的分頁，沒有就開新的。",
+            "description": "在使用者的 Chrome 開網址（也可以給搜尋字，會用 Google 搜尋），等頁面載入完。會在使用者原本的 Chrome 視窗開一個背景分頁，不會切走使用者正在看的畫面；之後的 chrome_read、chrome_click 都在這個分頁操作。不填 tab 就用目前的分頁，沒有就開新的。",
             "inputSchema": {
                 "type": "object",
                 "properties": {

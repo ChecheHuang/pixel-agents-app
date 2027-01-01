@@ -120,7 +120,7 @@ Google 頁面的元素很多，`chrome_read` 一律用 `mode: "elements"` 並加
 
 ### 代辦（chrome_*）
 
-- 整個任務只用**一個**分頁：第一次 `chrome_open` 會另開一個 Chrome 視窗（不搶使用者焦點），之後換網址一律 `chrome_open` 不帶 `new`，重複用它。
+- 整個任務只用**一個**分頁：第一次 `chrome_open` 會在使用者原本的 Chrome 視窗開一個背景分頁（不切過去、不搶使用者焦點），之後換網址一律 `chrome_open` 不帶 `new`，重複用它。
 - 任務結束用 `chrome_close_tab` 關掉自己開的分頁，除非使用者要留著。
 - 不要動使用者原本的分頁（工具也碰不到）。
 
