@@ -312,6 +312,11 @@ fn forget_tab_on_error(tab: &Tab, error: String) -> String {
 fn create_tab(link: &Link) -> Result<Tab, String> {
     let created = link.call("Target.createTarget", json!({ "url": "about:blank", "background": true }), None)?;
     let target_id = created["targetId"].as_str().ok_or("Chrome 沒回傳新分頁的編號")?.to_string();
+    adopt_tab(link, target_id, true)
+}
+
+/// 接手一個已存在的分頁（自己開的，或點連結時由頁面另開的），編進分頁清單；is_active 決定要不要把它變成目前的分頁
+fn adopt_tab(link: &Link, target_id: String, is_active: bool) -> Result<Tab, String> {
     let attached = link.call("Target.attachToTarget", json!({ "targetId": target_id, "flatten": true }), None)?;
     let session_id = attached["sessionId"].as_str().ok_or("Chrome 沒回傳分頁的連線編號")?.to_string();
     // 背景分頁也讓頁面以為自己有焦點，不然計時器、動畫會被降速
@@ -320,8 +325,44 @@ fn create_tab(link: &Link) -> Result<Tab, String> {
     tabs.next += 1;
     let tab = Tab { id: tabs.next, target_id, session_id };
     tabs.list.push(tab.clone());
-    tabs.active = Some(tab.id);
+    if is_active {
+        tabs.active = Some(tab.id);
+    }
     Ok(tab)
+}
+
+fn page_target_ids(link: &Link) -> Result<Vec<Value>, String> {
+    let targets = link.call("Target.getTargets", json!({}), None)?;
+    Ok(targets["targetInfos"].as_array().cloned().unwrap_or_default())
+}
+
+/// 點擊前後比對分頁清單：找出由 opener 另開、而且點之前不存在的新分頁（target=_blank、window.open）
+fn newly_opened_targets(before: &[String], after: &[Value], opener: &str) -> Vec<String> {
+    after
+        .iter()
+        .filter(|info| info["type"] == "page" && info["openerId"] == opener)
+        .filter_map(|info| info["targetId"].as_str())
+        .filter(|id| !before.iter().any(|known| known == id))
+        .map(str::to_string)
+        .collect()
+}
+
+/// 把點擊另開的新分頁納入自己的分頁，回報編號與網址；不切換目前的分頁，要用的人自己帶 tab 編號
+fn adopt_opened_tabs(link: &Link, before: &[String], opener: &Tab) -> String {
+    let after = page_target_ids(link).unwrap_or_default();
+    let adopted: Vec<String> = newly_opened_targets(before, &after, &opener.target_id)
+        .into_iter()
+        .filter_map(|target_id| {
+            let tab = adopt_tab(link, target_id, false).ok()?;
+            wait_for_load(link, &tab);
+            let summary = tab_summary(link, &tab).map(|text| text.replace('\n', "　")).unwrap_or_default();
+            Some(format!("分頁 [{}] {summary}", tab.id))
+        })
+        .collect();
+    if adopted.is_empty() {
+        return String::new();
+    }
+    format!("\n這次點擊另開了新分頁，已納入我開的分頁（目前的分頁沒變，要讀或操作請帶 tab 編號，用完用 chrome_close_tab 關掉）：\n{}", adopted.join("\n"))
 }
 
 fn tab_summary(link: &Link, tab: &Tab) -> Result<String, String> {
@@ -468,10 +509,12 @@ fn click(args: &Value) -> Result<String, String> {
         return Err("chrome_click 要給 ref（編號）、selector 或 text 其中一個".to_string());
     };
     std::thread::sleep(CLICK_SETTLE);
+    let known_targets: Vec<String> = page_target_ids(&link).unwrap_or_default().iter().filter_map(|info| info["targetId"].as_str().map(str::to_string)).collect();
     click_at(&link, &tab, point).map_err(|e| forget_tab_on_error(&tab, e))?;
     // 點下去可能換頁：等新頁載完再掃元素，不然會回報 0 個
     wait_for_load(&link, &tab);
-    after_action(&link, &tab, &format!("已點擊 {what}。"))
+    let opened = adopt_opened_tabs(&link, &known_targets, &tab);
+    Ok(format!("{}{opened}", after_action(&link, &tab, &format!("已點擊 {what}。"))?))
 }
 
 fn type_text(args: &Value) -> Result<String, String> {
@@ -593,6 +636,19 @@ mod tests {
     fn 選分頁_指定的優先_沒指定用目前的() {
         assert_eq!(resolve_tab(&[1, 2, 3], Some(2), Some(3)), Ok(2));
         assert_eq!(resolve_tab(&[1, 2, 3], None, Some(3)), Ok(3));
+    }
+
+    #[test]
+    fn 點擊另開的新分頁_只認同一個來源開的_點之前沒有的頁面() {
+        let after = vec![
+            json!({ "targetId": "old", "type": "page", "openerId": "me" }),
+            json!({ "targetId": "new", "type": "page", "openerId": "me" }),
+            json!({ "targetId": "other", "type": "page", "openerId": "someone" }),
+            json!({ "targetId": "worker", "type": "service_worker", "openerId": "me" }),
+            json!({ "targetId": "manual", "type": "page" }),
+        ];
+        assert_eq!(newly_opened_targets(&["old".to_string()], &after, "me"), vec!["new".to_string()]);
+        assert!(newly_opened_targets(&[], &[], "me").is_empty());
     }
 
     #[test]
