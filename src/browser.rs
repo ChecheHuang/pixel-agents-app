@@ -1908,6 +1908,12 @@ const selectedText = (el) => el.selectedOptions?.[0]?.text ?? '';
 const labelOf = (el) => el.tagName === 'SELECT'
   ? `${clean(el.getAttribute('aria-label') || el.name || el.id)} 目前：${clean(selectedText(el)) || '（未選）'}`
   : clean(el.getAttribute('aria-label') || el.innerText || el.value || el.placeholder || el.title || el.name || el.getAttribute('href'));
+// 會另開新分頁（target=_blank）或跳到別的網域的連結：列出網址，agent 不必點了才知道去哪（點了新分頁自己接不了手）
+const hrefOf = (el) => {
+  if (el.tagName !== 'A' || !el.href) return '';
+  const isLeaving = el.target === '_blank' || new URL(el.href, location.href).origin !== location.origin;
+  return isLeaving ? ` → ${redact(el.href).slice(0, 300)}${el.target === '_blank' ? '（另開新分頁）' : ''}` : '';
+};
 const kindOf = (el) => el.tagName.toLowerCase() + (el.type && el.tagName !== 'BUTTON' ? `[${el.type}]` : el.getAttribute('role') ? `[${el.getAttribute('role')}]` : '');
 // 開關、核取方塊的狀態：aria-checked／aria-pressed 優先，其次原生 checkbox／radio 的 checked
 const stateOf = (el) => {
@@ -1936,7 +1942,7 @@ const scan = (root, limit) => {
     let ref = store.map.get(target);
     if (!ref) { ref = store.next++; store.map.set(target, ref); }
     target.setAttribute('data-pa-ref', String(ref));
-    return { ref, line: `[${ref}] ${kindOf(source)} ${labelOf(target === source ? source : target)}${stateOf(source)}` };
+    return { ref, line: `[${ref}] ${kindOf(source)} ${labelOf(target === source ? source : target)}${stateOf(source)}${hrefOf(source)}` };
   });
 };
 "#;
