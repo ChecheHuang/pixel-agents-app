@@ -1,6 +1,7 @@
 /**
  * 辦公室小窗：看終端機／檔案時看小人在幹嘛。跟大畫面一樣有名字，可以點了開那個 agent、拎起來、摸寵物、趕貓。
- * Windows 是獨立視窗（永遠在最上層，關掉它就是關掉開關）；Mac 是浮在工坊角落的小框，可拖曳、縮放。
+ * 工坊裡（Windows、Mac）是獨立視窗（永遠在最上層，關掉它就是關掉開關）；
+ * 開不出視窗、或不在工坊裡時，退回浮在工坊角落的小框，可拖曳、縮放。
  */
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -11,7 +12,12 @@ import { renderFrame } from '../office/engine/renderer.js';
 import { getOfficeState } from '../office/officeStateInstance.js';
 import type { ToolActivity } from '../office/types.js';
 import { TILE_SIZE, TileType } from '../office/types.js';
-import { isPowerSaving, lockOfficeWindowAspect, showAgentInWorkshop } from '../workshopHost.js';
+import {
+  isPowerSaving,
+  isWorkshop,
+  lockOfficeWindowAspect,
+  showAgentInWorkshop,
+} from '../workshopHost.js';
 import { toggleOfficeWindow, useOfficeWindowOn } from './officeExtras.js';
 import { forgetOfficeWindow, openOfficeWindow, rememberBounds } from './officePopOut.js';
 import type { WindowLabel } from './officeWindowLabelData.js';
@@ -35,8 +41,9 @@ const HANDLES: { edges: Edges; className: string }[] = [
 ];
 const ZOOM = 2;
 const DRAW_MS = 66;
-// Mac 的 WebKit 沒驗過子視窗，那邊用工坊裡的小框
-const CAN_POP_OUT = /Win/.test(navigator.platform);
+// Mac 只有工坊裡才有接手 window.open 的程式（office_window.rs）；開不出來（回 null）就退回工坊裡的小框
+const CAN_POP_OUT =
+  /Win/.test(navigator.platform) || (/Mac/.test(navigator.platform) && isWorkshop);
 // 按下到放開移動不到這麼多（CSS 像素）算點一下，不是拖曳
 const CLICK_SLOP_PX = 5;
 const SAVING_DRAW_MS = 600;

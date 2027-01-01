@@ -68,8 +68,51 @@ pub async fn office_window_aspect(app: AppHandle, aspect: f64) {
             eprintln!("[office-window] 鎖不住長寬比：{error}");
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        let Some(window) = app.get_webview_window(LABEL) else {
+            return;
+        };
+        if !aspect.is_finite() || aspect <= 0.0 {
+            return;
+        }
+        // NSWindow 只能在主執行緒上動
+        let target = window.clone();
+        if let Err(error) = app.run_on_main_thread(move || lock_aspect_mac(&target, aspect)) {
+            eprintln!("[office-window] 鎖不住長寬比：{error}");
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     let _ = (app, aspect);
+}
+
+/// NSSize 的編碼（兩個 f64 的結構）。自己宣告，免得為了一個結構多開 objc2-foundation 的 feature
+#[cfg(target_os = "macos")]
+#[repr(C)]
+struct AspectSize {
+    width: f64,
+    height: f64,
+}
+
+#[cfg(target_os = "macos")]
+unsafe impl objc2::Encode for AspectSize {
+    const ENCODING: objc2::Encoding = objc2::Encoding::Struct("CGSize", &[objc2::Encoding::Double, objc2::Encoding::Double]);
+}
+
+/// 請 macOS 把視窗的畫面部分（不含標題列）鎖成這個長寬比，現在的大小也先調成這個比例
+#[cfg(target_os = "macos")]
+fn lock_aspect_mac(window: &tauri::WebviewWindow<Wry>, aspect: f64) {
+    let Ok(ns_window) = window.ns_window() else { return };
+    let size = AspectSize { width: aspect * 1000.0, height: 1000.0 };
+    // SAFETY: ns_window 是這個視窗的 NSWindow 指標，在主執行緒上呼叫；setContentAspectRatio 只吃一個 NSSize
+    unsafe {
+        let ns_window = &*(ns_window as *const objc2::runtime::AnyObject);
+        let _: () = objc2::msg_send![ns_window, setContentAspectRatio: size];
+    }
+    if let (Ok(size), Ok(scale)) = (window.inner_size(), window.scale_factor()) {
+        let logical = size.to_logical::<f64>(scale);
+        let _ = window.set_size(tauri::LogicalSize::new(logical.width, (logical.width / aspect).round()));
+    }
 }
 
 /// 拖邊框時的外框（左、上、右、下）
